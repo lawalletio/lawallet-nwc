@@ -22,9 +22,7 @@ export interface PaymentQuote {
 }
 
 export type PaymentInputErrorCode =
-  | 'amountRequired'
-  | 'zeroAmountInvoice'
-  | 'npubUnsupported'
+  'amountRequired' | 'zeroAmountInvoice' | 'npubUnsupported'
 
 /** Bad pay/quote input. `code` lets the wallet localize the message. */
 export class PaymentInputError extends Error {

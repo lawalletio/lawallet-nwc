@@ -132,10 +132,15 @@ export function ProfileScreen() {
               >
                 <Avatar className="size-full">
                   {picture && (
-                    <AvatarImage src={picture} alt="" className="object-cover" />
+                    <AvatarImage
+                      src={picture}
+                      alt=""
+                      className="object-cover"
+                    />
                   )}
                   <AvatarFallback className="text-2xl">
-                    {name.trim().slice(0, 2).toUpperCase() || npubInitials(pubkey)}
+                    {name.trim().slice(0, 2).toUpperCase() ||
+                      npubInitials(pubkey)}
                   </AvatarFallback>
                 </Avatar>
                 <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/45 group-hover:opacity-100">
