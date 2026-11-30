@@ -25,13 +25,8 @@ const log = createLogger({ module: 'integrations:swaps' })
 
 export const SWAP_PROVIDERS: SwapProviderId[] = ['bullbitcoin', 'wapu']
 
-/**
- * The provider invoice may differ from the quote by at most this much.
- * Wapu's quick quote is an approximation of the real order, so this is a
- * sanity bound against a runaway price — the user still confirms the exact
- * invoice amount before paying.
- */
-const MAX_QUOTE_DRIFT = 0.03
+/** Invoice vs order amount slack, for BTC→sat rounding (Bull Bitcoin). */
+const MAX_ORDER_DRIFT_SATS = 1
 
 /** Don't hit the provider more than once per this window per swap. */
 const STATUS_REFRESH_MS = 10_000
@@ -131,7 +126,6 @@ export async function createSwap(
   if (!provider) throw new NotFoundError('Swap provider is not available')
 
   const { destination, holderName } = await resolveDestination(input)
-  const quote = await provider.quote(input.amountArs)
   const order = await provider.createSell({
     amountArs: input.amountArs,
     destination,
@@ -142,13 +136,17 @@ export async function createSwap(
   if (!invoiceSats) {
     throw new ServiceUnavailableError('Provider returned an invalid invoice')
   }
-  if (Math.abs(invoiceSats - quote.sats) / quote.sats > MAX_QUOTE_DRIFT) {
+  // Guard against the order's frozen price, not the (unlocked) preview.
+  if (
+    !order.amountSats ||
+    Math.abs(invoiceSats - order.amountSats) > MAX_ORDER_DRIFT_SATS
+  ) {
     log.warn(
-      { provider: input.provider, invoiceSats, quotedSats: quote.sats },
-      'swap invoice amount drifted from quote'
+      { provider: input.provider, invoiceSats, orderSats: order.amountSats },
+      'swap invoice amount does not match the order'
     )
     throw new ServiceUnavailableError(
-      'The provider price moved too much — please try again'
+      'The provider invoice does not match the order — please try again'
     )
   }
 

@@ -6,19 +6,17 @@ import { normalizeSwapStatus } from './swap-provider'
  * Wapu client, ported from gorilla-bank `lib/wapu.ts` + `lib/swaps.ts`.
  *
  * Off-ramp (direct-fiat, Lightning-funded), `x-api-key` auth:
- *   1. POST /transactions/direct-fiat/tentatives → frozen quote (tentative_id)
- *   2. POST /transactions/direct-fiat/tentatives/{id}/funding → BOLT11
+ *   0. GET  /transactions/direct-fiat/quote → read-only preview, not locked
+ *   1. POST /transactions/direct-fiat/tentatives → frozen price (tentative_id)
+ *   2. POST /transactions/direct-fiat/tentatives/{id}/funding → BOLT11 for
+ *      exactly the tentative's `total_amount_sats`
  */
 
 const BASE = 'https://be-prod.wapu.app'
 const TIMEOUT_MS = 15_000
 export const WAPU_MIN_ARS = 10_000
+/** Fees differ per type: the quote and the order must use the same one. */
 const TRANSFER_TYPE = 'fast_fiat_transfer'
-/**
- * The `tentative-amount` quick quote underprices the real direct-fiat order
- * by ~1.5%; folded in so the preview matches the invoice we later guard.
- */
-const OFFRAMP_PREMIUM = 0.015
 
 type Json = Record<string, unknown>
 
@@ -78,28 +76,28 @@ async function wapuFetch(
   return data
 }
 
+/**
+ * `total_amount_sats` is the exact invoice amount, Wapu fee included (not
+ * Lightning routing fees). Shown as-is; never rebuilt from rates.
+ */
 async function quote(apiKey: string, amountArs: number) {
-  const d = (await wapuFetch(apiKey, '/transactions/tentative-amount', {
-    method: 'POST',
-    body: {
-      amount: amountArs,
-      currency_payment: 'ARS',
-      currency_taken: 'SAT',
-      type: TRANSFER_TYPE
-    }
-  })) as Json
-  const rate = num(pick(d, ['exchange_rate', 'current_rate', 'rate']))
-  const fee = num(pick(d, ['fee', 'fee_taken']))
-  const gross = num(pick(d, ['usdt_amount', 'amount_taken', 'total_amount']))
-  const feeFraction =
-    fee != null && gross != null && gross > 0 ? fee / gross : 0
-  if (rate == null || rate <= 0 || feeFraction < 0 || feeFraction >= 1) {
-    throw new ServiceUnavailableError('Wapu returned no rate')
+  const qs = new URLSearchParams({
+    amount_ars: String(amountArs),
+    type: TRANSFER_TYPE,
+    funding_currency: 'SAT'
+  })
+  const d = (await wapuFetch(
+    apiKey,
+    `/transactions/direct-fiat/quote?${qs}`
+  )) as Json
+  const sats = num(d.total_amount_sats)
+  if (sats == null || sats <= 0) {
+    throw new ServiceUnavailableError('Wapu returned no quote')
   }
-  const arsPerBtc = rate / (1 + feeFraction) / (1 + OFFRAMP_PREMIUM)
   return {
-    arsPerBtc,
-    sats: Math.ceil((amountArs / arsPerBtc) * 1e8),
+    // Effective rate the user gets, fee included.
+    arsPerBtc: (amountArs / sats) * 1e8,
+    sats: Math.ceil(sats),
     minArs: WAPU_MIN_ARS
   }
 }
@@ -253,8 +251,11 @@ export function wapuProvider(
           pick<string>(funding, ['funding_transaction_id', 'transaction_id']) ??
           id,
         bolt11,
+        // The tentative's frozen price is the binding amount.
         amountSats:
-          num(pick(funding, ['funding_amount_sat', 'total_amount_taken'])) ?? 0,
+          num(tentative.total_amount_sats) ??
+          num(pick(funding, ['total_amount_sats', 'funding_amount_sat'])) ??
+          0,
         providerStatus: pick<string>(funding, ['status']) ?? 'Pending',
         // Wapu's order deadline (on the tentative; /funding omits it);
         // createSwap keeps the earlier of this and the invoice expiry.
