@@ -64,6 +64,8 @@ export interface SettingsData {
   silent_payments_enabled?: string
   /** BIP-353: the DNS integration id that publishes records. */
   silent_payments_dns_provider?: string
+  /** BIP-353 BOLT12 offers (`lno=`): 'true' | 'false'. */
+  bolt12_offers_enabled?: string
   /** Feature toggles persisted as the strings 'true' / 'false'. */
   maintenance_enabled?: string
   /** Whether non-admin users can create Lightning Addresses. Defaults to true when absent. */

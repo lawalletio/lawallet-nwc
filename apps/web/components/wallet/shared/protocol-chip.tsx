@@ -2,7 +2,7 @@ import { Check, Minus } from 'lucide-react'
 import { ProtocolInfoTrigger } from '@/components/wallet/shared/protocol-info'
 import {
   PROTOCOL_REFERENCE,
-  type ProtocolKey,
+  type ProtocolInfoKey,
   type ProtocolState
 } from '@/lib/protocols/reference'
 import { cn } from '@/lib/utils'
@@ -22,7 +22,7 @@ export function ProtocolChip({
   state,
   detail
 }: {
-  protocolKey: ProtocolKey
+  protocolKey: ProtocolInfoKey
   state: ProtocolState
   detail?: string | null
 }) {

@@ -51,7 +51,7 @@ vi.mock('@/lib/user', () => ({
 
 vi.mock('@/lib/silent-payments', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/silent-payments')>()),
-  unpublishSilentPayment: vi.fn(async () => {})
+  unpublishBip353: vi.fn(async () => {})
 }))
 
 import {
@@ -69,7 +69,7 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { eventBus } from '@/lib/events/event-bus'
 import { getSettings } from '@/lib/settings'
 import { createNewUser } from '@/lib/user'
-import { unpublishSilentPayment } from '@/lib/silent-payments'
+import { unpublishBip353 } from '@/lib/silent-payments'
 import { logger } from '@/lib/logger'
 
 const mockPubkey = 'a'.repeat(64)
@@ -1019,7 +1019,7 @@ describe('DELETE /api/wallet/addresses/[username]', () => {
         silentPaymentAddress: 'sp1qexample'
       }) as any
     )
-    vi.mocked(unpublishSilentPayment).mockRejectedValueOnce(
+    vi.mocked(unpublishBip353).mockRejectedValueOnce(
       new Error('dns down')
     )
 
@@ -1029,7 +1029,7 @@ describe('DELETE /api/wallet/addresses/[username]', () => {
     )
     await new Promise(r => setTimeout(r, 0))
     await assertResponse(res, 200)
-    expect(unpublishSilentPayment).toHaveBeenCalledWith('alice')
+    expect(unpublishBip353).toHaveBeenCalledWith('alice')
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ username: 'alice' }),
       'BIP-353 record cleanup failed'

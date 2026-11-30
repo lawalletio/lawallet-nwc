@@ -159,3 +159,5 @@ export const DNS_INTEGRATION_IDS = INTEGRATION_IDS.filter(
 /** Settings keys for the BIP-353 silent payments feature. */
 export const SP_ENABLED_KEY = 'silent_payments_enabled'
 export const SP_PROVIDER_KEY = 'silent_payments_dns_provider'
+/** BOLT12 offers share the BIP-353 record and its DNS provider. */
+export const BOLT12_ENABLED_KEY = 'bolt12_offers_enabled'

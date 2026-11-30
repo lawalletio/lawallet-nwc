@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams()
 }))
 
@@ -149,47 +149,36 @@ describe('/admin/addresses/[username]', () => {
     expect(screen.getByText('Deferred proxy')).toBeInTheDocument()
   })
 
-  it('adds overview, payments, and activity tabs for a configured proxy', async () => {
+  it('splits the page into Setup, Recent invoices and Danger tabs', async () => {
     mocks.deferredProxyEnabled = true
     mocks.addressMode = 'PROXY_ALIAS'
     await renderPage()
 
     expect(
-      screen.getByRole('tablist', { name: 'Proxy address sections' })
+      screen.getByRole('tablist', { name: 'Address sections' })
     ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Overview' })).toBeInTheDocument()
-    expect(
-      screen.getByRole('tab', { name: 'Payments received' })
-    ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Activity' })).toBeInTheDocument()
+    // Setup holds the mode picker and, for a proxy, its pending balance.
+    const setup = screen.getByRole('tabpanel', { name: 'Setup' })
+    expect(setup).toContainElement(
+      screen.getByRole('button', { name: 'Switch' })
+    )
     expect(screen.getByText('Pending proxy balance')).toBeVisible()
 
-    const modeButton = screen.getByRole('button', { name: 'Switch' })
-    const tabList = screen.getByRole('tablist', {
-      name: 'Proxy address sections'
-    })
-    expect(
-      modeButton.compareDocumentPosition(tabList) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-    expect(
-      screen.getByRole('tabpanel', { name: 'Overview' })
-    ).not.toContainElement(modeButton)
-
-    await userEvent.click(
-      screen.getByRole('tab', { name: 'Payments received' })
-    )
+    await userEvent.click(screen.getByRole('tab', { name: 'Recent invoices' }))
     expect(screen.getByText('Recent invoices panel')).toBeVisible()
-
-    await userEvent.click(screen.getByRole('tab', { name: 'Activity' }))
     expect(screen.getByText('Forwarding activity panel')).toBeVisible()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Danger' }))
+    expect(screen.getByRole('button', { name: 'Delete address' })).toBeVisible()
   })
 
-  it('does not add proxy operations tabs to other address modes', async () => {
+  it('shows forwarding activity only for proxy addresses', async () => {
     await renderPage()
 
+    await userEvent.click(screen.getByRole('tab', { name: 'Recent invoices' }))
+    expect(screen.getByText('Recent invoices panel')).toBeVisible()
     expect(
-      screen.queryByRole('tablist', { name: 'Proxy address sections' })
+      screen.queryByText('Forwarding activity panel')
     ).not.toBeInTheDocument()
   })
 

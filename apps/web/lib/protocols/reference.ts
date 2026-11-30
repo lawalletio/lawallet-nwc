@@ -16,6 +16,12 @@ export const PROTOCOL_KEYS = [
 
 export type ProtocolKey = (typeof PROTOCOL_KEYS)[number]
 
+/**
+ * Keys with a reference entry. BIP-353 is DNS-published rather than probed
+ * from the payRequest, so it stays out of PROTOCOL_KEYS (the scan/diff set).
+ */
+export type ProtocolInfoKey = ProtocolKey | 'bip353' | 'bolt12'
+
 export interface ProtocolReference {
   /** Short badge label. */
   label: string
@@ -30,7 +36,7 @@ export interface ProtocolReference {
   specs: Array<{ label: string; href: string }>
 }
 
-export const PROTOCOL_REFERENCE: Record<ProtocolKey, ProtocolReference> = {
+export const PROTOCOL_REFERENCE: Record<ProtocolInfoKey, ProtocolReference> = {
   lud16: {
     label: 'LUD-16',
     name: 'Lightning Address',
@@ -123,6 +129,52 @@ export const PROTOCOL_REFERENCE: Record<ProtocolKey, ProtocolReference> = {
       {
         label: 'LUD-12 · Comments in payRequest',
         href: 'https://github.com/lnurl/luds/blob/luds/12.md'
+      }
+    ]
+  },
+  bip353: {
+    label: 'BIP-353',
+    name: 'DNS payment instructions',
+    summary:
+      'The name resolves over DNS to payment instructions — a silent payment address and/or a BOLT12 offer.',
+    description:
+      'BIP-353 publishes payment instructions as a DNSSEC-signed TXT record under the domain, so a wallet can resolve ₿user@domain without asking a web server. The record can hold a BIP-352 silent payment address — every payer derives a fresh on-chain output from it, so reuse leaks nothing on chain — and a BOLT12 offer for lightning.',
+    useCases: [
+      'Receive on-chain at the same human-readable name',
+      'Share one reusable address without leaking payment history',
+      'Let wallets resolve the name offline from signed DNS records'
+    ],
+    specs: [
+      {
+        label: 'BIP-353 · DNS Payment Instructions',
+        href: 'https://github.com/bitcoin/bips/blob/master/bip-0353.mediawiki'
+      },
+      {
+        label: 'BIP-352 · Silent Payments',
+        href: 'https://github.com/bitcoin/bips/blob/master/bip-0352.mediawiki'
+      }
+    ]
+  },
+  bolt12: {
+    label: 'BOLT12',
+    name: 'Lightning offers',
+    summary:
+      'A static BOLT12 offer is published for the name, so BOLT12 wallets pay it over lightning directly.',
+    description:
+      'A BOLT12 offer is a reusable payment code. The payer’s wallet uses it to request a fresh invoice from the receiver over the lightning network itself, through onion messages, instead of over HTTPS. Published in the BIP-353 record, it lets ₿user@domain be paid with no web server involved, and the payer can stay hidden behind a blinded path.',
+    useCases: [
+      'Receive lightning at the name without depending on this server being up',
+      'Pay and get paid with stronger payer privacy than LNURL',
+      'Reuse one offer for tips, donations or recurring payments'
+    ],
+    specs: [
+      {
+        label: 'BOLT 12 · Negotiation protocol (offers)',
+        href: 'https://github.com/lightning/bolts/blob/master/12-offer-encoding.md'
+      },
+      {
+        label: 'BIP-353 · DNS Payment Instructions',
+        href: 'https://github.com/bitcoin/bips/blob/master/bip-0353.mediawiki'
       }
     ]
   }

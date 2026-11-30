@@ -808,7 +808,7 @@ export function InfrastructureTab() {
       <Separator />
 
       <SilentPaymentsSection
-        key={`${settings?.silent_payments_enabled}:${settings?.silent_payments_dns_provider}`}
+        key={`${settings?.silent_payments_enabled}:${settings?.bolt12_offers_enabled}:${settings?.silent_payments_dns_provider}`}
         settings={settings}
         saveSetting={saveSetting}
       />

@@ -87,14 +87,9 @@ export const addresses = {
       `Advertised${served} · receipts are signed by that provider.`,
     nip57Yes: 'Settled zap invoices publish a signed receipt.',
     nip57Unavailable:
-      'Unavailable until settlement detection and a receipt signer are ready.'
-  },
-  workspace: {
-    sections: 'Proxy address sections',
-    overview: 'Overview',
-    paymentsReceived: 'Payments received',
-    payments: 'Payments',
-    activity: 'Activity'
+      'Unavailable until settlement detection and a receipt signer are ready.',
+    bip353Yes: (name: string) => `${name} resolves over DNS.`,
+    bolt12Yes: (name: string) => `${name} resolves to a BOLT12 offer over DNS.`
   },
   forwardingActivity: {
     title: 'Forwarding activity',

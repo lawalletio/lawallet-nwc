@@ -2,6 +2,7 @@ import { bech32m } from 'bech32'
 import type { IntegrationId } from '@lawallet-nwc/shared'
 import {
   DNS_INTEGRATION_IDS,
+  BOLT12_ENABLED_KEY,
   SP_ENABLED_KEY,
   SP_PROVIDER_KEY
 } from '@/lib/integrations/catalog'
@@ -16,9 +17,18 @@ import { getSettings } from '@/lib/settings'
 import { ConflictError, ValidationError } from '@/types/server/errors'
 
 /**
- * BIP-353 silent payments: a BIP-352 `sp1…` address published as the TXT
- * record `<user>.user._bitcoin-payment.<domain>` = `bitcoin:?sp=<address>`.
+ * BIP-353 DNS payment instructions. One TXT record per address,
+ * `<user>.user._bitcoin-payment.<domain>`, holding a BIP-321 URI that can
+ * carry a BIP-352 silent payment address (`sp=`) and/or a BOLT12 offer
+ * (`lno=`). Each is switched on separately but shares the DNS provider.
  */
+
+export type Bip353Feature = typeof SP_ENABLED_KEY | typeof BOLT12_ENABLED_KEY
+
+export interface Bip353Instructions {
+  sp?: string | null
+  lno?: string | null
+}
 
 /** Validates a BIP-352 v0 address and returns it lowercased. */
 export function parseSilentPaymentAddress(input: string): string {
@@ -35,10 +45,36 @@ export function parseSilentPaymentAddress(input: string): string {
   return addr
 }
 
+const BECH32_CHARS = /^[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+$/
+
+/**
+ * Validates a BOLT12 offer and returns it lowercased. Offers are bech32
+ * without a checksum, and may be split with `+` (plus optional whitespace).
+ * ponytail: charset + prefix + size only, no TLV decode; the payer's wallet
+ * rejects a malformed offer. Decode TLVs if we ever need the offer fields.
+ */
+export function parseBolt12Offer(input: string): string {
+  const offer = input.trim().replace(/\+\s*/g, '').toLowerCase()
+  const data = offer.slice(4)
+  if (
+    !offer.startsWith('lno1') ||
+    data.length < 20 ||
+    offer.length > 2000 ||
+    !BECH32_CHARS.test(data)
+  ) {
+    throw new ValidationError('Not a valid BOLT12 offer (lno1…)')
+  }
+  return offer
+}
+
 export const bip353Name = (username: string, domain: string) =>
   `${username}.user._bitcoin-payment.${domain}`
 
-export const bip353Value = (sp: string) => `bitcoin:?sp=${sp}`
+/** BIP-321 URI for the record, or null when there's nothing to publish. */
+export function bip353Value({ sp, lno }: Bip353Instructions): string | null {
+  const params = [sp && `sp=${sp}`, lno && `lno=${lno}`].filter(Boolean)
+  return params.length ? `bitcoin:?${params.join('&')}` : null
+}
 
 /** DNS needs the bare host: drop any `:port` from the address domain. */
 const dnsDomain = (host: string) => host.replace(/:\d+$/, '').toLowerCase()
@@ -47,13 +83,23 @@ function isDnsIntegration(id: string | undefined): id is IntegrationId {
   return DNS_INTEGRATION_IDS.includes(id as IntegrationId)
 }
 
-/** The configured provider, or null when the feature is off/unusable. */
-export async function getActiveDnsProvider(): Promise<DnsProvider | null> {
-  const s = await getSettings([SP_ENABLED_KEY, SP_PROVIDER_KEY], {
-    cache: 'hot'
-  })
+/**
+ * The configured provider, or null when unusable. With `feature`, that
+ * feature must be on; without it, either one being on is enough (used for
+ * removals, so turning one feature off never strands the other's record).
+ */
+export async function getActiveDnsProvider(
+  feature?: Bip353Feature
+): Promise<DnsProvider | null> {
+  const s = await getSettings(
+    [SP_ENABLED_KEY, BOLT12_ENABLED_KEY, SP_PROVIDER_KEY],
+    { cache: 'hot' }
+  )
+  const on = feature
+    ? s[feature] === 'true'
+    : s[SP_ENABLED_KEY] === 'true' || s[BOLT12_ENABLED_KEY] === 'true'
   const id = s[SP_PROVIDER_KEY]
-  if (s[SP_ENABLED_KEY] !== 'true' || !isDnsIntegration(id)) return null
+  if (!on || !isDnsIntegration(id)) return null
   const cfg = await getIntegrationConfig(id)
   if (!cfg.enabled || !cfg.configured) return null
   return buildDnsProvider(id, cfg.values)
@@ -77,28 +123,40 @@ export async function buildDnsProvider(
 }
 
 export async function isSilentPaymentsActive(): Promise<boolean> {
-  return (await getActiveDnsProvider()) !== null
+  return (await getActiveDnsProvider(SP_ENABLED_KEY)) !== null
 }
 
-async function requireProvider(): Promise<DnsProvider> {
-  const provider = await getActiveDnsProvider()
-  if (!provider) {
-    throw new ConflictError('Silent payments are not enabled on this server')
-  }
-  return provider
+export async function isBolt12OffersActive(): Promise<boolean> {
+  return (await getActiveDnsProvider(BOLT12_ENABLED_KEY)) !== null
 }
 
-export async function publishSilentPayment(
+/**
+ * Rewrites the address's BIP-353 record from the full set of instructions
+ * (pass every stored value, not just the one that changed). An empty set
+ * deletes the record. `feature` gates a set; omit it for removals.
+ */
+export async function writeBip353Record(
   username: string,
-  sp: string
+  instructions: Bip353Instructions,
+  feature?: Bip353Feature
 ): Promise<void> {
-  const provider = await requireProvider()
-  const domain = dnsDomain(await resolveAddressDomain())
-  await provider.setTxt(bip353Name(username, domain), bip353Value(sp))
+  const provider = await getActiveDnsProvider(feature)
+  if (!provider) {
+    throw new ConflictError(
+      feature === BOLT12_ENABLED_KEY
+        ? 'BOLT12 offers are not enabled on this server'
+        : feature === SP_ENABLED_KEY
+          ? 'Silent payments are not enabled on this server'
+          : 'BIP-353 publishing is not enabled on this server'
+    )
+  }
+  const name = bip353Name(username, dnsDomain(await resolveAddressDomain()))
+  const value = bip353Value(instructions)
+  if (value) await provider.setTxt(name, value)
+  else await provider.deleteTxt(name)
 }
 
-export async function unpublishSilentPayment(username: string): Promise<void> {
-  const provider = await requireProvider()
-  const domain = dnsDomain(await resolveAddressDomain())
-  await provider.deleteTxt(bip353Name(username, domain))
+/** Deletes the whole record (address or account deletion). */
+export function unpublishBip353(username: string): Promise<void> {
+  return writeBip353Record(username, {})
 }

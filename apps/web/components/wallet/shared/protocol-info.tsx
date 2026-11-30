@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/tooltip'
 import {
   PROTOCOL_REFERENCE,
-  type ProtocolKey,
+  type ProtocolInfoKey,
   type ProtocolState
 } from '@/lib/protocols/reference'
 import { useT, type Dict } from '@/lib/client/i18n'
@@ -61,7 +61,7 @@ export function ProtocolInfoDialog({
   open,
   onOpenChange
 }: {
-  protocolKey: ProtocolKey
+  protocolKey: ProtocolInfoKey
   state: ProtocolState
   /** This address's specific situation, when there is something to add. */
   detail?: string | null
@@ -154,7 +154,7 @@ export function ProtocolInfoTrigger({
   className,
   ariaLabel
 }: {
-  protocolKey: ProtocolKey
+  protocolKey: ProtocolInfoKey
   state: ProtocolState
   detail?: string | null
   children: ReactNode

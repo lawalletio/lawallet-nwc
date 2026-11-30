@@ -16,6 +16,8 @@ export interface WalletAddressDto {
   nwcMode: EffectiveNwcMode
   /** BIP-352 address published via BIP-353 DNS, or null. */
   silentPaymentAddress: string | null
+  /** BOLT12 offer published via BIP-353 DNS, or null. */
+  bolt12Offer: string | null
   createdAt: string
   updatedAt: string
 }
@@ -76,6 +78,7 @@ export function toWalletAddressDto(
     isPrimary: address.isPrimary,
     nwcMode: deriveEffectiveNwcMode(address),
     silentPaymentAddress: address.silentPaymentAddress ?? null,
+    bolt12Offer: address.bolt12Offer ?? null,
     createdAt: address.createdAt.toISOString(),
     updatedAt: address.updatedAt.toISOString()
   }

@@ -24,6 +24,7 @@ import {
   logActivity
 } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
+import { unpublishBip353 } from '@/lib/silent-payments'
 import { mintCourtesyLncurlWallet } from '@/lib/wallet/lncurl-wallet'
 import { resolveDefaultAddressRouting } from '@/lib/wallet/default-address-mode'
 import {
@@ -185,6 +186,15 @@ export const POST = withErrorHandling(
       // strand a paid invoice with no address — the user paid and is entitled
       // to retry. The conditional update also closes the double-claim race:
       // only one concurrent claim flips PENDING → PAID and wins.
+      // A holder, not a `let`: TS can't see the assignment inside the
+      // transaction callback and would narrow a `let` to `null`.
+      const replaced: {
+        primary?: {
+          username: string
+          silentPaymentAddress: string | null
+          bolt12Offer: string | null
+        }
+      } = {}
       try {
         await prisma.$transaction(async tx => {
           const claimed = await tx.invoice.updateMany({
@@ -215,6 +225,7 @@ export const POST = withErrorHandling(
                 where: { userId: user.id, isPrimary: true }
               })
               if (existingPrimary) {
+                replaced.primary = existingPrimary
                 await tx.lightningAddress.delete({
                   where: { username: existingPrimary.username }
                 })
@@ -252,6 +263,18 @@ export const POST = withErrorHandling(
           )
         }
         throw error
+      }
+
+      // Best effort, after commit: the replaced primary's BIP-353 record
+      // must not outlive it (a stale record would keep routing payments).
+      const stale = replaced.primary
+      if (stale && (stale.silentPaymentAddress || stale.bolt12Offer)) {
+        unpublishBip353(stale.username).catch(err =>
+          logger.warn(
+            { err, username: stale.username },
+            'BIP-353 record cleanup failed'
+          )
+        )
       }
 
       const { domain } = await getSettings(['domain'])
