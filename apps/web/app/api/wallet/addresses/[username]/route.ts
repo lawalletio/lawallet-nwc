@@ -36,8 +36,9 @@ import {
 } from '@/lib/proxy/forwarding-graph'
 import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import {
+  isBolt12OffersActive,
   isSilentPaymentsActive,
-  unpublishSilentPayment
+  unpublishBip353
 } from '@/lib/silent-payments'
 import { logger } from '@/lib/logger'
 import {
@@ -145,7 +146,10 @@ export const GET = withErrorHandling(
     const caller = await resolveAccountByPubkey(auth.pubkey)
     const isOwner =
       !auth.deviceToken && !!caller && caller.id === address.userId
-    const silentPaymentsEnabled = await isSilentPaymentsActive()
+    const [silentPaymentsEnabled, bolt12OffersEnabled] = await Promise.all([
+      isSilentPaymentsActive(),
+      isBolt12OffersActive()
+    ])
 
     if (!isOwner) {
       // Scope-aware check (device tokens included) via the shared helper.
@@ -178,6 +182,7 @@ export const GET = withErrorHandling(
         deferredProxyEnabled,
         protocols,
         silentPaymentsEnabled,
+        bolt12OffersEnabled,
         isOwner: false,
         ownerPubkey: address.user.pubkey
       })
@@ -225,6 +230,7 @@ export const GET = withErrorHandling(
       deferredProxyEnabled,
       protocols,
       silentPaymentsEnabled,
+      bolt12OffersEnabled,
       isOwner: true,
       ownerPubkey: auth.pubkey
     })
@@ -464,8 +470,8 @@ export const DELETE = withErrorHandling(
     })
 
     // Best effort: a stale TXT record must never block the delete.
-    if (existing.silentPaymentAddress) {
-      unpublishSilentPayment(username).catch(err =>
+    if (existing.silentPaymentAddress || existing.bolt12Offer) {
+      unpublishBip353(username).catch(err =>
         logger.warn({ err, username }, 'BIP-353 record cleanup failed')
       )
     }

@@ -42,7 +42,7 @@ vi.mock('@/lib/activity-log', () => ({
 vi.mock('@/lib/events/event-bus', () => ({ eventBus: { emit: vi.fn() } }))
 
 vi.mock('@/lib/silent-payments', () => ({
-  unpublishSilentPayment: vi.fn(async () => {})
+  unpublishBip353: vi.fn(async () => {})
 }))
 
 import { DELETE } from '@/app/api/account/route'
@@ -52,7 +52,7 @@ import { logActivity } from '@/lib/activity-log'
 import { eventBus } from '@/lib/events/event-bus'
 import { AuthenticationError } from '@/types/server/errors'
 import { Role } from '@/lib/auth/permissions'
-import { unpublishSilentPayment } from '@/lib/silent-payments'
+import { unpublishBip353 } from '@/lib/silent-payments'
 import { logger } from '@/lib/logger'
 
 const PK_A = 'a'.repeat(64)
@@ -112,7 +112,7 @@ describe('DELETE /api/account', () => {
     const response = await del({ confirm: 'DELETE' })
 
     expect(response.status).toBe(200)
-    expect(unpublishSilentPayment).toHaveBeenCalledWith('alice')
+    expect(unpublishBip353).toHaveBeenCalledWith('alice')
   })
 
   it('logs, and still succeeds, when the DNS cleanup fails', async () => {
@@ -120,7 +120,7 @@ describe('DELETE /api/account', () => {
     vi.mocked(prismaMock.lightningAddress.findMany).mockResolvedValue([
       { username: 'alice' }
     ] as any)
-    vi.mocked(unpublishSilentPayment).mockRejectedValueOnce(
+    vi.mocked(unpublishBip353).mockRejectedValueOnce(
       new Error('dns down')
     )
 

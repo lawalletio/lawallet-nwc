@@ -421,6 +421,18 @@ export const setSilentPaymentSchema = z.object({
     .regex(/^t?sp1[a-z0-9]+$/i, 'Must be a silent payment address (sp1…)')
 })
 
+/**
+ * BOLT12 offer for BIP-353 publishing (`lno=`). Shape check only; the server
+ * normalizes `+` splits and checks the bech32 charset.
+ */
+export const setBolt12OfferSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .max(4000)
+    .regex(/^lno1[a-z0-9+\s]+$/i, 'Must be a BOLT12 offer (lno1…)')
+})
+
 /** URL parameters for commands against one deferred proxy settlement. */
 export const proxyForwardingCommandParams = walletAddressUsernameParam.extend({
   invoiceId: z.string().min(1).max(128)

@@ -73,6 +73,7 @@ import {
   updateWalletCardSchema,
   updateWalletAddressSchema,
   setSilentPaymentSchema,
+  setBolt12OfferSchema,
   userIdParam,
   walletAddressUsernameParam,
   createSwapSchema,
@@ -200,6 +201,10 @@ export const schemas = {
   WalletSilentPaymentRequest: registry.register(
     'WalletSilentPaymentRequest',
     setSilentPaymentSchema
+  ),
+  WalletBolt12OfferRequest: registry.register(
+    'WalletBolt12OfferRequest',
+    setBolt12OfferSchema
   ),
   WalletAliasProbeRequest: registry.register(
     'WalletAliasProbeRequest',

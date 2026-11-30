@@ -211,6 +211,8 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/wallet/addresses/alias-probe/route'),
   '/api/wallet/addresses/{username}': () =>
     import('@/app/api/wallet/addresses/[username]/route'),
+  '/api/wallet/addresses/{username}/bolt12-offer': () =>
+    import('@/app/api/wallet/addresses/[username]/bolt12-offer/route'),
   '/api/wallet/addresses/{username}/invoices': () =>
     import('@/app/api/wallet/addresses/[username]/invoices/route'),
   '/api/wallet/addresses/{username}/invoices/{invoiceId}/forwarding': () =>

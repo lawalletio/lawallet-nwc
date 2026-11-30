@@ -18,7 +18,8 @@ const walletAddressSchema = z
     redirect: z.string().nullable().optional(),
     remoteWalletId: z.string().nullable().optional(),
     isPrimary: z.boolean().optional(),
-    silentPaymentAddress: z.string().nullable().optional()
+    silentPaymentAddress: z.string().nullable().optional(),
+    bolt12Offer: z.string().nullable().optional()
   })
   .passthrough()
   .openapi({ description: 'Per-user wallet lightning address record.' })
@@ -376,6 +377,53 @@ registry.registerPath({
   request: { params: schemas.WalletAddressUsernameParam },
   responses: {
     200: inlineJsonResponse('Removed.', silentPaymentResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    409: responses.conflict
+  }
+})
+
+const bolt12OfferResultSchema = z.object({
+  username: z.string(),
+  bolt12Offer: z.string().nullable()
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'put',
+  path: '/api/wallet/addresses/{username}/bolt12-offer',
+  tags: [TAG],
+  summary:
+    'Set the address’s BOLT12 offer and publish it in its BIP-353 DNS record.',
+  operationId: 'wallet.addresses.bolt12Offer.set',
+  security: protectedSecurity,
+  request: {
+    params: schemas.WalletAddressUsernameParam,
+    body: {
+      content: {
+        'application/json': { schema: schemas.WalletBolt12OfferRequest }
+      }
+    }
+  },
+  responses: {
+    200: inlineJsonResponse('Published.', bolt12OfferResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    409: responses.conflict
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'delete',
+  path: '/api/wallet/addresses/{username}/bolt12-offer',
+  tags: [TAG],
+  summary: 'Remove the address’s BOLT12 offer from its DNS record.',
+  operationId: 'wallet.addresses.bolt12Offer.remove',
+  security: protectedSecurity,
+  request: { params: schemas.WalletAddressUsernameParam },
+  responses: {
+    200: inlineJsonResponse('Removed.', bolt12OfferResultSchema),
     ...commonErrorResponses,
     404: responses.notFound,
     409: responses.conflict

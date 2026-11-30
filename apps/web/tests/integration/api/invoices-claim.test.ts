@@ -42,7 +42,12 @@ vi.mock('@/lib/wallet/lncurl-wallet', () => ({
   mintCourtesyLncurlWallet: vi.fn(async () => null)
 }))
 
+vi.mock('@/lib/silent-payments', () => ({
+  unpublishBip353: vi.fn(async () => {})
+}))
+
 import { POST } from '@/app/api/invoices/[id]/claim/route'
+import { unpublishBip353 } from '@/lib/silent-payments'
 import { getSettings } from '@/lib/settings'
 import { mintCourtesyLncurlWallet } from '@/lib/wallet/lncurl-wallet'
 
@@ -311,7 +316,9 @@ describe('POST /api/invoices/[id]/claim', () => {
     vi.mocked(prismaMock.lightningAddress.findFirst).mockResolvedValue({
       username: 'old-name',
       userId: 'user-1',
-      isPrimary: true
+      isPrimary: true,
+      silentPaymentAddress: null,
+      bolt12Offer: 'lno1xyz'
     } as any)
 
     const req = createNextRequest('/api/invoices/inv-1/claim', {
@@ -336,6 +343,8 @@ describe('POST /api/invoices/[id]/claim', () => {
         })
       })
     )
+    // The replaced primary's BIP-353 record goes with it.
+    expect(unpublishBip353).toHaveBeenCalledWith('old-name')
   })
 
   it('rejects REGISTRATION invoice missing username metadata', async () => {

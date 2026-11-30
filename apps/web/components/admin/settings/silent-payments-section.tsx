@@ -15,6 +15,7 @@ import { SettingSwitch } from '@/components/admin/settings/auto-save-controls'
 import {
   DNS_INTEGRATION_IDS,
   INTEGRATIONS,
+  BOLT12_ENABLED_KEY,
   SP_ENABLED_KEY,
   SP_PROVIDER_KEY,
   availableFlag
@@ -35,6 +36,7 @@ export function SilentPaymentsSection({ settings, saveSetting }: Props) {
   // The parent keys this section on the stored values, so state re-seeds.
   const flags = (settings ?? {}) as Record<string, string | undefined>
   const [enabled, setEnabled] = useState(flags[SP_ENABLED_KEY] === 'true')
+  const [bolt12, setBolt12] = useState(flags[BOLT12_ENABLED_KEY] === 'true')
   const [provider, setProvider] = useState(flags[SP_PROVIDER_KEY] ?? '')
 
   const available = (id: string) =>
@@ -54,12 +56,14 @@ export function SilentPaymentsSection({ settings, saveSetting }: Props) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
       <div>
-        <h3 className="text-sm font-semibold">Silent payments (BIP-353)</h3>
+        <h3 className="text-sm font-semibold">
+          DNS payment instructions (BIP-353)
+        </h3>
         <p className="text-sm text-muted-foreground mt-1">
-          Let users attach a silent payment address to their lightning
-          address. It is published as a DNS TXT record so wallets can pay{' '}
-          <code>₿user@domain</code> on-chain. The zone should be signed with
-          DNSSEC.
+          Let users attach a silent payment address and/or a BOLT12 offer to
+          their lightning address. Both are published in one DNS TXT record so
+          wallets can pay <code>₿user@domain</code> on-chain or over BOLT12. The
+          zone should be signed with DNSSEC.
         </p>
       </div>
       <div className="flex flex-col gap-4">
@@ -95,6 +99,18 @@ export function SilentPaymentsSection({ settings, saveSetting }: Props) {
             disabled={!provider || !available(provider)}
             save={next =>
               saveSetting({ [SP_ENABLED_KEY]: next ? 'true' : 'false' })
+            }
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 max-w-sm">
+          <Label htmlFor="bolt12-enabled">Enable BOLT12 offers</Label>
+          <SettingSwitch
+            id="bolt12-enabled"
+            checked={bolt12}
+            onCheckedChange={setBolt12}
+            disabled={!provider || !available(provider)}
+            save={next =>
+              saveSetting({ [BOLT12_ENABLED_KEY]: next ? 'true' : 'false' })
             }
           />
         </div>

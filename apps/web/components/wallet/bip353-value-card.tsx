@@ -1,41 +1,68 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Bitcoin, Copy } from 'lucide-react'
+import { Copy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useAddressMutations } from '@/lib/client/hooks/use-wallet-addresses'
 
 interface Props {
+  /** Field id prefix, e.g. `sp` or `bolt12`. */
+  id: string
   username: string
   domain: string
-  /** Stored silent payment address, or null. */
+  /** Stored value, or null. */
   current: string | null
-  /** Server can publish BIP-353 records right now. */
+  /** Server can publish this instruction right now. */
   enabled: boolean
   isOwner: boolean
+  /** One line under the card explaining what paying `₿user@domain` does. */
+  intro: string
+  inputLabel: string
+  placeholder: string
+  /** Shown instead of the form when the operator hasn't turned it on. */
+  unavailable: string
+  saving: boolean
+  /** Persists `next` (null removes). Rejects with a user-facing message. */
+  onSave: (next: string | null) => Promise<unknown>
+  savedMessage: string
+  removedMessage: string
 }
 
 /**
- * BIP-353: attach a BIP-352 silent payment address to this lightning address.
- * Saving publishes `<user>.user._bitcoin-payment.<domain>` TXT on the
- * instance's DNS, so wallets resolve `₿user@domain` to it.
+ * One BIP-353 payment instruction (silent payment `sp=` or BOLT12 `lno=`)
+ * attached to a lightning address. Saving rewrites the address's
+ * `<user>.user._bitcoin-payment.<domain>` TXT record, so wallets resolving
+ * `₿user@domain` find it.
  */
-export function SilentPaymentCard({
+export function Bip353ValueCard({
+  id,
   username,
   domain,
   current,
   enabled,
-  isOwner
+  isOwner,
+  intro,
+  inputLabel,
+  placeholder,
+  unavailable,
+  saving,
+  onSave,
+  savedMessage,
+  removedMessage
 }: Props) {
-  const { setSilentPayment, savingSilentPayment } = useAddressMutations()
   // The parent keys this card on `current`, so a saved change remounts it.
   const [value, setValue] = useState(current ?? '')
 
-  if (!enabled && !current) return null
+  if (!enabled && !current) {
+    return (
+      <div className="rounded-xl border border-dashed border-border px-5 py-4 text-sm text-muted-foreground">
+        {unavailable}
+      </div>
+    )
+  }
 
   const bip353 = `₿${username}@${domain}`
   const trimmed = value.trim()
@@ -44,28 +71,18 @@ export function SilentPaymentCard({
 
   async function save(next: string | null) {
     try {
-      await setSilentPayment(username, next)
-      toast.success(
-        next ? 'Silent payment address published' : 'Silent payment removed'
-      )
+      await onSave(next)
+      toast.success(next ? savedMessage : removedMessage)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save')
     }
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Bitcoin className="size-4 text-muted-foreground" aria-hidden />
-          Silent payments (BIP-353)
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+    <Card className="rounded-xl">
+      <CardContent className="flex flex-col gap-4 p-5">
         <p className="text-xs text-muted-foreground">
-          Receive on-chain with a reusable silent payment address. Wallets that
-          support BIP-353 can pay{' '}
-          <span className="font-mono text-foreground">{bip353}</span>.
+          {intro} <span className="font-mono text-foreground">{bip353}</span>.
         </p>
         {current && (
           <div className="flex items-center gap-2">
@@ -92,22 +109,22 @@ export function SilentPaymentCard({
               if (trimmed && dirty) void save(trimmed)
             }}
           >
-            <Label htmlFor="sp-address">Silent payment address</Label>
+            <Label htmlFor={`${id}-value`}>{inputLabel}</Label>
             <Input
-              id="sp-address"
+              id={`${id}-value`}
               value={value}
               onChange={e => setValue(e.target.value)}
-              placeholder="sp1q…"
+              placeholder={placeholder}
               autoComplete="off"
               spellCheck={false}
               className="font-mono"
-              disabled={savingSilentPayment}
+              disabled={saving}
             />
             <div className="flex gap-2">
               <Button
                 type="submit"
                 size="sm"
-                disabled={!trimmed || !dirty || savingSilentPayment}
+                disabled={!trimmed || !dirty || saving}
               >
                 {current ? 'Update' : 'Publish'}
               </Button>
@@ -116,7 +133,7 @@ export function SilentPaymentCard({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={savingSilentPayment}
+                  disabled={saving}
                   onClick={() => void save(null)}
                 >
                   Remove

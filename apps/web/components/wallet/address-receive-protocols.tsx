@@ -12,6 +12,10 @@ export interface AddressReceiveProtocolsProps {
   reason: string | null
   /** The address serving these capabilities, when it isn't this one. */
   provider?: string | null
+  /** `₿user@domain` when a BIP-353 record is published; chip hidden otherwise. */
+  bip353?: string | null
+  /** A BOLT12 offer is published in that record. */
+  bolt12?: boolean
 }
 
 /**
@@ -25,7 +29,9 @@ export function AddressReceiveProtocols({
   protocols,
   source,
   reason,
-  provider
+  provider,
+  bip353,
+  bolt12
 }: AddressReceiveProtocolsProps) {
   const t = useT().addresses.protocols
   const viaProxy = source === 'proxy'
@@ -98,6 +104,20 @@ export function AddressReceiveProtocols({
               : (reason ?? t.nip57Unavailable)
         }
       />
+      {bip353 && (
+        <ProtocolChip
+          protocolKey="bip353"
+          state={true}
+          detail={t.bip353Yes(bip353)}
+        />
+      )}
+      {bip353 && bolt12 && (
+        <ProtocolChip
+          protocolKey="bolt12"
+          state={true}
+          detail={t.bolt12Yes(bip353)}
+        />
+      )}
     </section>
   )
 }

@@ -6,14 +6,19 @@ import Link from 'next/link'
 import {
   AlertTriangle,
   Ban,
+  Bitcoin,
   CheckCircle2,
   ExternalLink,
   Forward,
   Hourglass,
   Plus,
+  Receipt,
+  Settings2,
+  Sparkles,
   Trash2,
   Wallet,
-  XCircle
+  XCircle,
+  Zap
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -42,7 +47,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
@@ -62,8 +66,9 @@ import { WalletBalanceInline } from '@/components/wallet/wallet-balance-inline'
 import { ProxyPendingBalanceCard } from '@/components/wallet/proxy-pending-balance-card'
 import { AddressInvoicesCard } from '@/components/wallet/address-invoices-card'
 import { AddressReceiveProtocols } from '@/components/wallet/address-receive-protocols'
-import { SilentPaymentCard } from '@/components/wallet/silent-payment-card'
-import { ProxyAddressWorkspace } from '@/components/wallet/proxy-address-workspace'
+import { Bip353ValueCard } from '@/components/wallet/bip353-value-card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Badge } from '@/components/ui/badge'
 import { ProxyForwardingActivity } from '@/components/wallet/proxy-forwarding-activity'
 import { CreateRemoteWalletDialog } from '@/components/admin/create-remote-wallet-dialog'
 import { useSettings } from '@/lib/client/hooks/use-settings'
@@ -111,6 +116,51 @@ const MODE_DESCRIPTIONS: Record<
     help: 'Receive via a specific wallet.',
     icon: Wallet
   }
+}
+
+type AddressTab = 'setup' | 'invoices' | 'danger'
+const ADDRESS_TABS: AddressTab[] = ['setup', 'invoices', 'danger']
+
+const TAB_TRIGGER_CLASS =
+  'gap-2 rounded-none border-b-2 border-transparent px-4 py-3 text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none [&_svg]:size-4'
+const TAB_CONTENT_CLASS =
+  'mt-0 flex flex-col gap-8 focus-visible:ring-offset-0 data-[state=active]:animate-field-in motion-reduce:animate-none'
+
+/** A titled group inside the Setup tab: label column + its controls. */
+function SetupSection({
+  icon: Icon,
+  title,
+  description,
+  badge,
+  children
+}: {
+  icon: LucideIcon
+  title: string
+  description: string
+  badge?: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="grid gap-4 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] lg:gap-8">
+      <header className="flex gap-3 lg:flex-col lg:gap-2">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/70 text-muted-foreground ring-1 ring-border/60">
+          <Icon className="size-4" aria-hidden />
+        </span>
+        <div className="flex flex-col gap-1">
+          <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+            {title}
+            {badge && (
+              <Badge variant="secondary" className="px-2 py-0 text-[10px]">
+                {badge}
+              </Badge>
+            )}
+          </h2>
+          <p className="text-xs text-muted-foreground">{description}</p>
+        </div>
+      </header>
+      <div className="flex min-w-0 flex-col gap-4">{children}</div>
+    </section>
+  )
 }
 
 const CONNECT_NEW_WALLET_VALUE = '__connect_new_wallet__'
@@ -257,7 +307,11 @@ export default function AdminAddressEditPage({ params }: PageProps) {
     updating,
     deleteAddress,
     deleting,
-    probeAliasAddress
+    probeAliasAddress,
+    setSilentPayment,
+    savingSilentPayment,
+    setBolt12Offer,
+    savingBolt12Offer
   } = useAddressMutations()
   const redirectInputRef = useRef<HTMLInputElement>(null)
   const appliedConfigureRef = useRef<string | null>(null)
@@ -279,6 +333,21 @@ export default function AdminAddressEditPage({ params }: PageProps) {
   // Successful save collapses it again so the user returns to a glanceable
   // summary without an extra click.
   const [modeOpen, setModeOpen] = useState(false)
+  // Active tab mirrors `?tab=` so a reload or shared link lands on it.
+  const tabParam = searchParams.get('tab') as AddressTab | null
+  const [tab, setTab] = useState<AddressTab>(
+    tabParam && ADDRESS_TABS.includes(tabParam) ? tabParam : 'setup'
+  )
+  function changeTab(next: AddressTab) {
+    setTab(next)
+    const params = new URLSearchParams(searchParams.toString())
+    if (next === 'setup') params.delete('tab')
+    else params.set('tab', next)
+    const qs = params.toString()
+    router.replace(qs ? `?${qs}` : window.location.pathname, {
+      scroll: false
+    })
+  }
   // Delete confirmation dialog — irreversible, so it's gated behind a prompt.
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [createWalletOpen, setCreateWalletOpen] = useState(false)
@@ -329,6 +398,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
     appliedConfigureRef.current = applyKey
 
     setModeOpen(true)
+    setTab('setup')
 
     window.setTimeout(() => {
       document
@@ -661,426 +731,527 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                 source={data.protocols?.source ?? 'unavailable'}
                 reason={data.protocols?.reason ?? null}
                 provider={data.protocols?.provider ?? null}
+                bip353={
+                  data.address.silentPaymentAddress || data.address.bolt12Offer
+                    ? `₿${username}@${domain}`
+                    : null
+                }
+                bolt12={!!data.address.bolt12Offer}
               />
 
-              <ProxyAddressWorkspace
-                enabled={isOwner && persistedMode === 'PROXY_ALIAS'}
-                balance={
-                  // The plain NWC balance now sits next to the wallet it
-                  // belongs to; only the proxy's pending balance still earns a
-                  // card, because it is a queue rather than a wallet total.
-                  isOwner && persistedMode === 'PROXY_ALIAS' ? (
-                    <ProxyPendingBalanceCard
-                      username={username}
-                      configuredDestination={data.address.redirect}
-                    />
-                  ) : null
-                }
-                payments={
-                  isOwner ? <AddressInvoicesCard username={username} /> : null
-                }
-                activity={
-                  isOwner ? (
-                    <ProxyForwardingActivity username={username} />
-                  ) : null
-                }
+              <Tabs
+                value={isOwner ? tab : 'setup'}
+                onValueChange={value => changeTab(value as AddressTab)}
+                className="flex flex-col gap-6"
               >
-                {/* Owner sees the editable configuration; an admin viewing someone
-              else's address gets a read-only summary of the same settings. */}
-                <div
-                  className={cn(
-                    isOwner
-                      ? 'overflow-hidden rounded-xl border border-border bg-card'
-                      : 'contents'
-                  )}
+                <TabsList
+                  aria-label="Address sections"
+                  className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-border bg-transparent p-0"
                 >
-                  {!isOwner ? (
-                    <div className="rounded-lg border border-border bg-card">
-                      <div className="flex flex-col gap-0.5 px-5 py-4">
-                        <span className="text-xs uppercase tracking-wider text-muted-foreground">
-                          Mode
-                        </span>
-                        <span className="text-sm font-medium">
-                          {MODE_DESCRIPTIONS[persistedMode].label}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {MODE_DESCRIPTIONS[persistedMode].help}
-                        </span>
-                      </div>
-                      <div className="border-t border-border/60 px-5 py-4 text-sm">
-                        {persistedMode === 'ALIAS' ||
-                        persistedMode === 'PROXY_ALIAS' ? (
-                          <div className="flex items-center gap-2 text-muted-foreground">
-                            <Forward className="size-4 shrink-0" aria-hidden />
-                            <span className="font-mono break-all text-foreground">
-                              {data.address.redirect ?? '—'}
-                            </span>
-                          </div>
-                        ) : persistedMode === 'CUSTOM_NWC' ? (
-                          <div className="flex items-center gap-2">
-                            <Wallet
-                              className="size-4 shrink-0 text-muted-foreground"
-                              aria-hidden
-                            />
-                            <span className="text-foreground">
-                              {boundWallet
-                                ? boundWallet.name
-                                : 'No wallet linked'}
-                            </span>
-                            <WalletBalanceInline
-                              connectionString={data.effectiveConnectionString}
-                            />
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">
-                            Address is disabled and rejects payments.
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <Collapsible
-                      open={modeOpen}
-                      onOpenChange={setModeOpen}
-                      className="bg-card"
-                      id="address-mode-settings"
+                  <TabsTrigger value="setup" className={TAB_TRIGGER_CLASS}>
+                    <Settings2 aria-hidden />
+                    Setup
+                  </TabsTrigger>
+                  {isOwner && (
+                    <TabsTrigger
+                      value="invoices"
+                      aria-label="Recent invoices"
+                      className={TAB_TRIGGER_CLASS}
                     >
-                      <div className="flex items-center gap-3 px-5 py-3">
-                        {/* The mode at a glance: its own icon, its name, and
-                        where the money actually goes. `key` replays the fade
-                        when the mode changes, so a save reads as a change. */}
-                        <div
-                          key={data.address.mode}
-                          className="flex min-w-0 flex-1 animate-field-in items-center gap-3 motion-reduce:animate-none"
-                        >
-                          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-muted-foreground ring-1 ring-border/60 transition-colors">
-                            {React.createElement(
-                              MODE_DESCRIPTIONS[data.address.mode].icon,
-                              { className: 'size-5', 'aria-hidden': true }
-                            )}
+                      <Receipt aria-hidden />
+                      <span className="hidden sm:inline">Recent invoices</span>
+                      <span className="sm:hidden">Invoices</span>
+                    </TabsTrigger>
+                  )}
+                  {isOwner && (
+                    <TabsTrigger
+                      value="danger"
+                      className={cn(
+                        TAB_TRIGGER_CLASS,
+                        'data-[state=active]:border-destructive data-[state=active]:text-destructive'
+                      )}
+                    >
+                      <AlertTriangle aria-hidden />
+                      Danger
+                    </TabsTrigger>
+                  )}
+                </TabsList>
+
+                {/* ── Setup ─────────────────────────────────────────────── */}
+                <TabsContent value="setup" className={TAB_CONTENT_CLASS}>
+                  <SetupSection
+                    icon={Zap}
+                    title="Wallet"
+                    description={`Where lightning payments sent to ${fullAddress} end up.`}
+                  >
+                    {/* Owner sees the editable configuration; an admin viewing
+                    someone else's address gets a read-only summary. */}
+                    {!isOwner ? (
+                      <div className="rounded-xl border border-border bg-card">
+                        <div className="flex flex-col gap-0.5 px-5 py-4">
+                          <span className="text-xs uppercase tracking-wider text-muted-foreground">
+                            Mode
                           </span>
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <span className="truncate text-base font-semibold leading-tight">
-                              {MODE_DESCRIPTIONS[data.address.mode].label}
+                          <span className="text-sm font-medium">
+                            {MODE_DESCRIPTIONS[persistedMode].label}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {MODE_DESCRIPTIONS[persistedMode].help}
+                          </span>
+                        </div>
+                        <div className="border-t border-border/60 px-5 py-4 text-sm">
+                          {persistedMode === 'ALIAS' ||
+                          persistedMode === 'PROXY_ALIAS' ? (
+                            <div className="flex items-center gap-2 text-muted-foreground">
+                              <Forward
+                                className="size-4 shrink-0"
+                                aria-hidden
+                              />
+                              <span className="font-mono break-all text-foreground">
+                                {data.address.redirect ?? '—'}
+                              </span>
+                            </div>
+                          ) : persistedMode === 'CUSTOM_NWC' ? (
+                            <div className="flex items-center gap-2">
+                              <Wallet
+                                className="size-4 shrink-0 text-muted-foreground"
+                                aria-hidden
+                              />
+                              <span className="text-foreground">
+                                {boundWallet
+                                  ? boundWallet.name
+                                  : 'No wallet linked'}
+                              </span>
+                              <WalletBalanceInline
+                                connectionString={
+                                  data.effectiveConnectionString
+                                }
+                              />
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">
+                              Address is disabled and rejects payments.
                             </span>
-                            {(data.address.mode === 'ALIAS' ||
-                              data.address.mode === 'PROXY_ALIAS') &&
-                              data.address.redirect && (
-                                <span className="truncate font-mono text-xs text-muted-foreground">
-                                  → {data.address.redirect}
-                                </span>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <Collapsible
+                        open={modeOpen}
+                        onOpenChange={setModeOpen}
+                        className="overflow-hidden rounded-xl border border-border bg-card"
+                        id="address-mode-settings"
+                      >
+                        <div className="flex items-center gap-3 px-5 py-3">
+                          {/* The mode at a glance: its own icon, its name, and
+                          where the money actually goes. `key` replays the fade
+                          when the mode changes, so a save reads as a change. */}
+                          <div
+                            key={data.address.mode}
+                            className="flex min-w-0 flex-1 animate-field-in items-center gap-3 motion-reduce:animate-none"
+                          >
+                            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-muted-foreground ring-1 ring-border/60 transition-colors">
+                              {React.createElement(
+                                MODE_DESCRIPTIONS[data.address.mode].icon,
+                                { className: 'size-5', 'aria-hidden': true }
                               )}
-                            {data.address.mode === 'CUSTOM_NWC' &&
-                              boundWallet && (
-                                <span className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-                                  {boundWallet.name}
-                                  <WalletBalanceInline
-                                    connectionString={
-                                      data.effectiveConnectionString
-                                    }
-                                    className="before:mr-1 before:content-['·']"
+                            </span>
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <span className="truncate text-base font-semibold leading-tight">
+                                {MODE_DESCRIPTIONS[data.address.mode].label}
+                              </span>
+                              {(data.address.mode === 'ALIAS' ||
+                                data.address.mode === 'PROXY_ALIAS') &&
+                                data.address.redirect && (
+                                  <span className="truncate font-mono text-xs text-muted-foreground">
+                                    → {data.address.redirect}
+                                  </span>
+                                )}
+                              {data.address.mode === 'CUSTOM_NWC' &&
+                                boundWallet && (
+                                  <span className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                                    {boundWallet.name}
+                                    <WalletBalanceInline
+                                      connectionString={
+                                        data.effectiveConnectionString
+                                      }
+                                      className="before:mr-1 before:content-['·']"
+                                    />
+                                  </span>
+                                )}
+                            </div>
+                          </div>
+
+                          {data.address.mode === 'CUSTOM_NWC' &&
+                            boundWallet && (
+                              <Button
+                                asChild
+                                variant="outline"
+                                size="sm"
+                                className="shrink-0 gap-1.5"
+                              >
+                                <Link
+                                  href={`/admin/remote-wallets/${boundWallet.id}`}
+                                  aria-label={`View remote wallet ${boundWallet.name}`}
+                                >
+                                  <Wallet className="size-3.5" aria-hidden />
+                                  <span className="hidden sm:inline">
+                                    View wallet
+                                  </span>
+                                  <ExternalLink
+                                    className="size-3.5"
+                                    aria-hidden
                                   />
-                                </span>
-                              )}
+                                </Link>
+                              </Button>
+                            )}
+
+                          {modeOpen ? (
+                            // Open: the form's actions live up here, next to the
+                            // mode they change, so they stay in view no matter
+                            // how long the expanded form gets. `form=` lets Save
+                            // submit it from outside the <form> element.
+                            <div className="flex shrink-0 items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                disabled={saving}
+                                onClick={cancelModeEdit}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="submit"
+                                form={MODE_FORM_ID}
+                                variant="theme"
+                                size="sm"
+                                disabled={saveDisabled}
+                              >
+                                {saving && (
+                                  <Spinner size={16} data-icon="inline-start" />
+                                )}
+                                Save
+                              </Button>
+                            </div>
+                          ) : (
+                            <CollapsibleTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="shrink-0"
+                              >
+                                Switch
+                              </Button>
+                            </CollapsibleTrigger>
+                          )}
+                        </div>
+                        <CollapsibleContent className="overflow-hidden border-t border-border/60 data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
+                          <form
+                            id={MODE_FORM_ID}
+                            onSubmit={handleModeSubmit}
+                            className="flex flex-col gap-4 p-5"
+                          >
+                            <RadioGroup
+                              value={mode}
+                              onValueChange={value =>
+                                setMode(value as LightningAddressMode)
+                              }
+                              disabled={saving}
+                              className="grid gap-2 sm:grid-cols-2"
+                            >
+                              {modeOptions.map(option => {
+                                const isActive = mode === option
+                                return (
+                                  <Label
+                                    key={option}
+                                    htmlFor={`mode-${option}`}
+                                    className={cn(
+                                      'flex cursor-pointer items-start gap-3 rounded-lg border border-input p-3 transition-colors hover:bg-muted/40',
+                                      isActive &&
+                                        'border-primary bg-primary/5 hover:bg-primary/5'
+                                    )}
+                                  >
+                                    <RadioGroupItem
+                                      id={`mode-${option}`}
+                                      value={option}
+                                      className="mt-0.5"
+                                    />
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="flex items-center gap-1.5 text-sm font-medium">
+                                        {React.createElement(
+                                          MODE_DESCRIPTIONS[option].icon,
+                                          {
+                                            className:
+                                              'size-3.5 text-muted-foreground',
+                                            'aria-hidden': true
+                                          }
+                                        )}
+                                        {MODE_DESCRIPTIONS[option].label}
+                                      </span>
+                                      <span className="text-xs text-muted-foreground">
+                                        {MODE_DESCRIPTIONS[option].help}
+                                      </span>
+                                    </div>
+                                  </Label>
+                                )
+                              })}
+                            </RadioGroup>
+
+                            {/* `key={mode}` remounts on every switch, so the
+                            fade replays instead of only firing the first time a
+                            block appears. */}
+                            {(mode === 'ALIAS' || mode === 'PROXY_ALIAS') && (
+                              <div
+                                key={mode}
+                                className="animate-field-in space-y-2 motion-reduce:animate-none"
+                              >
+                                <Label htmlFor="redirect">Redirect to</Label>
+                                <LightningAddressInput
+                                  inputRef={redirectInputRef}
+                                  id="redirect"
+                                  placeholder="someone@example.com"
+                                  value={redirect}
+                                  disabled={saving}
+                                  invalid={aliasInvalid}
+                                  onChange={setRedirect}
+                                />
+                                {aliasInvalid && (
+                                  <p className="text-xs text-destructive">
+                                    Enter a valid lightning address.
+                                  </p>
+                                )}
+                                {mode === 'PROXY_ALIAS' && (
+                                  <p className="text-xs text-muted-foreground">
+                                    LaWallet receives the payer invoice first,
+                                    then requests and pays the destination
+                                    invoice in the background. This requires the
+                                    operator proxy service to be enabled.
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {mode === 'CUSTOM_NWC' && (
+                              <div
+                                key={mode}
+                                className="animate-field-in space-y-4 motion-reduce:animate-none"
+                              >
+                                {data.wallets.length > 0 ? (
+                                  <div className="space-y-2">
+                                    <Label htmlFor="remote-wallet">
+                                      Use wallet
+                                    </Label>
+                                    {data.address.isPrimary && (
+                                      <p className="text-xs text-muted-foreground">
+                                        The selected wallet becomes the account
+                                        primary wallet.
+                                      </p>
+                                    )}
+                                    <Select
+                                      value={remoteWalletId}
+                                      onValueChange={handleWalletSelect}
+                                      disabled={saving}
+                                    >
+                                      <SelectTrigger id="remote-wallet">
+                                        <SelectValue placeholder="Pick a wallet" />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem
+                                          value={CONNECT_NEW_WALLET_VALUE}
+                                        >
+                                          <span className="flex items-center gap-2">
+                                            <Plus className="size-3.5 text-muted-foreground" />
+                                            <span>Connect new wallet</span>
+                                          </span>
+                                        </SelectItem>
+                                        <SelectSeparator />
+                                        {data.wallets.map(
+                                          (w: WalletRemoteWalletSummary) => (
+                                            <SelectItem
+                                              key={w.id}
+                                              value={w.id}
+                                              disabled={w.status === 'DISABLED'}
+                                            >
+                                              {w.name}
+                                              {w.isDefault && ' (primary)'}
+                                              {w.status === 'DISABLED' &&
+                                                ' — disabled'}
+                                            </SelectItem>
+                                          )
+                                        )}
+                                      </SelectContent>
+                                    </Select>
+                                    {customMissing && (
+                                      <p className="text-xs text-destructive">
+                                        Pick a wallet to continue.
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
+                                  // No wallets yet — wallets are created on the
+                                  // Remote Wallets page, so point the user there.
+                                  <p className="text-xs text-muted-foreground">
+                                    You don&apos;t have any wallets yet.{' '}
+                                    <Link
+                                      href="/admin/remote-wallets"
+                                      className="underline"
+                                    >
+                                      Add one on the Remote Wallets page
+                                    </Link>{' '}
+                                    first.
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </form>
+                        </CollapsibleContent>
+                      </Collapsible>
+                    )}
+
+                    {/* The proxy's pending balance is a queue, not a wallet
+                    total, so it sits right under the mode that creates it. */}
+                    {isOwner && persistedMode === 'PROXY_ALIAS' && (
+                      <ProxyPendingBalanceCard
+                        username={username}
+                        configuredDestination={data.address.redirect}
+                      />
+                    )}
+                  </SetupSection>
+
+                  <SetupSection
+                    icon={Bitcoin}
+                    title="On-chain silent payment"
+                    badge="BIP-353"
+                    description="Publish a reusable on-chain address that wallets resolve from your human-readable name."
+                  >
+                    <Bip353ValueCard
+                      key={data.address.silentPaymentAddress ?? ''}
+                      id="sp"
+                      username={username}
+                      domain={domain}
+                      current={data.address.silentPaymentAddress ?? null}
+                      enabled={data.silentPaymentsEnabled === true}
+                      isOwner={isOwner}
+                      intro="Receive on-chain with a reusable silent payment address. Wallets that support BIP-353 can pay"
+                      inputLabel="Silent payment address"
+                      placeholder="sp1q…"
+                      unavailable="Not available on this instance — the operator hasn't turned on silent payments for BIP-353 yet."
+                      saving={savingSilentPayment}
+                      onSave={next => setSilentPayment(username, next)}
+                      savedMessage="Silent payment address published"
+                      removedMessage="Silent payment removed"
+                    />
+                  </SetupSection>
+
+                  <SetupSection
+                    icon={Sparkles}
+                    title="BOLT12 offer"
+                    badge="BIP-353"
+                    description="A static, reusable lightning offer from your own node — payers fetch invoices over lightning, with no web server in between."
+                  >
+                    <Bip353ValueCard
+                      key={data.address.bolt12Offer ?? ''}
+                      id="bolt12"
+                      username={username}
+                      domain={domain}
+                      current={data.address.bolt12Offer ?? null}
+                      enabled={data.bolt12OffersEnabled === true}
+                      isOwner={isOwner}
+                      intro="Paste an offer from a BOLT12 wallet or node (Phoenix, Core Lightning, LDK…). Wallets that support BIP-353 can then pay"
+                      inputLabel="BOLT12 offer"
+                      placeholder="lno1…"
+                      unavailable="Not available on this instance — the operator hasn't turned on BOLT12 offers for BIP-353 yet."
+                      saving={savingBolt12Offer}
+                      onSave={next => setBolt12Offer(username, next)}
+                      savedMessage="BOLT12 offer published"
+                      removedMessage="BOLT12 offer removed"
+                    />
+                  </SetupSection>
+                </TabsContent>
+
+                {/* ── Recent invoices ──────────────────────────────────── */}
+                {isOwner && (
+                  <TabsContent value="invoices" className={TAB_CONTENT_CLASS}>
+                    <AddressInvoicesCard username={username} />
+                    {persistedMode === 'PROXY_ALIAS' && (
+                      <ProxyForwardingActivity username={username} />
+                    )}
+                  </TabsContent>
+                )}
+
+                {/* ── Danger ───────────────────────────────────────────── */}
+                {isOwner && (
+                  <TabsContent value="danger" className={TAB_CONTENT_CLASS}>
+                    <div className="overflow-hidden rounded-xl border border-destructive/40 bg-destructive/[0.03]">
+                      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="flex gap-3">
+                          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive ring-1 ring-destructive/20">
+                            <Trash2 className="size-5" aria-hidden />
+                          </span>
+                          <div className="flex flex-col gap-1">
+                            <h3 className="text-sm font-semibold">
+                              Delete this address
+                            </h3>
+                            <p className="text-xs text-muted-foreground">
+                              Permanently removes{' '}
+                              <span className="font-mono text-foreground">
+                                {fullAddress}
+                              </span>
+                              . Payments sent to it will fail, and anyone can
+                              claim the name afterwards. This cannot be undone.
+                            </p>
                           </div>
                         </div>
-
-                        {data.address.mode === 'CUSTOM_NWC' && boundWallet && (
-                          <Button
-                            asChild
-                            variant="outline"
-                            size="sm"
-                            className="shrink-0 gap-1.5"
-                          >
-                            <Link
-                              href={`/admin/remote-wallets/${boundWallet.id}`}
-                              aria-label={`View remote wallet ${boundWallet.name}`}
-                            >
-                              <Wallet className="size-3.5" aria-hidden />
-                              <span className="hidden sm:inline">
-                                View wallet
-                              </span>
-                              <ExternalLink className="size-3.5" aria-hidden />
-                            </Link>
-                          </Button>
-                        )}
-
-                        {modeOpen ? (
-                          // Open: the form's actions live up here, next to the
-                          // mode they change, so they stay in view no matter
-                          // how long the expanded form gets. `form=` lets Save
-                          // submit it from outside the <form> element.
-                          <div className="flex shrink-0 items-center gap-2">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              disabled={saving}
-                              onClick={cancelModeEdit}
-                            >
-                              Cancel
-                            </Button>
-                            <Button
-                              type="submit"
-                              form={MODE_FORM_ID}
-                              variant="theme"
-                              size="sm"
-                              disabled={saveDisabled}
-                            >
-                              {saving && (
-                                <Spinner size={16} data-icon="inline-start" />
-                              )}
-                              Save
-                            </Button>
-                          </div>
-                        ) : (
-                          <CollapsibleTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="shrink-0"
-                            >
-                              Switch
-                            </Button>
-                          </CollapsibleTrigger>
-                        )}
-                      </div>
-                      <CollapsibleContent className="overflow-hidden border-t border-border/60 data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
-                        <form
-                          id={MODE_FORM_ID}
-                          onSubmit={handleModeSubmit}
-                          className="flex flex-col gap-4 p-5"
-                        >
-                          <p className="text-xs text-muted-foreground">
-                            Pick what happens when someone sends to{' '}
-                            {fullAddress}.
-                          </p>
-
-                          <RadioGroup
-                            value={mode}
-                            onValueChange={value =>
-                              setMode(value as LightningAddressMode)
-                            }
-                            disabled={saving}
-                            className="grid gap-2"
-                          >
-                            {modeOptions.map(option => {
-                              const isActive = mode === option
-                              return (
-                                <Label
-                                  key={option}
-                                  htmlFor={`mode-${option}`}
-                                  className={cn(
-                                    'flex cursor-pointer items-start gap-3 rounded-md border border-input p-3 transition-colors',
-                                    isActive && 'border-primary bg-primary/5'
-                                  )}
-                                >
-                                  <RadioGroupItem
-                                    id={`mode-${option}`}
-                                    value={option}
-                                    className="mt-0.5"
-                                  />
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className="text-sm font-medium">
-                                      {MODE_DESCRIPTIONS[option].label}
-                                    </span>
-                                    <span className="text-xs text-muted-foreground">
-                                      {MODE_DESCRIPTIONS[option].help}
-                                    </span>
-                                  </div>
-                                </Label>
-                              )
-                            })}
-                          </RadioGroup>
-
-                          {/* `key={mode}` remounts on every switch, so the
-                          fade replays instead of only firing the first time a
-                          block appears. */}
-                          {(mode === 'ALIAS' || mode === 'PROXY_ALIAS') && (
-                            <div
-                              key={mode}
-                              className="animate-field-in space-y-2 motion-reduce:animate-none"
-                            >
-                              <Label htmlFor="redirect">Redirect to</Label>
-                              <LightningAddressInput
-                                inputRef={redirectInputRef}
-                                id="redirect"
-                                placeholder="someone@example.com"
-                                value={redirect}
-                                disabled={saving}
-                                invalid={aliasInvalid}
-                                onChange={setRedirect}
-                              />
-                              {aliasInvalid && (
-                                <p className="text-xs text-destructive">
-                                  Enter a valid lightning address.
-                                </p>
-                              )}
-                              {mode === 'PROXY_ALIAS' && (
-                                <p className="text-xs text-muted-foreground">
-                                  LaWallet receives the payer invoice first,
-                                  then requests and pays the destination invoice
-                                  in the background. This requires the operator
-                                  proxy service to be enabled.
-                                </p>
-                              )}
-                            </div>
-                          )}
-
-                          {mode === 'CUSTOM_NWC' && (
-                            <div
-                              key={mode}
-                              className="animate-field-in space-y-4 motion-reduce:animate-none"
-                            >
-                              {data.wallets.length > 0 ? (
-                                <div className="space-y-2">
-                                  <Label htmlFor="remote-wallet">
-                                    Use wallet
-                                  </Label>
-                                  {data.address.isPrimary && (
-                                    <p className="text-xs text-muted-foreground">
-                                      The selected wallet becomes the account
-                                      primary wallet.
-                                    </p>
-                                  )}
-                                  <Select
-                                    value={remoteWalletId}
-                                    onValueChange={handleWalletSelect}
-                                    disabled={saving}
-                                  >
-                                    <SelectTrigger id="remote-wallet">
-                                      <SelectValue placeholder="Pick a wallet" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem
-                                        value={CONNECT_NEW_WALLET_VALUE}
-                                      >
-                                        <span className="flex items-center gap-2">
-                                          <Plus className="size-3.5 text-muted-foreground" />
-                                          <span>Connect new wallet</span>
-                                        </span>
-                                      </SelectItem>
-                                      <SelectSeparator />
-                                      {data.wallets.map(
-                                        (w: WalletRemoteWalletSummary) => (
-                                          <SelectItem
-                                            key={w.id}
-                                            value={w.id}
-                                            disabled={w.status === 'DISABLED'}
-                                          >
-                                            {w.name}
-                                            {w.isDefault && ' (primary)'}
-                                            {w.status === 'DISABLED' &&
-                                              ' — disabled'}
-                                          </SelectItem>
-                                        )
-                                      )}
-                                    </SelectContent>
-                                  </Select>
-                                  {customMissing && (
-                                    <p className="text-xs text-destructive">
-                                      Pick a wallet to continue.
-                                    </p>
-                                  )}
-                                </div>
-                              ) : (
-                                // No wallets yet \u2014 wallets are created on the Remote Wallets
-                                // page, so point the user there instead of an inline form.
-                                <p className="text-xs text-muted-foreground">
-                                  You don&apos;t have any wallets yet.{' '}
-                                  <Link
-                                    href="/admin/remote-wallets"
-                                    className="underline"
-                                  >
-                                    Add one on the Remote Wallets page
-                                  </Link>{' '}
-                                  first.
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </form>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  )}
-                </div>
-              </ProxyAddressWorkspace>
-
-              <SilentPaymentCard
-                key={data.address.silentPaymentAddress ?? ''}
-                username={username}
-                domain={domain}
-                current={data.address.silentPaymentAddress ?? null}
-                enabled={data.silentPaymentsEnabled === true}
-                isOwner={isOwner}
-              />
-
-              {/* The delete danger zone is owner-only. */}
-              {isOwner && (
-                <>
-                  {/* Danger zone — deleting an address is irreversible, so it's
-              isolated at the bottom behind a destructive-tinted card and a
-              confirm dialog. Mirrors the card detail page convention. */}
-                  <Card className="border-destructive/50">
-                    <CardHeader>
-                      <CardTitle className="text-base text-destructive">
-                        Danger zone
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-xs text-muted-foreground">
-                        Permanently delete {fullAddress}. This action cannot be
-                        undone, and payments sent to it will no longer be
-                        received.
-                      </p>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={deleting}
-                        onClick={() => setDeleteOpen(true)}
-                        className="shrink-0"
-                      >
-                        <Trash2 className="mr-2 size-4" />
-                        Delete address
-                      </Button>
-                    </CardContent>
-                  </Card>
-
-                  <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>
-                          Delete {fullAddress}?
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                          This action cannot be undone. The address will be
-                          permanently removed and can no longer receive
-                          payments.
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel disabled={deleting}>
-                          Cancel
-                        </AlertDialogCancel>
-                        <AlertDialogAction
+                        <Button
+                          variant="destructive"
+                          size="sm"
                           disabled={deleting}
-                          onClick={event => {
-                            // Keep the dialog mounted through the async delete so its
-                            // disabled/spinner state is visible; close + navigate run
-                            // inside handleDelete once the request resolves.
-                            event.preventDefault()
-                            handleDelete()
-                          }}
-                          className="bg-destructive text-white hover:bg-destructive/90"
+                          onClick={() => setDeleteOpen(true)}
+                          className="shrink-0 self-start"
                         >
-                          {deleting && <Spinner size={16} className="mr-2" />}
-                          Delete
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                </>
-              )}
+                          <Trash2 className="mr-2 size-4" />
+                          Delete address
+                        </Button>
+                      </div>
+                    </div>
+
+                    <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>
+                            Delete {fullAddress}?
+                          </AlertDialogTitle>
+                          <AlertDialogDescription>
+                            This action cannot be undone. The address will be
+                            permanently removed and can no longer receive
+                            payments.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel disabled={deleting}>
+                            Cancel
+                          </AlertDialogCancel>
+                          <AlertDialogAction
+                            disabled={deleting}
+                            onClick={event => {
+                              // Keep the dialog mounted through the async delete so its
+                              // disabled/spinner state is visible; close + navigate run
+                              // inside handleDelete once the request resolves.
+                              event.preventDefault()
+                              handleDelete()
+                            }}
+                            className="bg-destructive text-white hover:bg-destructive/90"
+                          >
+                            {deleting && <Spinner size={16} className="mr-2" />}
+                            Delete
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  </TabsContent>
+                )}
+              </Tabs>
             </div>
           )
         })()

@@ -7,10 +7,7 @@ import {
 } from '@/lib/client/hooks/use-api'
 
 export type LightningAddressMode =
-  | 'IDLE'
-  | 'ALIAS'
-  | 'PROXY_ALIAS'
-  | 'CUSTOM_NWC'
+  'IDLE' | 'ALIAS' | 'PROXY_ALIAS' | 'CUSTOM_NWC'
 export type EffectiveNwcMode = 'NONE' | 'RECEIVE' | 'SEND_RECEIVE'
 
 export interface WalletAddress {
@@ -26,6 +23,8 @@ export interface WalletAddress {
   nwcMode: EffectiveNwcMode
   /** BIP-352 silent payment address published via BIP-353, or null. */
   silentPaymentAddress?: string | null
+  /** BOLT12 offer published via BIP-353 (`lno=`), or null. */
+  bolt12Offer?: string | null
   createdAt: string
   updatedAt: string
   /** Protocols this address exposes to a payer. */
@@ -64,6 +63,8 @@ export interface WalletAddressDetail {
   deferredProxyEnabled: boolean
   /** Server can publish BIP-353 records (feature on + DNS provider ready). */
   silentPaymentsEnabled?: boolean
+  /** Server can publish BOLT12 offers in the BIP-353 record. */
+  bolt12OffersEnabled?: boolean
   /**
    * Whether the authenticated caller owns this address. `false` when an admin
    * (ADDRESSES_READ) is viewing another user's address — the detail page then
@@ -165,8 +166,7 @@ export interface ProxyPendingForwardResult {
 }
 
 export type ProxyForwardingCommand =
-  | { action: 'retry' }
-  | { action: 'change_destination'; destination: string }
+  { action: 'retry' } | { action: 'change_destination'; destination: string }
 
 export interface ProxyForwardingCommandResult {
   success: boolean
@@ -319,6 +319,10 @@ export function useAddressMutations() {
     { address: string } | undefined,
     { username: string; silentPaymentAddress: string | null }
   >()
+  const bolt12Offer = useMutation<
+    { address: string } | undefined,
+    { username: string; bolt12Offer: string | null }
+  >()
 
   function invalidateAddressState(detailUsername?: string) {
     invalidateApiPath('/api/wallet/addresses')
@@ -383,6 +387,16 @@ export function useAddressMutations() {
       return result
     },
     savingSilentPayment: silentPayment.loading,
+    /** Set/replace (offer) or remove (null) the BIP-353 `lno=` entry. */
+    setBolt12Offer: async (username: string, offer: string | null) => {
+      const path = `/api/wallet/addresses/${encodeURIComponent(username)}/bolt12-offer`
+      const result = offer
+        ? await bolt12Offer.mutate('put', path, { address: offer })
+        : await bolt12Offer.mutate('del', path, undefined)
+      invalidateAddressState(username)
+      return result
+    },
+    savingBolt12Offer: bolt12Offer.loading,
     creating: create.loading,
     updating: update.loading,
     probingAlias: probe.loading,
@@ -394,6 +408,7 @@ export function useAddressMutations() {
       probe.error ??
       setPrimary.error ??
       remove.error ??
-      silentPayment.error
+      silentPayment.error ??
+      bolt12Offer.error
   }
 }
