@@ -525,6 +525,9 @@ model LightningAddress {
   /// record at `<username>.user._bitcoin-payment.<domain>`. The DB is the
   /// source of truth; the DNS record is derived from it.
   silentPaymentAddress String?
+  /// BOLT12 offer (`lno1…`) published in the same BIP-353 TXT record as
+  /// `lno=`. DB is the source of truth, as for `silentPaymentAddress`.
+  bolt12Offer    String?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 

@@ -27,6 +27,7 @@ import type { IntegrationId } from '@lawallet-nwc/shared'
 import {
   DNS_INTEGRATION_IDS,
   INTEGRATION_SECRET_KEYS,
+  BOLT12_ENABLED_KEY,
   SP_ENABLED_KEY,
   SP_PROVIDER_KEY
 } from '@/lib/integrations/catalog'
@@ -328,19 +329,32 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
   ) {
     throw new ValidationError('Unknown DNS provider')
   }
-  if (body[SP_ENABLED_KEY] === 'true' || spProvider !== undefined) {
+  // BOLT12 offers publish into the same BIP-353 record, so they share the
+  // provider and the same requirement.
+  if (
+    body[SP_ENABLED_KEY] === 'true' ||
+    body[BOLT12_ENABLED_KEY] === 'true' ||
+    spProvider !== undefined
+  ) {
     const merged = {
-      ...(await getSettings([SP_ENABLED_KEY, SP_PROVIDER_KEY])),
+      ...(await getSettings([
+        SP_ENABLED_KEY,
+        BOLT12_ENABLED_KEY,
+        SP_PROVIDER_KEY
+      ])),
       ...body
     }
-    if (merged[SP_ENABLED_KEY] === 'true') {
+    if (
+      merged[SP_ENABLED_KEY] === 'true' ||
+      merged[BOLT12_ENABLED_KEY] === 'true'
+    ) {
       const id = merged[SP_PROVIDER_KEY] as IntegrationId
       if (
         !DNS_INTEGRATION_IDS.includes(id) ||
         !isAvailable(id, await getAllIntegrationSettings())
       ) {
         throw new ValidationError(
-          'Silent payments need an enabled and configured DNS integration'
+          'BIP-353 publishing needs an enabled and configured DNS integration'
         )
       }
     }

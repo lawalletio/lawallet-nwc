@@ -18,6 +18,8 @@ import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { requireAddressRegistration } from '@/lib/auth/paid-registration-guard'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
+import { logger } from '@/lib/logger'
+import { unpublishBip353 } from '@/lib/silent-payments'
 import {
   findInitialPrimaryWalletCandidate,
   getPrimaryRemoteWalletForUser,
@@ -117,6 +119,19 @@ export const PUT = withErrorHandling(
       })
       await syncPrimaryRemoteWalletFlag(userId, tx)
     })
+
+    // Best effort, after commit: the replaced address's BIP-353 record must
+    // not outlive it.
+    if (
+      oldLightningAddress &&
+      (oldLightningAddress.silentPaymentAddress ||
+        oldLightningAddress.bolt12Offer)
+    ) {
+      const stale = oldLightningAddress.username
+      unpublishBip353(stale).catch(err =>
+        logger.warn({ err, username: stale }, 'BIP-353 record cleanup failed')
+      )
+    }
 
     eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
     // Bump users:updated too: the user's primary lightning-address state
