@@ -3,12 +3,7 @@
 import { useApi, useMutation, withQuery } from '@/lib/client/hooks/use-api'
 
 export type ForwardReceiptStatus =
-  | 'RECEIVED'
-  | 'FORWARDING'
-  | 'PARTIAL'
-  | 'BLOCKED'
-  | 'COMPLETED'
-  | 'RETAINED'
+  'RECEIVED' | 'FORWARDING' | 'PARTIAL' | 'BLOCKED' | 'COMPLETED' | 'RETAINED'
 
 export interface ReceiveActionDestination {
   address: string

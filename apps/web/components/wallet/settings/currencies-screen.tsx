@@ -37,7 +37,10 @@ function useCurrencyName() {
       if (c.code === 'SAT' || c.code === 'BTC') return c
       const name = names?.of(c.code)
       if (!name || name === c.code) return c
-      return { ...c, name: name.charAt(0).toLocaleUpperCase(locale) + name.slice(1) }
+      return {
+        ...c,
+        name: name.charAt(0).toLocaleUpperCase(locale) + name.slice(1)
+      }
     }
   }, [locale])
 }

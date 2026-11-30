@@ -296,8 +296,8 @@ export function WalletTab() {
                 <div>
                   <p className="text-sm font-medium">First address free</p>
                   <p className="text-sm text-muted-foreground">
-                    Each account registers its first Lightning Address for
-                    free. Additional addresses require payment.
+                    Each account registers its first Lightning Address for free.
+                    Additional addresses require payment.
                   </p>
                 </div>
                 <SettingSwitch
@@ -351,9 +351,9 @@ export function WalletTab() {
             <div>
               <p className="text-sm font-medium">Free Lightning Address</p>
               <p className="text-sm text-muted-foreground">
-                A cardholder with no Lightning Address registers their first
-                one for free, even when paid registration is on and even if
-                the card was activated before. Each account can do this once.
+                A cardholder with no Lightning Address registers their first one
+                for free, even when paid registration is on and even if the card
+                was activated before. Each account can do this once.
               </p>
             </div>
             <SettingSwitch
@@ -370,8 +370,8 @@ export function WalletTab() {
             <div>
               <p className="text-sm font-medium">Sats bonus</p>
               <p className="text-sm text-muted-foreground">
-                Send sats from a treasury Remote Wallet the first time a card
-                is activated. Delivered once per card.
+                Send sats from a treasury Remote Wallet the first time a card is
+                activated. Delivered once per card.
               </p>
             </div>
             <span className="inline-flex items-center gap-2">
@@ -506,9 +506,9 @@ export function WalletTab() {
               </div>
 
               <div className="rounded-md border border-yellow-500/40 bg-yellow-500/5 p-3 text-xs text-yellow-700 dark:text-yellow-400">
-                LNCurl wallets cost <strong>1 sat every 4 hours</strong> to
-                stay alive — the <strong>first hour is free</strong>. If the
-                balance runs out and hits{' '}
+                LNCurl wallets cost <strong>1 sat every 4 hours</strong> to stay
+                alive — the <strong>first hour is free</strong>. If the balance
+                runs out and hits{' '}
                 <strong>0 sats the wallet is permanently destroyed</strong>.
                 They&apos;re for quick, low-value use — not for storing funds.
               </div>
