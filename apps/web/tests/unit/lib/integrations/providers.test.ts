@@ -174,6 +174,25 @@ describe('Wapu createSell', () => {
     expect(order.amountSats).toBe(9393)
     expect(order.expiresAt?.toISOString()).toBe('2026-11-17T19:21:08.000Z')
   })
+
+  it.each([
+    ['falls back to the funding amount', { total_amount_sats: 9400 }, 9400],
+    ['reports 0 when Wapu states no amount', {}, 0]
+  ])('%s without a tentative amount', async (_, extra, expected) => {
+    server.use(
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({ tentative_id: 't-2' })
+      ),
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-2/funding`, () =>
+        HttpResponse.json({ lightning_pr: 'lnbc1', ...extra })
+      )
+    )
+    const order = await wapuProvider('k').createSell({
+      amountArs: 10_000,
+      destination: CBU
+    })
+    expect(order.amountSats).toBe(expected)
+  })
 })
 
 describe('Wapu status (order deposit)', () => {
