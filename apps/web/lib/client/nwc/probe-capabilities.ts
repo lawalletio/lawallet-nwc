@@ -37,10 +37,7 @@ export interface NwcCapabilities {
  * and send-only pairings are not collapsed into “Receive only”.
  */
 export type NwcCapabilityKind =
-  | 'SEND_RECEIVE'
-  | 'RECEIVE'
-  | 'SEND_ONLY'
-  | 'VIEW_ONLY'
+  'SEND_RECEIVE' | 'RECEIVE' | 'SEND_ONLY' | 'VIEW_ONLY'
 
 export function nwcCapabilityKind(
   capabilities: Pick<NwcCapabilities, 'canSend' | 'canReceive'>
