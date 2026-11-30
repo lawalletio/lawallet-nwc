@@ -68,7 +68,7 @@ beforeEach(() => {
   provider.createSell.mockResolvedValue({
     externalId: 'w1',
     bolt11: 'lnbc-invoice',
-    amountSats: 0,
+    amountSats: 10_100,
     providerStatus: 'Pending',
     expiresAt: null
   })
@@ -86,7 +86,7 @@ describe('createSwap', () => {
     expect(provider.createSell).not.toHaveBeenCalled()
   })
 
-  it('stores the invoice amount, not the provider-reported one', async () => {
+  it('stores the invoice amount', async () => {
     vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
     vi.mocked(extractAmountSats).mockReturnValue(10_100)
     await createSwap('user-1', input)
@@ -101,9 +101,27 @@ describe('createSwap', () => {
     })
   })
 
-  it('refuses an invoice that drifted more than 3% from the quote', async () => {
+  it('guards the invoice against the order, not the preview', async () => {
     vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
-    vi.mocked(extractAmountSats).mockReturnValue(10_400)
+    vi.mocked(extractAmountSats).mockReturnValue(10_101) // 1-sat rounding ok
+    await createSwap('user-1', input)
+    expect(provider.quote).not.toHaveBeenCalled()
+    expect(prismaMock.swap.create).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['differs from the order', 10_000, 10_100],
+    ['comes with no order amount', 10_100, 0]
+  ])('refuses an invoice that %s', async (_, invoice, orderSats) => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    vi.mocked(extractAmountSats).mockReturnValue(invoice)
+    provider.createSell.mockResolvedValueOnce({
+      externalId: 'w1',
+      bolt11: 'lnbc-invoice',
+      amountSats: orderSats,
+      providerStatus: 'Pending',
+      expiresAt: null
+    })
     await expect(createSwap('user-1', input)).rejects.toMatchObject({
       statusCode: 503
     })
