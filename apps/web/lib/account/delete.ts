@@ -3,7 +3,7 @@ import { AuthorizationError, NotFoundError } from '@/types/server/errors'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { forgetResolvedAccounts } from '@/lib/auth/account'
 import { logger } from '@/lib/logger'
-import { unpublishSilentPayment } from '@/lib/silent-payments'
+import { unpublishBip353 } from '@/lib/silent-payments'
 
 export interface DeleteAccountResult {
   deletedAddresses: number
@@ -89,7 +89,13 @@ export async function deleteAccount(
     })
     const wallets = await tx.remoteWallet.deleteMany({ where: { userId } })
     const published = await tx.lightningAddress.findMany({
-      where: { userId, silentPaymentAddress: { not: null } },
+      where: {
+        userId,
+        OR: [
+          { silentPaymentAddress: { not: null } },
+          { bolt12Offer: { not: null } }
+        ]
+      },
       select: { username: true }
     })
     const addresses = await tx.lightningAddress.deleteMany({
@@ -114,7 +120,7 @@ export async function deleteAccount(
   forgetResolvedAccounts()
   // Best effort, after commit: stale BIP-353 records never block a delete.
   for (const { username } of published) {
-    unpublishSilentPayment(username).catch(err =>
+    unpublishBip353(username).catch(err =>
       logger.warn({ err, username }, 'BIP-353 record cleanup failed')
     )
   }

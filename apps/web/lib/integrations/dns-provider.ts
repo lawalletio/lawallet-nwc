@@ -126,6 +126,15 @@ export function vercelDns(cfg: {
   }
 }
 
+/**
+ * TXT content as quoted strings of at most 255 chars (the DNS limit per
+ * string). BIP-353 resolvers concatenate them, and BOLT12 offers often
+ * exceed one string.
+ */
+export function quotedTxt(value: string): string {
+  return (value.match(/.{1,255}/g) ?? ['']).map(c => `"${c}"`).join(' ')
+}
+
 // ── Cloudflare ────────────────────────────────────────────────────────────
 
 export function cloudflareDns(cfg: {
@@ -145,11 +154,10 @@ export function cloudflareDns(cfg: {
 
   return {
     async setTxt(fqdn, value) {
-      // Cloudflare wants TXT content quoted; it warns (and quotes) otherwise.
       const body = {
         type: 'TXT',
         name: fqdn.toLowerCase(),
-        content: `"${value}"`,
+        content: quotedTxt(value),
         ttl: TTL
       }
       const id = await find(fqdn)
