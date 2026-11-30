@@ -5,12 +5,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { useSSEVersion } from '@/lib/client/hooks/use-sse'
 
 export type ActivityCategory =
-  | 'USER'
-  | 'ADDRESS'
-  | 'NWC'
-  | 'INVOICE'
-  | 'CARD'
-  | 'SERVER'
+  'USER' | 'ADDRESS' | 'NWC' | 'INVOICE' | 'CARD' | 'SERVER'
 export type ActivityLevel = 'INFO' | 'WARN' | 'ERROR'
 
 export interface ActivityLog {

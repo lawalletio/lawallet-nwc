@@ -43,8 +43,7 @@ export function RemoteWalletReceiveProtocols({
             ? signer
               ? p.receiptsSignedBy(toNpub(signer))
               : null
-            : (capabilities?.reason ??
-              p.zapRequirements)
+            : (capabilities?.reason ?? p.zapRequirements)
         }
       />
     </section>
