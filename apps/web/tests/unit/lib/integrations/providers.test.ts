@@ -92,26 +92,50 @@ describe('matchFiatTransfer (Wapu)', () => {
 })
 
 describe('Wapu quote', () => {
-  it('folds the transfer fee and the off-ramp premium into the rate', async () => {
+  it('shows direct-fiat total_amount_sats as-is, no premium', async () => {
+    let url: URL | undefined
     server.use(
-      http.post(`${WAPU}/transactions/tentative-amount`, () =>
-        HttpResponse.json({
-          exchange_rate: 100_000_000,
-          fee: 4,
-          usdt_amount: 1000
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, ({ request }) => {
+        url = new URL(request.url)
+        return HttpResponse.json({
+          amount_ars: 10_000,
+          usdt_ars_rate: 1500,
+          fee_rate: 0.004,
+          total_amount_sats: 9393,
+          funding_currency: 'SAT',
+          type: 'fast_fiat_transfer'
         })
-      )
+      }),
+      http.post(`${WAPU}/transactions/tentative-amount`, () => {
+        throw new Error('legacy tentative-amount must not be called')
+      })
     )
     const q = await wapuProvider('k').quote(10_000)
-    expect(q.arsPerBtc).toBeCloseTo(100_000_000 / 1.004 / 1.015, 6)
-    expect(q.minArs).toBe(10_000)
-    expect(q.sats).toBe(Math.ceil((10_000 / q.arsPerBtc) * 1e8))
+    expect(q).toEqual({
+      sats: 9393,
+      arsPerBtc: (10_000 / 9393) * 1e8,
+      minArs: 10_000
+    })
+    expect(Object.fromEntries(url!.searchParams)).toEqual({
+      amount_ars: '10000',
+      type: 'fast_fiat_transfer',
+      funding_currency: 'SAT'
+    })
+  })
+
+  it('refuses a quote without total_amount_sats', async () => {
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, () =>
+        HttpResponse.json({ usdt_ars_rate: 1500 })
+      )
+    )
+    await expect(wapuProvider('k').quote(10_000)).rejects.toThrow(/no quote/)
   })
 
   it('reports the CloudFront IP block clearly', async () => {
     server.use(
-      http.post(
-        `${WAPU}/transactions/tentative-amount`,
+      http.get(
+        `${WAPU}/transactions/direct-fiat/quote`,
         () =>
           new HttpResponse('<html>blocked</html>', {
             status: 403,
@@ -130,6 +154,7 @@ describe('Wapu createSell', () => {
         HttpResponse.json({
           tentative_id: 't-1',
           status: 'CREATED',
+          total_amount_sats: 9393,
           expires_at: '2026-11-17T19:21:08Z'
         })
       ),
@@ -137,7 +162,6 @@ describe('Wapu createSell', () => {
         HttpResponse.json({
           funding_transaction_id: 'dep-1',
           lightning_pr: 'lnbc1',
-          total_amount_sats: 9393,
           status: 'FUNDING_ISSUED'
         })
       )
@@ -147,6 +171,7 @@ describe('Wapu createSell', () => {
       destination: CBU
     })
     expect(order.externalId).toBe('dep-1')
+    expect(order.amountSats).toBe(9393)
     expect(order.expiresAt?.toISOString()).toBe('2026-11-17T19:21:08.000Z')
   })
 })
