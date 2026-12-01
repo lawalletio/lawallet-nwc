@@ -150,6 +150,15 @@ const envSchema = z.object({
     .pipe(z.boolean())
     .describe('Enable maintenance mode (returns 503 for all requests)'),
 
+  NIP98_ALLOW_LAN_ORIGINS: z
+    .string()
+    .default('false')
+    .transform(val => val === 'true')
+    .pipe(z.boolean())
+    .describe(
+      'Also accept NIP-98 tokens signed for a LAN address (umbrel.local, 192.168.x.x) when an endpoint is configured. For home-node packages (Umbrel).'
+    ),
+
   // Rate Limiting
   RATE_LIMIT_ENABLED: z
     .string()
