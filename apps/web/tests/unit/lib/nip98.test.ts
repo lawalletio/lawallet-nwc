@@ -308,6 +308,69 @@ describe('validateNip98', () => {
       )
     }
   )
+
+  describe('NIP98_ALLOW_LAN_ORIGINS (Umbrel opened locally)', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    async function signInAt(uTag: string, host: string) {
+      const { nip98 } = await import('nostr-tools')
+      vi.mocked(nip98.validateEvent).mockImplementationOnce(
+        async (event, url) =>
+          event.tags.find(tag => tag[0] === 'u')?.[1] === url
+      )
+      const { resolveConfiguredApiUrl } = await import('@/lib/public-url')
+      vi.mocked(resolveConfiguredApiUrl).mockResolvedValueOnce(
+        'https://wallet.example.com'
+      )
+      const event = createNip98Event({
+        tags: [
+          ['u', uTag],
+          ['method', 'GET']
+        ]
+      })
+      return validateNip98(
+        new Request(`http://${host}/api/jwt`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Nostr ${btoa(JSON.stringify(event))}`,
+            host
+          }
+        })
+      )
+    }
+
+    it.each(['umbrel.local:2288', '192.168.1.10:2288', '10.0.0.5:2288'])(
+      'accepts a token signed for %s when enabled',
+      async host => {
+        vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+        await expect(
+          signInAt(`http://${host}/api/jwt`, host)
+        ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
+      }
+    )
+
+    it('still accepts the configured endpoint when enabled', async () => {
+      vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+      await expect(
+        signInAt('https://wallet.example.com/api/jwt', 'umbrel.local:2288')
+      ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
+    })
+
+    it('rejects a LAN origin when not enabled', async () => {
+      await expect(
+        signInAt('http://umbrel.local:2288/api/jwt', 'umbrel.local:2288')
+      ).rejects.toThrow('Event validation failed')
+    })
+
+    it('still rejects a public host named in the request when enabled', async () => {
+      vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+      await expect(
+        signInAt('https://a.test/api/jwt', 'a.test')
+      ).rejects.toThrow('Event validation failed')
+    })
+  })
 })
 
 describe('validateNip98QueryToken', () => {
