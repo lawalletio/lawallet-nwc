@@ -1,0 +1,36 @@
+{
+  "headline": ["BIP-353.", "BOLT12.", "Hardened."],
+  "tagline": "Pay ₿user@domain on-chain or over BOLT12.",
+  "cards": [
+    {
+      "dot": "green",
+      "title": "Silent payments",
+      "text": "Publish an sp1 address over BIP-353 DNS"
+    },
+    {
+      "dot": "green",
+      "title": "BOLT12 offers",
+      "text": "The same ₿user@domain record carries the offer"
+    },
+    {
+      "dot": "yellow",
+      "title": "Integrations",
+      "text": "Redesigned page with search and a setup dialog"
+    },
+    {
+      "dot": "red",
+      "title": "Invoices verified",
+      "text": "bolt11 and preimage checked before PAID"
+    },
+    {
+      "dot": "yellow",
+      "title": "Backend custody",
+      "text": "Remote wallet secrets can stay on the server"
+    },
+    {
+      "dot": "green",
+      "title": "Local sign-in",
+      "text": "Nostr login works at umbrel.local again"
+    }
+  ]
+}
