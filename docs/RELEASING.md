@@ -118,7 +118,8 @@ package bump:
 
 | Target             | Repo                                | Expect                                                                                                      |
 | ------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Umbrel             | `lawalletio/umbrel-app-store`       | `version:` + both image tags bumped, `releaseNotes` matching the changelog                                  |
+| Umbrel (Edge)      | `lawalletio/umbrel-app-store`       | `lawallet-nwc-edge`: `version:` + both image tags bumped, `releaseNotes` matching the changelog             |
+| Umbrel (official)  | `getumbrel/umbrel-apps`             | `Update LaWallet NWC to <v>` PR for `lawallet-nwc` from the fork, digest-pinned; Umbrel reviews and merges  |
 | Start9 (sideload)  | `lawalletio/lawallet-startos`       | `<version>:0` in `startos/versions/current.ts`, five-locale `releaseNotes`, a signed `.s9pk` on the release |
 | Start9 (Community) | `Start9-Community/lawallet-startos` | PR opened by the sideload Release workflow; they review and merge. Advisory in `deploy:check`.              |
 

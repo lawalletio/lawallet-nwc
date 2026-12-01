@@ -44,11 +44,11 @@ function requireCondition(condition, label) {
 const UMBREL_RAW_BASE =
   'https://raw.githubusercontent.com/lawalletio/umbrel-app-store/master'
 const UMBREL_PACKAGE_FILES = [
-  'lawallet-nwc/docker-compose.yml',
+  'lawallet-nwc-edge/docker-compose.yml',
   'test/docker-compose.regtest.yml'
 ]
 const UMBREL_PERSISTED_SECRET_CONTRACT = {
-  'lawallet-nwc/docker-compose.yml': [
+  'lawallet-nwc-edge/docker-compose.yml': [
     {
       value: 'NWC_VAULT_SECRET: "${APP_SEED}-nwc-vault-v1"',
       expected: 2,
@@ -68,7 +68,7 @@ const UMBREL_PERSISTED_SECRET_CONTRACT = {
     {
       // Every Umbrel app shares one Docker network, so a bare `postgres` host
       // also resolves to other apps' databases (BTCPay's) and round-robins.
-      value: '@lawallet-nwc_postgres_1:5432/lawallet"',
+      value: '@lawallet-nwc-edge_postgres_1:5432/lawallet"',
       expected: 2,
       label:
         'must reach Postgres by its container name, not the shared `postgres` alias'
@@ -297,6 +297,13 @@ for (const packagePath of UMBREL_PACKAGE_FILES) {
   try {
     contents = await readRemote(packagePath)
   } catch (error) {
+    // A 404 is not an outage: the package moved (the app was renamed to
+    // lawallet-nwc-edge once), so the gate would be checking nothing.
+    if (strictExternalPackages && error.message === 'HTTP 404') {
+      throw new Error(
+        `Deployment environment check failed: Umbrel package ${packagePath} not found in lawalletio/umbrel-app-store`
+      )
+    }
     console.warn(
       `Skipped Umbrel package check for ${packagePath}: ${error.message}`
     )
