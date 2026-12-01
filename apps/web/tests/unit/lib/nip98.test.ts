@@ -341,7 +341,13 @@ describe('validateNip98', () => {
       )
     }
 
-    it.each(['umbrel.local:2288', '192.168.1.10:2288', '10.0.0.5:2288'])(
+    it.each([
+      'umbrel.local:2288',
+      '192.168.1.10:2288',
+      '10.0.0.5:2288',
+      '172.20.0.3:2288',
+      'localhost:2288'
+    ])(
       'accepts a token signed for %s when enabled',
       async host => {
         vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
