@@ -490,6 +490,11 @@ export default function AdminAddressesPage() {
                       <TableCell>
                         <ProtocolChips
                           protocols={addr.protocols?.protocols ?? {}}
+                          bip353={
+                            'bip353' in addr
+                              ? addr.bip353
+                              : !!(addr.silentPaymentAddress || addr.bolt12Offer)
+                          }
                         />
                       </TableCell>
                       <TableCell className="text-right">

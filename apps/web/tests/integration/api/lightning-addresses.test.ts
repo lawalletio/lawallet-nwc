@@ -133,6 +133,8 @@ describe('GET /api/lightning-addresses', () => {
         remoteWalletId: 'wallet-1',
         isPrimary: true,
         aliasProtocols: null,
+        silentPaymentAddress: null,
+        bolt12Offer: 'lno1xyz',
         remoteWallet: {
           name: 'Alby',
           status: 'ACTIVE',
@@ -175,13 +177,18 @@ describe('GET /api/lightning-addresses', () => {
       remoteWalletName: 'Alby',
       isPrimary: true,
       nwcMode: 'SEND_RECEIVE',
+      bip353: true,
       createdAt: '2024-01-01T00:00:00.000Z',
       updatedAt: '2024-01-02T00:00:00.000Z',
       protocols: expect.objectContaining({
         protocols: expect.objectContaining({ lud16: true })
       })
     })
-    expect(body[1]).toMatchObject({ username: 'bob', nwcMode: 'NONE' })
+    expect(body[1]).toMatchObject({
+      username: 'bob',
+      nwcMode: 'NONE',
+      bip353: false
+    })
   })
 
   it('returns empty array when no addresses', async () => {

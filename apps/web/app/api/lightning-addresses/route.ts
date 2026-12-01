@@ -39,6 +39,8 @@ export const GET = withErrorHandling(async (request: Request) => {
       remoteWalletId: true,
       isPrimary: true,
       aliasProtocols: true,
+      silentPaymentAddress: true,
+      bolt12Offer: true,
       createdAt: true,
       updatedAt: true,
       remoteWallet: { select: { name: true, status: true, config: true } },
@@ -68,6 +70,8 @@ export const GET = withErrorHandling(async (request: Request) => {
       remoteWalletName: address.remoteWallet?.name ?? null,
       isPrimary: address.isPrimary,
       nwcMode: deriveEffectiveNwcMode(address),
+      // Publishes BIP-353 DNS payment instructions (silent payment / BOLT12).
+      bip353: !!(address.silentPaymentAddress || address.bolt12Offer),
       createdAt: address.createdAt.toISOString(),
       updatedAt: address.updatedAt.toISOString(),
       protocols: await resolveAddressProtocols(
