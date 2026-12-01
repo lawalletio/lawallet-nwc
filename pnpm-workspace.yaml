@@ -103,6 +103,10 @@ overrides:
   # so it retires once every parent asks for a patched line; both apps already
   # request ^8.5.15, which accepts the bump on its own.
   postcss@<8.5.18: 8.5.23
+  # GHSA-ghv9-86vm-4v8m (critical, 2026-12): command injection on Windows when
+  # spawning batch files, <7.1.0. Reached via prisma > @prisma/dev >
+  # foreground-child. Range-scoped so it retires once parents ask for ^7.1.
+  cross-spawn@>=7.0.0 <7.1.0: 7.1.2
   # GHSA-f88m-g3jw-g9cj (high): sharp <0.35.0 inherits four libvips CVEs
   # (CVE-2026-33327/33328/35590/35591) in the GIF, TIFF and VIPS decoders.
   # GHSA-rgj7-g3m4-5g8c (high, 2026-08): libheif overflows remain in <0.35.4.
