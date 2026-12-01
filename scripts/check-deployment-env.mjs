@@ -72,6 +72,13 @@ const UMBREL_PERSISTED_SECRET_CONTRACT = {
       expected: 2,
       label:
         'must reach Postgres by its container name, not the shared `postgres` alias'
+    },
+    {
+      // Without it, Nostr sign-in breaks at umbrel.local:2288 as soon as a
+      // public domain is configured (getumbrel/umbrel-apps#5801).
+      value: 'NIP98_ALLOW_LAN_ORIGINS: "true"',
+      expected: 1,
+      label: 'must accept the local Umbrel address for NIP-98 sign-in'
     }
   ],
   'test/docker-compose.regtest.yml': [
