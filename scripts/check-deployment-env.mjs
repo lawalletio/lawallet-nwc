@@ -72,6 +72,13 @@ const UMBREL_PERSISTED_SECRET_CONTRACT = {
       expected: 2,
       label:
         'must reach Postgres by its container name, not the shared `postgres` alias'
+    },
+    {
+      // Without it, Nostr sign-in breaks at umbrel.local:2288 as soon as a
+      // public domain is configured (getumbrel/umbrel-apps#5801).
+      value: 'NIP98_ALLOW_LAN_ORIGINS: "true"',
+      expected: 1,
+      label: 'must accept the local Umbrel address for NIP-98 sign-in'
     }
   ],
   'test/docker-compose.regtest.yml': [
@@ -139,7 +146,7 @@ const START9_PACKAGES = [
   }
 ]
 
-// Only NWC_VAULT_SECRET is checked here. It is non-optional in
+// Secrets: only NWC_VAULT_SECRET is checked here. It is non-optional in
 // apps/listener/src/env.ts, so a StartOS package that never sets it ships a
 // listener that exits on boot. LISTENER_REQUEST_AUTH_SECRET is deliberately
 // NOT in this contract: it is `.optional()` in both apps/web/lib/config/env.ts
@@ -154,6 +161,13 @@ const START9_SECRET_CONTRACT = [
         value: 'NWC_VAULT_SECRET',
         minimum: 2,
         label: 'must pass NWC_VAULT_SECRET to web and listener'
+      },
+      {
+        // StartOS serves the UI on <name>.local; without this, Nostr sign-in
+        // breaks there once a public endpoint is configured.
+        value: "NIP98_ALLOW_LAN_ORIGINS: 'true'",
+        minimum: 1,
+        label: 'must accept the LAN address for NIP-98 sign-in'
       }
     ]
   },

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { nip98, NostrEvent } from 'nostr-tools'
 import { resolveConfiguredApiUrl } from '@/lib/public-url'
+import { isLocalHost } from '@/lib/public-url-utils'
 
 /**
  * Server-side NIP-98 token validation.
@@ -30,6 +31,41 @@ function decodeNip98Token(base64Event: string): NostrEvent {
 }
 
 /**
+ * Whether a hostname is only reachable on the local network: localhost, mDNS
+ * (`umbrel.local`) or a private IPv4 address.
+ */
+function isLanHostname(hostname: string): boolean {
+  return (
+    isLocalHost(hostname) ||
+    hostname.endsWith('.local') ||
+    /^10\.\d+\.\d+\.\d+$/.test(hostname) ||
+    /^192\.168\.\d+\.\d+$/.test(hostname) ||
+    /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(hostname)
+  )
+}
+
+/** Origins named by the request itself (`X-Forwarded-*`, `Host`, the URL). */
+function requestOrigins(request: Request): string[] {
+  const origins: string[] = []
+
+  const forwardedHost = request.headers.get('x-forwarded-host')
+  const forwardedProto = request.headers.get('x-forwarded-proto')
+  if (forwardedHost) {
+    origins.push(`${forwardedProto || 'https'}://${forwardedHost}`)
+  }
+
+  const host = request.headers.get('host')
+  if (host) {
+    const protocol =
+      forwardedProto || (request.url.startsWith('https') ? 'https' : 'http')
+    origins.push(`${protocol}://${host}`)
+  }
+  origins.push(new URL(request.url).origin)
+
+  return origins
+}
+
+/**
  * Candidate public origins for the signed `u` tag.
  *
  * NIP-98 requires the `u` tag to equal the absolute request URL. When the
@@ -38,34 +74,33 @@ function decodeNip98Token(base64Event: string): NostrEvent {
  * wherever the app is reachable without a header-rewriting proxy, so trusting
  * them would accept a token the user signed for another site.
  *
+ * The opt-in exception is `NIP98_ALLOW_LAN_ORIGINS=true`, set by the home-node
+ * packages (Umbrel): request origins on a LAN host (`umbrel.local:2288`,
+ * `192.168.x.x`) are accepted next to the endpoint, so the app keeps working
+ * when opened locally after a public domain is configured. Read from
+ * `process.env` rather than `getConfig()` because many route tests stub the
+ * whole config object.
+ *
  * Without a configured endpoint the instance has no other notion of its own
  * URL, so the request headers are used — the fresh-install / local-dev path.
  */
 async function resolveCandidateOrigins(request: Request): Promise<Set<string>> {
+  let configured: string | null = null
   try {
-    const configured = await resolveConfiguredApiUrl()
-    if (configured) return new Set([configured])
+    configured = await resolveConfiguredApiUrl()
   } catch {
     // Settings unavailable (e.g. fresh install or unit context) — fall back to
     // the request headers below.
   }
 
-  const origins = new Set<string>()
+  if (!configured) return new Set(requestOrigins(request))
 
-  const forwardedHost = request.headers.get('x-forwarded-host')
-  const forwardedProto = request.headers.get('x-forwarded-proto')
-  if (forwardedHost) {
-    origins.add(`${forwardedProto || 'https'}://${forwardedHost}`)
+  const origins = new Set([configured])
+  if (process.env.NIP98_ALLOW_LAN_ORIGINS === 'true') {
+    for (const origin of requestOrigins(request)) {
+      if (isLanHostname(new URL(origin).hostname)) origins.add(origin)
+    }
   }
-
-  const host = request.headers.get('host')
-  if (host) {
-    const protocol =
-      forwardedProto || (request.url.startsWith('https') ? 'https' : 'http')
-    origins.add(`${protocol}://${host}`)
-  }
-  origins.add(new URL(request.url).origin)
-
   return origins
 }
 
