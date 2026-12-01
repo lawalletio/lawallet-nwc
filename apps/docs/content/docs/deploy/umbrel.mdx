@@ -1,6 +1,6 @@
 ---
 title: 'Umbrel Deployment'
-description: 'Install LaWallet NWC on umbrelOS from the LaWallet community app store — web app, NWC listener, and PostgreSQL in one app.'
+description: 'Install LaWallet NWC on umbrelOS from the official Umbrel App Store — web app, NWC listener, and PostgreSQL in one app.'
 ---
 
 [Umbrel](https://umbrel.com) is a personal server OS for self-hosting. LaWallet
@@ -12,37 +12,41 @@ That makes Umbrel the fullest of the hosted targets: the serverless ones
 ([Vercel](https://vercel.com), [Netlify](/docs/deploy/netlify)) run the web app
 alone and leave the [listener](/docs/deploy/listener-setup) to you.
 
-The package lives in its own repository,
+It is listed in the official Umbrel App Store as `lawallet-nwc`
+([`getumbrel/umbrel-apps`](https://github.com/getumbrel/umbrel-apps/tree/master/lawallet-nwc)).
+The LaWallet community store,
 [`lawalletio/umbrel-app-store`](https://github.com/lawalletio/umbrel-app-store),
-and runs the same published images as every other target.
+ships a faster **LaWallet NWC Edge** channel. Both run the same published images
+as every other target.
 
 | Property     | Value                                                                               |
 | ------------ | ----------------------------------------------------------------------------------- |
-| App id       | `lawallet-nwc`                                                                      |
+| App id       | `lawallet-nwc` (official), `lawallet-nwc-edge` (community store)                    |
 | Images       | `masize/lawallet-nwc` (web) + `masize/lawallet-nwc-listener` + `postgres:15-alpine` |
-| Web UI       | port `2288`, entrypoint `/admin/`                                                   |
+| Web UI       | port `2288` (Edge: `2289`), entrypoint `/admin/`                                    |
 | Health check | `GET /api/health`                                                                   |
 | Data         | PostgreSQL persisted in `${APP_DATA_DIR}/data/postgres`                             |
 | Dependencies | none                                                                                |
 
 ## Install
 
-LaWallet NWC is **not in the official Umbrel App Store** yet — the listing PR
-([`getumbrel/umbrel-apps#5801`](https://github.com/getumbrel/umbrel-apps/pull/5801))
-is under review. Until it is merged, install it from the LaWallet community app
-store:
+Open the **App Store** from the umbrelOS dock, search for **LaWallet NWC**
+and install it.
 
-1. Open the **App Store** from the umbrelOS dock.
-2. Click the **three dots** in the top-right corner and select **Community App
-   Stores**.
-3. Paste the store URL and click **Add**:
+<Callout title="Edge channel">
+  The LaWallet community app store
+  (`https://github.com/lawalletio/umbrel-app-store`) ships **LaWallet NWC
+  Edge**, updated minutes after each release instead of waiting for the
+  official store's review. It is a separate app (`lawallet-nwc-edge`, port
+  `2289`) with its own data, so it can run next to the official one.
 
-   ```
-   https://github.com/lawalletio/umbrel-app-store
-   ```
+Until 2.11.0 that store used the id `lawallet-nwc` too. If umbrelOS says
+_"This app ID conflicts with another app store"_, the old version of the
+community store is still cached. Update or remove it from **Community App
+Stores**. An existing install keeps its data, and the official store updates
+it from then on.
 
-4. Open the **LaWallet App Store** from that same menu and install **LaWallet
-   NWC**.
+</Callout>
 
 Postgres starts first; once it is ready the web app applies pending Prisma
 migrations and starts on its own. When the app is running, open it from the
@@ -84,10 +88,14 @@ instances share traffic (Vercel, Netlify), so the package leaves them unset.
 
 ## Updates
 
-Publishing a LaWallet NWC release updates the Umbrel package automatically: the
-release workflow dispatches to `lawalletio/umbrel-app-store` once the Docker
-images are live, which bumps the manifest to the new version. Umbrel then offers
-the update in the App Store like any other app.
+Once the Docker images of a release are live, the release workflow dispatches
+to `lawalletio/umbrel-app-store`, which:
+
+- bumps and publishes **LaWallet NWC Edge** in the community store, after a
+  boot test under umbrelOS conditions;
+- opens the `Update LaWallet NWC to <version>` pull request for `lawallet-nwc`
+  on `getumbrel/umbrel-apps`. Umbrel reviews and merges it, and only then
+  does the official app offer the update.
 
 ## Run the package locally
 
