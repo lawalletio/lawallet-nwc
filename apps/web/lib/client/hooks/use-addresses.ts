@@ -18,6 +18,8 @@ export interface AddressData {
   isPrimary: boolean
   /** Server-derived effective NWC capability for this address. */
   nwcMode: EffectiveNwcMode
+  /** Publishes BIP-353 DNS payment instructions. */
+  bip353: boolean
   createdAt: string
   updatedAt: string
   protocols?: {
