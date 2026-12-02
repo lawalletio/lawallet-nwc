@@ -1,0 +1,85 @@
+name: k6 load test
+
+# Manual only. Point it at a preview deployment or another non-production
+# target; production hosts are refused below and again inside the scripts.
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: Base URL to test (a Vercel preview, never production)
+        required: true
+        type: string
+      scenario:
+        description: Script under perf/k6
+        required: true
+        default: lud16
+        type: choice
+        options: [lud16, nip05, card-tap, admin-read, all]
+      profile:
+        description: Load shape
+        required: true
+        default: smoke
+        type: choice
+        options: [smoke, load, spike]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k6
+  cancel-in-progress: false
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TARGET_URL: ${{ inputs.target_url }}
+      SCENARIO: ${{ inputs.scenario }}
+      PROFILE: ${{ inputs.profile }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Refuse production targets
+        run: |
+          host=$(printf '%s' "$TARGET_URL" | sed -E 's#^[a-zA-Z]+://##; s#[/:?\#].*$##' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$host" ]; then echo "::error::Could not parse a host from target_url"; exit 1; fi
+          for blocked in lawallet.io lawallet.ar lacrypta.ar masize.com lawallet-nwc.vercel.app lawallet-nwc-web.vercel.app; do
+            case "$host" in
+              "$blocked"|*."$blocked")
+                echo "::error::Refusing to load-test production host $host"; exit 1 ;;
+            esac
+          done
+          echo "Target host: $host"
+
+      - name: Run k6
+        env:
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          # Needed by card-tap / admin-read on deployments without dev routes.
+          ADMIN_JWT: ${{ secrets.K6_ADMIN_JWT }}
+        run: |
+          # The k6 image runs as a non-root user that must write summaries here.
+          mkdir -p k6-results && chmod 777 k6-results
+          if [ "$SCENARIO" = all ]; then scripts="lud16 nip05 card-tap admin-read"; else scripts="$SCENARIO"; fi
+          status=0
+          for s in $scripts; do
+            docker run --rm \
+              -v "$PWD/perf/k6:/scripts:ro" -v "$PWD/k6-results:/out" \
+              -e BASE_URL="$TARGET_URL" -e PROFILE -e SUMMARY_DIR=/out \
+              -e VERCEL_AUTOMATION_BYPASS_SECRET -e ADMIN_JWT \
+              grafana/k6:1.4.2 run --no-color "/scripts/$s.js" || status=1
+          done
+          {
+            echo "### k6 $PROFILE against \`$TARGET_URL\`"
+            echo
+            echo '| endpoint | profile | reqs | rps | p50 ms | p95 ms | p99 ms | errors |'
+            echo '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |'
+            cat k6-results/*.md 2>/dev/null | grep -v '^| endpoint\|^| ---' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: k6-results
+          path: k6-results/
