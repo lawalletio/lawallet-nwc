@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/proxy/config', () => ({ getActiveProxyConfig: vi.fn() }))
 vi.mock('@/lib/listener-config', () => ({ getListenerConfig: vi.fn() }))
 vi.mock('@/lib/nostr/zap-receipts', () => ({
-  getZapReceiptCapability: vi.fn()
+  getAdvertisedZapReceiptCapability: vi.fn()
 }))
 
 import {
@@ -12,7 +12,7 @@ import {
 } from '@/lib/wallet/address-protocols'
 import { getActiveProxyConfig } from '@/lib/proxy/config'
 import { getListenerConfig } from '@/lib/listener-config'
-import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
+import { getAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 
 const user = {
   id: 'user-1',
@@ -24,7 +24,7 @@ const base = { redirect: null, aliasProtocols: null, routable: true, user }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(getZapReceiptCapability).mockResolvedValue({
+  vi.mocked(getAdvertisedZapReceiptCapability).mockResolvedValue({
     lud21: true,
     nip57: true,
     reason: null
@@ -173,7 +173,7 @@ describe('resolveAddressProtocols', () => {
       true,
       true
     ])
-    expect(getZapReceiptCapability).toHaveBeenCalledTimes(1)
+    expect(getAdvertisedZapReceiptCapability).toHaveBeenCalledTimes(1)
     expect(getActiveProxyConfig).toHaveBeenCalledTimes(1)
     expect(getListenerConfig).toHaveBeenCalledTimes(1)
   })
@@ -185,7 +185,7 @@ describe('resolveAddressProtocols', () => {
       { ...base, mode: 'ALIAS', redirect: 'bob@strike.me' },
       context
     )
-    expect(getZapReceiptCapability).not.toHaveBeenCalled()
+    expect(getAdvertisedZapReceiptCapability).not.toHaveBeenCalled()
     expect(getActiveProxyConfig).not.toHaveBeenCalled()
   })
 })
