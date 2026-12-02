@@ -1,0 +1,40 @@
+# Semgrep scan exclusions. Replaces Semgrep's built-in defaults, so the usual
+# suspects (node_modules, build output) are listed explicitly.
+:include .gitignore
+
+node_modules/
+.next/
+.turbo/
+.source/
+dist/
+coverage/
+.git/
+
+# Generated code
+apps/web/lib/generated/
+packages/openapi/openapi.snapshot.json
+pnpm-lock.yaml
+
+# Vendored upstream agent skills (pinned by skills-lock.json) and local agent config
+.agents/
+.claude/
+.codex/
+.cursor/
+
+# Local-only env + dev state
+.env*
+.dev/
+.vercel/
+
+# Minified/bundled assets
+*.min.js
+
+# Tests, fixtures and benchmarks: not shipped, full of deliberate fake keys and
+# NWC URIs. Leaked real secrets are GitHub secret scanning's job.
+apps/*/tests/
+apps/*/e2e/
+apps/*/bench/
+apps/web/mocks/
+*.test.ts
+*.test.tsx
+*.spec.ts

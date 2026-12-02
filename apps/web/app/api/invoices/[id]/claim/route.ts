@@ -40,6 +40,7 @@ import type { InvoiceMetadata } from '@/lib/invoice-utils'
 function verifyPreimage(preimage: string, paymentHash: string): boolean {
   const preimageBytes = Buffer.from(preimage, 'hex')
   const hash = createHash('sha256').update(preimageBytes).digest('hex')
+  // nosemgrep: node_timing_attack -- payment hash is public, no secret is compared
   return hash === paymentHash
 }
 

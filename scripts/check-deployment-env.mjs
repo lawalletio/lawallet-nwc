@@ -15,6 +15,7 @@ async function read(relativePath) {
 }
 
 function requireMatch(contents, pattern, label) {
+  // nosemgrep: regex_dos -- patterns are script constants, input is a repo file
   if (!pattern.test(contents)) {
     throw new Error(`Deployment environment check failed: ${label}`)
   }

@@ -484,6 +484,7 @@ export const updateRoleSchema = z.object({
   role: z.enum(['ADMIN', 'OPERATOR', 'VIEWER', 'USER'])
 })
 
+// nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
 /** A single Nostr relay URL: must be a `ws://` or `wss://` URL. */
 const relayUrl = z
   .string()
@@ -501,6 +502,7 @@ const relayUrl = z
         return false
       }
     },
+    // nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
     { message: 'Relay must be a ws:// or wss:// URL' }
   )
 
@@ -768,6 +770,7 @@ const remoteWalletNotificationRelaySchema = z
     } catch {
       return false
     }
+    // nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
   }, 'Relay must use ws:// or wss://')
 
 export const createRemoteWalletNotificationSchema = z.discriminatedUnion(
