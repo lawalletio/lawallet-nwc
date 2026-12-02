@@ -79,7 +79,8 @@ function decryptLegacyProxySecret(
     const decipher = createDecipheriv(
       'aes-256-gcm',
       deriveLegacyKey(secret, salt),
-      iv
+      iv,
+      { authTagLength: TAG_LEN }
     )
     decipher.setAAD(Buffer.from(`${recordId}:${field}`, 'utf8'))
     decipher.setAuthTag(tag)

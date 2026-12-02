@@ -81,6 +81,7 @@ export function encryptNsec(privkeyHex: string, userId: string): Buffer {
   if (!secret) {
     throw new Error('KEY_VAULT_SECRET (or JWT_SECRET) is not configured')
   }
+  // nosemgrep: regex_dos -- anchored fixed-length hex regex, linear time
   if (!PRIVKEY_HEX.test(privkeyHex)) {
     throw new Error('encryptNsec expects a 64-char lowercase hex private key')
   }
@@ -128,7 +129,8 @@ export function decryptNsec(envelope: Uint8Array, userId: string): string {
       const decipher = createDecipheriv(
         'aes-256-gcm',
         deriveKey(secret, salt),
-        iv
+        iv,
+        { authTagLength: TAG_LEN }
       )
       decipher.setAAD(Buffer.from(userId, 'utf8'))
       decipher.setAuthTag(tag)
