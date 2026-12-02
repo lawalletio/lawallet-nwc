@@ -2,7 +2,8 @@ name: Lighthouse
 
 # Lab scores for each lawallet-nwc-web preview (real-user Web Vitals come from
 # Vercel Speed Insights). Assertions in lighthouserc.json are warn-only, so
-# this job reports regressions without blocking merges.
+# this job reports regressions without blocking merges. HTML reports are kept
+# as a run artifact (not public storage).
 #
 # Previews sit behind Vercel deployment protection: create a "Protection Bypass
 # for Automation" secret in the Vercel project (Settings → Deployment
@@ -78,18 +79,32 @@ jobs:
             fi
             $LHCI assert --config=../lighthouserc.json || true
             $LHCI upload --target=filesystem --outputDir=out
-            $LHCI upload --config=../lighthouserc.json || echo "::warning::temporary-public-storage upload failed"
-            cp .lighthouseci/links.json out/ 2>/dev/null || true
             cd ..
           done
 
+      # Reports stay in the run's artifacts, never public storage.
+      - name: Upload reports
+        id: artifact
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-reports
+          path: |
+            mobile/out/
+            desktop/out/
+          retention-days: 14
+
       - name: Summarize
         if: steps.gate.outputs.skip != 'true'
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
         run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           {
             echo '<!-- lighthouse-ci -->'
             echo "### Lighthouse — $TARGET_URL"
             echo "Commit \`${GITHUB_SHA::7}\` · 3 runs per page, median shown · assertions in \`lighthouserc.json\` are warn-only."
+            echo "Full HTML reports: [workflow run]($run_url) → [\`lighthouse-reports\` artifact]($ARTIFACT_URL) (14 days)."
             echo
             node scripts/lighthouse-summary.mjs mobile/out 'Mobile'
             echo
