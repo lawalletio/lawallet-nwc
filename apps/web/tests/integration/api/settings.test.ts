@@ -4,6 +4,12 @@ import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { stubFetch } from '@/tests/helpers/stub-fetch'
 
 // Mock dependencies
+// The LNURL SSRF guard resolves hosts before fetching; keep tests off real DNS.
+vi.mock('node:dns/promises', () => {
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }]
+  return { lookup, default: { lookup } }
+})
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },

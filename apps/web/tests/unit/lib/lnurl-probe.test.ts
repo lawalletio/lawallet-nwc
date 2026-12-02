@@ -6,8 +6,26 @@ import {
   resolveInvoice
 } from '@/lib/lnurl-probe'
 
+const { lookupMock, selfOriginMock } = vi.hoisted(() => ({
+  lookupMock: vi.fn(),
+  selfOriginMock: vi.fn()
+}))
+
+// The SSRF guard resolves every host before fetching; keep tests off real DNS.
+vi.mock('node:dns/promises', () => ({
+  lookup: lookupMock,
+  default: { lookup: lookupMock }
+}))
+vi.mock('@/lib/proxy/local-destination', () => ({
+  resolveSelfOrigin: selfOriginMock
+}))
+
+const PUBLIC_IP = [{ address: '93.184.216.34', family: 4 }]
+
 beforeEach(() => {
   vi.clearAllMocks()
+  lookupMock.mockResolvedValue(PUBLIC_IP)
+  selfOriginMock.mockResolvedValue('https://lawallet.example')
 })
 
 afterEach(() => {
@@ -313,5 +331,144 @@ describe('resolveInvoice', () => {
     await expect(
       resolveInvoice('admin@example.com', 21, 'LaWallet address: alice')
     ).rejects.toThrow(/HTTP 400: Amount not allowed/)
+  })
+})
+
+describe('SSRF guard', () => {
+  const payRequest = (callback: string) => ({
+    ok: true,
+    json: async () => ({
+      tag: 'payRequest',
+      callback,
+      minSendable: 1_000,
+      maxSendable: 1_000_000_000
+    })
+  })
+
+  it.each([
+    ['loopback', '127.0.0.1'],
+    ['RFC 1918', '10.0.0.5'],
+    ['link-local cloud metadata', '169.254.169.254'],
+    ['CGNAT', '100.64.1.1'],
+    ['IPv6 loopback', '::1'],
+    ['IPv4-mapped IPv6', '::ffff:127.0.0.1']
+  ])(
+    'refuses a metadata host resolving to %s without fetching',
+    async (_label, address) => {
+      lookupMock.mockResolvedValue([
+        { address, family: address.includes(':') ? 6 : 4 }
+      ])
+      const fetchMock = stubFetch()
+
+      await expect(probeLud21Support('admin@evil.example', 21)).rejects.toThrow(
+        /private network/i
+      )
+      expect(fetchMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('refuses an IP-literal metadata host without a DNS lookup', async () => {
+    const fetchMock = stubFetch()
+
+    const result = await probeLightningAddressCapabilities(
+      'admin@169.254.169.254'
+    )
+
+    expect(result.canSave).toBe(false)
+    expect(result.checks.lud16.message).toMatch(/private network/i)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(lookupMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a callback that points at a private address', async () => {
+    const fetchMock = stubFetch(
+      async () => payRequest('https://169.254.169.254/latest/meta-data') as any
+    )
+
+    await expect(
+      resolveInvoice('admin@example.com', 21, 'probe')
+    ).rejects.toThrow(/callback failed.*private network/i)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a plain-HTTP callback', async () => {
+    const fetchMock = stubFetch(
+      async () => payRequest('http://example.com/cb') as any
+    )
+
+    await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
+      /must use HTTPS/i
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-checks redirect targets and refuses a bounce onto a private host', async () => {
+    lookupMock.mockImplementation(async (host: string) =>
+      host === 'internal.example'
+        ? [{ address: '10.0.0.1', family: 4 }]
+        : PUBLIC_IP
+    )
+    const fetchMock = stubFetch(
+      async () =>
+        ({
+          ok: false,
+          status: 302,
+          headers: new Headers({ location: 'https://internal.example/x' })
+        }) as Response
+    )
+
+    await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
+      /private network/i
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows a redirect to another public host', async () => {
+    const fetchMock = stubFetch(async (url: string) => {
+      if (String(url).startsWith('https://example.com/.well-known/')) {
+        return {
+          ok: false,
+          status: 301,
+          headers: new Headers({
+            location: 'https://www.example.com/.well-known/lnurlp/admin'
+          })
+        } as Response
+      }
+      if (String(url).startsWith('https://www.example.com/')) {
+        return payRequest('https://example.com/cb') as any
+      }
+      return { ok: true, json: async () => ({ pr: 'lnbc1', verify: 'v' }) }
+    })
+
+    await expect(
+      probeLud21Support('admin@example.com', 21)
+    ).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it("allows this instance's own HTTPS origin on a private network", async () => {
+    lookupMock.mockResolvedValue([{ address: '100.101.102.103', family: 4 }])
+    selfOriginMock.mockResolvedValue('https://lawallet.example')
+    stubFetch(async (url: string) =>
+      String(url).includes('/.well-known/')
+        ? (payRequest('https://lawallet.example/api/lud16/admin/cb') as any)
+        : { ok: true, json: async () => ({ pr: 'lnbc1', verify: 'v' }) }
+    )
+
+    await expect(
+      probeLud21Support('admin@lawallet.example', 21)
+    ).resolves.toBeUndefined()
+  })
+
+  it('never trusts a plain-HTTP self origin (dev loopback)', async () => {
+    selfOriginMock.mockResolvedValue('http://127.0.0.1:3000')
+    const fetchMock = stubFetch(
+      async () => payRequest('http://127.0.0.1:3000/api/dev/login') as any
+    )
+
+    await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
+      /must use HTTPS/i
+    )
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
