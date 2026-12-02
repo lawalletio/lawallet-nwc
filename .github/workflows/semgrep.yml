@@ -56,6 +56,20 @@ jobs:
             --exclude-rule ajinabraham.njsscan.generic.hardcoded_secrets.node_api_key \
             --sarif-output=semgrep.sarif
 
+      # Semgrep keeps `nosemgrep` hits in the SARIF (marked `suppressions`), but
+      # code scanning ignores that marker and opens them as alerts. Drop them.
+      - name: Drop inline-suppressed results
+        run: |
+          python3 - <<'EOF'
+          import json
+          with open('semgrep.sarif') as f:
+              sarif = json.load(f)
+          for run in sarif['runs']:
+              run['results'] = [r for r in run['results'] if not r.get('suppressions')]
+          with open('semgrep.sarif', 'w') as f:
+              json.dump(sarif, f)
+          EOF
+
       # Fork PRs get a read-only token, so they can't write code-scanning
       # results; the SARIF artifact below still carries the findings.
       - name: Upload SARIF to code scanning
