@@ -423,6 +423,23 @@ describe('SSRF guard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('stops following redirects after the hop limit', async () => {
+    const fetchMock = stubFetch(
+      async () =>
+        ({
+          ok: false,
+          status: 302,
+          headers: new Headers({ location: 'https://example.com/loop' })
+        }) as Response
+    )
+
+    await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
+      /Too many redirects/
+    )
+    // Initial request + MAX_REDIRECTS (3) follow-ups.
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
   it('follows a redirect to another public host', async () => {
     const fetchMock = stubFetch(async (url: string) => {
       if (String(url).startsWith('https://example.com/.well-known/')) {
