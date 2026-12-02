@@ -58,11 +58,10 @@ const securityHeaders = [
   {
     key: 'Permissions-Policy',
     value: 'camera=(self), microphone=(), geolocation=()'
-  },
-  // Ignored by browsers over plain http, so LAN installs (Umbrel/Start9) are
-  // unaffected. No includeSubDomains: a community's other subdomains are not
-  // ours to pin.
-  { key: 'Strict-Transport-Security', value: 'max-age=63072000' }
+  }
+  // No Strict-Transport-Security: Vercel already sends one, and self-hosted
+  // LAN installs (StartOS `https://*.local` with its own root CA, self-signed
+  // proxies) would lock users out of clicking past the cert warning.
 ]
 
 /** @type {import('next').NextConfig} */

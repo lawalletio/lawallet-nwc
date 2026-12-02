@@ -26,7 +26,8 @@ describe('next.config security headers', () => {
       expect(h['content-security-policy']).toContain("object-src 'none'")
       expect(h['x-content-type-options']).toBe('nosniff')
       expect(h['x-frame-options']).toBe('DENY')
-      expect(h['strict-transport-security']).toMatch(/^max-age=\d+$/)
+      // Left to the platform: would lock LAN self-signed installs out.
+      expect(h['strict-transport-security']).toBeUndefined()
     }
     expect(nextConfig.poweredByHeader).toBe(false)
   })
