@@ -1,0 +1,72 @@
+name: ZAP Baseline
+
+# Passive OWASP ZAP scan (spider + passive rules, no attacks) of each
+# successful lawallet-nwc-web Vercel Preview deployment, or of any URL on
+# demand. Active scans only ever run locally against a dev server — see
+# .zap/rules.tsv for the triage of what this reports.
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'URL to scan (passive baseline only)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zap-${{ github.event.deployment.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline:
+    name: ZAP Baseline
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       github.event.deployment.environment == 'Preview – lawallet-nwc-web')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_URL: ${{ inputs.target_url || github.event.deployment_status.environment_url }}
+      # Vercel Deployment Protection → Protection Bypass for Automation.
+      BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+    steps:
+      # The bypass header goes only to *.vercel.app hosts, so a manual run
+      # against any other URL never leaks the secret. Without the secret a
+      # protected preview only serves Vercel's login page: skip instead.
+      - name: Configure target
+        id: target
+        run: |
+          host=$(echo "$TARGET_URL" | awk -F/ '{print $3}')
+          case "$host" in
+            *.vercel.app)
+              if [ -z "$BYPASS_SECRET" ]; then
+                echo "::notice::VERCEL_AUTOMATION_BYPASS_SECRET is not set; skipping ZAP baseline of $host."
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              {
+                echo "ZAP_AUTH_HEADER=x-vercel-protection-bypass"
+                echo "ZAP_AUTH_HEADER_VALUE=$BYPASS_SECRET"
+                echo "ZAP_AUTH_HEADER_SITE=$host"
+              } >> "$GITHUB_ENV"
+              ;;
+          esac
+
+      - uses: actions/checkout@v7
+        if: steps.target.outputs.skip != 'true'
+
+      - name: ZAP baseline scan
+        if: steps.target.outputs.skip != 'true'
+        uses: zaproxy/action-baseline@v0.15.0
+        with:
+          target: ${{ env.TARGET_URL }}
+          rules_file_name: .zap/rules.tsv
+          # Report-only for now: warnings land in the job summary and the
+          # zap_scan artifact. Flip to true once the ruleset is stable.
+          fail_action: false
+          # The repo has no GitHub issues.
+          allow_issue_writing: false
