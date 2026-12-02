@@ -51,6 +51,14 @@ Common Compose overrides:
 | `LISTENER_AUTH_SECRET`                                | _(unset)_                | Operator-generated shared secret for the optional listener, ≥ 32 characters                                   |
 | `NWC_VAULT_SECRET`                                    | _(unset)_                | Dedicated ≥32-character key shared by web/listener; required for stored NWC RemoteWallets or proxy settlement |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `lawallet`               | Bundled Postgres credentials                                                                                  |
+| `TRUSTED_PROXY_HOPS`                                  | `1`                      | Reverse proxies in front of web that append to `X-Forwarded-For`; rate limits key on that hop                 |
+
+Put the app behind a reverse proxy (Caddy, nginx with
+`$proxy_add_x_forwarded_for`, Traefik) instead of publishing port 2288 to the
+internet. Rate limits key on the client address the proxy appends to
+`X-Forwarded-For`, and a client talking to the app directly can forge that
+header. If more than one proxy sits in front (for example Cloudflare, then
+nginx), set `TRUSTED_PROXY_HOPS` to how many there are.
 
 Postgres data persists in the `lawallet_hub_pgdata` named volume.
 
