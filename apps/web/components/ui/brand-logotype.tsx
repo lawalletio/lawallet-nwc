@@ -47,6 +47,10 @@ export function BrandLogotype({
     <img
       src={logotype}
       alt={alt}
+      // Reserve the box before the image loads (no layout shift); CSS
+      // classes like `h-6 w-auto` still win once the real ratio is known.
+      width={width}
+      height={height}
       style={{ maxWidth: width, maxHeight: height }}
       className={cn('object-contain', className)}
     />

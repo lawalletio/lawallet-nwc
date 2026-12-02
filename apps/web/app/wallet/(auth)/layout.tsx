@@ -42,9 +42,9 @@ export default function WalletAuthLayout({
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-6">
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6">
         {children}
-      </div>
+      </main>
     </div>
   )
 }
