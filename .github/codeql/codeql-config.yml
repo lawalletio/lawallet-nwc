@@ -1,0 +1,16 @@
+name: lawallet-nwc CodeQL config
+
+# Generated, vendored or build-output paths. With `build-mode: none` CodeQL
+# only reads the checked-out tree, so most of these are absent in CI; listing
+# them keeps local/self-hosted runs (and future checked-in output) clean.
+paths-ignore:
+  - '**/node_modules'
+  - '**/.next'
+  - '**/.turbo'
+  - '**/dist'
+  - '**/coverage'
+  - apps/web/lib/generated/prisma
+  - .agents/skills
+  - packages/openapi/openapi.snapshot.json
+  - apps/docs/.source
+  - apps/docs/out
