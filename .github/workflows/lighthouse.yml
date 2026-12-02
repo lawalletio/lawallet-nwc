@@ -1,0 +1,111 @@
+name: Lighthouse
+
+# Lab scores for each lawallet-nwc-web preview (real-user Web Vitals come from
+# Vercel Speed Insights). Assertions in lighthouserc.json are warn-only, so
+# this job reports regressions without blocking merges.
+#
+# Previews sit behind Vercel deployment protection: create a "Protection Bypass
+# for Automation" secret in the Vercel project (Settings → Deployment
+# Protection) and store it as the VERCEL_AUTOMATION_BYPASS_SECRET repo secret.
+# Without it, preview runs are skipped.
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'Base URL to audit (e.g. https://beta.lawallet.io)'
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: lighthouse-${{ github.event.deployment.sha || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  LHCI: npx --yes @lhci/cli@0.16.1
+  PAGES: / /wallet /wallet/login /admin /api-docs
+
+jobs:
+  lighthouse:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       github.event.deployment.environment == 'Preview – lawallet-nwc-web')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+      TARGET_URL: ${{ inputs.target_url || github.event.deployment_status.environment_url }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check bypass secret
+        id: gate
+        run: |
+          if [ -z "$BYPASS" ] && [ "$GITHUB_EVENT_NAME" = deployment_status ]; then
+            echo "::notice::VERCEL_AUTOMATION_BYPASS_SECRET is not set; skipping Lighthouse on the protected preview."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.skip != 'true'
+
+      - uses: actions/setup-node@v6
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Run Lighthouse (mobile + desktop)
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          base="${TARGET_URL%/}"
+          urls=(); for p in $PAGES; do urls+=("--collect.url=$base$p"); done
+          headers=()
+          if [ -n "$BYPASS" ]; then
+            headers=("--collect.settings.extraHeaders={\"x-vercel-protection-bypass\":\"$BYPASS\",\"x-vercel-set-bypass-cookie\":\"true\"}")
+          fi
+          for preset in mobile desktop; do
+            mkdir -p "$preset" && cd "$preset"
+            extra=(); [ "$preset" = desktop ] && extra=(--collect.settings.preset=desktop)
+            $LHCI collect --config=../lighthouserc.json "${urls[@]}" "${headers[@]}" "${extra[@]}"
+            # Lighthouse copies extraHeaders into every report; never publish them.
+            if [ -n "$BYPASS" ]; then
+              find .lighthouseci -type f -exec perl -pi -e 's/\Q$ENV{BYPASS}\E/REDACTED/g' {} +
+              if grep -rqF "$BYPASS" .lighthouseci; then echo "::error::bypass secret still in reports"; exit 1; fi
+            fi
+            $LHCI assert --config=../lighthouserc.json || true
+            $LHCI upload --target=filesystem --outputDir=out
+            $LHCI upload --config=../lighthouserc.json || echo "::warning::temporary-public-storage upload failed"
+            cp .lighthouseci/links.json out/ 2>/dev/null || true
+            cd ..
+          done
+
+      - name: Summarize
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          {
+            echo '<!-- lighthouse-ci -->'
+            echo "### Lighthouse — $TARGET_URL"
+            echo "Commit \`${GITHUB_SHA::7}\` · 3 runs per page, median shown · assertions in \`lighthouserc.json\` are warn-only."
+            echo
+            node scripts/lighthouse-summary.mjs mobile/out 'Mobile'
+            echo
+            node scripts/lighthouse-summary.mjs desktop/out 'Desktop'
+          } > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on PR
+        if: steps.gate.outputs.skip != 'true' && github.event_name == 'deployment_status'
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.state == "open")][0].number // empty')
+          [ -z "$pr" ] && { echo "No open PR for $GITHUB_SHA"; exit 0; }
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- lighthouse-ci -->")) | .id' | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@summary.md >/dev/null
+          else
+            gh pr comment "$pr" --repo "$GITHUB_REPOSITORY" --body-file summary.md
+          fi
