@@ -7,3 +7,4 @@
 90004	IGNORE	(Cross-Origin-Embedder-Policy: require-corp would break avatars and images from arbitrary Nostr hosts)
 10098	IGNORE	(Cross-Domain Misconfiguration: wildcard CORS is intentional; NIP-05/LUD-16 require it and the API uses Authorization-header auth, never cookies)
 10055	IGNORE	(CSP: script-src unsafe-inline / wildcard connect+img: Next's inline bootstrap needs unsafe-inline without nonces; relays, LNURL callbacks and avatars live on arbitrary hosts. Follow-up: nonce-based script-src)
+100001	IGNORE	(Unexpected Content-Type: API-scan only; unknown /api paths fall through to the Next HTML 404 page)
