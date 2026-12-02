@@ -77,6 +77,24 @@ describe('rate-limit', () => {
       expect(getClientIp(request, 3)).toBe('203.0.113.9')
     })
 
+    it('reads the hop count from TRUSTED_PROXY_HOPS config', async () => {
+      const { getConfig } = await import('@/lib/config')
+      vi.mocked(getConfig).mockReturnValueOnce({
+        rateLimit: { trustedProxyHops: 2 }
+      } as ReturnType<typeof getConfig>)
+      const request = createMockRequest({
+        headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.9, 10.0.0.2' }
+      })
+      expect(getClientIp(request)).toBe('203.0.113.9')
+    })
+
+    it('falls back to x-real-ip when x-forwarded-for has no entries', () => {
+      const request = createMockRequest({
+        headers: { 'x-forwarded-for': ' , ', 'x-real-ip': '192.168.1.2' }
+      })
+      expect(getClientIp(request)).toBe('192.168.1.2')
+    })
+
     it('ignores empty entries', () => {
       const request = createMockRequest({
         headers: { 'x-forwarded-for': '203.0.113.9, ,' }
