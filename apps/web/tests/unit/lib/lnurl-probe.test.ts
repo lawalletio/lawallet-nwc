@@ -423,6 +423,23 @@ describe('SSRF guard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('does not retry a refused callback target', async () => {
+    lookupMock.mockImplementation(async (host: string) =>
+      host === 'internal.example'
+        ? [{ address: '10.0.0.1', family: 4 }]
+        : PUBLIC_IP
+    )
+    stubFetch(async () => payRequest('https://internal.example/cb') as any)
+
+    await expect(
+      resolveInvoice('admin@example.com', 21, 'probe')
+    ).rejects.toThrow(/private network/i)
+    const internalLookups = lookupMock.mock.calls.filter(
+      ([host]) => host === 'internal.example'
+    )
+    expect(internalLookups).toHaveLength(1)
+  })
+
   it('stops following redirects after the hop limit', async () => {
     const fetchMock = stubFetch(
       async () =>

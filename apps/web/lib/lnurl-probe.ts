@@ -89,13 +89,18 @@ function fetchWithTimeout(
  * origin (read from settings, never from input), which can legitimately live
  * on a private network such as an Umbrel box behind Tailscale.
  */
+/** A refused target is a verdict, not a hiccup: never retried. */
+class UnsafeLnurlTargetError extends Error {}
+
 async function assertSafeLnurlTarget(url: URL): Promise<void> {
   try {
     await resolveSafeAddress(url, [])
   } catch (err) {
     const self = await resolveSelfOrigin().catch(() => null)
     if (self?.startsWith('https:') && url.origin === self) return
-    throw err
+    throw new UnsafeLnurlTargetError(
+      err instanceof Error ? err.message : String(err)
+    )
   }
 }
 
@@ -116,7 +121,10 @@ async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
     const location =
       res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
     if (!location) return res
-    if (hop === MAX_REDIRECTS) throw new Error('Too many redirects')
+    // Release the redirect's socket before the next hop.
+    await res.body?.cancel().catch(() => {})
+    if (hop === MAX_REDIRECTS)
+      throw new UnsafeLnurlTargetError('Too many redirects')
     current = new URL(location, current)
   }
 }
@@ -160,6 +168,7 @@ async function fetchWithRetry(
       }
       return res
     } catch (err) {
+      if (err instanceof UnsafeLnurlTargetError) throw err
       lastError = err
       if (attempt < attempts) await delay(RETRY_BACKOFF_MS)
     }
