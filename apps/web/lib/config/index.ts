@@ -100,6 +100,8 @@ export interface AppConfig {
     windowMs: number
     maxRequests: number
     maxRequestsAuth: number
+    /** Proxies appending to X-Forwarded-For (`TRUSTED_PROXY_HOPS`). */
+    trustedProxyHops: number
     upstash: {
       url: string | undefined
       token: string | undefined
@@ -232,6 +234,7 @@ export function getConfig(strict: boolean = true): AppConfig {
       windowMs: env.RATE_LIMIT_WINDOW_MS,
       maxRequests: env.RATE_LIMIT_MAX_REQUESTS,
       maxRequestsAuth: env.RATE_LIMIT_MAX_REQUESTS_AUTH,
+      trustedProxyHops: env.TRUSTED_PROXY_HOPS,
       upstash: upstashCredentials(env)
     }
   }

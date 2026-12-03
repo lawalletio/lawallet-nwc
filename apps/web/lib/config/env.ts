@@ -192,6 +192,15 @@ const envSchema = z.object({
       'Maximum requests per window for authenticated users (default: 300)'
     ),
 
+  TRUSTED_PROXY_HOPS: z
+    .string()
+    .default('1')
+    .transform(val => parseInt(val, 10))
+    .pipe(z.number().int().min(1).max(10))
+    .describe(
+      'Reverse proxies in front of the app that append to X-Forwarded-For; rate limits key on the entry this many places from the right (default: 1)'
+    ),
+
   // The REST URL, not the `rediss://default:<password>@…` connection string
   // the Upstash console shows next to it: that one carries the password, and
   // fetch would echo it in its error message.

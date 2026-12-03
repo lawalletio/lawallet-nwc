@@ -69,18 +69,40 @@ if (typeof setInterval !== 'undefined') {
 }
 
 /**
- * Extracts the client IP from common proxy headers.
- * Checks `x-forwarded-for` (first hop), then `x-real-ip`, then `cf-connecting-ip`.
+ * Extracts the client IP used to key rate limits.
  *
+ * Only the right end of `x-forwarded-for` can be trusted: every proxy appends
+ * the peer it saw, and everything to the left of that came from the client.
+ * Keying on the first entry let a client rotate it to get a fresh bucket per
+ * request. With `hops` proxies appending to the header, the client is the
+ * entry `hops` places from the right. Vercel overwrites the header with the
+ * client address, which is the single-proxy case.
+ *
+ * Next.js fills `x-forwarded-for` from the socket only when the header is
+ * absent, so a server exposed with no proxy in front cannot tell a forged
+ * header from a real one.
+ *
+ * Falls back to `x-real-ip`, then `cf-connecting-ip`, when the header is
+ * missing (in-process requests that skipped the Next.js server).
+ *
+ * @param hops - Proxies in front that append to `x-forwarded-for`
+ *   (`TRUSTED_PROXY_HOPS`, default 1).
  * @returns The resolved IP, or `'unknown'` when no proxy header is present.
  */
-export function getClientIp(request: Request): string {
-  // Check common proxy headers
+export function getClientIp(
+  request: Request,
+  hops = getConfig(false).rateLimit.trustedProxyHops ?? 1
+): string {
   const forwardedFor = request.headers.get('x-forwarded-for')
   if (forwardedFor) {
-    // Take the first IP (original client)
-    const firstIp = forwardedFor.split(',')[0]?.trim()
-    if (firstIp) return firstIp
+    const ips = forwardedFor
+      .split(',')
+      .map(ip => ip.trim())
+      .filter(Boolean)
+    // Fewer entries than proxies: every entry was added by a trusted proxy,
+    // and the leftmost is the closest to the client.
+    const ip = ips[Math.max(0, ips.length - hops)]
+    if (ip) return ip
   }
 
   const realIp = request.headers.get('x-real-ip')

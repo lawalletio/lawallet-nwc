@@ -43,6 +43,10 @@ services:
       LISTENER_URL: ${LISTENER_URL:-}
       LISTENER_AUTH_SECRET: ${LISTENER_AUTH_SECRET:-}
       LISTENER_REQUEST_AUTH_SECRET: ${LISTENER_REQUEST_AUTH_SECRET:-${LISTENER_AUTH_SECRET:-}}
+      # Reverse proxies in front of web that append to X-Forwarded-For. Rate
+      # limits key on the client entry that many places from the right; with
+      # no proxy at all, clients can forge the header. Default: one proxy.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
       # Optional Sentry error reporting. Leave unset to disable entirely.
       SENTRY_DSN: ${SENTRY_DSN:-}
       # Optional native Android wallet (App Links + passkeys). The fingerprint
