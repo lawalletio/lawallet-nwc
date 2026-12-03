@@ -29,23 +29,28 @@ export const GET = withErrorHandling(async (request: Request) => {
   // Any linked pubkey (primary or secondary identity) resolves to the same
   // account; a truly unknown pubkey materialises a fresh one below.
   const account = await resolveAccountByPubkey(authenticatedPubkey)
-  const existingUser = account
-    ? await prisma.user.findUnique({
-        where: { id: account.id },
-        include: {
-          // The user's "primary" address (at most one). Pull its bound
-          // RemoteWallet so we can run `resolveWalletRoute` on it below — the
-          // dashboard needs the same resolution an address-detail page does,
-          // since balance is only meaningful when the primary address is
-          // actually routable (CUSTOM_NWC / DEFAULT_NWC with a wallet).
-          lightningAddresses: {
-            where: { isPrimary: true },
-            take: 1,
-            include: { remoteWallet: true }
+  // The transfer notice only needs the account id, so it shares the user
+  // read's round-trip instead of waiting behind its nested include.
+  const [existingUser, accountTransferNotice] = account
+    ? await Promise.all([
+        prisma.user.findUnique({
+          where: { id: account.id },
+          include: {
+            // The user's "primary" address (at most one). Pull its bound
+            // RemoteWallet so we can run `resolveWalletRoute` on it below — the
+            // dashboard needs the same resolution an address-detail page does,
+            // since balance is only meaningful when the primary address is
+            // actually routable (CUSTOM_NWC / DEFAULT_NWC with a wallet).
+            lightningAddresses: {
+              where: { isPrimary: true },
+              take: 1,
+              include: { remoteWallet: true }
+            }
           }
-        }
-      })
-    : null
+        }),
+        getAccountTransferNotice(account.id)
+      ])
+    : [null, null]
 
   const user = existingUser || (await createNewUser(authenticatedPubkey))
 
@@ -62,12 +67,12 @@ export const GET = withErrorHandling(async (request: Request) => {
   // at the replacement, so mirror that onto the row already in hand.
   //
   // The transfer notice is set when a card recovery moved this account's
-  // resources to another account; the wallet shows it until dismissed.
-  // These three reads are independent, so they share one round-trip window.
+  // resources to another account; the wallet shows it until dismissed. It was
+  // read above unless the account was only just created.
   const [addressDomain, revived, transferNotice] = await Promise.all([
     resolveAddressDomain(request),
     reviveDeadCourtesyWallet(user.id, user.lightningAddresses[0] ?? null),
-    getAccountTransferNotice(user.id)
+    existingUser ? accountTransferNotice : getAccountTransferNotice(user.id)
   ])
   let primaryAddress = user.lightningAddresses[0]
   if (revived && primaryAddress) {

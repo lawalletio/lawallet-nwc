@@ -50,61 +50,63 @@ export const GET = withErrorHandling(async (request: Request) => {
     }
   }
 
-  const cards = await prisma.card.findMany({
-    where,
-    select: {
-      id: true,
-      createdAt: true,
-      title: true,
-      lastUsedAt: true,
-      username: true,
-      otc: true,
-      remoteWalletId: true,
-      kind: true,
-      userId: true,
-      blockedAt: true,
-      disabledAt: true,
-      design: {
-        select: {
-          id: true,
-          imageUrl: true,
-          description: true,
-          createdAt: true
-        }
-      },
-      ntag424: {
-        select: {
-          cid: true,
-          ctr: true,
-          createdAt: true
-        }
-      },
-      user: {
-        select: {
-          pubkey: true,
-          // Card identity = the owner's primary lightning address, resolved
-          // through the `userId` relation (not the dead `Card.username`).
-          lightningAddresses: {
-            where: { isPrimary: true },
-            take: 1,
-            select: { username: true }
-          }
-        }
-      }
-    },
-    orderBy: {
-      createdAt: 'desc'
-    }
-  })
-
   // Which card holds each holder's MASTER designation. Queried separately
   // rather than derived from `cards` because the paired/used filters can hide
   // the master from this page while a sibling row still needs to point at it.
-  // Bounded by the partial unique index: at most one row per holder.
-  const masterCards = await prisma.card.findMany({
-    where: { kind: 'MASTER', userId: { not: null } },
-    select: { id: true, userId: true }
-  })
+  // Bounded by the partial unique index: at most one row per holder. It is
+  // independent of the page read, so both share one round-trip.
+  const [cards, masterCards] = await Promise.all([
+    prisma.card.findMany({
+      where,
+      select: {
+        id: true,
+        createdAt: true,
+        title: true,
+        lastUsedAt: true,
+        username: true,
+        otc: true,
+        remoteWalletId: true,
+        kind: true,
+        userId: true,
+        blockedAt: true,
+        disabledAt: true,
+        design: {
+          select: {
+            id: true,
+            imageUrl: true,
+            description: true,
+            createdAt: true
+          }
+        },
+        ntag424: {
+          select: {
+            cid: true,
+            ctr: true,
+            createdAt: true
+          }
+        },
+        user: {
+          select: {
+            pubkey: true,
+            // Card identity = the owner's primary lightning address, resolved
+            // through the `userId` relation (not the dead `Card.username`).
+            lightningAddresses: {
+              where: { isPrimary: true },
+              take: 1,
+              select: { username: true }
+            }
+          }
+        }
+      },
+      orderBy: {
+        createdAt: 'desc'
+      }
+    }),
+    prisma.card.findMany({
+      where: { kind: 'MASTER', userId: { not: null } },
+      select: { id: true, userId: true }
+    })
+  ])
   const masterCardByUserId = new Map(
     masterCards.map(card => [card.userId, card.id])
   )
