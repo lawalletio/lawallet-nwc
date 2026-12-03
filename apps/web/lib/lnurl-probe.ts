@@ -1,4 +1,6 @@
 import { ValidationError } from '@/types/server/errors'
+import { resolveSafeAddress } from '@/lib/proxy/lnurl'
+import { resolveSelfOrigin } from '@/lib/proxy/local-destination'
 
 /**
  * LUD-16 / LUD-21 helpers shared by the invoice route and the settings probe.
@@ -28,6 +30,7 @@ const DEFAULT_TIMEOUT_MS = 8_000
 const MINT_TIMEOUT_MS = 12_000
 const MINT_ATTEMPTS = 2
 const RETRY_BACKOFF_MS = 300
+const MAX_REDIRECTS = 3
 
 export interface Lud16Metadata {
   tag: string
@@ -73,9 +76,57 @@ function fetchWithTimeout(
 ): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-  return fetch(url, { signal: controller.signal }).finally(() =>
-    clearTimeout(timer)
+  return fetch(url, { signal: controller.signal, redirect: 'manual' }).finally(
+    () => clearTimeout(timer)
   )
+}
+
+/**
+ * SSRF gate for every outbound LNURL hop. Both the metadata host and the
+ * `callback` URL come from users (or from the server they point at), so each
+ * one must be HTTPS and resolve only to public addresses — the same rule the
+ * forwarding proxy applies. The one exception is this instance's own HTTPS
+ * origin (read from settings, never from input), which can legitimately live
+ * on a private network such as an Umbrel box behind Tailscale.
+ */
+/** A refused target is a verdict, not a hiccup: never retried. */
+class UnsafeLnurlTargetError extends Error {}
+
+async function assertSafeLnurlTarget(url: URL): Promise<void> {
+  try {
+    await resolveSafeAddress(url, [])
+  } catch (err) {
+    const self = await resolveSelfOrigin().catch(() => null)
+    if (self?.startsWith('https:') && url.origin === self) return
+    throw new UnsafeLnurlTargetError(
+      err instanceof Error ? err.message : String(err)
+    )
+  }
+}
+
+/**
+ * One guarded GET. Redirects are followed by hand so every hop passes
+ * {@link assertSafeLnurlTarget} — `fetch`'s own redirect handling would let a
+ * public host bounce the request onto a private one.
+ *
+ * ponytail: check-then-fetch leaves a DNS-rebinding window (fetch resolves the
+ * host again). Pin the socket with `createPinnedLookup` from `proxy/lnurl.ts`
+ * via an undici dispatcher if that ever matters here.
+ */
+async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
+  let current = new URL(url)
+  for (let hop = 0; ; hop++) {
+    await assertSafeLnurlTarget(current)
+    const res = await fetchWithTimeout(current.toString(), timeoutMs)
+    const location =
+      res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
+    if (!location) return res
+    // Release the redirect's socket before the next hop.
+    await res.body?.cancel().catch(() => {})
+    if (hop === MAX_REDIRECTS)
+      throw new UnsafeLnurlTargetError('Too many redirects')
+    current = new URL(location, current)
+  }
 }
 
 /**
@@ -110,13 +161,14 @@ async function fetchWithRetry(
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const res = await fetchWithTimeout(url, timeoutMs)
+      const res = await guardedFetch(url, timeoutMs)
       if (attempt < attempts && isRetryableStatus(res.status)) {
         await delay(RETRY_BACKOFF_MS)
         continue
       }
       return res
     } catch (err) {
+      if (err instanceof UnsafeLnurlTargetError) throw err
       lastError = err
       if (attempt < attempts) await delay(RETRY_BACKOFF_MS)
     }
@@ -260,9 +312,7 @@ export async function callLud16Callback(
   const { commentAllowed, ...fetchOptions } = options
   const sendable = commentWithinBudget(comment, commentAllowed)
   const separator = callback.includes('?') ? '&' : '?'
-  const commentPart = sendable
-    ? `&comment=${encodeURIComponent(sendable)}`
-    : ''
+  const commentPart = sendable ? `&comment=${encodeURIComponent(sendable)}` : ''
   const url = `${callback}${separator}amount=${amountMsats}${commentPart}`
 
   let res: Response

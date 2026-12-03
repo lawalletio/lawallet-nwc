@@ -231,7 +231,7 @@ interface SafeResponse {
  * checked address. This closes the classic resolve-check-fetch DNS rebinding
  * gap while preserving TLS hostname validation and SNI for the original host.
  */
-async function resolveSafeAddress(
+export async function resolveSafeAddress(
   url: URL,
   blockedHosts: string[]
 ): Promise<SafeAddress> {
