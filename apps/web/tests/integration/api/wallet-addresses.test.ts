@@ -4,6 +4,12 @@ import { createParamsPromise } from '@/tests/helpers/route-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { AuthenticationError } from '@/types/server/errors'
 
+// The LNURL SSRF guard resolves hosts before fetching; keep tests off real DNS.
+vi.mock('node:dns/promises', () => {
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }]
+  return { lookup, default: { lookup } }
+})
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
 }))
@@ -1019,9 +1025,7 @@ describe('DELETE /api/wallet/addresses/[username]', () => {
         silentPaymentAddress: 'sp1qexample'
       }) as any
     )
-    vi.mocked(unpublishBip353).mockRejectedValueOnce(
-      new Error('dns down')
-    )
+    vi.mocked(unpublishBip353).mockRejectedValueOnce(new Error('dns down'))
 
     const res = await DetailDelete(
       createNextRequest('/api/wallet/addresses/alice', { method: 'DELETE' }),
