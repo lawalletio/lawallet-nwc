@@ -5,7 +5,7 @@ import {
   getClientIp,
   applyRateLimitHeaders,
   RateLimitPresets
-} from './rate-limit'
+} from '@/lib/middleware/rate-limit'
 import { TooManyRequestsError } from '@/types/server/errors'
 
 // Mock the config module
@@ -56,11 +56,64 @@ describe('rate-limit', () => {
   })
 
   describe('getClientIp', () => {
-    it('should extract IP from x-forwarded-for header', () => {
+    it('takes the hop the trusted proxy appended, not the client-supplied one', () => {
       const request = createMockRequest({
         headers: { 'x-forwarded-for': '192.168.1.1, 10.0.0.1' }
       })
-      expect(getClientIp(request)).toBe('192.168.1.1')
+      expect(getClientIp(request)).toBe('10.0.0.1')
+    })
+
+    it('counts back one entry per trusted proxy hop', () => {
+      const request = createMockRequest({
+        headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.9, 10.0.0.2' }
+      })
+      expect(getClientIp(request, 2)).toBe('203.0.113.9')
+    })
+
+    it('uses the leftmost entry when there are fewer entries than hops', () => {
+      const request = createMockRequest({
+        headers: { 'x-forwarded-for': '203.0.113.9' }
+      })
+      expect(getClientIp(request, 3)).toBe('203.0.113.9')
+    })
+
+    it('reads the hop count from TRUSTED_PROXY_HOPS config', async () => {
+      const { getConfig } = await import('@/lib/config')
+      vi.mocked(getConfig).mockReturnValueOnce({
+        rateLimit: { trustedProxyHops: 2 }
+      } as ReturnType<typeof getConfig>)
+      const request = createMockRequest({
+        headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.9, 10.0.0.2' }
+      })
+      expect(getClientIp(request)).toBe('203.0.113.9')
+    })
+
+    it('falls back to x-real-ip when x-forwarded-for has no entries', () => {
+      const request = createMockRequest({
+        headers: { 'x-forwarded-for': ' , ', 'x-real-ip': '192.168.1.2' }
+      })
+      expect(getClientIp(request)).toBe('192.168.1.2')
+    })
+
+    it('ignores empty entries', () => {
+      const request = createMockRequest({
+        headers: { 'x-forwarded-for': '203.0.113.9, ,' }
+      })
+      expect(getClientIp(request)).toBe('203.0.113.9')
+    })
+
+    it('does not let a client escape its bucket by rotating x-forwarded-for', async () => {
+      // One appending proxy in front: the client controls everything left of
+      // the entry the proxy added.
+      const results = []
+      for (let i = 0; i < 11; i++) {
+        const request = createMockRequest({
+          headers: { 'x-forwarded-for': `198.51.100.${i}, 203.0.113.77` }
+        })
+        results.push(await checkRateLimit(request))
+      }
+      expect(results.slice(0, 10).every(r => r.success)).toBe(true)
+      expect(results[10].success).toBe(false)
     })
 
     it('should extract IP from x-real-ip header', () => {

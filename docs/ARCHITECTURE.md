@@ -445,6 +445,7 @@ All environment variables are validated at startup via Zod schema in `lib/config
 | `RATE_LIMIT_WINDOW_MS`         |          | Rate limit window (default: 60000)                                       |
 | `RATE_LIMIT_MAX_REQUESTS`      |          | Max requests per window                                                  |
 | `RATE_LIMIT_MAX_REQUESTS_AUTH` |          | Max for authenticated users                                              |
+| `TRUSTED_PROXY_HOPS`           |          | Proxies appending to X-Forwarded-For; limits key on that hop (default 1) |
 | `UPSTASH_REDIS_URL`            |          | Upstash REST URL; with the token, shares rate-limit counters             |
 | `UPSTASH_REDIS_TOKEN`          |          | Upstash REST token (falls back to in-memory on error or timeout)         |
 | `REQUEST_MAX_BODY_SIZE`        |          | Max body in bytes                                                        |
