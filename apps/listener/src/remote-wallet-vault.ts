@@ -47,7 +47,8 @@ export function decryptNwcVaultEnvelope(
     const decipher = createDecipheriv(
       'aes-256-gcm',
       deriveKey(env.NWC_VAULT_SECRET, salt),
-      iv
+      iv,
+      { authTagLength: TAG_LEN }
     )
     decipher.setAAD(Buffer.from(`${recordId}:${field}`, 'utf8'))
     decipher.setAuthTag(tag)

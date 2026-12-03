@@ -268,6 +268,7 @@ export async function markSwapPaid(
   const hash = createHash('sha256')
     .update(Buffer.from(preimage, 'hex'))
     .digest('hex')
+  // nosemgrep: node_timing_attack -- payment hash is public, no secret is compared
   if (hash !== extractPaymentHash(swap.bolt11)) {
     throw new ValidationError('Preimage does not match the order invoice')
   }

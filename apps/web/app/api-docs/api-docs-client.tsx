@@ -88,6 +88,7 @@ function resolveRef(spec: Record<string, unknown>, ref: string): unknown {
   let cur: unknown = spec
   for (const part of parts) {
     if (cur && typeof cur === 'object') {
+      // nosemgrep: prototype-pollution-loop -- read-only $ref traversal, never assigns
       cur = (cur as Record<string, unknown>)[part]
     } else {
       return undefined

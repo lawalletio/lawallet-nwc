@@ -108,6 +108,7 @@ export function seedPreviewActivityTx(
   if (!isActivityPreviewRequested()) return null
   const hash = paymentHash.trim()
   return (
+    // nosemgrep: node_timing_attack -- demo-data lookup by public payment hash
     DEMO_ACTIVITY.find(tx => tx.paymentHash === hash) ?? {
       ...DEMO_ACTIVITY_INCOMING,
       paymentHash: hash || DEMO_ACTIVITY_INCOMING.paymentHash

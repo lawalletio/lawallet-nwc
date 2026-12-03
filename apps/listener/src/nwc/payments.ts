@@ -604,6 +604,7 @@ export function verifyPaymentPreimage(
   paymentHash: string
 ): boolean {
   if (
+    // nosemgrep: regex_dos -- anchored fixed-length hex regex, linear time
     !/^[0-9a-f]{64}$/i.test(preimage) ||
     !/^[0-9a-f]{64}$/i.test(paymentHash)
   ) {
@@ -632,6 +633,7 @@ function paymentHashFromInvoice(invoice: string): string | null {
 }
 
 function safeHexEqual(a: string, b: string): boolean {
+  // nosemgrep: regex_dos -- anchored fixed-length hex regex, linear time
   if (!/^[0-9a-f]{64}$/i.test(a) || !/^[0-9a-f]{64}$/i.test(b)) return false
   return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'))
 }

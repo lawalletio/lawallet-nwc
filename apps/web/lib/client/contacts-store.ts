@@ -113,7 +113,8 @@ function genId() {
   const rand =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      : // nosemgrep: node_insecure_random_generator -- local contact id fallback when randomUUID is missing, not a secret
+        `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
   return rand
 }
 

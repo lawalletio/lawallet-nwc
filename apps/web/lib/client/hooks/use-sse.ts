@@ -68,6 +68,7 @@ export function reconnectDelay(attempt: number): number {
     INITIAL_RECONNECT_DELAY * 2 ** attempt,
     MAX_RECONNECT_DELAY
   )
+  // nosemgrep: node_insecure_random_generator -- reconnect backoff jitter
   return Math.round(base * (0.5 + Math.random()))
 }
 

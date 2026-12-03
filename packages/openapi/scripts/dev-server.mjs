@@ -10,6 +10,7 @@ const server = createServer((req, res) => {
   const url = req.url ?? '/'
 
   if (url === '/health') {
+    // nosemgrep: express_cors -- local-only OpenAPI preview dev server
     res.writeHead(200, {
       'content-type': 'application/json',
       'access-control-allow-origin': '*'
@@ -27,6 +28,7 @@ const server = createServer((req, res) => {
     const doc = getOpenApiDocument({
       serverUrl: process.env.OPENAPI_SERVER_URL ?? `http://127.0.0.1:2288`
     })
+    // nosemgrep: express_cors -- local-only OpenAPI preview dev server
     res.writeHead(200, {
       'content-type': 'application/json',
       'access-control-allow-origin': '*'

@@ -19,6 +19,7 @@ const launchPath = join(root, '.claude', 'launch.json')
 const nodeVersion = readFileSync(join(root, '.nvmrc'), 'utf8').trim()
 
 const command = process.argv[2] || 'start'
+// nosemgrep: node_sha1 -- non-cryptographic worktree id hash
 const hash = createHash('sha1').update(root).digest('hex').slice(0, 8)
 const slug = `lawallet_${hash}`
 const composeProject = `lawallet-nwc-${hash}`

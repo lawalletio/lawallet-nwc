@@ -45,6 +45,7 @@ export function parseNip65Relays(tags: string[][]): string[] {
   for (const tag of tags) {
     if (tag[0] !== 'r') continue
     const url = (tag[1] ?? '').trim()
+    // nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
     if (!(url.startsWith('wss://') || url.startsWith('ws://'))) continue
     const key = url.toLowerCase().replace(/\/+$/, '')
     if (seen.has(key)) continue

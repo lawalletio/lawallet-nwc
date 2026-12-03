@@ -542,6 +542,7 @@ export class NwcPool {
         conn.retryTimer = null
         this.enqueueConnect(conn, false)
       },
+      // nosemgrep: node_insecure_random_generator -- retry/cooldown jitter, not security-sensitive
       Math.round(ms * (1 + Math.random() * 0.25))
     )
     conn.retryTimer.unref()
@@ -602,6 +603,7 @@ export class NwcPool {
         this.cooldownBaseMs * 2 ** attempt,
         this.cooldownMaxMs
       )
+      // nosemgrep: node_insecure_random_generator -- retry/cooldown jitter, not security-sensitive
       const cooldownMs = Math.round(base * (1 + Math.random() * 0.25))
       this.hostCooldowns.set(host, {
         until: now + cooldownMs,
@@ -848,6 +850,7 @@ export class NwcPool {
     // Parked: the single archive-interval retry is already scheduled.
     if (conn.parked) return
     const base = Math.min(1000 * 2 ** conn.retryAttempt, 60000)
+    // nosemgrep: node_insecure_random_generator -- retry/cooldown jitter, not security-sensitive
     const jitter = base * 0.25 * (Math.random() * 2 - 1)
     conn.retryAttempt++
     conn.retryTimer = setTimeout(
