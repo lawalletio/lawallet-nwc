@@ -18,14 +18,14 @@ vi.mock('@/lib/lnurl-probe', () => ({
 vi.mock('@/lib/proxy/config', () => ({ getActiveProxyConfig: vi.fn() }))
 vi.mock('@/lib/listener-config', () => ({ getListenerConfig: vi.fn() }))
 vi.mock('@/lib/nostr/zap-receipts', () => ({
-  getZapReceiptCapability: vi.fn()
+  getAdvertisedZapReceiptCapability: vi.fn()
 }))
 
 import { verifyAddressProtocols } from '@/lib/wallet/verify-address-protocols'
 import { probeLightningAddressCapabilities } from '@/lib/lnurl-probe'
 import { eventBus } from '@/lib/events/event-bus'
 import { logActivity } from '@/lib/activity-log'
-import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
+import { getAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import { Prisma } from '@/lib/generated/prisma'
 
 const user = {
@@ -60,7 +60,7 @@ const probeResult = {
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
-  vi.mocked(getZapReceiptCapability).mockResolvedValue({
+  vi.mocked(getAdvertisedZapReceiptCapability).mockResolvedValue({
     lud21: true,
     nip57: true,
     reason: null

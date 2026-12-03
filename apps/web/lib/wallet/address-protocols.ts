@@ -1,7 +1,7 @@
 import { getActiveProxyConfig } from '@/lib/proxy/config'
 import { getListenerConfig } from '@/lib/listener-config'
 import {
-  getZapReceiptCapability,
+  getAdvertisedZapReceiptCapability,
   type ZapReceiptCapability
 } from '@/lib/nostr/zap-receipts'
 import { resolveAccountPubkey } from '@/lib/nostr/account-pubkey'
@@ -111,7 +111,9 @@ export function createAddressProtocolContext(): AddressProtocolContext {
         )
       }
     }),
-    capability: once(getZapReceiptCapability)
+    // Badges are advertising, like the payRequest's `allowsNostr`, so they read
+    // the same short-TTL memo instead of a DB read plus decrypt per request.
+    capability: once(getAdvertisedZapReceiptCapability)
   }
 }
 
