@@ -165,7 +165,7 @@ export function ConnectionMapMock() {
                 />
               )}
             </span>
-            <span className="truncate text-[8px] text-muted-foreground/70">
+            <span className="truncate text-[8px] text-muted-foreground">
               @lawallet.io
             </span>
           </span>

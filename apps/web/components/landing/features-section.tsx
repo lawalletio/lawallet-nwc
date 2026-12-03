@@ -421,7 +421,7 @@ function FeatureNode({
       <span
         className={cn(
           'whitespace-nowrap text-[11px] font-medium transition-colors',
-          state === 'active' ? 'text-foreground' : 'text-muted-foreground/70'
+          state === 'active' ? 'text-foreground' : 'text-muted-foreground'
         )}
       >
         {feature.title}

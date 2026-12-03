@@ -43,7 +43,8 @@ export default function RootLayout({
         {/* Visible only outside production (local `next dev`). */}
         {process.env.NODE_ENV !== 'production' && <DevBanner />}
         <Providers>{children}</Providers>
-        <SpeedInsights />
+        {/* The script is served by Vercel only; self-hosted installs 404 it. */}
+        {process.env.VERCEL && <SpeedInsights />}
       </body>
     </html>
   )

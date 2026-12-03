@@ -46,7 +46,7 @@ export function WalletHomeMock() {
 
       {/* Balance */}
       <div className="flex flex-col items-center gap-2 pb-4 pt-7">
-        <span className="text-[8px] uppercase tracking-[0.2em] text-muted-foreground/70">
+        <span className="text-[8px] uppercase tracking-[0.2em] text-muted-foreground">
           Your balance
         </span>
         <div className="flex items-baseline gap-1.5">
@@ -102,7 +102,7 @@ export function WalletHomeMock() {
       {/* Address pill */}
       <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-white/6 bg-white/3 px-3 py-2.5">
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className="text-[8px] uppercase tracking-wider text-muted-foreground/70">
+          <span className="text-[8px] uppercase tracking-wider text-muted-foreground">
             Address
           </span>
           <span className="flex items-center gap-1 truncate text-[12px] font-semibold">
@@ -120,7 +120,7 @@ export function WalletHomeMock() {
         <span className="text-[10px] font-semibold text-foreground">
           Activity
         </span>
-        <span className="text-[9px] text-muted-foreground/70">View all</span>
+        <span className="text-[9px] text-muted-foreground">View all</span>
       </div>
       <div className="mt-2 flex flex-col gap-px overflow-hidden rounded-xl bg-white/3">
         {ACTIVITY.map((tx, i) => {
@@ -152,7 +152,7 @@ export function WalletHomeMock() {
                 <span className="text-[11px] font-medium text-foreground">
                   {tx.label}
                 </span>
-                <span className="truncate text-[8px] text-muted-foreground/70">
+                <span className="truncate text-[8px] text-muted-foreground">
                   {tx.sub}
                 </span>
               </span>

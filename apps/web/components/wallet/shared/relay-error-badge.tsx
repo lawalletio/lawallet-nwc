@@ -53,7 +53,8 @@ export function RelayErrorBadge({
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={t.shared.relay.badge}
+          // Only the dot variant needs a label; the pill's visible text names it.
+          aria-label={hasCachedValue ? t.shared.relay.badge : undefined}
           className={cn(
             'inline-flex items-center gap-1 rounded-full transition-colors',
             hasCachedValue

@@ -199,7 +199,7 @@ export function HomeScreen() {
   }
 
   return (
-    <div className="flex flex-1 flex-col">
+    <main className="flex flex-1 flex-col">
       <header className="flex items-center justify-between gap-3 px-4 pt-4">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -457,7 +457,7 @@ export function HomeScreen() {
       />
 
       <NavTabbar />
-    </div>
+    </main>
   )
 }
 
