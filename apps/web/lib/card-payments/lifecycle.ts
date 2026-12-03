@@ -12,6 +12,7 @@ export function preimageMatchesPaymentHash(
   preimage: string,
   paymentHash: string
 ): boolean {
+  // nosemgrep: regex_dos -- anchored fixed-length hex regex, linear time
   if (!/^[0-9a-f]{64}$/i.test(preimage)) return false
   return (
     createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex') ===

@@ -49,6 +49,14 @@ describe('backup crypto', () => {
     expect(() => decryptArchive(envelope, 'wrong password')).toThrow()
   })
 
+  it('decryptArchive rejects a truncated auth tag even with the right password', () => {
+    // Empty plaintext → the tag is the last 16 bytes. Chop 12 off so only a
+    // 4-byte tag prefix remains; GCM accepts that unless authTagLength is set.
+    const envelope = encryptArchive(Buffer.alloc(0), PASSWORD)
+    const truncated = envelope.subarray(0, envelope.length - 12)
+    expect(() => decryptArchive(truncated, PASSWORD)).toThrow()
+  })
+
   it('encrypting the same input twice yields different ciphertext (random salt/iv)', () => {
     const plain = Buffer.from('identical plaintext')
     const a = encryptArchive(plain, PASSWORD)

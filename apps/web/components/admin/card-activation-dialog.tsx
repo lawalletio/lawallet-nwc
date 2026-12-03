@@ -172,6 +172,7 @@ export function CardActivationDialog({
   <body>
     <h1>Activate your card</h1>
     <p class="hint">Scan this QR with your wallet app to activate the card and link it to your account.</p>
+    <!-- nosemgrep: unknown-value-with-script-tag -- svg is the locally rendered QR element, not user input -->
     <div class="qr">${svg.outerHTML}</div>
     <p class="url">${escapeHtml(url)}</p>
     <script>window.focus();window.print();</script>

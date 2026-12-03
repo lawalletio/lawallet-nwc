@@ -174,6 +174,7 @@ class Nip46Signer {
     { resolve: (v: string) => void; reject: (e: unknown) => void }
   > = {}
   private serial = 0
+  // nosemgrep: node_insecure_random_generator -- NIP-46 request-id correlation prefix, not a secret
   private idPrefix = Math.random().toString(36).substring(7)
   private isOpen = false
   private cachedPubKey?: string

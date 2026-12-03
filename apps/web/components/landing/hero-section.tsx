@@ -81,6 +81,7 @@ function ScrambleText({
         const result = target.split('').map((char, i) => {
           if (i < iteration - 3) return char
           return SCRAMBLE_CHARS[
+            // nosemgrep: node_insecure_random_generator -- decorative text-scramble animation
             Math.floor(Math.random() * SCRAMBLE_CHARS.length)
           ]
         })

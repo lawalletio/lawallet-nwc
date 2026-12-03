@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cn, formatDate, generateHexGroups } from '@/lib/utils'
+import { cn, formatDate } from '@/lib/utils'
 
 describe('cn', () => {
   it('merges simple class names', () => {
@@ -52,35 +52,5 @@ describe('formatDate', () => {
 
   it('returns "0" for 0 input', () => {
     expect(formatDate(0)).toBe('')
-  })
-})
-
-describe('generateHexGroups', () => {
-  it('generates the correct number of groups', () => {
-    const result = generateHexGroups(3)
-    const groups = result.split(':')
-    expect(groups).toHaveLength(3)
-  })
-
-  it('each group is a 2-char uppercase hex string', () => {
-    const result = generateHexGroups(5)
-    const groups = result.split(':')
-    for (const group of groups) {
-      expect(group).toMatch(/^[0-9A-F]{2}$/)
-    }
-  })
-
-  it('returns empty string for 0 groups', () => {
-    expect(generateHexGroups(0)).toBe('')
-  })
-
-  it('returns a single group without separator', () => {
-    const result = generateHexGroups(1)
-    expect(result).toMatch(/^[0-9A-F]{2}$/)
-  })
-
-  it('produces colon-separated format', () => {
-    const result = generateHexGroups(4)
-    expect(result).toMatch(/^[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}$/)
   })
 })

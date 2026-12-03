@@ -1,0 +1,88 @@
+name: Semgrep
+
+# Semgrep Community Edition SAST (no account or token). Complements CodeQL with
+# framework (Next.js/React), JWT, secrets and njsscan rule packs. Reporting
+# only: findings land in the Security tab and never fail the job. Add `--error`
+# to the scan to turn it into a gate.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # Weekly on Monday at 06:30 UTC (registry rule packs change upstream).
+    - cron: '30 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semgrep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    name: Semgrep scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    container:
+      image: semgrep/semgrep:1.187.0
+    steps:
+      - uses: actions/checkout@v7
+
+      # Exclusions live in .semgrepignore. The njsscan hardcoded_secrets rules
+      # are skipped: they match on identifier names (`SECRET_KEY = '...'`),
+      # which here are storage keys and error codes. p/secrets and GitHub
+      # secret scanning cover real leaked credentials.
+      - name: Scan
+        run: |
+          semgrep scan \
+            --metrics=off \
+            --config p/default \
+            --config p/typescript \
+            --config p/nextjs \
+            --config p/react \
+            --config p/jwt \
+            --config p/secrets \
+            --config p/nodejsscan \
+            --exclude-rule ajinabraham.njsscan.generic.hardcoded_secrets.node_secret \
+            --exclude-rule ajinabraham.njsscan.generic.hardcoded_secrets.node_username \
+            --exclude-rule ajinabraham.njsscan.generic.hardcoded_secrets.node_password \
+            --exclude-rule ajinabraham.njsscan.generic.hardcoded_secrets.node_api_key \
+            --sarif-output=semgrep.sarif
+
+      # Semgrep keeps `nosemgrep` hits in the SARIF (marked `suppressions`), but
+      # code scanning ignores that marker and opens them as alerts. Drop them.
+      - name: Drop inline-suppressed results
+        run: |
+          python3 - <<'EOF'
+          import json
+          with open('semgrep.sarif') as f:
+              sarif = json.load(f)
+          for run in sarif['runs']:
+              run['results'] = [r for r in run['results'] if not r.get('suppressions')]
+          with open('semgrep.sarif', 'w') as f:
+              json.dump(sarif, f)
+          EOF
+
+      # Fork PRs get a read-only token, so they can't write code-scanning
+      # results; the SARIF artifact below still carries the findings.
+      - name: Upload SARIF to code scanning
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+      - name: Upload SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          retention-days: 14

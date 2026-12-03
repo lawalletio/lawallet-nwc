@@ -30,6 +30,7 @@ function resolveOperatorRelays(raw: string | undefined): string[] {
           .filter((relay): relay is string => typeof relay === 'string')
           .map(relay => relay.trim())
           .filter(
+            // nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
             relay => relay.startsWith('wss://') || relay.startsWith('ws://')
           )
         if (relays.length > 0) return Array.from(new Set(relays))
