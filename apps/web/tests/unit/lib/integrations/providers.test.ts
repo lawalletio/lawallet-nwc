@@ -11,6 +11,7 @@ import { normalizeSwapStatus } from '@/lib/integrations/swap-provider'
 import {
   matchFiatTransfer,
   quoteUsdt,
+  shapeOf,
   wapuProvider
 } from '@/lib/integrations/wapu'
 import {
@@ -315,6 +316,20 @@ describe('Wapu USDT', () => {
         network: 'arbitrum'
       })
     ).rejects.toThrow(/deposit address/)
+  })
+
+  it('logs a USDT reply’s shape without its text', () => {
+    expect(
+      shapeOf({
+        uuid: 't-4',
+        total_amount: 7.13,
+        alias: 'juan.perez',
+        funding: { address: '0xabc', ok: true, list: [{ n: 1 }] },
+        none: null
+      })
+    ).toBe(
+      '{uuid:str3,total_amount:7.13,alias:str10,funding:{address:str5,ok:true,list:[{n:1}]},none:null}'
+    )
   })
 
   it('refuses an on-chain Bitcoin pay-in', async () => {

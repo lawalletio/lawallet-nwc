@@ -2,6 +2,9 @@ import { ServiceUnavailableError, ValidationError } from '@/types/server/errors'
 import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import type { SwapProvider } from './swap-provider'
 import { normalizeSwapStatus } from './swap-provider'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger({ module: 'integrations:wapu' })
 
 /**
  * Wapu client, ported from gorilla-bank `lib/wapu.ts` + `lib/swaps.ts`.
@@ -145,6 +148,23 @@ function usdtAmount(o: Json): number | undefined {
     ])
   )
   return n != null && n > 0 ? n : undefined
+}
+
+/**
+ * Field names and types of a Wapu response, without its text: numbers keep
+ * their value (amounts), strings only their length, so no alias or name
+ * leaks. e.g. `{uuid:str36,total_amount:7.13,funding:{address:str42}}`.
+ */
+export function shapeOf(v: unknown, depth = 0): string {
+  if (Array.isArray(v)) return `[${v.length ? shapeOf(v[0], depth + 1) : ''}]`
+  if (v && typeof v === 'object') {
+    if (depth > 3) return '{…}'
+    return `{${Object.entries(v)
+      .map(([k, x]) => `${k}:${shapeOf(x, depth + 1)}`)
+      .join(',')}}`
+  }
+  if (typeof v === 'string') return `str${v.length}`
+  return String(v)
 }
 
 const isUsdtNetwork = (n?: string): n is UsdtNetwork =>
@@ -312,6 +332,11 @@ export function wapuProvider(
         // The tentative's frozen price is the binding amount.
         const amountUsdt = usdtAmount(tentative) ?? usdtAmount(funding)
         if (!address || !amountUsdt) {
+          // ponytail: Wapu's USDT funding reply is undocumented; this logs
+          // its shape so the field names can be fixed from one real order.
+          log.warn(
+            `wapu.usdt_order_shape tentative=${shapeOf(tentative)} funding=${shapeOf(funding)}`
+          )
           throw new ServiceUnavailableError(
             'Wapu order came back without a USDT deposit address or amount'
           )
