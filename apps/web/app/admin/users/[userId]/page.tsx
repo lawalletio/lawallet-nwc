@@ -274,7 +274,7 @@ export default function UserDetailPage({
                       <Camera className="size-5 text-white" />
                     </span>
                     {verifiedNip05 && (
-                      <span className="pointer-events-none absolute bottom-0 right-0 grid place-items-center rounded-full bg-card p-0.5 sm:bottom-0.5 sm:right-0.5">
+                      <span className="pointer-events-none absolute -bottom-1 -right-1 grid place-items-center rounded-full bg-card p-0.5">
                         <VerifiedBadge
                           label={`Verified as ${verifiedNip05}`}
                           className="size-6 sm:size-7"
