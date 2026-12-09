@@ -13,16 +13,14 @@ export const revalidate = 0
 /**
  * GET /api/wallet/swaps/usdt/quote?amountArs=&network= — USDT Wapu would
  * take (fee included) to wire `amountArs` pesos from a deposit on `network`
- * (default polygon). 404 when Wapu is off.
+ * (default polygon; Wapu's preview is the same on every network). 404 when
+ * Wapu is off.
  */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticate(request)
   await rateLimit(request, RateLimitPresets.auth)
-  const { amountArs, network } = validateQuery(
-    request.url,
-    usdtSwapQuoteQuerySchema
-  )
-  const quote = await quoteUsdtSwap(amountArs, network)
+  const { amountArs } = validateQuery(request.url, usdtSwapQuoteQuerySchema)
+  const quote = await quoteUsdtSwap(amountArs)
   if (!quote) throw new NotFoundError('Wapu is not available')
   return NextResponse.json(quote)
 })
