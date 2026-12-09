@@ -14,6 +14,10 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { useApi } from '@/lib/client/hooks/use-api'
+import {
+  readClaimStatus,
+  writeClaimStatus
+} from '@/lib/client/nip05-claim-status'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import {
   fetchIdentityClaims,
@@ -28,25 +32,6 @@ type Stage = 'idle' | 'signing' | 'publishing' | 'done'
 
 /** Wait for the home screen to settle before asking anything. */
 const OPEN_DELAY_MS = 1500
-
-const seenKey = (pubkey: string, address: string) =>
-  `lawallet-nip05-claim:${pubkey}:${address.toLowerCase()}`
-
-function wasSeen(pubkey: string, address: string): boolean {
-  try {
-    return localStorage.getItem(seenKey(pubkey, address)) !== null
-  } catch {
-    return false
-  }
-}
-
-function markSeen(pubkey: string, address: string, value: string) {
-  try {
-    localStorage.setItem(seenKey(pubkey, address), value)
-  } catch {
-    // Private mode: the prompt may come back next visit, which is harmless.
-  }
-}
 
 /**
  * Offers to publish a NIP-39 `nip05` identity claim (kind 10011) for the
@@ -74,14 +59,14 @@ export function Nip05ClaimDialog() {
 
   useEffect(() => {
     if (!pubkey || !address || !nip05ClaimTag(address)) return
-    if (wasSeen(pubkey, address)) return
+    if (readClaimStatus(pubkey, address)) return
     let cancelled = false
     const timer = setTimeout(() => {
       fetchIdentityClaims(pubkey)
         .then(event => {
           if (cancelled) return
           if (hasNip05Claim(event?.tags ?? [], address)) {
-            markSeen(pubkey, address, 'claimed')
+            writeClaimStatus(pubkey, address, 'claimed')
           } else {
             setOpen(true)
           }
@@ -101,7 +86,7 @@ export function Nip05ClaimDialog() {
 
   function close() {
     if (busy) return
-    if (stage !== 'done') markSeen(pubkey!, address!, 'dismissed')
+    if (stage !== 'done') writeClaimStatus(pubkey!, address!, 'dismissed')
     setOpen(false)
   }
 
@@ -112,7 +97,7 @@ export function Nip05ClaimDialog() {
       await publishNip05Claim(activeSigner, address!, {
         onSigned: () => setStage('publishing')
       })
-      markSeen(pubkey!, address!, 'claimed')
+      writeClaimStatus(pubkey!, address!, 'claimed')
       setStage('done')
     } catch (err) {
       setStage('idle')

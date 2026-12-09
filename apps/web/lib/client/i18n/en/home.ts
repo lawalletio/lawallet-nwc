@@ -33,6 +33,7 @@ export const home = {
     }
   },
   nip05Claim: {
+    verifiedAs: (address: string) => `Verified as ${address}`,
     eyebrow: 'Nostr identity',
     title: 'Tell Nostr this address is yours',
     body: (domain: string) =>

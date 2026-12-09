@@ -63,6 +63,8 @@ import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
 import { RelayErrorBadge } from '@/components/wallet/shared/relay-error-badge'
 import { TransactionRow } from '@/components/wallet/shared/transaction-row'
 import { Nip05ClaimDialog } from '@/components/wallet/home/nip05-claim-dialog'
+import { VerifiedBadge } from '@/components/shared/verified-badge'
+import { useVerifiedNip05 } from '@/lib/client/nip05-claim-status'
 import {
   activityDetailHref,
   demoActivityTransactions
@@ -90,6 +92,7 @@ export function HomeScreen() {
   const { logout, pubkey, role } = useAuth()
   const { isotypo, logotype } = useBrandLogotypes()
   const { profile } = useNostrProfile(pubkey)
+  const verifiedNip05 = useVerifiedNip05()
   const { rates } = useYadioRates()
   const activeCurrencies = useActiveCurrencies()
   const { data: me, loading: meLoading } =
@@ -202,53 +205,62 @@ export function HomeScreen() {
   return (
     <main className="flex flex-1 flex-col">
       <header className="flex items-center justify-between gap-3 px-4 pt-4">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={
-                pubkey
-                  ? t.home.accountWithKey(
-                      `${pubkey.slice(0, 8)}…${pubkey.slice(-4)}`
-                    )
-                  : t.home.account
-              }
-              className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-card transition-colors hover:opacity-90"
-            >
-              <Image
-                src={avatarSrc}
-                alt=""
-                fill
-                sizes="44px"
-                className={cn(
-                  profile?.picture ? 'object-cover' : 'object-contain p-1.5'
-                )}
-                unoptimized
-              />
-            </button>
-          </DropdownMenuTrigger>
-          {/* Tapping the avatar used to log the user straight out. Now it opens
+        <div className="relative shrink-0">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={
+                  pubkey
+                    ? t.home.accountWithKey(
+                        `${pubkey.slice(0, 8)}…${pubkey.slice(-4)}`
+                      )
+                    : t.home.account
+                }
+                className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-card transition-colors hover:opacity-90"
+              >
+                <Image
+                  src={avatarSrc}
+                  alt=""
+                  fill
+                  sizes="44px"
+                  className={cn(
+                    profile?.picture ? 'object-cover' : 'object-contain p-1.5'
+                  )}
+                  unoptimized
+                />
+              </button>
+            </DropdownMenuTrigger>
+            {/* Tapping the avatar used to log the user straight out. Now it opens
               a small menu with a jump to the admin dashboard
               (all signed-in roles); logout stays available but
               is no longer a one-tap accident. */}
-          <DropdownMenuContent align="start" className="w-52">
-            {role && (
-              <>
-                <DropdownMenuItem asChild>
-                  <Link href="/admin">
-                    <LayoutDashboard className="size-4" />
-                    {t.home.adminDashboard}
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuItem onClick={logout}>
-              <LogOut className="size-4" />
-              {t.home.logOut}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            <DropdownMenuContent align="start" className="w-52">
+              {role && (
+                <>
+                  <DropdownMenuItem asChild>
+                    <Link href="/admin">
+                      <LayoutDashboard className="size-4" />
+                      {t.home.adminDashboard}
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem onClick={logout}>
+                <LogOut className="size-4" />
+                {t.home.logOut}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {verifiedNip05 && (
+            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 grid place-items-center rounded-full bg-background p-px">
+              <VerifiedBadge
+                label={t.home.nip05Claim.verifiedAs(verifiedNip05)}
+              />
+            </span>
+          )}
+        </div>
 
         <div className="relative flex h-11 flex-1 items-center justify-center rounded-2xl bg-card px-4">
           <Image

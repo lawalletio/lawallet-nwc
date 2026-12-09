@@ -58,6 +58,8 @@ import {
   CollapsibleTrigger
 } from '@/components/ui/collapsible'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { VerifiedBadge } from '@/components/shared/verified-badge'
+import { useVerifiedNip05 } from '@/lib/client/nip05-claim-status'
 import { Permission, Role } from '@/lib/auth/permissions'
 import { useAuth } from '@/components/admin/auth-context'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
@@ -301,6 +303,7 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
   const router = useRouter()
   const { pubkey, role, loginMethod, logout, isAuthorized } = useAuth()
   const { profile } = useNostrProfile(pubkey)
+  const verifiedNip05 = useVerifiedNip05()
   const { data: settings } = useSettings(!disabled)
   const { isMobile, setOpenMobile } = useSidebar()
   const [versionCheck, setVersionCheck] = React.useState<VersionCheck | null>(
@@ -598,8 +601,11 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                   </AvatarFallback>
                 </Avatar>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-sm font-medium truncate">
-                    {displayName}
+                  <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
+                    <span className="truncate">{displayName}</span>
+                    {verifiedNip05 && (
+                      <VerifiedBadge label={`Verified as ${verifiedNip05}`} />
+                    )}
                   </span>
                   {loginMethodLabel && (
                     <span className="text-xs text-muted-foreground">
@@ -619,8 +625,11 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                   </AvatarFallback>
                 </Avatar>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-sm font-medium truncate">
-                    {displayName}
+                  <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
+                    <span className="truncate">{displayName}</span>
+                    {verifiedNip05 && (
+                      <VerifiedBadge label={`Verified as ${verifiedNip05}`} />
+                    )}
                   </span>
                   {loginMethodLabel && (
                     <span className="text-xs text-muted-foreground">

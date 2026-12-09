@@ -33,6 +33,7 @@ export const home: typeof En = {
     }
   },
   nip05Claim: {
+    verifiedAs: (address: string) => `Verificado como ${address}`,
     eyebrow: 'Identidad Nostr',
     title: 'Cuéntale a Nostr que esta dirección es tuya',
     body: (domain: string) =>
