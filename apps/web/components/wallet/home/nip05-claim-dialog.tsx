@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
+import { useApi } from '@/lib/client/hooks/use-api'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import {
   fetchIdentityClaims,
@@ -49,12 +50,20 @@ function markSeen(pubkey: string, address: string, value: string) {
 
 /**
  * Offers to publish a NIP-39 `nip05` identity claim (kind 10011) for the
- * user's primary address when their Nostr key doesn't advertise it yet.
- * Asks once per key + address; "Not now" sticks on this device.
+ * user's primary Lightning Address when their Nostr key doesn't advertise it
+ * yet. Mounted in both the admin shell and wallet home. Asks once per key +
+ * address; "Not now" sticks on this device.
  */
-export function Nip05ClaimDialog({ address }: { address: string | null }) {
+export function Nip05ClaimDialog() {
   const t = useT().home.nip05Claim
-  const { pubkey, signer, requestSigner } = useAuth()
+  const { status, pubkey, signer, requestSigner } = useAuth()
+  // `lightningAddress` is the primary address as `username@domain`.
+  const { data: me } = useApi<{
+    lightningAddress: string | null
+    accountTransfer?: unknown
+  }>(status === 'authenticated' ? '/api/users/me' : null)
+  // Held back while the account-transfer notice is up: one modal at a time.
+  const address = me?.accountTransfer ? null : (me?.lightningAddress ?? null)
   const { profile } = useNostrProfile(pubkey)
   const [open, setOpen] = useState(false)
   const [stage, setStage] = useState<Stage>('idle')

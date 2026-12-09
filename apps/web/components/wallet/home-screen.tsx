@@ -83,7 +83,6 @@ interface UserMeResponse {
   effectiveNwcString: string | null
   primaryAddressMode: string | null
   primaryUsername: string | null
-  accountTransfer?: unknown
 }
 
 export function HomeScreen() {
@@ -459,10 +458,7 @@ export function HomeScreen() {
       />
 
       <NavTabbar />
-      {/* Held back while the account-transfer notice is up: one modal at a time. */}
-      <Nip05ClaimDialog
-        address={me?.accountTransfer ? null : (me?.lightningAddress ?? null)}
-      />
+      <Nip05ClaimDialog />
     </main>
   )
 }

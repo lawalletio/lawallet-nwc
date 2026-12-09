@@ -1,5 +1,6 @@
 'use client'
 
+import { Nip05ClaimDialog } from '@/components/wallet/home/nip05-claim-dialog'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
 import { usePathname, useRouter } from 'next/navigation'
@@ -228,6 +229,7 @@ export function AdminLayoutShell({ children }: { children: React.ReactNode }) {
         </main>
       </SidebarInset>
       <MobileTabBar disabled={databaseDown} />
+      <Nip05ClaimDialog />
     </SidebarProvider>
   )
 }

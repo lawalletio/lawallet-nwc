@@ -55,9 +55,9 @@ GET https://<domain>/.well-known/nostr.json?name=<local-part>
 
 ## In the wallet
 
-When a signed-in member opens the wallet home, the app reads their kind
-`10011` event from the default relays. If it has no claim for their primary
-address, a dialog offers to publish one.
+When a signed-in member opens the admin dashboard or the wallet home, the
+app reads their kind `10011` event from the default relays. If it has no
+claim for their primary Lightning Address, a dialog offers to publish one.
 
 - **Nothing is overwritten.** Kind `10011` is replaceable, so the app re-reads
   the latest event right before signing and appends the `nip05` tag to every
