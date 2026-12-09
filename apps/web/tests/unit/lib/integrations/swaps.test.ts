@@ -500,6 +500,13 @@ describe('live updates', () => {
       status: 'EXPIRED',
       providerStatus: 'Expired (provider unreachable)'
     })
+    // On-chain: a late transaction may still confirm, so never give up locally.
+    const onchain = await refreshSwap({
+      ...stale,
+      network: 'bitcoin',
+      expiresAt: new Date(Date.now() - 25 * 3600_000)
+    })
+    expect(onchain.status).toBe('PENDING')
     expect(emit).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'swaps:updated', userId: 'user-1' })
     )
@@ -518,5 +525,40 @@ describe('listSwapsPage', () => {
       take: 10
     })
     expect(res).toEqual({ items: [], total: 23, page: 3, pageSize: 10 })
+  })
+
+  it('serializes an on-chain swap with no invoice or payment hash', async () => {
+    const now = new Date()
+    vi.mocked(prismaMock.swap.findMany).mockResolvedValue([
+      {
+        id: 's1',
+        provider: 'bullbitcoin',
+        network: 'bitcoin',
+        externalId: 'b1',
+        destination: '0000003100010000000001',
+        holderName: null,
+        amountArs: 20_000,
+        amountSats: 100_000,
+        bolt11: null,
+        payinAddress: 'bc1qdeposit',
+        bip21: 'bitcoin:bc1qdeposit?amount=0.001',
+        status: 'PENDING',
+        providerStatus: 'Pending',
+        receiptUrl: null,
+        expiresAt: null,
+        paidAt: null,
+        createdAt: now,
+        updatedAt: now
+      }
+    ] as any)
+    vi.mocked(prismaMock.swap.count).mockResolvedValue(1)
+    const { items } = await listSwapsPage('user-1', 1, 10)
+    expect(items[0]).toMatchObject({
+      network: 'bitcoin',
+      bolt11: null,
+      paymentHash: null,
+      payinAddress: 'bc1qdeposit'
+    })
+    expect(extractPaymentHash).not.toHaveBeenCalled()
   })
 })

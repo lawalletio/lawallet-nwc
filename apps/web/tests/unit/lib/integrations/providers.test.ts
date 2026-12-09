@@ -408,6 +408,31 @@ describe('Bull Bitcoin', () => {
     expect(order.bip21).toBe(uri)
   })
 
+  it('builds its own BIP21 when Bull returns no bitcoin: URI', async () => {
+    onchainOrder({ bip21URI: 'not-a-uri' })
+    const order = await bullBitcoinProvider('k').createSell({
+      amountArs: 20_000,
+      destination: CBU,
+      network: 'bitcoin'
+    })
+    expect(order.bip21).toBe('bitcoin:bc1qdeposit?amount=0.0012')
+  })
+
+  it('refuses an order without an id, or a Lightning one without an invoice', async () => {
+    onchainOrder({ orderId: undefined })
+    await expect(
+      bullBitcoinProvider('k').createSell({
+        amountArs: 1,
+        destination: CBU,
+        network: 'bitcoin'
+      })
+    ).rejects.toThrow(/no order/)
+    onchainOrder({})
+    await expect(
+      bullBitcoinProvider('k').createSell({ amountArs: 1, destination: CBU })
+    ).rejects.toThrow(/without an invoice/)
+  })
+
   it('refuses an on-chain order without an address', async () => {
     onchainOrder({ bitcoinAddress: undefined })
     await expect(

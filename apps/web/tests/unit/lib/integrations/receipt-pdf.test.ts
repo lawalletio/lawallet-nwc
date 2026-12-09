@@ -71,6 +71,29 @@ describe('Bull Bitcoin receipt PDF', () => {
   })
 })
 
+describe('on-chain receipt', () => {
+  const data = {
+    ...base,
+    paymentHash: null,
+    network: 'bitcoin' as const,
+    payinAddress: 'bc1qdeposit',
+    order: { orderId: 'bb-order-1', payinStatus: 'Completed' }
+  }
+
+  it('labels the rail on-chain and lists the deposit address', () => {
+    const sections = receiptSections(data)
+    const rows = sections.flatMap(s => s.rows)
+    expect(rows).toContainEqual(['Pagado', '44.567 sats (Bitcoin On-chain)'])
+    expect(rows.some(([k]) => k === 'Pago On-chain')).toBe(true)
+    expect(rows.some(([k]) => k.includes('Lightning'))).toBe(false)
+    expect(rows).toContainEqual(['Estado del cobro (On-chain)', 'Completada'])
+    const rail = sections.at(-1)!
+    expect(rail.title).toBe('On-chain')
+    expect(rail.rows).toContainEqual(['Dirección de depósito', 'bc1qdeposit'])
+    expect(rail.rows.some(([k]) => k === 'Hash de pago')).toBe(false)
+  })
+})
+
 describe('shareable receipt', () => {
   const data = {
     ...base,

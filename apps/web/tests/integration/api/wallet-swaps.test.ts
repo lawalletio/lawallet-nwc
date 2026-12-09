@@ -174,6 +174,17 @@ describe('POST /api/wallet/swaps/onchain', () => {
     })
   })
 
+  it('404s for a caller without an account', async () => {
+    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    const res = await PostOnchain(
+      createNextRequest(url, {
+        method: 'POST',
+        body: { amountArs: 20000, destination: CBU }
+      })
+    )
+    expect(res.status).toBe(404)
+  })
+
   it('404s when Bull Bitcoin is not enabled', async () => {
     const res = await PostOnchain(
       createNextRequest(url, {
@@ -230,6 +241,18 @@ describe('GET /api/wallet/swaps/[id]/receipt', () => {
       createNextRequest('http://localhost:3000/api/wallet/swaps/s1/receipt'),
       createParamsPromise({ id: 's1' })
     )
+
+  it('returns a PDF for an on-chain swap (no invoice)', async () => {
+    vi.mocked(prismaMock.swap.findFirst).mockResolvedValue({
+      ...bull,
+      bolt11: null,
+      network: 'bitcoin',
+      payinAddress: 'bc1qdeposit'
+    } as any)
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/pdf')
+  })
 
   it('returns a PDF for the owner’s completed Bull Bitcoin swap', async () => {
     vi.mocked(prismaMock.swap.findFirst).mockResolvedValue(bull as any)
