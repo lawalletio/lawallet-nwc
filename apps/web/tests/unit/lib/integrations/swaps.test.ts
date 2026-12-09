@@ -500,13 +500,16 @@ describe('live updates', () => {
       status: 'EXPIRED',
       providerStatus: 'Expired (provider unreachable)'
     })
-    // On-chain: a late transaction may still confirm, so never give up locally.
-    const onchain = await refreshSwap({
-      ...stale,
-      network: 'bitcoin',
-      expiresAt: new Date(Date.now() - 25 * 3600_000)
-    })
-    expect(onchain.status).toBe('PENDING')
+    // On-chain: a late transaction may still confirm for days, so it waits
+    // two weeks — then leaves the reconcile batch like any other.
+    const onchain = { ...stale, network: 'bitcoin' }
+    const days = (n: number) => new Date(Date.now() - n * 24 * 3600_000)
+    expect((await refreshSwap({ ...onchain, expiresAt: days(2) })).status).toBe(
+      'PENDING'
+    )
+    expect(
+      (await refreshSwap({ ...onchain, expiresAt: days(15) })).status
+    ).toBe('EXPIRED')
     expect(emit).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'swaps:updated', userId: 'user-1' })
     )

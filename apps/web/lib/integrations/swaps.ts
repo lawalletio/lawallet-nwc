@@ -267,8 +267,14 @@ export async function refreshSwap(swap: Swap): Promise<Swap> {
  * when the provider can't confirm it: an expired BOLT11 can't be paid, and a
  * payment made before expiry would have reached us (`/paid`) or the provider
  * long before. A late valid preimage still reopens it (markSwapPaid).
+ *
+ * On-chain waits much longer: a transaction broadcast before the deadline
+ * can sit unconfirmed for days. 14 days is Bitcoin Core's default mempool
+ * expiry; past it the order still has to leave the reconcile batch, or
+ * stuck rows would starve it.
  */
 const ABANDON_AFTER_MS = 24 * 3600_000
+const ONCHAIN_ABANDON_AFTER_MS = 14 * 24 * 3600_000
 
 async function expireIfAbandoned(
   swap: Swap,
@@ -276,10 +282,10 @@ async function expireIfAbandoned(
   touch = false
 ): Promise<Swap> {
   const abandoned =
-    swap.network !== 'bitcoin' &&
     !swap.paidAt &&
     !!swap.expiresAt &&
-    Date.now() - swap.expiresAt.getTime() > ABANDON_AFTER_MS
+    Date.now() - swap.expiresAt.getTime() >
+      (swap.network === 'bitcoin' ? ONCHAIN_ABANDON_AFTER_MS : ABANDON_AFTER_MS)
   if (!abandoned) {
     return touch
       ? prisma.swap.update({
