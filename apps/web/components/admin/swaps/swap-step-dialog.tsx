@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import {
   Banknote,
+  Bitcoin,
   Download,
   ExternalLink,
   Landmark,
@@ -35,6 +36,7 @@ import {
   type SwapProvider
 } from './swap-shared'
 import { BullReceipt } from './bull-receipt'
+import { OnchainDeposit } from './onchain-pay'
 
 export type TimelineStep = 'order' | 'payment' | 'transfer' | 'delivered'
 export type StepState = 'done' | 'active' | 'pending' | 'failed'
@@ -88,11 +90,18 @@ export function SwapStepDialog({
       description: `${provider} quoted the swap and froze the price.`,
       icon: Receipt
     },
-    payment: {
-      title: 'Lightning payment',
-      description: 'The invoice that funds the order.',
-      icon: Zap
-    },
+    payment:
+      swap.network === 'bitcoin'
+        ? {
+            title: 'On-chain payment',
+            description: 'The bitcoin transaction that funds the order.',
+            icon: Bitcoin
+          }
+        : {
+            title: 'Lightning payment',
+            description: 'The invoice that funds the order.',
+            icon: Zap
+          },
     transfer: {
       title: `${provider} bank transfer`,
       description: 'The provider wires the pesos to the recipient.',
@@ -204,15 +213,53 @@ function OrderBody({ swap }: { swap: Swap }) {
 
 function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
   const payable = phase === 'awaiting'
+  if (!swap.bolt11) {
+    return (
+      <>
+        {payable && swap.payinAddress && (
+          <OnchainDeposit
+            address={swap.payinAddress}
+            bip21={swap.bip21}
+            amountSats={swap.amountSats}
+          />
+        )}
+        <Rows>
+          <Row label="Network" value="Bitcoin on-chain" />
+          <Row label="Amount" value={formatSats(swap.amountSats)} />
+          <Row
+            label="Status"
+            value={
+              swap.paidAt
+                ? `Sent ${formatDateTime(swap.paidAt)}`
+                : phase === 'completed'
+                  ? 'Paid'
+                  : phase === 'expired'
+                    ? 'Expired unpaid'
+                    : phase === 'canceled'
+                      ? 'Canceled unpaid'
+                      : 'Waiting for the transaction'
+            }
+          />
+          {swap.expiresAt && (
+            <Row label="Send before" value={formatDateTime(swap.expiresAt)} />
+          )}
+          {swap.payinAddress && (
+            <Row label="Address" value={swap.payinAddress} mono copy />
+          )}
+        </Rows>
+      </>
+    )
+  }
+  const bolt11 = swap.bolt11
   return (
     <>
       {payable && (
         <a
-          href={`lightning:${swap.bolt11}`}
+          href={`lightning:${bolt11}`}
           className="mx-auto block w-fit rounded-xl bg-white p-3"
           aria-label="Open invoice in a Lightning wallet"
         >
-          <QRCodeSVG value={swap.bolt11.toUpperCase()} size={192} level="M" />
+          <QRCodeSVG value={bolt11.toUpperCase()} size={192} level="M" />
         </a>
       )}
       <Rows>
@@ -242,9 +289,9 @@ function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
         <p className="text-xs font-medium text-muted-foreground">Invoice</p>
         <div className="flex items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 font-mono text-xs">
-            {swap.bolt11}
+            {bolt11}
           </code>
-          <CopyButton value={swap.bolt11} label="Invoice" variant="secondary" />
+          <CopyButton value={bolt11} label="Invoice" variant="secondary" />
         </div>
       </div>
     </>

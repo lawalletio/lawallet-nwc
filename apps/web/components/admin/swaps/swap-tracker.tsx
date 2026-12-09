@@ -49,6 +49,7 @@ import {
 import { BullReceipt } from './bull-receipt'
 import { SwapStepDialog, type TimelineStep } from './swap-step-dialog'
 import { INVOICE, WalletPicker, useSwapPayment } from './swap-pay'
+import { OnchainDeposit } from './onchain-pay'
 
 /**
  * Updates arrive over SSE (`swaps:updated`, emitted whenever the server sees
@@ -70,6 +71,7 @@ const HEADLINE: Record<SwapPhase, string> = {
 const BODY: Record<SwapPhase, string> = {
   awaiting:
     'The order is created but its Lightning invoice has not been paid yet.',
+  // On-chain `awaiting` copy lives in ONCHAIN_AWAITING.
   expired: 'The invoice was never paid, so no funds moved.',
   canceled: 'You canceled this order before paying it. No funds moved.',
   transferring: 'The provider is wiring the pesos.',
@@ -77,6 +79,9 @@ const BODY: Record<SwapPhase, string> = {
   failed:
     'The provider reported a failure. Contact the community admin with the order id below.'
 }
+
+const ONCHAIN_AWAITING =
+  'The order is created. Send the bitcoin below before the deadline — the order moves on as soon as Bull Bitcoin sees the transaction.'
 
 /**
  * Live status of one swap — a timeline that updates over SSE — with the
@@ -169,7 +174,8 @@ export function SwapTracker({
     },
     {
       key: 'payment',
-      label: 'Lightning payment',
+      label:
+        swap.network === 'bitcoin' ? 'On-chain payment' : 'Lightning payment',
       detail: swap.paidAt
         ? formatDateTime(swap.paidAt)
         : phase === 'expired' || phase === 'canceled'
@@ -282,6 +288,10 @@ export function SwapTracker({
                 value={formatRate(swap.amountArs, swap.amountSats)}
               />
               <Row label="Provider" value={PROVIDER_NAMES[swap.provider]} />
+              <Row
+                label="Paid via"
+                value={swap.network === 'bitcoin' ? 'On-chain' : 'Lightning'}
+              />
               <Row label="Order" value={swap.id} mono />
             </dl>
           </div>
@@ -305,7 +315,11 @@ export function SwapTracker({
                     </Button>
                   )}
                   {phase === 'awaiting' && (
-                    <CancelOrderButton swapId={swap.id} onCanceled={refetch} />
+                    <CancelOrderButton
+                      swapId={swap.id}
+                      onchain={swap.network === 'bitcoin'}
+                      onCanceled={refetch}
+                    />
                   )}
                 </div>
               )}
@@ -381,9 +395,11 @@ export function SwapTracker({
 /** Drop an unpaid order, after a confirm. */
 function CancelOrderButton({
   swapId,
+  onchain,
   onCanceled
 }: {
   swapId: string
+  onchain?: boolean
   onCanceled: () => Promise<void>
 }) {
   const { apiClient } = useAuth()
@@ -424,8 +440,9 @@ function CancelOrderButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Cancel this order?</AlertDialogTitle>
           <AlertDialogDescription>
-            No funds have moved. Don&apos;t pay this invoice afterwards — if you
-            already scanned it elsewhere, check that wallet first.
+            {onchain
+              ? 'No funds have moved. Don’t send to this address afterwards — if you already sent, wait for Bull Bitcoin to see the transaction instead.'
+              : 'No funds have moved. Don’t pay this invoice afterwards — if you already scanned it elsewhere, check that wallet first.'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -444,8 +461,29 @@ function CancelOrderButton({
 
 const PAY_STEP = ['', 'Connecting to wallet…', 'Paying…', 'Confirming…']
 
-/** Pay a created-but-unpaid order from one of the user's wallets. */
+/** Pay a created-but-unpaid order: on-chain deposit QR, or a wallet. */
 function PayPanel({ swap }: { swap: Swap }) {
+  if (swap.network === 'bitcoin' && swap.payinAddress) {
+    return (
+      <div className="space-y-3 rounded-xl border bg-muted/30 p-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
+        <p className="text-xs text-muted-foreground">{ONCHAIN_AWAITING}</p>
+        <OnchainDeposit
+          address={swap.payinAddress}
+          bip21={swap.bip21}
+          amountSats={swap.amountSats}
+        />
+        {swap.expiresAt && (
+          <p className="text-center text-xs text-muted-foreground">
+            Send before {formatDateTime(swap.expiresAt)}
+          </p>
+        )}
+      </div>
+    )
+  }
+  return <LightningPayPanel swap={swap} />
+}
+
+function LightningPayPanel({ swap }: { swap: Swap }) {
   const payment = useSwapPayment(swap.amountSats)
   const [step, setStep] = useState(0)
   const [error, setError] = useState<string | null>(null)

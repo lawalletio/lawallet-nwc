@@ -10,6 +10,7 @@ vi.mock('@/lib/config', () => ({
 import { normalizeSwapStatus } from '@/lib/integrations/swap-provider'
 import { matchFiatTransfer, wapuProvider } from '@/lib/integrations/wapu'
 import {
+  bip21For,
   bullBitcoinProvider,
   findOrCreateRecipient
 } from '@/lib/integrations/bullbitcoin'
@@ -345,6 +346,84 @@ describe('Bull Bitcoin', () => {
     })
   })
 
+  const onchainOrder = (element: Record<string, unknown>) => {
+    const sent: Record<string, unknown>[] = []
+    server.use(
+      http.post(`${BB}/ak/api-recipients`, () =>
+        HttpResponse.json({
+          result: { elements: [{ recipientId: 'r1', claveUniform: CBU }] }
+        })
+      ),
+      http.post(`${BB}/ak/api-orders`, async ({ request }) => {
+        sent.push(((await request.json()) as { params: never }).params)
+        return HttpResponse.json({
+          result: {
+            element: {
+              orderId: 'o2',
+              bitcoinAddress: 'bc1qdeposit',
+              payinAmount: 0.0012,
+              payinCurrency: 'BTC',
+              orderStatus: 'Pending',
+              ...element
+            }
+          }
+        })
+      })
+    )
+    return sent
+  }
+
+  it('sells on-chain with a plain BIP21 when payjoin is off', async () => {
+    const sent = onchainOrder({})
+    const order = await bullBitcoinProvider('k').createSell({
+      amountArs: 20_000,
+      destination: CBU,
+      network: 'bitcoin'
+    })
+    expect(sent[0]).toEqual({
+      recipientId: 'r1',
+      bitcoinNetwork: 'bitcoin',
+      fiatAmount: 20_000
+    })
+    expect(order).toMatchObject({
+      externalId: 'o2',
+      payinAddress: 'bc1qdeposit',
+      bip21: 'bitcoin:bc1qdeposit?amount=0.0012',
+      amountSats: 120_000
+    })
+    expect(order.bolt11).toBeUndefined()
+  })
+
+  it('asks for payjoin and keeps Bull’s pj= URI verbatim', async () => {
+    const uri =
+      'bitcoin:bc1qdeposit?amount=0.0012&pj=HTTPS://PJ.BULLBITCOIN.COM/AbC'
+    const sent = onchainOrder({ bip21URI: uri })
+    const order = await bullBitcoinProvider('k').createSell({
+      amountArs: 20_000,
+      destination: CBU,
+      network: 'bitcoin',
+      payjoin: true
+    })
+    expect(sent[0]).toMatchObject({ usePayjoin: true })
+    expect(order.bip21).toBe(uri)
+  })
+
+  it('refuses an on-chain order without an address', async () => {
+    onchainOrder({ bitcoinAddress: undefined })
+    await expect(
+      bullBitcoinProvider('k').createSell({
+        amountArs: 1,
+        destination: CBU,
+        network: 'bitcoin'
+      })
+    ).rejects.toThrow(/without an address/)
+  })
+
+  it('bip21For trims the BTC amount', () => {
+    expect(bip21For('bc1q', 100_000_000)).toBe('bitcoin:bc1q?amount=1')
+    expect(bip21For('bc1q', 1)).toBe('bitcoin:bc1q?amount=0.00000001')
+  })
+
   // Shapes copied from real getOrderSummary responses.
   const summary = (element: Record<string, unknown>) =>
     server.use(
@@ -374,6 +453,23 @@ describe('Bull Bitcoin', () => {
       status: 'PENDING',
       paid: true
     })
+  })
+
+  it('counts a broadcast on-chain payin as paid, but not a Lightning one', async () => {
+    summary({
+      orderStatus: 'In progress',
+      payinStatus: 'Awaiting confirmation'
+    })
+    expect(
+      await bullBitcoinProvider('k').status({ ...order, network: 'bitcoin' })
+    ).toMatchObject({ status: 'PENDING', paid: true })
+    expect(await bullBitcoinProvider('k').status(order)).toMatchObject({
+      paid: false
+    })
+    summary({ orderStatus: 'In progress', payinStatus: 'Awaiting payment' })
+    expect(
+      await bullBitcoinProvider('k').status({ ...order, network: 'bitcoin' })
+    ).toMatchObject({ paid: false })
   })
 
   it('completes, and treats a dropped unpaid order as expired', async () => {

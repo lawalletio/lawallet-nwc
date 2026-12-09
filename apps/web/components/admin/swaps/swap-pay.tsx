@@ -77,6 +77,8 @@ export function useSwapPayment(amountSats: number | null) {
     swap: Pick<Swap, 'id' | 'bolt11'>,
     onStep?: (step: number) => void
   ) {
+    const bolt11 = swap.bolt11
+    if (!bolt11) throw new Error('This order is paid on-chain')
     let preimage: string
     onStep?.(1)
     if (method === WEBLN) {
@@ -84,13 +86,13 @@ export function useSwapPayment(amountSats: number | null) {
       if (!webln) throw new Error('No browser extension found')
       await webln.enable()
       onStep?.(2)
-      ;({ preimage } = await webln.sendPayment(swap.bolt11))
+      ;({ preimage } = await webln.sendPayment(bolt11))
     } else if (selectedWallet) {
       const { connectionString } = await apiClient.get<{
         connectionString: string
       }>(`/api/remote-wallets/${selectedWallet.id}/connection-string`)
       onStep?.(2)
-      ;({ preimage } = await payInvoice(connectionString, swap.bolt11))
+      ;({ preimage } = await payInvoice(connectionString, bolt11))
     } else {
       throw new Error('Choose a wallet first')
     }

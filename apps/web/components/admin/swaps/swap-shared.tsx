@@ -44,8 +44,13 @@ export interface Swap {
   holderName: string | null
   amountArs: number
   amountSats: number
-  bolt11: string
+  network: 'lightning' | 'bitcoin'
+  /** Lightning pay-in; null for on-chain orders. */
+  bolt11: string | null
   paymentHash: string | null
+  /** On-chain deposit address and BIP21 URI (may carry payjoin `pj=`). */
+  payinAddress: string | null
+  bip21: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
   providerStatus: string | null
   receiptUrl: string | null

@@ -137,6 +137,64 @@ describe('createSwap', () => {
   })
 })
 
+describe('createSwap on-chain', () => {
+  const onchain = {
+    ...input,
+    provider: 'bullbitcoin' as const,
+    destination: '0000003100010000000001',
+    network: 'bitcoin' as const,
+    payjoin: true
+  }
+
+  it('stores the deposit address and BIP21, no invoice', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    provider.createSell.mockResolvedValueOnce({
+      externalId: 'b1',
+      payinAddress: 'bc1qdeposit',
+      bip21: 'bitcoin:bc1qdeposit?amount=0.001&pj=https://pj',
+      amountSats: 100_000,
+      providerStatus: 'Pending',
+      expiresAt: null
+    })
+    await createSwap('user-1', onchain)
+    expect(provider.createSell).toHaveBeenCalledWith(
+      expect.objectContaining({ network: 'bitcoin', payjoin: true })
+    )
+    expect(extractAmountSats).not.toHaveBeenCalled()
+    expect(prismaMock.swap.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        network: 'bitcoin',
+        payinAddress: 'bc1qdeposit',
+        bip21: 'bitcoin:bc1qdeposit?amount=0.001&pj=https://pj',
+        amountSats: 100_000
+      })
+    })
+    const data = vi.mocked(prismaMock.swap.create).mock.calls[0][0].data
+    expect(data).not.toHaveProperty('bolt11')
+  })
+
+  it('refuses a provider without on-chain pay-in', async () => {
+    await expect(
+      createSwap('user-1', { ...onchain, provider: 'wapu' })
+    ).rejects.toMatchObject({ statusCode: 400 })
+    expect(provider.createSell).not.toHaveBeenCalled()
+  })
+
+  it('503s when the order has no address', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    provider.createSell.mockResolvedValueOnce({
+      externalId: 'b1',
+      amountSats: 100_000,
+      providerStatus: 'Pending',
+      expiresAt: null
+    })
+    await expect(createSwap('user-1', onchain)).rejects.toMatchObject({
+      statusCode: 503
+    })
+    expect(prismaMock.swap.create).not.toHaveBeenCalled()
+  })
+})
+
 describe('quoteSwaps', () => {
   it('quotes only enabled providers and isolates failures', async () => {
     vi.mocked(getIntegrationConfig).mockImplementation(
@@ -243,6 +301,14 @@ describe('refreshSwap', () => {
         data: expect.objectContaining({ status: 'EXPIRED' })
       })
     )
+    // On-chain: a transaction broadcast before the deadline may still be
+    // confirming after it, so the provider decides.
+    await refreshSwap({ ...lapsed, network: 'bitcoin' })
+    expect(prismaMock.swap.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'PENDING' })
+      })
+    )
     // Paid orders keep waiting on the provider, even past the invoice expiry.
     await refreshSwap({ ...lapsed, paidAt: new Date() })
     expect(prismaMock.swap.update).toHaveBeenLastCalledWith(
@@ -286,6 +352,12 @@ describe('markSwapPaid', () => {
       where: { id: 's1' },
       data: { paidAt: expect.any(Date), status: 'PENDING' }
     })
+  })
+
+  it('refuses an on-chain order (no invoice to prove)', async () => {
+    await expect(
+      markSwapPaid({ ...swap, bolt11: null }, preimage)
+    ).rejects.toMatchObject({ statusCode: 400 })
   })
 
   it('is idempotent once paid', async () => {
