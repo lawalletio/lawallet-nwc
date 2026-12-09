@@ -8,6 +8,7 @@ import { normalizeSwapStatus } from './swap-provider'
  *
  * Off-ramp (direct-fiat, Lightning-funded), `x-api-key` auth:
  *   0. GET  /transactions/direct-fiat/quote → read-only preview, not locked
+ *      (sats only; USDT previews go through POST /transactions/tentative-amount)
  *   1. POST /transactions/direct-fiat/tentatives → frozen price (tentative_id)
  *   2. POST /transactions/direct-fiat/tentatives/{id}/funding → BOLT11 for
  *      exactly the tentative's `total_amount_sats`
@@ -111,24 +112,22 @@ async function quote(apiKey: string, amountArs: number) {
 }
 
 /**
- * Fee-included USDT Wapu would take to wire `amountArs` pesos, deposited on
- * `network`. Wapu answers "Unsupported network" to a USDT quote without one.
+ * Fee-included USDT Wapu would take to wire `amountArs` pesos. The
+ * direct-fiat quote rejects USDT ("Unsupported network", with or without a
+ * network), so this uses the cost preview wapu-cli calls `tentative-amount`:
+ * `{ usdt_amount, fee, total_amount, exchange_rate }` — `total_amount` is
+ * fee-included. The order's own amount stays the authoritative figure.
  */
-export async function quoteUsdt(
-  apiKey: string,
-  amountArs: number,
-  network: UsdtNetwork
-) {
-  const qs = new URLSearchParams({
-    amount_ars: String(amountArs),
-    type: TRANSFER_TYPE,
-    funding_currency: 'USDT',
-    network: network.toUpperCase()
-  })
-  const d = (await wapuFetch(
-    apiKey,
-    `/transactions/direct-fiat/quote?${qs}`
-  )) as Json
+export async function quoteUsdt(apiKey: string, amountArs: number) {
+  const d = (await wapuFetch(apiKey, '/transactions/tentative-amount', {
+    method: 'POST',
+    body: {
+      amount: amountArs,
+      currency_payment: 'ARS',
+      currency_taken: 'USDT',
+      type: TRANSFER_TYPE
+    }
+  })) as Json
   const usdt = usdtAmount(d)
   if (usdt == null) throw new ServiceUnavailableError('Wapu returned no quote')
   return { usdt, arsPerUsdt: amountArs / usdt, minArs: WAPU_MIN_ARS }

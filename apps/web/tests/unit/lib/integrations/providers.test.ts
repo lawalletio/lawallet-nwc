@@ -201,31 +201,48 @@ describe('Wapu createSell', () => {
 })
 
 describe('Wapu USDT', () => {
-  it('quotes the fee-included USDT total as-is', async () => {
-    let url: URL | undefined
+  it('quotes the fee-included USDT total via tentative-amount', async () => {
+    let body: Record<string, unknown> | undefined
     server.use(
-      http.get(`${WAPU}/transactions/direct-fiat/quote`, ({ request }) => {
-        url = new URL(request.url)
-        return HttpResponse.json({ total_amount_usdt: 7.123456 })
+      http.post(
+        `${WAPU}/transactions/tentative-amount`,
+        async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>
+          // Shape per wapu-cli: total_amount = usdt_amount + fee.
+          return HttpResponse.json({
+            usdt_amount: 6.99,
+            fee: 0.14,
+            total_amount: 7.13,
+            exchange_rate: 1432.5
+          })
+        }
+      ),
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, () => {
+        throw new Error(
+          'direct-fiat quote rejects USDT ("Unsupported network")'
+        )
       })
     )
-    expect(await quoteUsdt('k', 10_000, 'arbitrum')).toEqual({
-      usdt: 7.123456,
-      arsPerUsdt: 10_000 / 7.123456,
+    expect(await quoteUsdt('k', 10_000)).toEqual({
+      usdt: 7.13,
+      arsPerUsdt: 10_000 / 7.13,
       minArs: 10_000
     })
-    // Wapu rejects a USDT quote without a network ("Unsupported network").
-    expect(url!.searchParams.get('funding_currency')).toBe('USDT')
-    expect(url!.searchParams.get('network')).toBe('ARBITRUM')
+    expect(body).toEqual({
+      amount: 10_000,
+      currency_payment: 'ARS',
+      currency_taken: 'USDT',
+      type: 'fast_fiat_transfer'
+    })
   })
 
   it('refuses a USDT quote without an amount', async () => {
     server.use(
-      http.get(`${WAPU}/transactions/direct-fiat/quote`, () =>
-        HttpResponse.json({ usdt_ars_rate: 1500 })
+      http.post(`${WAPU}/transactions/tentative-amount`, () =>
+        HttpResponse.json({ exchange_rate: 1500 })
       )
     )
-    await expect(quoteUsdt('k', 10_000, 'polygon')).rejects.toThrow(/no quote/)
+    await expect(quoteUsdt('k', 10_000)).rejects.toThrow(/no quote/)
   })
 
   it('funds the order with USDT on the picked network', async () => {
