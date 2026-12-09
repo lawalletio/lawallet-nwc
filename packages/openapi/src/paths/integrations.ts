@@ -58,15 +58,22 @@ const swapSchema = z
     holderName: z.string().nullable(),
     amountArs: z.number(),
     amountSats: z.number().int(),
-    network: z.enum(['lightning', 'bitcoin']).openapi({
-      description: 'How the sats are paid: a BOLT11 or an on-chain deposit.'
+    amountUsdt: z.number().nullable().openapi({
+      description: 'USDT to deposit, Wapu fee included (USDT orders only).'
     }),
+    network: z
+      .enum(['lightning', 'bitcoin', 'ethereum', 'polygon', 'arbitrum'])
+      .openapi({
+        description:
+          'How the order is paid: a BOLT11, an on-chain BTC deposit, or a ' +
+          'USDT deposit on an EVM network (`amountSats` is then 0).'
+      }),
     bolt11: z.string().nullable().openapi({ description: 'Lightning pay-in.' }),
     paymentHash: z.string().nullable(),
     payinAddress: z
       .string()
       .nullable()
-      .openapi({ description: 'On-chain deposit address.' }),
+      .openapi({ description: 'On-chain (BTC or USDT) deposit address.' }),
     bip21: z.string().nullable().openapi({
       description:
         'On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` ' +
@@ -80,7 +87,9 @@ const swapSchema = z
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime()
   })
-  .openapi({ description: 'A BTC (Lightning or on-chain) → ARS cash-out order.' })
+  .openapi({
+    description: 'A BTC (Lightning or on-chain) or USDT → ARS cash-out order.'
+  })
 
 const idParams = z.object({ id: integrationIdSchema })
 
@@ -140,6 +149,58 @@ registry.registerPath({
     ),
     ...commonErrorResponses,
     429: responses.rateLimited
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'post',
+  path: '/api/wallet/swaps/usdt',
+  tags: [WALLET_TAG],
+  summary: 'Create a USDT → ARS cash-out order (Wapu).',
+  description:
+    'Places a Wapu direct-fiat order funded with USDT on `network` and ' +
+    'returns its deposit address and exact `amountUsdt`. Wapu wires the ' +
+    'pesos on its own once the deposit lands; poll ' +
+    '`GET /api/wallet/swaps/{id}` to follow it.',
+  operationId: 'wallet.swaps.createUsdt',
+  security: protectedSecurity,
+  request: { body: { content: jsonContent('CreateUsdtSwap') } },
+  responses: {
+    201: inlineJsonResponse('Order created.', swapSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    413: responses.payloadTooLarge,
+    429: responses.rateLimited,
+    503: responses.serviceUnavailable
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'get',
+  path: '/api/wallet/swaps/usdt/quote',
+  tags: [WALLET_TAG],
+  summary: 'Quote a USDT → ARS cash-out (Wapu).',
+  description:
+    'USDT Wapu would take, fee included, to wire `amountArs` pesos. The ' +
+    'same on every USDT network. 404 when Wapu is not enabled.',
+  operationId: 'wallet.swaps.quoteUsdt',
+  security: protectedSecurity,
+  request: { query: z.object({ amountArs: z.coerce.number().positive() }) },
+  responses: {
+    200: inlineJsonResponse(
+      'The USDT quote.',
+      z.object({
+        usdt: z.number(),
+        arsPerUsdt: z.number(),
+        minArs: z.number()
+      })
+    ),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    429: responses.rateLimited,
+    503: responses.serviceUnavailable
   }
 })
 

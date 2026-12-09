@@ -338,6 +338,10 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'wallet.swaps.createOnchain': exclude(
     'places a payout of the user’s sats to a bank account'
   ),
+  'wallet.swaps.createUsdt': exclude(
+    'places a payout to a bank account'
+  ),
+  'wallet.swaps.quoteUsdt': READ,
   'wallet.alias.lookup': exclude(
     'reveals third parties’ bank account owner names and tax ids'
   )

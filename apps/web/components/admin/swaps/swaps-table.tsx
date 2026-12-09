@@ -19,7 +19,7 @@ import {
   PROVIDER_NAMES,
   PhaseBadge,
   formatArs,
-  formatSats,
+  formatPayin,
   swapPhase,
   type Swap,
   type SwapPhase
@@ -131,7 +131,7 @@ export function SwapsTable({
                     {formatArs(swap.amountArs)}
                   </TableCell>
                   <TableCell className="text-right text-sm tabular-nums text-muted-foreground">
-                    {formatSats(swap.amountSats)}
+                    {formatPayin(swap)}
                   </TableCell>
                   <TableCell>
                     <LiveStatus phase={phase} />

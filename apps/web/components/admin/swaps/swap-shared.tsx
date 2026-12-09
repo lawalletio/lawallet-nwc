@@ -4,6 +4,11 @@ import { BadgeCheck, Building2, Hourglass, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
+import {
+  type SwapNetwork,
+  isUsdtNetwork,
+  usdtNetworkLabel
+} from './onchain-pay'
 
 export type SwapProvider = 'bullbitcoin' | 'wapu'
 
@@ -43,12 +48,15 @@ export interface Swap {
   destination: string
   holderName: string | null
   amountArs: number
+  /** Sats to pay; 0 for a USDT order. */
   amountSats: number
-  network: 'lightning' | 'bitcoin'
+  /** USDT to deposit (USDT orders only). */
+  amountUsdt: number | null
+  network: SwapNetwork
   /** Lightning pay-in; null for on-chain orders. */
   bolt11: string | null
   paymentHash: string | null
-  /** On-chain deposit address and BIP21 URI (may carry payjoin `pj=`). */
+  /** On-chain (BTC/USDT) deposit address; BTC BIP21 URI (may carry `pj=`). */
   payinAddress: string | null
   bip21: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
@@ -124,6 +132,28 @@ export const formatSatRate = (arsPerSat: number) =>
 /** sats/ARS ticker from an order's amount pair. */
 export const formatRate = (ars: number, sats: number) =>
   sats > 0 ? formatSatRate(ars / sats) : '—'
+
+/** What the order costs the user: "12,345 sats" or "7.13 USDT". */
+export const formatPayin = (swap: Pick<Swap, 'amountSats' | 'amountUsdt'>) =>
+  swap.amountUsdt != null
+    ? `${swap.amountUsdt} USDT`
+    : formatSats(swap.amountSats)
+
+/** Rate row for an order: per sat, or per USDT. */
+export const formatSwapRate = (
+  swap: Pick<Swap, 'amountArs' | 'amountSats' | 'amountUsdt'>
+) =>
+  swap.amountUsdt
+    ? `1 USDT = ${formatArs(swap.amountArs / swap.amountUsdt)}`
+    : formatRate(swap.amountArs, swap.amountSats)
+
+/** "Lightning" / "On-chain" / "USDT · Polygon". */
+export const railLabel = (network: SwapNetwork) =>
+  isUsdtNetwork(network)
+    ? `USDT · ${usdtNetworkLabel(network)}`
+    : network === 'bitcoin'
+      ? 'On-chain'
+      : 'Lightning'
 
 /** CUIT of a person (F) is XX-DNI-X; companies have no DNI. */
 export function ownerDocument(owner?: BankAccount['owners'][number]) {

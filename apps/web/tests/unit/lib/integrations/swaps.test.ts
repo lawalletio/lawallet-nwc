@@ -22,8 +22,10 @@ const provider = vi.hoisted(() => ({
 vi.mock('@/lib/integrations/bullbitcoin', () => ({
   bullBitcoinProvider: vi.fn(() => provider)
 }))
+const quoteUsdt = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/integrations/wapu', () => ({
-  wapuProvider: vi.fn(() => provider)
+  wapuProvider: vi.fn(() => provider),
+  quoteUsdt
 }))
 vi.mock('@/lib/invoice-utils', () => ({
   extractAmountSats: vi.fn(),
@@ -38,6 +40,7 @@ import {
   listSwapsPage,
   markSwapPaid,
   quoteSwaps,
+  quoteUsdtSwap,
   reconcilePendingSwaps,
   refreshSwap
 } from '@/lib/integrations/swaps'
@@ -195,6 +198,71 @@ describe('createSwap on-chain', () => {
   })
 })
 
+describe('createSwap USDT', () => {
+  const usdt = { ...input, network: 'polygon' as const }
+
+  it('stores the deposit address and USDT amount, no invoice', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    provider.createSell.mockResolvedValueOnce({
+      externalId: 'dep-3',
+      payinAddress: '0xabc',
+      amountUsdt: 7.13,
+      amountSats: 0,
+      providerStatus: 'FUNDING_ISSUED',
+      expiresAt: null
+    })
+    await createSwap('user-1', usdt)
+    expect(provider.createSell).toHaveBeenCalledWith(
+      expect.objectContaining({ network: 'polygon' })
+    )
+    expect(prismaMock.swap.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        provider: 'wapu',
+        network: 'polygon',
+        payinAddress: '0xabc',
+        amountUsdt: 7.13,
+        amountSats: 0
+      })
+    })
+  })
+
+  it('refuses USDT with Bull Bitcoin', async () => {
+    await expect(
+      createSwap('user-1', { ...usdt, provider: 'bullbitcoin' })
+    ).rejects.toMatchObject({ statusCode: 400 })
+    expect(provider.createSell).not.toHaveBeenCalled()
+  })
+
+  it('503s when the order has neither sats nor USDT', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    provider.createSell.mockResolvedValueOnce({
+      externalId: 'dep-3',
+      payinAddress: '0xabc',
+      amountSats: 0,
+      providerStatus: 'FUNDING_ISSUED',
+      expiresAt: null
+    })
+    await expect(createSwap('user-1', usdt)).rejects.toMatchObject({
+      statusCode: 503
+    })
+  })
+})
+
+describe('quoteUsdtSwap', () => {
+  it('is null when Wapu is off, else Wapu’s USDT quote', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValueOnce(off as any)
+    expect(await quoteUsdtSwap(20_000)).toBeNull()
+    vi.mocked(getIntegrationConfig).mockResolvedValueOnce(on as any)
+    quoteUsdt.mockResolvedValueOnce({ usdt: 14, arsPerUsdt: 1428, minArs: 1 })
+    expect(await quoteUsdtSwap(20_000)).toEqual({
+      usdt: 14,
+      arsPerUsdt: 1428,
+      minArs: 1
+    })
+    expect(quoteUsdt).toHaveBeenCalledWith('k', 20_000)
+  })
+})
+
 describe('quoteSwaps', () => {
   it('quotes only enabled providers and isolates failures', async () => {
     vi.mocked(getIntegrationConfig).mockImplementation(
@@ -218,6 +286,7 @@ describe('refreshSwap', () => {
     id: 's1',
     provider: 'wapu',
     externalId: 'dep',
+    network: 'lightning',
     amountArs: 20_000,
     status: 'PENDING',
     receiptUrl: null,
@@ -304,6 +373,13 @@ describe('refreshSwap', () => {
     // On-chain: a transaction broadcast before the deadline may still be
     // confirming after it, so the provider decides.
     await refreshSwap({ ...lapsed, network: 'bitcoin' })
+    expect(prismaMock.swap.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'PENDING' })
+      })
+    )
+    // Same for a USDT deposit.
+    await refreshSwap({ ...lapsed, network: 'polygon' })
     expect(prismaMock.swap.update).toHaveBeenLastCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: 'PENDING' })

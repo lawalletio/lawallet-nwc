@@ -1,4 +1,5 @@
 import { ServiceUnavailableError, ValidationError } from '@/types/server/errors'
+import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import type { SwapProvider } from './swap-provider'
 import { normalizeSwapStatus } from './swap-provider'
 
@@ -10,6 +11,13 @@ import { normalizeSwapStatus } from './swap-provider'
  *   1. POST /transactions/direct-fiat/tentatives → frozen price (tentative_id)
  *   2. POST /transactions/direct-fiat/tentatives/{id}/funding → BOLT11 for
  *      exactly the tentative's `total_amount_sats`
+ *
+ * USDT pay-in: the same order with `funding_method: 'USDT'` and an EVM
+ * `network` returns a deposit address instead of a BOLT11. Wapu wires the
+ * pesos on its own once the USDT lands — there is nothing for us to trigger.
+ * Networks per Wapu's CLI (direct-payment): ETHEREUM, POLYGON, ARBITRUM.
+ * USDT field names below are best guesses (`pick` takes the first present);
+ * an order without an address or amount is refused, never shown half-built.
  */
 
 const BASE = 'https://be-prod.wapu.app'
@@ -101,6 +109,39 @@ async function quote(apiKey: string, amountArs: number) {
     minArs: WAPU_MIN_ARS
   }
 }
+
+/** Fee-included USDT Wapu would take to wire `amountArs` pesos. */
+export async function quoteUsdt(apiKey: string, amountArs: number) {
+  const qs = new URLSearchParams({
+    amount_ars: String(amountArs),
+    type: TRANSFER_TYPE,
+    funding_currency: 'USDT'
+  })
+  const d = (await wapuFetch(
+    apiKey,
+    `/transactions/direct-fiat/quote?${qs}`
+  )) as Json
+  const usdt = usdtAmount(d)
+  if (usdt == null) throw new ServiceUnavailableError('Wapu returned no quote')
+  return { usdt, arsPerUsdt: amountArs / usdt, minArs: WAPU_MIN_ARS }
+}
+
+/** The USDT total on a Wapu quote/order, verbatim (never rebuilt). */
+function usdtAmount(o: Json): number | undefined {
+  const n = num(
+    pick(o, [
+      'total_amount_usdt',
+      'funding_amount_usdt',
+      'total_amount',
+      'funding_amount',
+      'amount_usdt'
+    ])
+  )
+  return n != null && n > 0 ? n : undefined
+}
+
+const isUsdtNetwork = (n?: string): n is UsdtNetwork =>
+  n === 'ethereum' || n === 'polygon' || n === 'arbitrum'
 
 /**
  * Wapu timestamps: transactions use naive "YYYY-MM-DD HH:mm:ss" in Argentina
@@ -208,10 +249,14 @@ export function wapuProvider(
   return {
     quote: amountArs => quote(apiKey, amountArs),
 
-    async createSell({ amountArs, destination, holderName }) {
+    async createSell({ amountArs, destination, holderName, network }) {
       if (amountArs < WAPU_MIN_ARS) {
         throw new ValidationError(`Wapu minimum is ARS ${WAPU_MIN_ARS}`)
       }
+      if (network === 'bitcoin') {
+        throw new ValidationError('Wapu has no on-chain Bitcoin pay-in')
+      }
+      const usdt = isUsdtNetwork(network)
       const tentative = (await wapuFetch(
         apiKey,
         '/transactions/direct-fiat/tentatives',
@@ -222,8 +267,8 @@ export function wapuProvider(
             type: TRANSFER_TYPE,
             alias: destination,
             receiver_name: holderName ?? '',
-            funding_method: 'LIGHTNING',
-            network: 'LIGHTNING'
+            funding_method: usdt ? 'USDT' : 'LIGHTNING',
+            network: usdt ? network.toUpperCase() : 'LIGHTNING'
           }
         }
       )) as Json
@@ -235,6 +280,38 @@ export function wapuProvider(
         `/transactions/direct-fiat/tentatives/${encodeURIComponent(id)}/funding`,
         { method: 'POST', body: {} }
       )) as Json
+      const base = {
+        externalId:
+          pick<string>(funding, [
+            'funding_transaction_id',
+            'deposit_transaction_id',
+            'transaction_id'
+          ]) ?? id,
+        providerStatus: pick<string>(funding, ['status']) ?? 'Pending',
+        // Wapu's order deadline (on the tentative; /funding omits it);
+        // createSwap keeps the earlier of this and the invoice expiry.
+        expiresAt:
+          artToDate(pick(funding, ['expires_at', 'expiration_date'])) ??
+          artToDate(tentative.expires_at)
+      }
+
+      if (usdt) {
+        const address = pick<string>(funding, [
+          'deposit_address',
+          'funding_address',
+          'wallet_address',
+          'address'
+        ])
+        // The tentative's frozen price is the binding amount.
+        const amountUsdt = usdtAmount(tentative) ?? usdtAmount(funding)
+        if (!address || !amountUsdt) {
+          throw new ServiceUnavailableError(
+            'Wapu order came back without a USDT deposit address or amount'
+          )
+        }
+        return { ...base, payinAddress: address, amountUsdt, amountSats: 0 }
+      }
+
       const bolt11 = pick<string>(funding, [
         'lightning_pr',
         'lnurl_pr_invoice',
@@ -247,21 +324,13 @@ export function wapuProvider(
         )
       }
       return {
-        externalId:
-          pick<string>(funding, ['funding_transaction_id', 'transaction_id']) ??
-          id,
+        ...base,
         bolt11,
         // The tentative's frozen price is the binding amount.
         amountSats:
           num(tentative.total_amount_sats) ??
           num(pick(funding, ['total_amount_sats', 'funding_amount_sat'])) ??
-          0,
-        providerStatus: pick<string>(funding, ['status']) ?? 'Pending',
-        // Wapu's order deadline (on the tentative; /funding omits it);
-        // createSwap keeps the earlier of this and the invoice expiry.
-        expiresAt:
-          artToDate(pick(funding, ['expires_at', 'expiration_date'])) ??
-          artToDate(tentative.expires_at)
+          0
       }
     },
 

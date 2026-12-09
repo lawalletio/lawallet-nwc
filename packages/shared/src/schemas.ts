@@ -2081,6 +2081,20 @@ export const createOnchainSwapSchema = createSwapSchema
   })
 export type CreateOnchainSwapRequest = z.infer<typeof createOnchainSwapSchema>
 
+/** Networks Wapu takes a USDT deposit on for a direct ARS payout. */
+export const usdtNetworkSchema = z.enum(['ethereum', 'polygon', 'arbitrum'])
+export type UsdtNetwork = z.infer<typeof usdtNetworkSchema>
+
+/**
+ * Body of `POST /api/wallet/swaps/usdt` — a USDT → ARS order. Wapu only:
+ * it returns a deposit address, and wires the pesos as soon as the USDT
+ * lands on `network`.
+ */
+export const createUsdtSwapSchema = createSwapSchema
+  .omit({ provider: true })
+  .extend({ network: usdtNetworkSchema })
+export type CreateUsdtSwapRequest = z.infer<typeof createUsdtSwapSchema>
+
 export const swapIdParam = z.object({
   id: z.string().min(1, 'Swap ID is required')
 })
