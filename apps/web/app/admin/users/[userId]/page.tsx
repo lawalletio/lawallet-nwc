@@ -48,6 +48,8 @@ import { EditProfileDialog } from '@/components/admin/edit-profile-dialog'
 import { RelayEditorDialog } from '@/components/admin/relay-editor-dialog'
 import { ImpersonateUserButton } from '@/components/admin/impersonate-user-button'
 import { useAuth } from '@/components/admin/auth-context'
+import { VerifiedBadge } from '@/components/shared/verified-badge'
+import { useVerifiedNip05 } from '@/lib/client/nip05-claim-status'
 import {
   truncateNpub,
   formatRelativeTime,
@@ -107,6 +109,8 @@ export default function UserDetailPage({
 
   const canManageRoles = isAuthorized(Permission.USERS_MANAGE_ROLES)
   const isSelf = user?.pubkey === callerPubkey
+  // The verified state is the caller's own, so it only shows on their profile.
+  const verifiedNip05 = useVerifiedNip05()
   const isAdmin = callerRole === Role.ADMIN
   // Permission to open an address row: viewing yourself or any ADMIN
   // viewing anyone. Non-admins viewing another user keep the read-only
@@ -269,6 +273,14 @@ export default function UserDetailPage({
                     <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 opacity-0 transition-all duration-200 group-hover:bg-black/50 group-hover:opacity-100 group-focus-visible:bg-black/50 group-focus-visible:opacity-100">
                       <Camera className="size-5 text-white" />
                     </span>
+                    {verifiedNip05 && (
+                      <span className="pointer-events-none absolute bottom-0 right-0 grid place-items-center rounded-full bg-card p-0.5 sm:bottom-0.5 sm:right-0.5">
+                        <VerifiedBadge
+                          label={`Verified as ${verifiedNip05}`}
+                          className="size-6 sm:size-7"
+                        />
+                      </span>
+                    )}
                   </button>
                 ) : (
                   <Avatar className="absolute -top-10 left-4 size-20 shrink-0 ring-4 ring-card sm:-top-12 sm:left-6 sm:size-24">
