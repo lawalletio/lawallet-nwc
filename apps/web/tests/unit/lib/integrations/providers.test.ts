@@ -209,12 +209,14 @@ describe('Wapu USDT', () => {
         return HttpResponse.json({ total_amount_usdt: 7.123456 })
       })
     )
-    expect(await quoteUsdt('k', 10_000)).toEqual({
+    expect(await quoteUsdt('k', 10_000, 'arbitrum')).toEqual({
       usdt: 7.123456,
       arsPerUsdt: 10_000 / 7.123456,
       minArs: 10_000
     })
+    // Wapu rejects a USDT quote without a network ("Unsupported network").
     expect(url!.searchParams.get('funding_currency')).toBe('USDT')
+    expect(url!.searchParams.get('network')).toBe('ARBITRUM')
   })
 
   it('refuses a USDT quote without an amount', async () => {
@@ -223,7 +225,7 @@ describe('Wapu USDT', () => {
         HttpResponse.json({ usdt_ars_rate: 1500 })
       )
     )
-    await expect(quoteUsdt('k', 10_000)).rejects.toThrow(/no quote/)
+    await expect(quoteUsdt('k', 10_000, 'polygon')).rejects.toThrow(/no quote/)
   })
 
   it('funds the order with USDT on the picked network', async () => {
