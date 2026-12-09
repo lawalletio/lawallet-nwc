@@ -18,6 +18,8 @@ describe('nip05ClaimTag', () => {
     expect(nip05ClaimTag('example.com')).toBeNull()
     expect(nip05ClaimTag('@example.com')).toBeNull()
     expect(nip05ClaimTag('bob@')).toBeNull()
+    expect(nip05ClaimTag('  @example.com')).toBeNull()
+    expect(nip05ClaimTag('bob@  ')).toBeNull()
   })
 })
 
@@ -38,6 +40,17 @@ describe('withNip05Claim', () => {
     )
     expect(tags).toEqual([github, ['i', 'nip05:example.com', 'bob']])
     expect(hasNip05Claim(tags, 'BOB@example.com')).toBe(true)
+  })
+
+  it('refuses to build a claim from a malformed address', () => {
+    expect(() => withNip05Claim([github], 'example.com')).toThrow(
+      'Not a NIP-05 identifier'
+    )
+    expect(hasNip05Claim([github], 'example.com')).toBe(false)
+  })
+
+  it('ignores short tags while matching', () => {
+    expect(hasNip05Claim([['i'], ['p', 'x']], 'bob@example.com')).toBe(false)
   })
 
   it('treats another name on the same domain as a different claim', () => {
