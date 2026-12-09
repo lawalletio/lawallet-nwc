@@ -27417,7 +27417,7 @@
           "Cash-out"
         ],
         "summary": "Quote a USDT → ARS cash-out (Wapu).",
-        "description": "USDT Wapu would take, fee included, to wire `amountArs` pesos. The same on every USDT network. 404 when Wapu is not enabled.",
+        "description": "USDT Wapu would take, fee included, to wire `amountArs` pesos from a deposit on `network` (default polygon). 404 when Wapu is not enabled.",
         "operationId": "wallet.swaps.quoteUsdt",
         "security": [
           {
@@ -27435,6 +27435,19 @@
             },
             "required": true,
             "name": "amountArs",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ethereum",
+                "polygon",
+                "arbitrum"
+              ]
+            },
+            "required": false,
+            "name": "network",
             "in": "query"
           }
         ],

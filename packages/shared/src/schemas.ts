@@ -2095,6 +2095,14 @@ export const createUsdtSwapSchema = createSwapSchema
   .extend({ network: usdtNetworkSchema })
 export type CreateUsdtSwapRequest = z.infer<typeof createUsdtSwapSchema>
 
+/**
+ * Query of `GET /api/wallet/swaps/usdt/quote`. Wapu prices a USDT order per
+ * network (it rejects a USDT quote without one), so the quote takes it too.
+ */
+export const usdtSwapQuoteQuerySchema = swapQuoteQuerySchema.extend({
+  network: usdtNetworkSchema.default('polygon')
+})
+
 export const swapIdParam = z.object({
   id: z.string().min(1, 'Swap ID is required')
 })

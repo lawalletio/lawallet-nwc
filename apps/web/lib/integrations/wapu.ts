@@ -110,12 +110,20 @@ async function quote(apiKey: string, amountArs: number) {
   }
 }
 
-/** Fee-included USDT Wapu would take to wire `amountArs` pesos. */
-export async function quoteUsdt(apiKey: string, amountArs: number) {
+/**
+ * Fee-included USDT Wapu would take to wire `amountArs` pesos, deposited on
+ * `network`. Wapu answers "Unsupported network" to a USDT quote without one.
+ */
+export async function quoteUsdt(
+  apiKey: string,
+  amountArs: number,
+  network: UsdtNetwork
+) {
   const qs = new URLSearchParams({
     amount_ars: String(amountArs),
     type: TRANSFER_TYPE,
-    funding_currency: 'USDT'
+    funding_currency: 'USDT',
+    network: network.toUpperCase()
   })
   const d = (await wapuFetch(
     apiKey,

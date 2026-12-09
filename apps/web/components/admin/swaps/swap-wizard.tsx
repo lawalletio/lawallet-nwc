@@ -179,27 +179,31 @@ export function SwapWizard({
   // Wapu's USDT price for the amount, once USDT is picked. `usdt: null`
   // means the quote failed; a stale answer reads as "still loading".
   const [usdtResult, setUsdtResult] = useState<{
-    amount: number
+    key: string
     usdt: number | null
     arsPerUsdt: number | null
   } | null>(null)
+  const usdtKey = `${quoteKey}|${network}`
   useEffect(() => {
     if (step !== 'amount' || !usdt || quoteKey <= 0) return
     let cancelled = false
     apiClient
       .get<{ usdt: number; arsPerUsdt: number }>(
-        `/api/wallet/swaps/usdt/quote?amountArs=${quoteKey}`
+        `/api/wallet/swaps/usdt/quote?amountArs=${quoteKey}&network=${network}`
       )
       .catch(() => ({ usdt: null, arsPerUsdt: null }))
       .then(q => {
-        if (!cancelled) setUsdtResult({ amount: quoteKey, ...q })
+        if (!cancelled) setUsdtResult({ key: usdtKey, ...q })
       })
     return () => {
       cancelled = true
     }
-  }, [apiClient, quoteKey, step, usdt])
+  }, [apiClient, quoteKey, step, usdt, network, usdtKey])
   const usdtQuote =
-    usdt && usdtResult?.amount === amountArs && amountArs > 0
+    usdt &&
+    quoteKey === amountArs &&
+    amountArs > 0 &&
+    usdtResult?.key === usdtKey
       ? usdtResult
       : null
 
