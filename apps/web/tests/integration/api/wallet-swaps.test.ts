@@ -269,6 +269,21 @@ describe('USDT cash-out (Wapu)', () => {
     })
   })
 
+  it('404s for a caller without an account', async () => {
+    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    const res = await PostUsdt(
+      createNextRequest(url, {
+        method: 'POST',
+        body: {
+          amountArs: 20000,
+          destination: 'mi.alias.mp',
+          network: 'polygon'
+        }
+      })
+    )
+    expect(res.status).toBe(404)
+  })
+
   it('rejects a network Wapu does not take USDT on', async () => {
     wapuOn()
     const res = await PostUsdt(

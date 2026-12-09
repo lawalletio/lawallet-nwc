@@ -263,6 +263,23 @@ describe('Wapu USDT', () => {
     expect(order.bolt11).toBeUndefined()
   })
 
+  it('falls back to the funding USDT amount', async () => {
+    server.use(
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({ uuid: 't-5' })
+      ),
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-5/funding`, () =>
+        HttpResponse.json({ deposit_address: '0xdef', funding_amount: '7.5' })
+      )
+    )
+    const order = await wapuProvider('k').createSell({
+      amountArs: 10_000,
+      destination: CBU,
+      network: 'ethereum'
+    })
+    expect(order).toMatchObject({ payinAddress: '0xdef', amountUsdt: 7.5 })
+  })
+
   it('refuses a USDT order that came back without an address', async () => {
     server.use(
       http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
