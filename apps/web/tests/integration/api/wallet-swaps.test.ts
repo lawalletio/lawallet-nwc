@@ -51,7 +51,10 @@ vi.mock('@/lib/integrations/alias', async importActual => ({
   lookupAlias: vi.fn()
 }))
 
+import { http, HttpResponse } from 'msw'
+import { server } from '@/tests/mocks/server'
 import { POST } from '@/app/api/wallet/swaps/route'
+import { POST as PostOnchain } from '@/app/api/wallet/swaps/onchain/route'
 import { GET as GetOne } from '@/app/api/wallet/swaps/[id]/route'
 import { GET as Alias } from '@/app/api/wallet/alias/[query]/route'
 import { GET as Receipt } from '@/app/api/wallet/swaps/[id]/receipt/route'
@@ -96,6 +99,100 @@ describe('POST /api/wallet/swaps', () => {
       })
     )
     expect(res.status).toBe(400)
+  })
+})
+
+describe('POST /api/wallet/swaps/onchain', () => {
+  const CBU = '0000003100010000000001'
+  const url = 'http://localhost:3000/api/wallet/swaps/onchain'
+
+  it('places a Bull Bitcoin on-chain order and returns the deposit', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue({
+      enabled: true,
+      configured: true,
+      values: { bullbitcoin_api_key: 'k' }
+    } as any)
+    let params: Record<string, unknown> = {}
+    server.use(
+      http.post('https://api.bullbitcoin.com/ak/api-recipients', () =>
+        HttpResponse.json({
+          result: { elements: [{ recipientId: 'r1', claveUniform: CBU }] }
+        })
+      ),
+      http.post(
+        'https://api.bullbitcoin.com/ak/api-orders',
+        async ({ request }) => {
+          params = ((await request.json()) as { params: never }).params
+          return HttpResponse.json({
+            result: {
+              element: {
+                orderId: 'b1',
+                bitcoinAddress: 'bc1qdeposit',
+                bip21URI: 'bitcoin:bc1qdeposit?amount=0.001&pj=https://pj',
+                payinAmount: 0.001,
+                payinCurrency: 'BTC',
+                orderStatus: 'In progress'
+              }
+            }
+          })
+        }
+      )
+    )
+    vi.mocked(prismaMock.swap.create).mockImplementation((async ({
+      data
+    }: any) => ({
+      id: 's1',
+      status: 'PENDING',
+      receiptUrl: null,
+      paidAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      bolt11: null,
+      ...data
+    })) as any)
+
+    const res = await PostOnchain(
+      createNextRequest(url, {
+        method: 'POST',
+        body: { amountArs: 20000, destination: CBU, payjoin: true }
+      })
+    )
+    expect(res.status).toBe(201)
+    expect(params).toMatchObject({
+      bitcoinNetwork: 'bitcoin',
+      usePayjoin: true,
+      fiatAmount: 20000
+    })
+    expect(await res.json()).toMatchObject({
+      provider: 'bullbitcoin',
+      network: 'bitcoin',
+      bolt11: null,
+      paymentHash: null,
+      payinAddress: 'bc1qdeposit',
+      bip21: 'bitcoin:bc1qdeposit?amount=0.001&pj=https://pj',
+      amountSats: 100_000
+    })
+  })
+
+  it('404s for a caller without an account', async () => {
+    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    const res = await PostOnchain(
+      createNextRequest(url, {
+        method: 'POST',
+        body: { amountArs: 20000, destination: CBU }
+      })
+    )
+    expect(res.status).toBe(404)
+  })
+
+  it('404s when Bull Bitcoin is not enabled', async () => {
+    const res = await PostOnchain(
+      createNextRequest(url, {
+        method: 'POST',
+        body: { amountArs: 20000, destination: CBU }
+      })
+    )
+    expect(res.status).toBe(404)
   })
 })
 
@@ -144,6 +241,18 @@ describe('GET /api/wallet/swaps/[id]/receipt', () => {
       createNextRequest('http://localhost:3000/api/wallet/swaps/s1/receipt'),
       createParamsPromise({ id: 's1' })
     )
+
+  it('returns a PDF for an on-chain swap (no invoice)', async () => {
+    vi.mocked(prismaMock.swap.findFirst).mockResolvedValue({
+      ...bull,
+      bolt11: null,
+      network: 'bitcoin',
+      payinAddress: 'bc1qdeposit'
+    } as any)
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/pdf')
+  })
 
   it('returns a PDF for the owner’s completed Bull Bitcoin swap', async () => {
     vi.mocked(prismaMock.swap.findFirst).mockResolvedValue(bull as any)

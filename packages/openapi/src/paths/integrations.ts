@@ -58,8 +58,20 @@ const swapSchema = z
     holderName: z.string().nullable(),
     amountArs: z.number(),
     amountSats: z.number().int(),
-    bolt11: z.string(),
+    network: z.enum(['lightning', 'bitcoin']).openapi({
+      description: 'How the sats are paid: a BOLT11 or an on-chain deposit.'
+    }),
+    bolt11: z.string().nullable().openapi({ description: 'Lightning pay-in.' }),
     paymentHash: z.string().nullable(),
+    payinAddress: z
+      .string()
+      .nullable()
+      .openapi({ description: 'On-chain deposit address.' }),
+    bip21: z.string().nullable().openapi({
+      description:
+        'On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` ' +
+        'endpoint when the order was created with `payjoin`.'
+    }),
     status: z.enum(['PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'CANCELED']),
     providerStatus: z.string().nullable(),
     receiptUrl: z.string().nullable(),
@@ -68,7 +80,7 @@ const swapSchema = z
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime()
   })
-  .openapi({ description: 'A Lightning → ARS cash-out order.' })
+  .openapi({ description: 'A BTC (Lightning or on-chain) → ARS cash-out order.' })
 
 const idParams = z.object({ id: integrationIdSchema })
 
@@ -203,6 +215,31 @@ registry.registerPath({
   operationId: 'wallet.swaps.create',
   security: protectedSecurity,
   request: { body: { content: jsonContent('CreateSwap') } },
+  responses: {
+    201: inlineJsonResponse('Order created.', swapSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    413: responses.payloadTooLarge,
+    429: responses.rateLimited,
+    503: responses.serviceUnavailable
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'post',
+  path: '/api/wallet/swaps/onchain',
+  tags: [WALLET_TAG],
+  summary: 'Create an on-chain BTC → ARS cash-out order (Bull Bitcoin).',
+  description:
+    'Places a Bull Bitcoin sell order paid on-chain and returns its deposit ' +
+    'address and BIP21 URI. With `payjoin`, the URI carries a BIP77 payjoin ' +
+    'endpoint. The user sends from any on-chain wallet, then polls ' +
+    '`GET /api/wallet/swaps/{id}`; the swap counts as paid once Bull ' +
+    'Bitcoin sees the transaction.',
+  operationId: 'wallet.swaps.createOnchain',
+  security: protectedSecurity,
+  request: { body: { content: jsonContent('CreateOnchainSwap') } },
   responses: {
     201: inlineJsonResponse('Order created.', swapSchema),
     ...commonErrorResponses,

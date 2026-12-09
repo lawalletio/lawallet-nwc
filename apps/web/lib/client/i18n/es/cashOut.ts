@@ -43,7 +43,24 @@ export const cashOut: typeof En = {
   completedBody: 'La transferencia bancaria se completó.',
   failedBody:
     'El proveedor informó un error. Contactá al admin de la comunidad con esta orden.',
-  expiredBody: 'La factura no se pagó, así que no se movieron fondos.',
+  expiredBody: 'La orden no se pagó, así que no se movieron fondos.',
+  onchain: {
+    payWith: 'Pagar con',
+    lightning: 'Lightning',
+    onchain: 'On-chain',
+    payjoin: 'Usar payjoin',
+    payjoinHint:
+      'Bull Bitcoin suma una entrada propia a tu transacción, lo que rompe las suposiciones habituales del análisis de cadena. Las billeteras sin payjoin envían normalmente.',
+    sendExactly: 'Enviá exactamente este monto a la dirección de abajo.',
+    address: 'Dirección',
+    amount: 'Monto',
+    scanHint:
+      'Escaneá con cualquier billetera Bitcoin. Esta pantalla se actualiza cuando Bull Bitcoin ve la transacción.',
+    payjoinOn: 'Payjoin activado'
+  },
+  bullOnly: 'Solo Lightning',
+  sendBefore: (when: string) => `Enviá antes de las ${when}`,
+  waitingTx: 'Esperando tu transacción…',
   receipt: 'Ver comprobante',
   done: 'Listo'
 }

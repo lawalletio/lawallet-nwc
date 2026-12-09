@@ -77,6 +77,7 @@ import {
   userIdParam,
   walletAddressUsernameParam,
   createSwapSchema,
+  createOnchainSwapSchema,
   updateIntegrationSchema
 } from '@lawallet-nwc/shared'
 import { z } from 'zod'
@@ -673,6 +674,16 @@ export const CreateSwap = registry.register(
       'A Lightning → ARS cash-out. `destination` is a 22-digit CBU/CVU or a ' +
       'bank alias; Bull Bitcoin needs a CBU/CVU (an alias is resolved through ' +
       'the alias integration when it is enabled).'
+  })
+)
+
+export const CreateOnchainSwap = registry.register(
+  'CreateOnchainSwap',
+  createOnchainSwapSchema.openapi({
+    description:
+      'An on-chain BTC → ARS cash-out through Bull Bitcoin. Same fields as ' +
+      '`CreateSwap` minus `provider`, plus `payjoin` to request a BIP77 ' +
+      'payjoin pay-in.'
   })
 )
 

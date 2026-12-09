@@ -40,7 +40,24 @@ export const cashOut = {
   completedBody: 'The bank transfer was completed.',
   failedBody:
     'The provider reported a failure. Contact the community admin with this order.',
-  expiredBody: 'The invoice was never paid, so no funds moved.',
+  expiredBody: 'The order was never paid, so no funds moved.',
+  onchain: {
+    payWith: 'Pay with',
+    lightning: 'Lightning',
+    onchain: 'On-chain',
+    payjoin: 'Use payjoin',
+    payjoinHint:
+      'Bull Bitcoin adds its own input to your transaction, which breaks common chain-analysis assumptions. Wallets without payjoin just send normally.',
+    sendExactly: 'Send exactly this amount to the address below.',
+    address: 'Address',
+    amount: 'Amount',
+    scanHint:
+      'Scan with any Bitcoin wallet. This screen updates once Bull Bitcoin sees the transaction.',
+    payjoinOn: 'Payjoin enabled'
+  },
+  bullOnly: 'Lightning only',
+  sendBefore: (when: string) => `Send before ${when}`,
+  waitingTx: 'Waiting for your transaction…',
   receipt: 'View receipt',
   done: 'Done'
 }
