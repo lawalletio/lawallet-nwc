@@ -600,11 +600,14 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                     {avatarFallback}
                   </AvatarFallback>
                 </Avatar>
-                <div className="flex flex-col min-w-0">
+                <div className="flex min-w-0 flex-1 flex-col">
                   <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
                     <span className="truncate">{displayName}</span>
                     {verifiedNip05 && (
-                      <VerifiedBadge label={`Verified as ${verifiedNip05}`} />
+                      <VerifiedBadge
+                        label={`Verified as ${verifiedNip05}`}
+                        className="ml-auto"
+                      />
                     )}
                   </span>
                   {loginMethodLabel && (
@@ -615,7 +618,7 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                 </div>
               </Link>
             ) : (
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Avatar className="size-8 shrink-0">
                   {profile?.picture && (
                     <AvatarImage src={profile.picture} alt={displayName} />
@@ -624,11 +627,14 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                     {avatarFallback}
                   </AvatarFallback>
                 </Avatar>
-                <div className="flex flex-col min-w-0">
+                <div className="flex min-w-0 flex-1 flex-col">
                   <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
                     <span className="truncate">{displayName}</span>
                     {verifiedNip05 && (
-                      <VerifiedBadge label={`Verified as ${verifiedNip05}`} />
+                      <VerifiedBadge
+                        label={`Verified as ${verifiedNip05}`}
+                        className="ml-auto"
+                      />
                     )}
                   </span>
                   {loginMethodLabel && (
