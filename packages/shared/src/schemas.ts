@@ -2065,6 +2065,22 @@ export const createSwapSchema = z.object({
 })
 export type CreateSwapRequest = z.infer<typeof createSwapSchema>
 
+/**
+ * Body of `POST /api/wallet/swaps/onchain` — an on-chain BTC → ARS order.
+ * Bull Bitcoin only (Wapu has no on-chain pay-in).
+ */
+export const createOnchainSwapSchema = createSwapSchema
+  .omit({ provider: true })
+  .extend({
+    /**
+     * Ask Bull Bitcoin to receive through payjoin (BIP77): the order then
+     * carries a `bip21` URI with a `pj=` endpoint. Wallets without payjoin
+     * support pay it as a plain transaction.
+     */
+    payjoin: z.boolean().default(false)
+  })
+export type CreateOnchainSwapRequest = z.infer<typeof createOnchainSwapSchema>
+
 export const swapIdParam = z.object({
   id: z.string().min(1, 'Swap ID is required')
 })

@@ -335,6 +335,9 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'wallet.swaps.create': exclude(
     'places a payout of the user’s sats to a bank account; spending only goes through wallet_pay_invoice and its budget'
   ),
+  'wallet.swaps.createOnchain': exclude(
+    'places a payout of the user’s sats to a bank account'
+  ),
   'wallet.alias.lookup': exclude(
     'reveals third parties’ bank account owner names and tax ids'
   )

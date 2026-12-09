@@ -34,6 +34,10 @@ export interface BullReceiptData {
     cvu?: string | null
   } | null
   paymentHash: string | null
+  /** How the sats were paid; default 'lightning'. */
+  network?: 'lightning' | 'bitcoin'
+  /** On-chain deposit address (network = 'bitcoin'). */
+  payinAddress?: string | null
   /** Bull Bitcoin `getOrderSummary`, or null when it couldn't be fetched. */
   order: Record<string, unknown> | null
   generatedAt: Date
@@ -123,14 +127,15 @@ const str = (v: unknown) =>
 export function bullVerificationRows(
   order: Record<string, unknown> | null,
   externalId: string,
-  variant: ReceiptVariant = 'full'
+  variant: ReceiptVariant = 'full',
+  rail = 'Lightning'
 ): [string, string][] {
   const rows: [string, string | null][] = [
     ['ID de orden', str(order?.orderId) ?? externalId],
     ['N° de orden', str(order?.orderNumber)],
     ['Estado de la orden', esStatus(order?.orderStatus)],
     [
-      'Estado del cobro (Lightning)',
+      `Estado del cobro (${rail})`,
       variant === 'full' ? esStatus(order?.payinStatus) : null
     ],
     ['Estado de la transferencia', esStatus(order?.payoutStatus)]
@@ -163,6 +168,7 @@ export function receiptSections(
   variant: ReceiptVariant = 'full'
 ): ReceiptSection[] {
   const full = variant === 'full'
+  const rail = data.network === 'bitcoin' ? 'On-chain' : 'Lightning'
   const recipient: [string, string][] = [['Titular', data.holderName ?? '-']]
   if (data.account?.cuit) recipient.push(['CUIT / CUIL', data.account.cuit])
   if (data.account?.bank) recipient.push(['Banco', data.account.bank])
@@ -171,7 +177,7 @@ export function receiptSections(
 
   const detail: [string, string][] = [['Monto', ars(data.amountArs)]]
   if (full) {
-    detail.push(['Pagado', `${int(data.amountSats)} sats (Bitcoin Lightning)`])
+    detail.push(['Pagado', `${int(data.amountSats)} sats (Bitcoin ${rail})`])
     if (data.amountSats > 0) {
       detail.push([
         'Cotización',
@@ -183,7 +189,7 @@ export function receiptSections(
       detail.push(['Precio BTC (Bull Bitcoin)', ars(btc)])
     }
     detail.push(['Orden creada', when(data.createdAt)])
-    if (data.paidAt) detail.push(['Pago Lightning', when(data.paidAt)])
+    if (data.paidAt) detail.push([`Pago ${rail}`, when(data.paidAt)])
     detail.push(['Transferencia acreditada', when(data.completedAt)])
   } else {
     detail.push(['Fecha y hora', when(data.completedAt)])
@@ -195,14 +201,17 @@ export function receiptSections(
     { title: 'Detalle de la operación', rows: detail },
     {
       title: 'Verificación · Bull Bitcoin',
-      rows: bullVerificationRows(data.order, data.externalId, variant)
+      rows: bullVerificationRows(data.order, data.externalId, variant, rail)
     }
   ]
   if (full) {
     const ln: [string, string][] = []
     if (data.paymentHash) ln.push(['Hash de pago', data.paymentHash])
+    if (data.payinAddress) {
+      ln.push(['Dirección de depósito', data.payinAddress])
+    }
     ln.push(['ID de operación LaWallet', data.swapId])
-    sections.push({ title: 'Lightning', rows: ln })
+    sections.push({ title: rail, rows: ln })
   }
   return sections
 }

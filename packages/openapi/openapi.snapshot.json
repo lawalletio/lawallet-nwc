@@ -2866,6 +2866,34 @@
         ],
         "description": "A Lightning → ARS cash-out. `destination` is a 22-digit CBU/CVU or a bank alias; Bull Bitcoin needs a CBU/CVU (an alias is resolved through the alias integration when it is enabled)."
       },
+      "CreateOnchainSwap": {
+        "type": "object",
+        "properties": {
+          "amountArs": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100000000
+          },
+          "destination": {
+            "type": "string",
+            "pattern": "^(\\d{22}|[a-zA-Z0-9.-]{6,20})$"
+          },
+          "holderName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "payjoin": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "amountArs",
+          "destination"
+        ],
+        "description": "An on-chain BTC → ARS cash-out through Bull Bitcoin. Same fields as `CreateSwap` minus `provider`, plus `payjoin` to request a BIP77 payjoin pay-in."
+      },
       "UpdateIntegration": {
         "type": "object",
         "properties": {
@@ -27298,14 +27326,40 @@
                           "amountSats": {
                             "type": "integer"
                           },
+                          "network": {
+                            "type": "string",
+                            "enum": [
+                              "lightning",
+                              "bitcoin"
+                            ],
+                            "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                          },
                           "bolt11": {
-                            "type": "string"
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "Lightning pay-in."
                           },
                           "paymentHash": {
                             "type": [
                               "string",
                               "null"
                             ]
+                          },
+                          "payinAddress": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "On-chain deposit address."
+                          },
+                          "bip21": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                           },
                           "status": {
                             "type": "string",
@@ -27360,8 +27414,11 @@
                           "holderName",
                           "amountArs",
                           "amountSats",
+                          "network",
                           "bolt11",
                           "paymentHash",
+                          "payinAddress",
+                          "bip21",
                           "status",
                           "providerStatus",
                           "receiptUrl",
@@ -27370,7 +27427,7 @@
                           "createdAt",
                           "updatedAt"
                         ],
-                        "description": "A Lightning → ARS cash-out order."
+                        "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
                       }
                     },
                     "total": {
@@ -27507,14 +27564,40 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "network": {
+                      "type": "string",
+                      "enum": [
+                        "lightning",
+                        "bitcoin"
+                      ],
+                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                    },
                     "bolt11": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Lightning pay-in."
                     },
                     "paymentHash": {
                       "type": [
                         "string",
                         "null"
                       ]
+                    },
+                    "payinAddress": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain deposit address."
+                    },
+                    "bip21": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
                     "status": {
                       "type": "string",
@@ -27569,8 +27652,11 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "network",
                     "bolt11",
                     "paymentHash",
+                    "payinAddress",
+                    "bip21",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -27579,7 +27665,259 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A Lightning → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the configured limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wallet/swaps/onchain": {
+      "post": {
+        "x-required-role": "USER",
+        "tags": [
+          "Cash-out"
+        ],
+        "summary": "Create an on-chain BTC → ARS cash-out order (Bull Bitcoin).",
+        "description": "Places a Bull Bitcoin sell order paid on-chain and returns its deposit address and BIP21 URI. With `payjoin`, the URI carries a BIP77 payjoin endpoint. The user sends from any on-chain wallet, then polls `GET /api/wallet/swaps/{id}`; the swap counts as paid once Bull Bitcoin sees the transaction.",
+        "operationId": "wallet.swaps.createOnchain",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnchainSwap"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "bullbitcoin",
+                        "wapu"
+                      ]
+                    },
+                    "externalId": {
+                      "type": "string",
+                      "description": "Provider order (or matched transfer) id."
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "holderName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "amountArs": {
+                      "type": "number"
+                    },
+                    "amountSats": {
+                      "type": "integer"
+                    },
+                    "network": {
+                      "type": "string",
+                      "enum": [
+                        "lightning",
+                        "bitcoin"
+                      ],
+                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                    },
+                    "bolt11": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Lightning pay-in."
+                    },
+                    "paymentHash": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "payinAddress": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain deposit address."
+                    },
+                    "bip21": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "PENDING",
+                        "COMPLETED",
+                        "FAILED",
+                        "EXPIRED",
+                        "CANCELED"
+                      ]
+                    },
+                    "providerStatus": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "receiptUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paidAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "provider",
+                    "externalId",
+                    "destination",
+                    "holderName",
+                    "amountArs",
+                    "amountSats",
+                    "network",
+                    "bolt11",
+                    "paymentHash",
+                    "payinAddress",
+                    "bip21",
+                    "status",
+                    "providerStatus",
+                    "receiptUrl",
+                    "expiresAt",
+                    "paidAt",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
                 }
               }
             }
@@ -27731,14 +28069,40 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "network": {
+                      "type": "string",
+                      "enum": [
+                        "lightning",
+                        "bitcoin"
+                      ],
+                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                    },
                     "bolt11": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Lightning pay-in."
                     },
                     "paymentHash": {
                       "type": [
                         "string",
                         "null"
                       ]
+                    },
+                    "payinAddress": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain deposit address."
+                    },
+                    "bip21": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
                     "status": {
                       "type": "string",
@@ -27793,8 +28157,11 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "network",
                     "bolt11",
                     "paymentHash",
+                    "payinAddress",
+                    "bip21",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -27803,7 +28170,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A Lightning → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
                 }
               }
             }
@@ -27943,14 +28310,40 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "network": {
+                      "type": "string",
+                      "enum": [
+                        "lightning",
+                        "bitcoin"
+                      ],
+                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                    },
                     "bolt11": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Lightning pay-in."
                     },
                     "paymentHash": {
                       "type": [
                         "string",
                         "null"
                       ]
+                    },
+                    "payinAddress": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain deposit address."
+                    },
+                    "bip21": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
                     "status": {
                       "type": "string",
@@ -28005,8 +28398,11 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "network",
                     "bolt11",
                     "paymentHash",
+                    "payinAddress",
+                    "bip21",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -28015,7 +28411,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A Lightning → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
                 }
               }
             }
@@ -28137,14 +28533,40 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "network": {
+                      "type": "string",
+                      "enum": [
+                        "lightning",
+                        "bitcoin"
+                      ],
+                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                    },
                     "bolt11": {
-                      "type": "string"
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Lightning pay-in."
                     },
                     "paymentHash": {
                       "type": [
                         "string",
                         "null"
                       ]
+                    },
+                    "payinAddress": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain deposit address."
+                    },
+                    "bip21": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
                     "status": {
                       "type": "string",
@@ -28199,8 +28621,11 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "network",
                     "bolt11",
                     "paymentHash",
+                    "payinAddress",
+                    "bip21",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -28209,7 +28634,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A Lightning → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
                 }
               }
             }

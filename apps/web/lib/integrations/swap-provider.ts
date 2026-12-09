@@ -1,6 +1,9 @@
 import type { SwapStatus } from '@/lib/generated/prisma'
 
-/** Lightning → ARS off-ramp, implemented by Bull Bitcoin and Wapu. */
+/** How the user pays the provider: a BOLT11, or an on-chain deposit. */
+export type SwapNetwork = 'lightning' | 'bitcoin'
+
+/** BTC → ARS off-ramp, implemented by Bull Bitcoin and Wapu. */
 export interface SwapProvider {
   quote(amountArs: number): Promise<{
     /** Sats the user would pay for `amountArs`. */
@@ -13,15 +16,24 @@ export interface SwapProvider {
     amountArs: number
     destination: string
     holderName?: string
+    /** Default 'lightning'. Only Bull Bitcoin takes 'bitcoin'. */
+    network?: SwapNetwork
+    /** On-chain only: ask for a payjoin (BIP77) pay-in. */
+    payjoin?: boolean
   }): Promise<{
     externalId: string
-    bolt11: string
+    /** Lightning pay-in. */
+    bolt11?: string
+    /** On-chain pay-in address, and its BIP21 URI (may carry `pj=`). */
+    payinAddress?: string
+    bip21?: string
     amountSats: number
     providerStatus: string
     expiresAt: Date | null
   }>
   status(swap: {
     externalId: string
+    network?: SwapNetwork
     amountArs: number
     createdAt: Date
   }): Promise<{

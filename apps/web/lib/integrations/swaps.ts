@@ -19,7 +19,7 @@ import { getIntegrationConfig } from './server'
 import { bullBitcoinProvider } from './bullbitcoin'
 import { wapuProvider } from './wapu'
 import { lookupAlias } from './alias'
-import type { SwapProvider } from './swap-provider'
+import type { SwapNetwork, SwapProvider } from './swap-provider'
 
 const log = createLogger({ module: 'integrations:swaps' })
 
@@ -118,10 +118,17 @@ async function resolveDestination(
   }
 }
 
+/** Providers that take an on-chain pay-in. */
+const ONCHAIN_PROVIDERS: SwapProviderId[] = ['bullbitcoin']
+
 export async function createSwap(
   userId: string,
-  input: CreateSwapRequest
+  input: CreateSwapRequest & { network?: SwapNetwork; payjoin?: boolean }
 ): Promise<Swap> {
+  const network = input.network ?? 'lightning'
+  if (network === 'bitcoin' && !ONCHAIN_PROVIDERS.includes(input.provider)) {
+    throw new ValidationError('This provider has no on-chain pay-in')
+  }
   const provider = await getSwapProvider(input.provider)
   if (!provider) throw new NotFoundError('Swap provider is not available')
 
@@ -129,11 +136,39 @@ export async function createSwap(
   const order = await provider.createSell({
     amountArs: input.amountArs,
     destination,
-    holderName
+    holderName,
+    network,
+    payjoin: input.payjoin
   })
 
-  const invoiceSats = extractAmountSats(order.bolt11)
-  if (!invoiceSats) {
+  if (network === 'bitcoin') {
+    if (!order.payinAddress || !order.amountSats) {
+      throw new ServiceUnavailableError(
+        'Provider returned no deposit address for the order'
+      )
+    }
+    const swap = await prisma.swap.create({
+      data: {
+        userId,
+        provider: input.provider,
+        network,
+        externalId: order.externalId,
+        destination,
+        holderName: holderName ?? null,
+        amountArs: input.amountArs,
+        amountSats: order.amountSats,
+        payinAddress: order.payinAddress,
+        bip21: order.bip21 ?? null,
+        providerStatus: order.providerStatus,
+        expiresAt: order.expiresAt
+      }
+    })
+    emitSwapsUpdated(userId)
+    return swap
+  }
+
+  const invoiceSats = order.bolt11 && extractAmountSats(order.bolt11)
+  if (!order.bolt11 || !invoiceSats) {
     throw new ServiceUnavailableError('Provider returned an invalid invoice')
   }
   // Guard against the order's frozen price, not the (unlocked) preview.
@@ -180,14 +215,18 @@ export async function refreshSwap(swap: Swap): Promise<Swap> {
   try {
     const next = await provider.status({
       externalId: swap.externalId,
+      network: swap.network as SwapNetwork,
       amountArs: Number(swap.amountArs),
       createdAt: swap.createdAt
     })
     // An unpaid order whose invoice lapsed can no longer be paid. The
     // provider still says "pending" (it never saw a payment), so expire it.
+    // On-chain is left to the provider: a transaction broadcast before the
+    // deadline can still be confirming after it.
     const paidAt = swap.paidAt ?? (next.paid ? new Date() : null)
     const expiresAt = earliest(swap.expiresAt, next.expiresAt)
     const lapsed =
+      swap.network !== 'bitcoin' &&
       next.status === 'PENDING' &&
       !paidAt &&
       !!expiresAt &&
@@ -228,8 +267,14 @@ export async function refreshSwap(swap: Swap): Promise<Swap> {
  * when the provider can't confirm it: an expired BOLT11 can't be paid, and a
  * payment made before expiry would have reached us (`/paid`) or the provider
  * long before. A late valid preimage still reopens it (markSwapPaid).
+ *
+ * On-chain waits much longer: a transaction broadcast before the deadline
+ * can sit unconfirmed for days. 14 days is Bitcoin Core's default mempool
+ * expiry; past it the order still has to leave the reconcile batch, or
+ * stuck rows would starve it.
  */
 const ABANDON_AFTER_MS = 24 * 3600_000
+const ONCHAIN_ABANDON_AFTER_MS = 14 * 24 * 3600_000
 
 async function expireIfAbandoned(
   swap: Swap,
@@ -239,7 +284,8 @@ async function expireIfAbandoned(
   const abandoned =
     !swap.paidAt &&
     !!swap.expiresAt &&
-    Date.now() - swap.expiresAt.getTime() > ABANDON_AFTER_MS
+    Date.now() - swap.expiresAt.getTime() >
+      (swap.network === 'bitcoin' ? ONCHAIN_ABANDON_AFTER_MS : ABANDON_AFTER_MS)
   if (!abandoned) {
     return touch
       ? prisma.swap.update({
@@ -265,6 +311,9 @@ export async function markSwapPaid(
   preimage: string
 ): Promise<Swap> {
   if (swap.paidAt) return swap
+  if (!swap.bolt11) {
+    throw new ValidationError('This order is paid on-chain, not by invoice')
+  }
   const hash = createHash('sha256')
     .update(Buffer.from(preimage, 'hex'))
     .digest('hex')
@@ -384,8 +433,11 @@ export function toSwapDto(swap: Swap) {
     holderName: swap.holderName,
     amountArs: Number(swap.amountArs),
     amountSats: swap.amountSats,
+    network: swap.network as SwapNetwork,
     bolt11: swap.bolt11,
-    paymentHash: extractPaymentHash(swap.bolt11) ?? null,
+    paymentHash: (swap.bolt11 && extractPaymentHash(swap.bolt11)) ?? null,
+    payinAddress: swap.payinAddress,
+    bip21: swap.bip21,
     status: swap.status,
     providerStatus: swap.providerStatus,
     receiptUrl: swap.receiptUrl,

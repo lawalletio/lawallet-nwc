@@ -17,6 +17,11 @@ import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useT } from '@/lib/client/i18n'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
+import {
+  NetworkPicker,
+  OnchainDeposit,
+  type SwapNetwork
+} from '@/components/admin/swaps/onchain-pay'
 
 type Provider = 'bullbitcoin' | 'wapu'
 
@@ -42,7 +47,12 @@ interface Swap {
   holderName: string | null
   amountArs: number
   amountSats: number
-  bolt11: string
+  network: SwapNetwork
+  bolt11: string | null
+  payinAddress: string | null
+  bip21: string | null
+  expiresAt: string | null
+  paidAt: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
   receiptUrl: string | null
 }
@@ -87,6 +97,9 @@ export function CashOutScreen() {
   const [destination, setDestination] = useState('')
   const [holderName, setHolderName] = useState('')
   const [provider, setProvider] = useState<Provider | null>(null)
+  const [network, setNetwork] = useState<SwapNetwork>('lightning')
+  const [payjoin, setPayjoin] = useState(false)
+  const onchain = network === 'bitcoin'
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
   const [busy, setBusy] = useState(false)
@@ -154,19 +167,26 @@ export function CashOutScreen() {
         ? { status: 'found', data: lookupResult.data }
         : { status: 'missing' }
 
-  // Poll the transfer until the provider settles it.
+  // Poll the transfer until the provider settles it — and, for an on-chain
+  // order, from the deposit screen until Bull Bitcoin sees the transaction.
+  const awaitingTx = step === 'confirm' && swap?.network === 'bitcoin'
   useEffect(() => {
-    if (step !== 'status' || !swap || swap.status !== 'PENDING') return
+    if (step !== 'status' && !awaitingTx) return
+    if (!swap || swap.status !== 'PENDING') return
     const id = setInterval(() => {
       apiClient
         .get<Swap>(`/api/wallet/swaps/${swap.id}`)
-        .then(setSwap)
+        .then(next => {
+          setSwap(next)
+          if (next.paidAt || next.status !== 'PENDING') setStep('status')
+        })
         .catch(() => {})
     }, POLL_MS)
     return () => clearInterval(id)
-  }, [apiClient, step, swap])
+  }, [apiClient, step, swap, awaitingTx])
 
   function providerBlocker(q: Quote): string | null {
+    if (onchain && q.provider !== 'bullbitcoin') return t.cashOut.bullOnly
     if (q.error || q.sats == null) return t.cashOut.unavailable
     if (q.minArs && amountArs < q.minArs) {
       return t.cashOut.minimum(q.minArs.toLocaleString())
@@ -195,12 +215,20 @@ export function CashOutScreen() {
     if (!canContinue || !provider) return
     setBusy(true)
     try {
-      const created = await apiClient.post<Swap>('/api/wallet/swaps', {
-        provider,
+      const base = {
         amountArs,
         destination: dest,
         holderName: holderName.trim()
-      })
+      }
+      const created = onchain
+        ? await apiClient.post<Swap>('/api/wallet/swaps/onchain', {
+            ...base,
+            payjoin
+          })
+        : await apiClient.post<Swap>('/api/wallet/swaps', {
+            ...base,
+            provider
+          })
       setSwap(created)
       setStep('confirm')
     } catch (err) {
@@ -211,7 +239,7 @@ export function CashOutScreen() {
   }
 
   async function pay() {
-    if (!swap || busy) return
+    if (!swap?.bolt11 || busy) return
     setBusy(true)
     try {
       const nwc = await resolveFreshUserNwc(
@@ -305,7 +333,14 @@ export function CashOutScreen() {
           ? `${swap.holderName} · ${swap.destination}`
           : swap.destination
       ],
-      [t.cashOut.via, PROVIDER_NAMES[swap.provider]]
+      [
+        t.cashOut.via,
+        `${PROVIDER_NAMES[swap.provider]} · ${
+          swap.network === 'bitcoin'
+            ? t.cashOut.onchain.onchain
+            : t.cashOut.onchain.lightning
+        }`
+      ]
     ]
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-5 px-4 py-6">
@@ -330,20 +365,44 @@ export function CashOutScreen() {
             </div>
           ))}
         </dl>
-        <Button
-          variant="theme"
-          className="mt-auto h-12"
-          disabled={busy}
-          onClick={pay}
-        >
-          {busy ? (
-            <>
-              <Spinner size={16} /> {t.cashOut.paying}
-            </>
-          ) : (
-            t.cashOut.pay(swap.amountSats.toLocaleString())
-          )}
-        </Button>
+        {swap.network === 'bitcoin' && swap.payinAddress ? (
+          <section className="rounded-3xl border bg-card px-4 py-5">
+            <OnchainDeposit
+              address={swap.payinAddress}
+              bip21={swap.bip21}
+              amountSats={swap.amountSats}
+              labels={t.cashOut.onchain}
+            />
+            {swap.expiresAt && (
+              <p className="mt-3 text-center text-xs text-muted-foreground">
+                {t.cashOut.sendBefore(
+                  new Date(swap.expiresAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit'
+                  })
+                )}
+              </p>
+            )}
+            <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Spinner size={12} /> {t.cashOut.waitingTx}
+            </p>
+          </section>
+        ) : (
+          <Button
+            variant="theme"
+            className="mt-auto h-12"
+            disabled={busy}
+            onClick={pay}
+          >
+            {busy ? (
+              <>
+                <Spinner size={16} /> {t.cashOut.paying}
+              </>
+            ) : (
+              t.cashOut.pay(swap.amountSats.toLocaleString())
+            )}
+          </Button>
+        )}
       </div>
     )
   }
@@ -401,6 +460,20 @@ export function CashOutScreen() {
           onChange={e => setHolderName(e.target.value)}
         />
       </div>
+
+      {debouncedAmount > 0 && (
+        <NetworkPicker
+          network={network}
+          onNetwork={n => {
+            setNetwork(n)
+            // On-chain is Bull Bitcoin only; pick it for the user.
+            if (n === 'bitcoin') setProvider('bullbitcoin')
+          }}
+          payjoin={payjoin}
+          onPayjoin={setPayjoin}
+          labels={t.cashOut.onchain}
+        />
+      )}
 
       {debouncedAmount > 0 && (
         <fieldset className="space-y-2">

@@ -94,7 +94,9 @@ export const GET = withErrorHandling(async (request: Request, ctx: Ctx) => {
             cvu: bank.cvu
           }
         : null,
-      paymentHash: extractPaymentHash(swap.bolt11),
+      paymentHash: swap.bolt11 ? extractPaymentHash(swap.bolt11) : null,
+      network: swap.network === 'bitcoin' ? 'bitcoin' : 'lightning',
+      payinAddress: swap.payinAddress,
       order,
       generatedAt: new Date()
     },

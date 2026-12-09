@@ -1512,12 +1512,19 @@ model Swap {
   holderName     String?
   amountArs      Decimal    @db.Decimal(14, 2)
   amountSats     Int
-  bolt11         String
+  /// 'lightning' (pay `bolt11`) | 'bitcoin' (send on-chain to `payinAddress`).
+  network        String     @default("lightning")
+  /// Lightning pay-in. Null for on-chain orders.
+  bolt11         String?
+  /// On-chain pay-in address (network = 'bitcoin').
+  payinAddress   String?
+  /// Provider BIP21 URI for the pay-in; may carry a payjoin `pj=` endpoint.
+  bip21          String?
   status         SwapStatus @default(PENDING)
   providerStatus String?
   receiptUrl     String?
   expiresAt      DateTime?
-  /// Set once the client proves payment (preimage of `bolt11`).
+  /// Set once payment is proven (preimage of `bolt11`) or the provider sees it.
   paidAt         DateTime?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt

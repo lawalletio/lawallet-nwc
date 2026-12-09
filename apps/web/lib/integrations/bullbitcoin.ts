@@ -10,7 +10,10 @@ import { normalizeSwapStatus, toSats } from './swap-provider'
  * and `X-API-Key`. Recipient methods also need `x-api-version: 2.0.0`.
  *
  * Off-ramp: find-or-create the CBU/CVU as a fiat recipient, then
- * `sellToRecipient` returns an order carrying the BOLT11 to fund it.
+ * `sellToRecipient` returns an order carrying the BOLT11 to fund it — or,
+ * with `bitcoinNetwork: 'bitcoin'`, an on-chain `bitcoinAddress` (plus a
+ * BIP77 payjoin `bip21URI` when `usePayjoin` is set). Field names follow the
+ * open-source mobile app (SatoshiPortal/bullbitcoin-mobile, packages/bbx_api).
  */
 
 const BASE = 'https://api.bullbitcoin.com'
@@ -26,6 +29,18 @@ class BbError extends ServiceUnavailableError {
   ) {
     super(message)
   }
+}
+
+/**
+ * On-chain payin states that mean the transaction was broadcast (seen,
+ * maybe unconfirmed). The mobile app treats these as "payin on its way".
+ */
+const ONCHAIN_SEEN = /in progress|under review|awaiting confirmation|complet/i
+
+/** `bitcoin:` URI for a plain on-chain payment of `sats`. */
+export function bip21For(address: string, sats: number): string {
+  const btc = (sats / 1e8).toFixed(8).replace(/\.?0+$/, '')
+  return `bitcoin:${address}?amount=${btc}`
 }
 
 function num(v: unknown): number | undefined {
@@ -181,7 +196,13 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
       }
     },
 
-    async createSell({ amountArs, destination, holderName }) {
+    async createSell({
+      amountArs,
+      destination,
+      holderName,
+      network = 'lightning',
+      payjoin
+    }) {
       if (!/^\d{22}$/.test(destination)) {
         throw new ValidationError('Bull Bitcoin needs a 22-digit CBU/CVU')
       }
@@ -192,18 +213,15 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
       )
       const d = await rpc(apiKey, '/ak/api-orders', 'sellToRecipient', {
         recipientId,
-        bitcoinNetwork: 'lightning',
-        fiatAmount: amountArs
+        bitcoinNetwork: network,
+        fiatAmount: amountArs,
+        ...(network === 'bitcoin' && payjoin && { usePayjoin: true })
       })
       const order = ((d.element as Json) ?? d) as Json
-      const bolt11 = order.lightningInvoice as string | undefined
-      if (!bolt11 || !order.orderId) {
-        throw new BbError('Bull Bitcoin order came back without an invoice')
-      }
+      if (!order.orderId) throw new BbError('Bull Bitcoin returned no order')
       const deadline = order.confirmationDeadline
-      return {
+      const base = {
         externalId: String(order.orderId),
-        bolt11,
         amountSats: toSats(
           num(order.payinAmount) ?? 0,
           String(order.payinCurrency ?? 'BTC')
@@ -214,6 +232,27 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
             ? new Date(deadline)
             : null
       }
+      if (network === 'bitcoin') {
+        const address = order.bitcoinAddress as string | undefined
+        if (!address) {
+          throw new BbError('Bull Bitcoin order came back without an address')
+        }
+        const uri = order.bip21URI
+        return {
+          ...base,
+          payinAddress: address,
+          // Bull's payjoin URI verbatim; otherwise a plain one of our own.
+          bip21:
+            typeof uri === 'string' && /^bitcoin:/i.test(uri)
+              ? uri
+              : bip21For(address, base.amountSats)
+        }
+      }
+      const bolt11 = order.lightningInvoice as string | undefined
+      if (!bolt11) {
+        throw new BbError('Bull Bitcoin order came back without an invoice')
+      }
+      return { ...base, bolt11 }
     },
 
     async status(swap) {
@@ -224,7 +263,13 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
       // orderStatus: "In progress" | "Completed" | "Payment deadline
       // expired" | …; payinStatus says whether the sats arrived.
       const raw = String(order.orderStatus ?? 'UNKNOWN')
-      const paid = /complet/i.test(String(order.payinStatus ?? ''))
+      const payin = String(order.payinStatus ?? '')
+      // On-chain: a broadcast (even unconfirmed) payin counts — the user has
+      // sent, and the deposit QR must go away.
+      const paid =
+        swap.network === 'bitcoin'
+          ? ONCHAIN_SEEN.test(payin)
+          : /complet/i.test(payin)
       let status = normalizeSwapStatus(raw)
       // An unpaid order Bull Bitcoin dropped moved no funds.
       if (status === 'FAILED' && !paid) status = 'EXPIRED'
