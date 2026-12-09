@@ -612,6 +612,46 @@ describe('Bull Bitcoin', () => {
     ).toMatchObject({ paid: false })
   })
 
+  it('asks Bull Bitcoin to re-check the order, and reads the cached one if it refuses', async () => {
+    const methods: string[] = []
+    server.use(
+      http.post(`${BB}/ak/api-orders`, async ({ request }) => {
+        const { method } = (await request.json()) as { method: string }
+        methods.push(method)
+        // refreshOrderSummary answers with the order itself, not in `element`.
+        return HttpResponse.json({
+          result: { orderStatus: 'In progress', payinStatus: 'In progress' }
+        })
+      })
+    )
+    expect(
+      await bullBitcoinProvider('k').status({ ...order, network: 'bitcoin' })
+    ).toMatchObject({ status: 'PENDING', paid: true })
+    expect(methods).toEqual(['refreshOrderSummary'])
+
+    methods.length = 0
+    server.use(
+      http.post(`${BB}/ak/api-orders`, async ({ request }) => {
+        const { method } = (await request.json()) as { method: string }
+        methods.push(method)
+        return method === 'refreshOrderSummary'
+          ? HttpResponse.json({ error: { message: 'nope' } })
+          : HttpResponse.json({
+              result: {
+                element: {
+                  orderStatus: 'In progress',
+                  payinStatus: 'Awaiting payment'
+                }
+              }
+            })
+      })
+    )
+    expect(
+      await bullBitcoinProvider('k').status({ ...order, network: 'bitcoin' })
+    ).toMatchObject({ paid: false })
+    expect(methods).toEqual(['refreshOrderSummary', 'getOrderSummary'])
+  })
+
   it('completes, and treats a dropped unpaid order as expired', async () => {
     summary({ orderStatus: 'Completed', payinStatus: 'Completed' })
     expect(await bullBitcoinProvider('k').status(order)).toMatchObject({

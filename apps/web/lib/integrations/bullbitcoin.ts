@@ -256,9 +256,17 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
     },
 
     async status(swap) {
-      const d = await rpc(apiKey, '/ak/api-orders', 'getOrderSummary', {
-        orderId: swap.externalId
-      })
+      // `refreshOrderSummary` has Bull Bitcoin re-check the order (as its own
+      // app does), so a broadcast payin shows up in seconds; `getOrderSummary`
+      // returns its cached state, which can lag for minutes. Fall back to the
+      // cached one if the refresh is refused.
+      const params = { orderId: swap.externalId }
+      const d = await rpc(
+        apiKey,
+        '/ak/api-orders',
+        'refreshOrderSummary',
+        params
+      ).catch(() => rpc(apiKey, '/ak/api-orders', 'getOrderSummary', params))
       const order = ((d.element as Json) ?? d) as Json
       // orderStatus: "In progress" | "Completed" | "Payment deadline
       // expired" | …; payinStatus says whether the sats arrived.
