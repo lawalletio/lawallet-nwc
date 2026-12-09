@@ -17,7 +17,7 @@ import {
 } from '@/types/server/errors'
 import { getIntegrationConfig } from './server'
 import { bullBitcoinProvider } from './bullbitcoin'
-import { wapuProvider } from './wapu'
+import { quoteUsdt, wapuProvider } from './wapu'
 import { lookupAlias } from './alias'
 import type { SwapNetwork, SwapProvider } from './swap-provider'
 
@@ -118,16 +118,31 @@ async function resolveDestination(
   }
 }
 
-/** Providers that take an on-chain pay-in. */
-const ONCHAIN_PROVIDERS: SwapProviderId[] = ['bullbitcoin']
+/** Which provider takes each non-Lightning pay-in. */
+const PAYIN_PROVIDER: Partial<Record<SwapNetwork, SwapProviderId>> = {
+  bitcoin: 'bullbitcoin',
+  ethereum: 'wapu',
+  polygon: 'wapu',
+  arbitrum: 'wapu'
+}
+
+/**
+ * Fee-included USDT Wapu would take to wire `amountArs`, or null when Wapu
+ * is off. Any USDT network costs the same: Wapu prices the order, not gas.
+ */
+export async function quoteUsdtSwap(amountArs: number) {
+  const cfg = await getIntegrationConfig('wapu')
+  if (!cfg.enabled || !cfg.configured) return null
+  return quoteUsdt(cfg.values.wapu_api_key, amountArs)
+}
 
 export async function createSwap(
   userId: string,
   input: CreateSwapRequest & { network?: SwapNetwork; payjoin?: boolean }
 ): Promise<Swap> {
   const network = input.network ?? 'lightning'
-  if (network === 'bitcoin' && !ONCHAIN_PROVIDERS.includes(input.provider)) {
-    throw new ValidationError('This provider has no on-chain pay-in')
+  if (network !== 'lightning' && PAYIN_PROVIDER[network] !== input.provider) {
+    throw new ValidationError(`This provider has no ${network} pay-in`)
   }
   const provider = await getSwapProvider(input.provider)
   if (!provider) throw new NotFoundError('Swap provider is not available')
@@ -141,8 +156,8 @@ export async function createSwap(
     payjoin: input.payjoin
   })
 
-  if (network === 'bitcoin') {
-    if (!order.payinAddress || !order.amountSats) {
+  if (network !== 'lightning') {
+    if (!order.payinAddress || !(order.amountSats || order.amountUsdt)) {
       throw new ServiceUnavailableError(
         'Provider returned no deposit address for the order'
       )
@@ -157,6 +172,7 @@ export async function createSwap(
         holderName: holderName ?? null,
         amountArs: input.amountArs,
         amountSats: order.amountSats,
+        amountUsdt: order.amountUsdt ?? null,
         payinAddress: order.payinAddress,
         bip21: order.bip21 ?? null,
         providerStatus: order.providerStatus,
@@ -221,12 +237,12 @@ export async function refreshSwap(swap: Swap): Promise<Swap> {
     })
     // An unpaid order whose invoice lapsed can no longer be paid. The
     // provider still says "pending" (it never saw a payment), so expire it.
-    // On-chain is left to the provider: a transaction broadcast before the
-    // deadline can still be confirming after it.
+    // On-chain (BTC or USDT) is left to the provider: a transaction
+    // broadcast before the deadline can still be confirming after it.
     const paidAt = swap.paidAt ?? (next.paid ? new Date() : null)
     const expiresAt = earliest(swap.expiresAt, next.expiresAt)
     const lapsed =
-      swap.network !== 'bitcoin' &&
+      swap.network === 'lightning' &&
       next.status === 'PENDING' &&
       !paidAt &&
       !!expiresAt &&
@@ -433,6 +449,7 @@ export function toSwapDto(swap: Swap) {
     holderName: swap.holderName,
     amountArs: Number(swap.amountArs),
     amountSats: swap.amountSats,
+    amountUsdt: swap.amountUsdt == null ? null : Number(swap.amountUsdt),
     network: swap.network as SwapNetwork,
     bolt11: swap.bolt11,
     paymentHash: (swap.bolt11 && extractPaymentHash(swap.bolt11)) ?? null,

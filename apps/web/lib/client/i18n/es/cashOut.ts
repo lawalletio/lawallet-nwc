@@ -56,9 +56,17 @@ export const cashOut: typeof En = {
     amount: 'Monto',
     scanHint:
       'Escaneá con cualquier billetera Bitcoin. Esta pantalla se actualiza cuando Bull Bitcoin ve la transacción.',
-    payjoinOn: 'Payjoin activado'
+    payjoinOn: 'Payjoin activado',
+    usdt: 'USDT',
+    usdtNetwork: 'Red',
+    usdtWarning: (network: string) =>
+      `Enviá solo USDT por ${network}: otros tokens o redes se pierden. Wapu transfiere los pesos apenas llegan.`
   },
   bullOnly: 'Solo Lightning',
+  wapuOnly: 'Sin USDT',
+  quoteUsdt: (usdt: string) => `${usdt} USDT`,
+  pendingBodyUsdt:
+    'Wapu recibió tus USDT. La transferencia bancaria suele llegar en minutos.',
   sendBefore: (when: string) => `Enviá antes de las ${when}`,
   waitingTx: 'Esperando tu transacción…',
   receipt: 'Ver comprobante',

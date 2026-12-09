@@ -20,10 +20,12 @@ import {
   StepBar,
   StepState,
   formatArs,
-  formatRate,
+  formatPayin,
   formatSatRate,
+  formatSwapRate,
   PROVIDER_ETA,
   formatSats,
+  railLabel,
   type BankAccount,
   type Swap,
   type SwapProvider,
@@ -31,7 +33,12 @@ import {
 } from './swap-shared'
 import { RecipientInput, recipientQuery } from './recipient-input'
 import { INVOICE, WalletPicker, useSwapPayment } from './swap-pay'
-import { NetworkPicker, OnchainDeposit, type SwapNetwork } from './onchain-pay'
+import {
+  NetworkPicker,
+  SwapDeposit,
+  isUsdtNetwork,
+  type SwapNetwork
+} from './onchain-pay'
 
 type Step = 'account' | 'amount' | 'review' | 'processing' | 'error'
 const FLOW: Step[] = ['account', 'amount', 'review']
@@ -42,9 +49,9 @@ const errMessage = (err: unknown, fallback: string) =>
   err instanceof Error && err.message ? err.message : fallback
 
 /**
- * BTC → ARS swap wizard, after gorilla-bank's withdraw flow:
- * account (alias lookup) → amount (live quotes, Lightning or on-chain) →
- * review (order frozen; wallet picked, or the on-chain deposit QR) →
+ * BTC/USDT → ARS swap wizard, after gorilla-bank's withdraw flow:
+ * account (alias lookup) → amount (live quotes; Lightning, on-chain BTC or
+ * USDT) → review (order frozen; wallet picked, or the deposit QR) →
  * processing (real phases) → hands off to the tracker.
  */
 export function SwapWizard({
@@ -61,6 +68,7 @@ export function SwapWizard({
   const { apiClient } = useAuth()
   const { data: settings } = useSettings()
   const aliasEnabled = settings?.integration_alias === 'true'
+  const wapuEnabled = settings?.integration_wapu === 'true'
 
   const [step, setStep] = useState<Step>('account')
   useEffect(() => {
@@ -164,9 +172,41 @@ export function SwapWizard({
   const [network, setNetwork] = useState<SwapNetwork>('lightning')
   const [payjoin, setPayjoin] = useState(false)
   const onchain = network === 'bitcoin'
+  const usdt = isUsdtNetwork(network)
+  /** Paid by a deposit from another wallet, not over Lightning. */
+  const deposit = network !== 'lightning'
+
+  // Wapu's USDT price for the amount, once USDT is picked. `usdt: null`
+  // means the quote failed; a stale answer reads as "still loading".
+  const [usdtResult, setUsdtResult] = useState<{
+    amount: number
+    usdt: number | null
+    arsPerUsdt: number | null
+  } | null>(null)
+  useEffect(() => {
+    if (step !== 'amount' || !usdt || quoteKey <= 0) return
+    let cancelled = false
+    apiClient
+      .get<{ usdt: number; arsPerUsdt: number }>(
+        `/api/wallet/swaps/usdt/quote?amountArs=${quoteKey}`
+      )
+      .catch(() => ({ usdt: null, arsPerUsdt: null }))
+      .then(q => {
+        if (!cancelled) setUsdtResult({ amount: quoteKey, ...q })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [apiClient, quoteKey, step, usdt])
+  const usdtQuote =
+    usdt && usdtResult?.amount === amountArs && amountArs > 0
+      ? usdtResult
+      : null
 
   function blocker(q: SwapQuote): string | null {
     if (onchain && q.provider !== 'bullbitcoin') return 'Lightning only'
+    if (usdt && q.provider !== 'wapu') return 'No USDT pay-in'
+    if (usdt && usdtQuote?.usdt === null) return 'Unavailable right now'
     if (q.error || q.sats == null) return 'Unavailable right now'
     if (q.minArs && amountArs < q.minArs)
       return `Minimum ${formatArs(q.minArs)}`
@@ -182,6 +222,8 @@ export function SwapWizard({
     [...usable].sort((a, b) => a.sats! - b.sats!)[0]?.provider ??
     null
   const chosenQuote = usable.find(q => q.provider === provider)
+  // USDT also waits for its own quote before moving on.
+  const amountReady = !!chosenQuote && (!usdt || !!usdtQuote?.usdt)
 
   /* ------------------------------- review ------------------------------ */
   const orderKey = `${provider}|${network}|${onchain && payjoin}|${amountArs}|${destination}|${holderName}`
@@ -206,9 +248,14 @@ export function SwapWizard({
       destination,
       holderName: holderName || undefined
     }
-    ;(onchain
-      ? apiClient.post<Swap>('/api/wallet/swaps/onchain', { ...base, payjoin })
-      : apiClient.post<Swap>('/api/wallet/swaps', { ...base, provider })
+    ;(usdt
+      ? apiClient.post<Swap>('/api/wallet/swaps/usdt', { ...base, network })
+      : onchain
+        ? apiClient.post<Swap>('/api/wallet/swaps/onchain', {
+            ...base,
+            payjoin
+          })
+        : apiClient.post<Swap>('/api/wallet/swaps', { ...base, provider })
     )
       .then(swap => {
         if (!cancelled) setOrder({ key: orderKey, swap })
@@ -232,7 +279,8 @@ export function SwapWizard({
   const currentOrder = order?.key === orderKey ? order : null
   const swap = currentOrder?.swap ?? null
 
-  const payment = useSwapPayment(swap?.amountSats ?? null)
+  // Only a Lightning order is paid from a wallet here.
+  const payment = useSwapPayment(deposit ? null : (swap?.amountSats ?? null))
 
   /* ----------------------------- processing ---------------------------- */
   const [phase, setPhase] = useState(0)
@@ -375,7 +423,8 @@ export function SwapWizard({
             <div>
               <h2 className="text-lg font-semibold">How many pesos?</h2>
               <p className="text-sm text-muted-foreground">
-                The exact sats are locked on the next step.
+                The exact {usdt ? 'USDT amount is' : 'sats are'} locked on the
+                next step.
               </p>
             </div>
             <div className="relative">
@@ -418,6 +467,7 @@ export function SwapWizard({
                 onNetwork={setNetwork}
                 payjoin={payjoin}
                 onPayjoin={setPayjoin}
+                usdt={wapuEnabled}
               />
             )}
 
@@ -436,6 +486,8 @@ export function SwapWizard({
                 {quotes?.map(q => {
                   const why = blocker(q)
                   const active = provider === q.provider
+                  // A USDT order is priced by Wapu's USDT quote, not sats.
+                  const usdtPrice = usdt && q.provider === 'wapu'
                   return (
                     <button
                       key={q.provider}
@@ -457,9 +509,13 @@ export function SwapWizard({
                         <span className="block text-xs text-muted-foreground">
                           {why ??
                             [
-                              q.arsPerBtc
-                                ? formatSatRate(q.arsPerBtc / 1e8)
-                                : null,
+                              usdtPrice
+                                ? usdtQuote?.arsPerUsdt
+                                  ? `1 USDT = ${formatArs(usdtQuote.arsPerUsdt)}`
+                                  : 'Quoting USDT…'
+                                : q.arsPerBtc
+                                  ? formatSatRate(q.arsPerBtc / 1e8)
+                                  : null,
                               PROVIDER_ETA[q.provider] &&
                                 `arrives in ${PROVIDER_ETA[q.provider]}`
                             ]
@@ -467,16 +523,21 @@ export function SwapWizard({
                               .join(' · ')}
                         </span>
                       </span>
-                      {q.sats != null && !why && (
-                        <span className="text-right">
-                          <span className="block text-sm font-semibold tabular-nums">
-                            ≈ {formatSats(q.sats)}
+                      {q.sats != null &&
+                        !why &&
+                        (!usdtPrice || usdtQuote?.usdt) && (
+                          <span className="text-right">
+                            <span className="block text-sm font-semibold tabular-nums">
+                              ≈{' '}
+                              {usdtPrice
+                                ? `${usdtQuote!.usdt} USDT`
+                                : formatSats(q.sats)}
+                            </span>
+                            <span className="block text-xs text-muted-foreground">
+                              you pay
+                            </span>
                           </span>
-                          <span className="block text-xs text-muted-foreground">
-                            you pay
-                          </span>
-                        </span>
-                      )}
+                        )}
                     </button>
                   )
                 })}
@@ -490,9 +551,9 @@ export function SwapWizard({
             <div>
               <h2 className="text-lg font-semibold">Review & send</h2>
               <p className="text-sm text-muted-foreground">
-                {provider && PROVIDER_NAMES[provider]} converts your sats and
-                wires the pesos
-                {onchain && ' once your on-chain transaction is seen'}.
+                {provider && PROVIDER_NAMES[provider]} converts your{' '}
+                {usdt ? 'USDT' : 'sats'} and wires the pesos
+                {deposit && ' once your deposit is seen'}.
               </p>
             </div>
 
@@ -549,25 +610,18 @@ export function SwapWizard({
                       value={formatArs(swap.amountArs)}
                       strong
                     />
+                    <Row label="You pay" value={formatPayin(swap)} strong />
                     <Row
-                      label="You pay"
-                      value={formatSats(swap.amountSats)}
-                      strong
-                    />
-                    <Row
-                      label="Rate (sats/ARS)"
-                      value={formatRate(swap.amountArs, swap.amountSats)}
+                      label={
+                        swap.amountUsdt != null ? 'Rate' : 'Rate (sats/ARS)'
+                      }
+                      value={formatSwapRate(swap)}
                     />
                     <Row
                       label="Provider"
                       value={PROVIDER_NAMES[swap.provider]}
                     />
-                    <Row
-                      label="Paid via"
-                      value={
-                        swap.network === 'bitcoin' ? 'On-chain' : 'Lightning'
-                      }
-                    />
+                    <Row label="Paid via" value={railLabel(swap.network)} />
                     {PROVIDER_ETA[swap.provider] && (
                       <Row
                         label="Estimated arrival"
@@ -588,14 +642,8 @@ export function SwapWizard({
               </div>
             )}
 
-            {onchain ? (
-              swap?.payinAddress && (
-                <OnchainDeposit
-                  address={swap.payinAddress}
-                  bip21={swap.bip21}
-                  amountSats={swap.amountSats}
-                />
-              )
+            {deposit ? (
+              swap && <SwapDeposit swap={swap} />
             ) : (
               <WalletPicker payment={payment} bolt11={swap?.bolt11} />
             )}
@@ -692,7 +740,7 @@ export function SwapWizard({
               <BackButton onClick={() => go('account', 'back')} />
               <Button
                 className="h-11 flex-1"
-                disabled={!chosenQuote}
+                disabled={!amountReady}
                 onClick={() => go('review')}
               >
                 Review
@@ -702,8 +750,8 @@ export function SwapWizard({
           {step === 'review' && (
             <>
               <BackButton onClick={() => go('amount', 'back')} />
-              {onchain || payment.method === INVOICE ? (
-                // Paid from elsewhere (invoice QR or on-chain): hand off to
+              {deposit || payment.method === INVOICE ? (
+                // Paid from elsewhere (invoice QR or a deposit): hand off to
                 // the tracker, which keeps the QR up until the provider sees
                 // the payment.
                 <Button
@@ -711,7 +759,7 @@ export function SwapWizard({
                   disabled={!swap}
                   onClick={() => swap && onDone(swap.id)}
                 >
-                  {onchain ? 'I’ve sent it' : 'Track order'}
+                  {deposit ? 'I’ve sent it' : 'Track order'}
                 </Button>
               ) : (
                 <Button

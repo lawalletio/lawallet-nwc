@@ -38,8 +38,10 @@ import {
   StepState,
   SuccessMark,
   formatArs,
-  formatRate,
+  formatSwapRate,
+  railLabel,
   PROVIDER_ETA,
+  formatPayin,
   formatSats,
   swapPhase,
   type BankAccount,
@@ -49,7 +51,7 @@ import {
 import { BullReceipt } from './bull-receipt'
 import { SwapStepDialog, type TimelineStep } from './swap-step-dialog'
 import { INVOICE, WalletPicker, useSwapPayment } from './swap-pay'
-import { OnchainDeposit } from './onchain-pay'
+import { SwapDeposit } from './onchain-pay'
 
 /**
  * Updates arrive over SSE (`swaps:updated`, emitted whenever the server sees
@@ -81,7 +83,7 @@ const BODY: Record<SwapPhase, string> = {
 }
 
 const ONCHAIN_AWAITING =
-  'The order is created. Send the bitcoin below before the deadline — the order moves on as soon as Bull Bitcoin sees the transaction.'
+  'The order is created. Send the deposit below before the deadline — the order moves on as soon as the provider sees the transaction.'
 
 /**
  * Live status of one swap — a timeline that updates over SSE — with the
@@ -175,7 +177,9 @@ export function SwapTracker({
     {
       key: 'payment',
       label:
-        swap.network === 'bitcoin' ? 'On-chain payment' : 'Lightning payment',
+        swap.network === 'lightning'
+          ? 'Lightning payment'
+          : `${railLabel(swap.network)} payment`,
       detail: swap.paidAt
         ? formatDateTime(swap.paidAt)
         : phase === 'expired' || phase === 'canceled'
@@ -282,16 +286,10 @@ export function SwapTracker({
             <dl className="order-4 space-y-2 rounded-xl border bg-muted/30 p-4 text-sm">
               <Row label="Status" value={<PhaseBadge phase={phase} />} />
               <Row label="Destination" value={swap.destination} mono />
-              <Row label="You paid" value={formatSats(swap.amountSats)} />
-              <Row
-                label="Rate (sats/ARS)"
-                value={formatRate(swap.amountArs, swap.amountSats)}
-              />
+              <Row label="You paid" value={formatPayin(swap)} />
+              <Row label="Rate (sats/ARS)" value={formatSwapRate(swap)} />
               <Row label="Provider" value={PROVIDER_NAMES[swap.provider]} />
-              <Row
-                label="Paid via"
-                value={swap.network === 'bitcoin' ? 'On-chain' : 'Lightning'}
-              />
+              <Row label="Paid via" value={railLabel(swap.network)} />
               <Row label="Order" value={swap.id} mono />
             </dl>
           </div>
@@ -317,7 +315,7 @@ export function SwapTracker({
                   {phase === 'awaiting' && (
                     <CancelOrderButton
                       swapId={swap.id}
-                      onchain={swap.network === 'bitcoin'}
+                      onchain={swap.network !== 'lightning'}
                       onCanceled={refetch}
                     />
                   )}
@@ -463,15 +461,11 @@ const PAY_STEP = ['', 'Connecting to wallet…', 'Paying…', 'Confirming…']
 
 /** Pay a created-but-unpaid order: on-chain deposit QR, or a wallet. */
 function PayPanel({ swap }: { swap: Swap }) {
-  if (swap.network === 'bitcoin' && swap.payinAddress) {
+  if (swap.network !== 'lightning' && swap.payinAddress) {
     return (
       <div className="space-y-3 rounded-xl border bg-muted/30 p-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
         <p className="text-xs text-muted-foreground">{ONCHAIN_AWAITING}</p>
-        <OnchainDeposit
-          address={swap.payinAddress}
-          bip21={swap.bip21}
-          amountSats={swap.amountSats}
-        />
+        <SwapDeposit swap={swap} />
         {swap.expiresAt && (
           <p className="text-center text-xs text-muted-foreground">
             Send before {formatDateTime(swap.expiresAt)}

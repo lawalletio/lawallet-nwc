@@ -231,6 +231,9 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/wallet/swaps/onchain': () =>
     import('@/app/api/wallet/swaps/onchain/route'),
   '/api/wallet/swaps/quote': () => import('@/app/api/wallet/swaps/quote/route'),
+  '/api/wallet/swaps/usdt': () => import('@/app/api/wallet/swaps/usdt/route'),
+  '/api/wallet/swaps/usdt/quote': () =>
+    import('@/app/api/wallet/swaps/usdt/quote/route'),
   '/api/wallet/swaps/{id}': () => import('@/app/api/wallet/swaps/[id]/route'),
   '/api/wallet/swaps/{id}/cancel': () =>
     import('@/app/api/wallet/swaps/[id]/cancel/route'),

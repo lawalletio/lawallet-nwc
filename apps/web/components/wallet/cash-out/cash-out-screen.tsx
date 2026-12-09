@@ -19,7 +19,9 @@ import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
 import {
   NetworkPicker,
-  OnchainDeposit,
+  SwapDeposit,
+  isUsdtNetwork,
+  usdtNetworkLabel,
   type SwapNetwork
 } from '@/components/admin/swaps/onchain-pay'
 
@@ -47,6 +49,7 @@ interface Swap {
   holderName: string | null
   amountArs: number
   amountSats: number
+  amountUsdt: number | null
   network: SwapNetwork
   bolt11: string | null
   payinAddress: string | null
@@ -92,6 +95,7 @@ export function CashOutScreen() {
   const { data: settings } = useSettings()
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const aliasEnabled = settings?.integration_alias === 'true'
+  const wapuEnabled = settings?.integration_wapu === 'true'
 
   const [amount, setAmount] = useState('')
   const [destination, setDestination] = useState('')
@@ -100,6 +104,7 @@ export function CashOutScreen() {
   const [network, setNetwork] = useState<SwapNetwork>('lightning')
   const [payjoin, setPayjoin] = useState(false)
   const onchain = network === 'bitcoin'
+  const usdt = isUsdtNetwork(network)
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
   const [busy, setBusy] = useState(false)
@@ -135,6 +140,30 @@ export function CashOutScreen() {
   const quotes =
     quoteResult?.amount === debouncedAmount ? quoteResult.quotes : null
 
+  // Wapu's USDT price for the same amount, once USDT is picked. `usdt: null`
+  // means the quote failed; a stale answer reads as "still loading".
+  const [usdtResult, setUsdtResult] = useState<{
+    amount: number
+    usdt: number | null
+  } | null>(null)
+  useEffect(() => {
+    if (!usdt || !debouncedAmount) return
+    let cancelled = false
+    apiClient
+      .get<{ usdt: number }>(
+        `/api/wallet/swaps/usdt/quote?amountArs=${debouncedAmount}`
+      )
+      .then(q => q.usdt)
+      .catch(() => null)
+      .then(v => {
+        if (!cancelled) setUsdtResult({ amount: debouncedAmount, usdt: v })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [apiClient, usdt, debouncedAmount])
+  const usdtQuote = usdtResult?.amount === debouncedAmount ? usdtResult : null
+
   // Owner + bank preview through the alias integration, keyed the same way.
   const lookupKey = aliasEnabled ? debouncedDest : ''
   const [lookupResult, setLookupResult] = useState<{
@@ -169,7 +198,8 @@ export function CashOutScreen() {
 
   // Poll the transfer until the provider settles it — and, for an on-chain
   // order, from the deposit screen until Bull Bitcoin sees the transaction.
-  const awaitingTx = step === 'confirm' && swap?.network === 'bitcoin'
+  const awaitingTx =
+    step === 'confirm' && !!swap && swap.network !== 'lightning'
   useEffect(() => {
     if (step !== 'status' && !awaitingTx) return
     if (!swap || swap.status !== 'PENDING') return
@@ -187,6 +217,8 @@ export function CashOutScreen() {
 
   function providerBlocker(q: Quote): string | null {
     if (onchain && q.provider !== 'bullbitcoin') return t.cashOut.bullOnly
+    if (usdt && q.provider !== 'wapu') return t.cashOut.wapuOnly
+    if (usdt && usdtQuote?.usdt === null) return t.cashOut.unavailable
     if (q.error || q.sats == null) return t.cashOut.unavailable
     if (q.minArs && amountArs < q.minArs) {
       return t.cashOut.minimum(q.minArs.toLocaleString())
@@ -209,7 +241,8 @@ export function CashOutScreen() {
     amountArs > 0 &&
     holderName.trim() !== '' &&
     !!selected &&
-    providerBlocker(selected) === null
+    providerBlocker(selected) === null &&
+    (!usdt || !!usdtQuote?.usdt)
 
   async function createOrder() {
     if (!canContinue || !provider) return
@@ -220,15 +253,20 @@ export function CashOutScreen() {
         destination: dest,
         holderName: holderName.trim()
       }
-      const created = onchain
-        ? await apiClient.post<Swap>('/api/wallet/swaps/onchain', {
+      const created = usdt
+        ? await apiClient.post<Swap>('/api/wallet/swaps/usdt', {
             ...base,
-            payjoin
+            network
           })
-        : await apiClient.post<Swap>('/api/wallet/swaps', {
-            ...base,
-            provider
-          })
+        : onchain
+          ? await apiClient.post<Swap>('/api/wallet/swaps/onchain', {
+              ...base,
+              payjoin
+            })
+          : await apiClient.post<Swap>('/api/wallet/swaps', {
+              ...base,
+              provider
+            })
       setSwap(created)
       setStep('confirm')
     } catch (err) {
@@ -297,7 +335,9 @@ export function CashOutScreen() {
               ? t.cashOut.failedBody
               : swap.status === 'EXPIRED' || swap.status === 'CANCELED'
                 ? t.cashOut.expiredBody
-                : t.cashOut.pendingBody}
+                : swap.amountUsdt != null
+                  ? t.cashOut.pendingBodyUsdt
+                  : t.cashOut.pendingBody}
         </p>
         <p className="text-2xl font-semibold tabular-nums">
           ARS {swap.amountArs.toLocaleString()}
@@ -336,9 +376,11 @@ export function CashOutScreen() {
       [
         t.cashOut.via,
         `${PROVIDER_NAMES[swap.provider]} · ${
-          swap.network === 'bitcoin'
-            ? t.cashOut.onchain.onchain
-            : t.cashOut.onchain.lightning
+          isUsdtNetwork(swap.network)
+            ? `USDT (${usdtNetworkLabel(swap.network)})`
+            : swap.network === 'bitcoin'
+              ? t.cashOut.onchain.onchain
+              : t.cashOut.onchain.lightning
         }`
       ]
     ]
@@ -350,10 +392,10 @@ export function CashOutScreen() {
           </span>
           <div className="flex items-baseline gap-2 tabular-nums">
             <span className="text-5xl font-semibold">
-              {swap.amountSats.toLocaleString()}
+              {swap.amountUsdt ?? swap.amountSats.toLocaleString()}
             </span>
             <span className="text-lg font-semibold text-muted-foreground">
-              sats
+              {swap.amountUsdt != null ? 'USDT' : 'sats'}
             </span>
           </div>
         </section>
@@ -365,14 +407,9 @@ export function CashOutScreen() {
             </div>
           ))}
         </dl>
-        {swap.network === 'bitcoin' && swap.payinAddress ? (
+        {swap.network !== 'lightning' && swap.payinAddress ? (
           <section className="rounded-3xl border bg-card px-4 py-5">
-            <OnchainDeposit
-              address={swap.payinAddress}
-              bip21={swap.bip21}
-              amountSats={swap.amountSats}
-              labels={t.cashOut.onchain}
-            />
+            <SwapDeposit swap={swap} labels={t.cashOut.onchain} />
             {swap.expiresAt && (
               <p className="mt-3 text-center text-xs text-muted-foreground">
                 {t.cashOut.sendBefore(
@@ -466,11 +503,13 @@ export function CashOutScreen() {
           network={network}
           onNetwork={n => {
             setNetwork(n)
-            // On-chain is Bull Bitcoin only; pick it for the user.
+            // On-chain is Bull Bitcoin only, USDT is Wapu only; pick it.
             if (n === 'bitcoin') setProvider('bullbitcoin')
+            if (isUsdtNetwork(n)) setProvider('wapu')
           }}
           payjoin={payjoin}
           onPayjoin={setPayjoin}
+          usdt={wapuEnabled}
           labels={t.cashOut.onchain}
         />
       )}
@@ -510,7 +549,11 @@ export function CashOutScreen() {
                 </span>
                 <span className="text-muted-foreground tabular-nums">
                   {blocker ??
-                    t.cashOut.quoteSats((q.sats ?? 0).toLocaleString())}
+                    (usdt
+                      ? usdtQuote?.usdt
+                        ? t.cashOut.quoteUsdt(String(usdtQuote.usdt))
+                        : t.cashOut.quoting
+                      : t.cashOut.quoteSats((q.sats ?? 0).toLocaleString()))}
                 </span>
               </button>
             )

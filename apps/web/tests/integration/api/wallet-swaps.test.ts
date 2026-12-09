@@ -55,6 +55,8 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
 import { POST } from '@/app/api/wallet/swaps/route'
 import { POST as PostOnchain } from '@/app/api/wallet/swaps/onchain/route'
+import { POST as PostUsdt } from '@/app/api/wallet/swaps/usdt/route'
+import { GET as QuoteUsdt } from '@/app/api/wallet/swaps/usdt/quote/route'
 import { GET as GetOne } from '@/app/api/wallet/swaps/[id]/route'
 import { GET as Alias } from '@/app/api/wallet/alias/[query]/route'
 import { GET as Receipt } from '@/app/api/wallet/swaps/[id]/receipt/route'
@@ -193,6 +195,141 @@ describe('POST /api/wallet/swaps/onchain', () => {
       })
     )
     expect(res.status).toBe(404)
+  })
+})
+
+describe('USDT cash-out (Wapu)', () => {
+  const WAPU = 'https://be-prod.wapu.app'
+  const url = 'http://localhost:3000/api/wallet/swaps/usdt'
+  const wapuOn = () =>
+    vi.mocked(getIntegrationConfig).mockResolvedValue({
+      enabled: true,
+      configured: true,
+      values: { wapu_api_key: 'k' }
+    } as any)
+
+  it('places a USDT-funded order and returns the deposit', async () => {
+    wapuOn()
+    let tentative: Record<string, unknown> = {}
+    server.use(
+      http.post(
+        `${WAPU}/transactions/direct-fiat/tentatives`,
+        async ({ request }) => {
+          tentative = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ uuid: 't-1', total_amount_usdt: 14.2 })
+        }
+      ),
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-1/funding`, () =>
+        HttpResponse.json({
+          deposit_transaction_id: 'dep-1',
+          deposit_address: '0xdeposit',
+          status: 'FUNDING_ISSUED'
+        })
+      )
+    )
+    vi.mocked(prismaMock.swap.create).mockImplementation((async ({
+      data
+    }: any) => ({
+      id: 's1',
+      status: 'PENDING',
+      receiptUrl: null,
+      paidAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      bolt11: null,
+      bip21: null,
+      ...data
+    })) as any)
+
+    const res = await PostUsdt(
+      createNextRequest(url, {
+        method: 'POST',
+        body: {
+          amountArs: 20000,
+          destination: 'mi.alias.mp',
+          holderName: 'Ana',
+          network: 'arbitrum'
+        }
+      })
+    )
+    expect(res.status).toBe(201)
+    expect(tentative).toMatchObject({
+      amount_ars: 20000,
+      alias: 'mi.alias.mp',
+      funding_method: 'USDT',
+      network: 'ARBITRUM'
+    })
+    expect(await res.json()).toMatchObject({
+      provider: 'wapu',
+      network: 'arbitrum',
+      payinAddress: '0xdeposit',
+      amountUsdt: 14.2,
+      amountSats: 0,
+      bolt11: null
+    })
+  })
+
+  it('404s for a caller without an account', async () => {
+    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    const res = await PostUsdt(
+      createNextRequest(url, {
+        method: 'POST',
+        body: {
+          amountArs: 20000,
+          destination: 'mi.alias.mp',
+          network: 'polygon'
+        }
+      })
+    )
+    expect(res.status).toBe(404)
+  })
+
+  it('rejects a network Wapu does not take USDT on', async () => {
+    wapuOn()
+    const res = await PostUsdt(
+      createNextRequest(url, {
+        method: 'POST',
+        body: { amountArs: 20000, destination: 'mi.alias.mp', network: 'tron' }
+      })
+    )
+    expect(res.status).toBe(400)
+    expect(prismaMock.swap.create).not.toHaveBeenCalled()
+  })
+
+  it('404s when Wapu is not enabled', async () => {
+    const res = await PostUsdt(
+      createNextRequest(url, {
+        method: 'POST',
+        body: {
+          amountArs: 20000,
+          destination: 'mi.alias.mp',
+          network: 'polygon'
+        }
+      })
+    )
+    expect(res.status).toBe(404)
+    const quote = await QuoteUsdt(
+      createNextRequest(`${url}/quote?amountArs=20000`)
+    )
+    expect(quote.status).toBe(404)
+  })
+
+  it('quotes USDT for an ARS amount', async () => {
+    wapuOn()
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, () =>
+        HttpResponse.json({ total_amount_usdt: 14.2 })
+      )
+    )
+    const res = await QuoteUsdt(
+      createNextRequest(`${url}/quote?amountArs=20000`)
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      usdt: 14.2,
+      arsPerUsdt: 20000 / 14.2,
+      minArs: 10000
+    })
   })
 })
 

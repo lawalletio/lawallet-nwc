@@ -1,7 +1,11 @@
+import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import type { SwapStatus } from '@/lib/generated/prisma'
 
-/** How the user pays the provider: a BOLT11, or an on-chain deposit. */
-export type SwapNetwork = 'lightning' | 'bitcoin'
+/**
+ * How the user pays the provider: a BOLT11, an on-chain BTC deposit, or a
+ * USDT deposit on one of Wapu's EVM networks.
+ */
+export type SwapNetwork = 'lightning' | 'bitcoin' | UsdtNetwork
 
 /** BTC → ARS off-ramp, implemented by Bull Bitcoin and Wapu. */
 export interface SwapProvider {
@@ -16,7 +20,10 @@ export interface SwapProvider {
     amountArs: number
     destination: string
     holderName?: string
-    /** Default 'lightning'. Only Bull Bitcoin takes 'bitcoin'. */
+    /**
+     * Default 'lightning'. Only Bull Bitcoin takes 'bitcoin'; only Wapu
+     * takes the USDT networks.
+     */
     network?: SwapNetwork
     /** On-chain only: ask for a payjoin (BIP77) pay-in. */
     payjoin?: boolean
@@ -27,7 +34,10 @@ export interface SwapProvider {
     /** On-chain pay-in address, and its BIP21 URI (may carry `pj=`). */
     payinAddress?: string
     bip21?: string
+    /** Sats to pay; 0 for a USDT order. */
     amountSats: number
+    /** USDT to deposit (USDT networks only), Wapu fee included. */
+    amountUsdt?: number
     providerStatus: string
     expiresAt: Date | null
   }>

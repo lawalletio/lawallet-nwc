@@ -1511,12 +1511,16 @@ model Swap {
   destination    String
   holderName     String?
   amountArs      Decimal    @db.Decimal(14, 2)
+  /// Sats to pay; 0 for a USDT order.
   amountSats     Int
-  /// 'lightning' (pay `bolt11`) | 'bitcoin' (send on-chain to `payinAddress`).
+  /// USDT to deposit, Wapu fee included (USDT networks only).
+  amountUsdt     Decimal?   @db.Decimal(18, 6)
+  /// 'lightning' (pay `bolt11`) | 'bitcoin' (send on-chain to `payinAddress`)
+  /// | 'ethereum' / 'polygon' / 'arbitrum' (send USDT to `payinAddress`).
   network        String     @default("lightning")
   /// Lightning pay-in. Null for on-chain orders.
   bolt11         String?
-  /// On-chain pay-in address (network = 'bitcoin').
+  /// On-chain pay-in address (BTC or USDT, per `network`).
   payinAddress   String?
   /// Provider BIP21 URI for the pay-in; may carry a payjoin `pj=` endpoint.
   bip21          String?

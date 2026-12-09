@@ -78,6 +78,7 @@ import {
   walletAddressUsernameParam,
   createSwapSchema,
   createOnchainSwapSchema,
+  createUsdtSwapSchema,
   updateIntegrationSchema
 } from '@lawallet-nwc/shared'
 import { z } from 'zod'
@@ -684,6 +685,15 @@ export const CreateOnchainSwap = registry.register(
       'An on-chain BTC → ARS cash-out through Bull Bitcoin. Same fields as ' +
       '`CreateSwap` minus `provider`, plus `payjoin` to request a BIP77 ' +
       'payjoin pay-in.'
+  })
+)
+
+export const CreateUsdtSwap = registry.register(
+  'CreateUsdtSwap',
+  createUsdtSwapSchema.openapi({
+    description:
+      'A USDT → ARS cash-out through Wapu. Same fields as `CreateSwap` ' +
+      'minus `provider`, plus the EVM `network` the USDT is sent on.'
   })
 )
 
