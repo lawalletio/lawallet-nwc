@@ -32,6 +32,26 @@ export const home = {
       empty: 'No activity yet.'
     }
   },
+  nip05Claim: {
+    eyebrow: 'Nostr identity',
+    title: 'Tell Nostr this address is yours',
+    body: (domain: string) =>
+      `Publish a signed claim so Nostr apps can verify your address and find you among ${domain} members.`,
+    unclaimed: 'Not claimed yet',
+    verified: 'Claimed',
+    whatGetsPublished: 'What gets published',
+    tagHint:
+      'A NIP-39 identity tag on your Nostr key. Your other linked accounts stay as they are.',
+    publish: 'Publish to Nostr',
+    signing: 'Waiting for your signature…',
+    publishing: 'Sending to relays…',
+    notNow: 'Not now',
+    successTitle: 'You’re on the map',
+    successBody: (address: string) =>
+      `Nostr apps can now verify ${address} as yours.`,
+    done: 'Done',
+    failed: 'Couldn’t publish your claim'
+  },
   install: {
     nativeTitle: 'Install the wallet',
     nativeBody: 'Add it to your home screen for quick access.',

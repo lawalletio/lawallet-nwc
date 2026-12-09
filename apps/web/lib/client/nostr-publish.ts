@@ -1,6 +1,10 @@
 'use client'
 
-import type { NostrSigner } from '@nostrify/nostrify'
+import type { NostrEvent, NostrSigner } from '@nostrify/nostrify'
+import {
+  IDENTITY_CLAIMS_KIND,
+  withNip05Claim
+} from '@/lib/nostr/identity-claims'
 import {
   DEFAULT_NOSTR_RELAYS,
   parseKind0Content,
@@ -32,18 +36,6 @@ export async function publishProfile(
   currentProfile: NostrProfile | null,
   patch: ProfileFields
 ): Promise<NostrProfile> {
-  const { SimplePool, finalizeEvent } = await Promise.resolve().then(
-    async () => {
-      const pool = await import('nostr-tools/pool')
-      // finalizeEvent only fires for nsec signers; remote signers (bunker /
-      // extension) produce a fully-signed event via signEvent and don't need
-      // it. We keep the module reference here so the dynamic import graph
-      // stays symmetric.
-      const pure = await import('nostr-tools/pure')
-      return { SimplePool: pool.SimplePool, finalizeEvent: pure.finalizeEvent }
-    }
-  )
-
   // Preserve any kind-0 keys the app doesn't model by merging at the
   // serialized-content level when we can. If we only have a parsed
   // NostrProfile, reconstruct the Nostr content fields from it. Nostr
@@ -82,11 +74,29 @@ export async function publishProfile(
 
   const signed = await signer.signEvent(template)
 
+  await publishToRelays(signed, 'profile')
+
+  const parsed = parseKind0Content(signed.pubkey, signed.content)
+  if (!parsed) {
+    throw new Error(
+      'Published profile but failed to parse the signed content back'
+    )
+  }
+  return parsed
+}
+
+/**
+ * Publish a signed event to every default relay in parallel; at least one
+ * must accept. When every relay fails, name each one's reason instead of the
+ * bare "All promises were rejected".
+ */
+async function publishToRelays(
+  signed: NostrEvent,
+  what: string
+): Promise<void> {
+  const { SimplePool } = await import('nostr-tools/pool')
   const pool = new SimplePool()
   try {
-    // Publish to all relays in parallel; at least one must accept.
-    // Promise.any resolves on first success; when every relay fails, name
-    // each one's reason instead of the bare "All promises were rejected".
     await Promise.any(
       pool.publish(DEFAULT_NOSTR_RELAYS, signed as never)
     ).catch((err: unknown) => {
@@ -97,7 +107,7 @@ export async function publishProfile(
             (reasons[i] as Error | undefined)?.message ?? reasons[i]
           }`
       ).join('; ')
-      throw new Error(`No Nostr relay accepted the profile (${detail})`)
+      throw new Error(`No Nostr relay accepted the ${what} (${detail})`)
     })
   } finally {
     try {
@@ -106,12 +116,77 @@ export async function publishProfile(
       // best-effort cleanup — a closed pool can throw on already-closed sockets
     }
   }
+}
 
-  const parsed = parseKind0Content(signed.pubkey, signed.content)
-  if (!parsed) {
-    throw new Error(
-      'Published profile but failed to parse the signed content back'
+/**
+ * The newest kind-10011 identity-claims event for `pubkey`, or null when the
+ * relays that answered have none. Throws when no relay answered at all: the
+ * event is replaceable, so "unknown" must never be mistaken for "empty" or a
+ * publish would wipe the user's other claims.
+ */
+export async function fetchIdentityClaims(
+  pubkey: string
+): Promise<NostrEvent | null> {
+  const { SimplePool } = await import('nostr-tools/pool')
+  const pool = new SimplePool()
+  try {
+    const events: NostrEvent[] = []
+    const reasons = await new Promise<{ url: string; reason: string }[]>(
+      resolve => {
+        pool.subscribeEose(
+          DEFAULT_NOSTR_RELAYS,
+          { kinds: [IDENTITY_CLAIMS_KIND], authors: [pubkey], limit: 1 },
+          {
+            maxWait: 6_000,
+            onevent: event => void events.push(event as NostrEvent),
+            onclose: resolve
+          }
+        )
+      }
     )
+    // nostr-tools closes a relay's subscription with this exact reason once
+    // it sent EOSE; anything else (timeout, connection failure) is a miss.
+    const answered = reasons.some(
+      r => r.reason === 'closed automatically on eose'
+    )
+    if (!answered && events.length === 0) {
+      throw new Error('No Nostr relay answered')
+    }
+    return events.reduce<NostrEvent | null>(
+      (newest, e) => (!newest || e.created_at > newest.created_at ? e : newest),
+      null
+    )
+  } finally {
+    try {
+      pool.close(DEFAULT_NOSTR_RELAYS)
+    } catch {
+      // best-effort cleanup
+    }
   }
-  return parsed
+}
+
+/**
+ * Add a NIP-39 `nip05` claim for `address` to the signer's kind-10011 event,
+ * keeping every claim already there. Re-reads the latest event right before
+ * signing so a claim added elsewhere since the dialog opened isn't lost.
+ */
+export async function publishNip05Claim(
+  signer: NostrSigner,
+  address: string,
+  { onSigned }: { onSigned?: () => void } = {}
+): Promise<NostrEvent> {
+  const pubkey = await signer.getPublicKey()
+  const current = await fetchIdentityClaims(pubkey)
+  const signed = await signer.signEvent({
+    kind: IDENTITY_CLAIMS_KIND,
+    content: current?.content ?? '',
+    tags: withNip05Claim(current?.tags ?? [], address),
+    created_at: Math.max(
+      Math.floor(Date.now() / 1000),
+      (current?.created_at ?? 0) + 1
+    )
+  })
+  onSigned?.()
+  await publishToRelays(signed, 'identity claim')
+  return signed
 }

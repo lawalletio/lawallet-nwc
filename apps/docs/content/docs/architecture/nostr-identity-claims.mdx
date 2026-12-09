@@ -1,0 +1,74 @@
+---
+title: 'NIP-05 identity claims (NIP-39)'
+description: "How the wallet advertises a member's NIP-05 address on their Nostr key, the same way a Twitter or GitHub handle is linked."
+---
+
+## Overview
+
+Every Lightning Address on a LaWallet instance is also a [NIP-05](https://github.com/nostr-protocol/nips/blob/master/05.md)
+identifier: `/.well-known/nostr.json?name=<username>` maps it to the
+member's public key. A kind `0` profile can only hold **one** `nip05` value,
+though, and there is no way to ask relays "who belongs to this domain".
+
+LaWallet closes that gap with a [NIP-39](https://github.com/nostr-protocol/nips/blob/master/39.md)
+identity claim: the same kind `10011` event Nostr clients already use to link
+GitHub, Twitter or Mastodon accounts. The `nip05` claim type is proposed
+upstream in [nostr-protocol/nips#2577](https://github.com/nostr-protocol/nips/pull/2577).
+
+## The tag
+
+```json
+{
+  "kind": 10011,
+  "tags": [
+    ["i", "github:bob", "9721ce4ee4fceb91c9711ca2a6c9a5ab"],
+    ["i", "nip05:example.com", "bob"]
+  ]
+}
+```
+
+| Position | Value            | Meaning                                 |
+| -------- | ---------------- | --------------------------------------- |
+| `tag[1]` | `nip05:<domain>` | The identity. Indexed by relays.        |
+| `tag[2]` | `<local-part>`   | The proof. `_` for the root identifier. |
+
+The domain is the identity rather than the full address on purpose. Relays
+index the first value of single-letter tags, so one filter lists everyone
+claiming a community's domain:
+
+```json
+{ "kinds": [10011], "#i": ["nip05:example.com"] }
+```
+
+A member with several addresses, on one domain or many, publishes one tag per
+address.
+
+## Verification
+
+No external post is needed. A client verifies the claim with the plain NIP-05
+lookup:
+
+```text
+GET https://<domain>/.well-known/nostr.json?name=<local-part>
+→ names[<local-part>] must equal the event's pubkey
+```
+
+## In the wallet
+
+When a signed-in member opens the wallet home, the app reads their kind
+`10011` event from the default relays. If it has no claim for their primary
+address, a dialog offers to publish one.
+
+- **Nothing is overwritten.** Kind `10011` is replaceable, so the app re-reads
+  the latest event right before signing and appends the `nip05` tag to every
+  claim already there.
+- **Unknown is never treated as empty.** If no relay answers the read, the
+  dialog doesn't open and nothing is signed. Otherwise a relay outage could
+  wipe the member's other linked accounts.
+- **Asked once.** "Not now" is remembered per key and address on that device,
+  and an existing claim is never asked about again.
+
+Code: `apps/web/lib/nostr/identity-claims.ts` (tag helpers),
+`apps/web/lib/client/nostr-publish.ts` (`fetchIdentityClaims`,
+`publishNip05Claim`) and
+`apps/web/components/wallet/home/nip05-claim-dialog.tsx` (the dialog).

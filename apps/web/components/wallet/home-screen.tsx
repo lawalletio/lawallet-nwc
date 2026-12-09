@@ -62,6 +62,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
 import { RelayErrorBadge } from '@/components/wallet/shared/relay-error-badge'
 import { TransactionRow } from '@/components/wallet/shared/transaction-row'
+import { Nip05ClaimDialog } from '@/components/wallet/home/nip05-claim-dialog'
 import {
   activityDetailHref,
   demoActivityTransactions
@@ -82,6 +83,7 @@ interface UserMeResponse {
   effectiveNwcString: string | null
   primaryAddressMode: string | null
   primaryUsername: string | null
+  accountTransfer?: unknown
 }
 
 export function HomeScreen() {
@@ -457,6 +459,10 @@ export function HomeScreen() {
       />
 
       <NavTabbar />
+      {/* Held back while the account-transfer notice is up: one modal at a time. */}
+      <Nip05ClaimDialog
+        address={me?.accountTransfer ? null : (me?.lightningAddress ?? null)}
+      />
     </main>
   )
 }
