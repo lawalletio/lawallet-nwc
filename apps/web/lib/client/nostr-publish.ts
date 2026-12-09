@@ -3,7 +3,9 @@
 import type { NostrEvent, NostrSigner } from '@nostrify/nostrify'
 import {
   IDENTITY_CLAIMS_KIND,
-  withNip05Claim
+  hasNip05Claim,
+  withNip05Claim,
+  withoutNip05Claim
 } from '@/lib/nostr/identity-claims'
 import {
   DEFAULT_NOSTR_RELAYS,
@@ -166,21 +168,27 @@ export async function fetchIdentityClaims(
 }
 
 /**
- * Add a NIP-39 `nip05` claim for `address` to the signer's kind-10011 event,
- * keeping every claim already there. Re-reads the latest event right before
- * signing so a claim added elsewhere since the dialog opened isn't lost.
+ * Add (`claimed`) or remove the NIP-39 `nip05` claim for `address` on the
+ * signer's kind-10011 event. Every other claim on the event is kept: it is
+ * replaceable, so the latest one is re-read right before signing. Returns
+ * null without signing when the event already says what was asked.
  */
-export async function publishNip05Claim(
+export async function setNip05Claim(
   signer: NostrSigner,
   address: string,
+  claimed: boolean,
   { onSigned }: { onSigned?: () => void } = {}
-): Promise<NostrEvent> {
+): Promise<NostrEvent | null> {
   const pubkey = await signer.getPublicKey()
   const current = await fetchIdentityClaims(pubkey)
+  const tags = current?.tags ?? []
+  if (hasNip05Claim(tags, address) === claimed) return null
   const signed = await signer.signEvent({
     kind: IDENTITY_CLAIMS_KIND,
     content: current?.content ?? '',
-    tags: withNip05Claim(current?.tags ?? [], address),
+    tags: claimed
+      ? withNip05Claim(tags, address)
+      : withoutNip05Claim(tags, address),
     created_at: Math.max(
       Math.floor(Date.now() / 1000),
       (current?.created_at ?? 0) + 1

@@ -21,7 +21,7 @@ import {
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import {
   fetchIdentityClaims,
-  publishNip05Claim
+  setNip05Claim
 } from '@/lib/client/nostr-publish'
 import { npubInitials } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
@@ -94,7 +94,7 @@ export function Nip05ClaimDialog() {
     setStage('signing')
     try {
       const activeSigner = signer ?? (await requestSigner())
-      await publishNip05Claim(activeSigner, address!, {
+      await setNip05Claim(activeSigner, address!, true, {
         onSigned: () => setStage('publishing')
       })
       writeClaimStatus(pubkey!, address!, 'claimed')

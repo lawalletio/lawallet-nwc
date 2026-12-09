@@ -46,3 +46,12 @@ export function withNip05Claim(tags: string[][], address: string): string[][] {
   if (!claim) throw new Error(`Not a NIP-05 identifier: ${address}`)
   return [...tags.filter(tag => !sameClaim(tag, claim)), claim]
 }
+
+/** The tag list without this address's claim; every other claim is kept. */
+export function withoutNip05Claim(
+  tags: string[][],
+  address: string
+): string[][] {
+  const claim = nip05ClaimTag(address)
+  return claim ? tags.filter(tag => !sameClaim(tag, claim)) : tags
+}

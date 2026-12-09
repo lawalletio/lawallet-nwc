@@ -33,10 +33,7 @@ vi.mock('nostr-tools/pool', () => ({
   }
 }))
 
-import {
-  fetchIdentityClaims,
-  publishNip05Claim
-} from '@/lib/client/nostr-publish'
+import { fetchIdentityClaims, setNip05Claim } from '@/lib/client/nostr-publish'
 
 const EOSE = 'closed automatically on eose'
 
@@ -73,7 +70,7 @@ describe('fetchIdentityClaims', () => {
   })
 })
 
-describe('publishNip05Claim', () => {
+describe('setNip05Claim', () => {
   it('merges into the existing claims and signs after the latest event', async () => {
     const later = Math.floor(Date.now() / 1000) + 1000
     relay.reasons = [{ url: 'wss://a', reason: EOSE }]
@@ -86,16 +83,21 @@ describe('publishNip05Claim', () => {
     }
     const onSigned = vi.fn()
 
-    const signed = await publishNip05Claim(signer as never, 'bob@example.com', {
-      onSigned
-    })
+    const signed = await setNip05Claim(
+      signer as never,
+      'bob@example.com',
+      true,
+      {
+        onSigned
+      }
+    )
 
-    expect(signed.kind).toBe(10011)
-    expect(signed.tags).toEqual([
+    expect(signed?.kind).toBe(10011)
+    expect(signed?.tags).toEqual([
       ['i', 'github:bob', 'g'],
       ['i', 'nip05:example.com', 'bob']
     ])
-    expect(signed.created_at).toBe(later + 1)
+    expect(signed?.created_at).toBe(later + 1)
     expect(onSigned).toHaveBeenCalledOnce()
     expect(relay.published).toEqual([signed])
   })
@@ -104,8 +106,52 @@ describe('publishNip05Claim', () => {
     relay.reasons = [{ url: 'wss://a', reason: 'connection timed out' }]
     const signer = { getPublicKey: async () => 'pk', signEvent: vi.fn() }
     await expect(
-      publishNip05Claim(signer as never, 'bob@example.com')
+      setNip05Claim(signer as never, 'bob@example.com', true)
     ).rejects.toThrow()
     expect(signer.signEvent).not.toHaveBeenCalled()
+  })
+
+  it('removes only the nip05 claim and keeps every other one', async () => {
+    relay.reasons = [{ url: 'wss://a', reason: EOSE }]
+    relay.events = [
+      {
+        created_at: 1,
+        tags: [
+          ['i', 'github:bob', 'g'],
+          ['i', 'nip05:example.com', 'bob'],
+          ['i', 'nip05:other.com', 'bob']
+        ],
+        content: ''
+      }
+    ]
+    const signer = {
+      getPublicKey: async () => 'pk',
+      signEvent: vi.fn(async (t: object) => ({ ...t, pubkey: 'pk' }))
+    }
+
+    const signed = await setNip05Claim(
+      signer as never,
+      'bob@example.com',
+      false
+    )
+
+    expect(signed?.tags).toEqual([
+      ['i', 'github:bob', 'g'],
+      ['i', 'nip05:other.com', 'bob']
+    ])
+  })
+
+  it('signs nothing when the event already matches', async () => {
+    relay.reasons = [{ url: 'wss://a', reason: EOSE }]
+    relay.events = [
+      { created_at: 1, tags: [['i', 'github:bob', 'g']], content: '' }
+    ]
+    const signer = { getPublicKey: async () => 'pk', signEvent: vi.fn() }
+
+    await expect(
+      setNip05Claim(signer as never, 'bob@example.com', false)
+    ).resolves.toBeNull()
+    expect(signer.signEvent).not.toHaveBeenCalled()
+    expect(relay.published).toEqual([])
   })
 })
