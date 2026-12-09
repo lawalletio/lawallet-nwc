@@ -20,7 +20,19 @@ import { Progress } from '@/components/ui/progress'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import type { NostrProfile } from '@/lib/client/nostr-profile'
-import { publishProfile } from '@/lib/client/nostr-publish'
+import {
+  fetchIdentityClaims,
+  publishProfile,
+  setNip05Claim
+} from '@/lib/client/nostr-publish'
+import { Switch } from '@/components/ui/switch'
+import { VerifiedBadge } from '@/components/shared/verified-badge'
+import {
+  usePrimaryAddress,
+  writeClaimStatus
+} from '@/lib/client/nip05-claim-status'
+import { hasNip05Claim } from '@/lib/nostr/identity-claims'
+import { cn } from '@/lib/utils'
 
 interface EditProfileDialogProps {
   open: boolean
@@ -72,6 +84,14 @@ export function EditProfileDialog({
 }: EditProfileDialogProps) {
   const { signer, requestSigner } = useAuth()
   const { upload, progress: uploadProgress, hasServers } = useBlossomUpload()
+  const primaryAddress = usePrimaryAddress()
+
+  // NIP-39 `nip05` claim for the primary address, read from the relays on
+  // open. `initial` is what's published; `verified` is the switch.
+  const [claim, setClaim] = useState<
+    | { state: 'loading' | 'unavailable' }
+    | { state: 'ready'; initial: boolean; verified: boolean }
+  >({ state: 'loading' })
 
   const [displayName, setDisplayName] = useState('')
   const [about, setAbout] = useState('')
@@ -121,6 +141,24 @@ export function EditProfileDialog({
     setPicture(profile?.picture || '')
     setBanner(profile?.banner || '')
   }, [open, profile])
+
+  useEffect(() => {
+    if (!open || !primaryAddress) return
+    let cancelled = false
+    queueMicrotask(() => !cancelled && setClaim({ state: 'loading' }))
+    fetchIdentityClaims(pubkey)
+      .then(event => {
+        if (cancelled) return
+        const has = hasNip05Claim(event?.tags ?? [], primaryAddress)
+        if (has) writeClaimStatus(pubkey, primaryAddress, 'claimed')
+        setClaim({ state: 'ready', initial: has, verified: has })
+      })
+      // No relay answered: toggling now could wipe the other claims.
+      .catch(() => !cancelled && setClaim({ state: 'unavailable' }))
+    return () => {
+      cancelled = true
+    }
+  }, [open, pubkey, primaryAddress])
 
   const fallback = (
     profile?.name ||
@@ -244,6 +282,18 @@ export function EditProfileDialog({
         banner: banner.trim() || undefined
       })
       onPublished(next)
+      if (
+        primaryAddress &&
+        claim.state === 'ready' &&
+        claim.verified !== claim.initial
+      ) {
+        await setNip05Claim(activeSigner, primaryAddress, claim.verified)
+        writeClaimStatus(
+          pubkey,
+          primaryAddress,
+          claim.verified ? 'claimed' : 'dismissed'
+        )
+      }
       toast.success('Profile published')
       onOpenChange(false)
     } catch (err) {
@@ -405,6 +455,45 @@ export function EditProfileDialog({
                     inputMode="url"
                   />
                 </div>
+
+                {primaryAddress && (
+                  <div className="flex items-start justify-between gap-4 rounded-xl border p-4">
+                    <div className="min-w-0 space-y-1">
+                      <Label
+                        htmlFor="profile-verified"
+                        className="flex items-center gap-1.5"
+                      >
+                        Verified address
+                        <VerifiedBadge
+                          label="Verified"
+                          className={cn(
+                            'transition-opacity',
+                            claim.state === 'ready' && claim.verified
+                              ? 'opacity-100'
+                              : 'opacity-30 grayscale'
+                          )}
+                        />
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        {claim.state === 'unavailable'
+                          ? 'Couldn’t reach Nostr relays. Try again later.'
+                          : claim.state === 'loading'
+                            ? 'Checking Nostr relays…'
+                            : `Publish a NIP-39 claim so Nostr apps show ${primaryAddress} as verified. Your other linked accounts are kept.`}
+                      </p>
+                    </div>
+                    <Switch
+                      id="profile-verified"
+                      checked={claim.state === 'ready' && claim.verified}
+                      disabled={claim.state !== 'ready' || saving}
+                      onCheckedChange={verified =>
+                        setClaim(prev =>
+                          prev.state === 'ready' ? { ...prev, verified } : prev
+                        )
+                      }
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>

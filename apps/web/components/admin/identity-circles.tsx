@@ -5,6 +5,8 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { AtSign } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { VerifiedBadge } from '@/components/shared/verified-badge'
+import { useVerifiedNip05 } from '@/lib/client/nip05-claim-status'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
@@ -67,6 +69,7 @@ export function IdentityCircles({
 }: IdentityCirclesProps) {
   const { pubkey } = useAuth()
   const { profile } = useNostrProfile(pubkey)
+  const verifiedNip05 = useVerifiedNip05()
   const { isotypo } = useBrandLogotypes()
   // Which circle is navigating, so we can veil it with a spinner until the
   // next page renders (which unmounts this component and clears the state).
@@ -122,6 +125,14 @@ export function IdentityCircles({
           )}
         >
           {avatar}
+          {verifiedNip05 && (
+            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 grid place-items-center rounded-full bg-background p-0.5">
+              <VerifiedBadge
+                label={`Verified as ${verifiedNip05}`}
+                className={size === 'lg' ? 'size-7' : 'size-5'}
+              />
+            </span>
+          )}
           {navigatingTo === 'profile' && <NavigatingVeil />}
         </Link>
       ) : (

@@ -6,6 +6,7 @@
     "nwc-listener",
     "nwc-proxy",
     "remote-wallet-forwarding",
+    "nostr-identity-claims",
     "roles-and-permissions"
   ]
 }
