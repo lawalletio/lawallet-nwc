@@ -314,20 +314,20 @@ describe('USDT cash-out (Wapu)', () => {
     expect(quote.status).toBe(404)
   })
 
-  it('quotes USDT for an ARS amount on the picked network', async () => {
+  it('quotes USDT for an ARS amount, on any network', async () => {
     wapuOn()
-    const networks: (string | null)[] = []
+    let calls = 0
     server.use(
-      http.get(`${WAPU}/transactions/direct-fiat/quote`, ({ request }) => {
-        networks.push(new URL(request.url).searchParams.get('network'))
-        return HttpResponse.json({ total_amount_usdt: 14.2 })
+      http.post(`${WAPU}/transactions/tentative-amount`, () => {
+        calls++
+        return HttpResponse.json({ total_amount: 14.2 })
       })
     )
     await QuoteUsdt(createNextRequest(`${url}/quote?amountArs=20000`))
     const res = await QuoteUsdt(
       createNextRequest(`${url}/quote?amountArs=20000&network=ethereum`)
     )
-    expect(networks).toEqual(['POLYGON', 'ETHEREUM'])
+    expect(calls).toBe(2)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       usdt: 14.2,
