@@ -183,11 +183,16 @@ registry.registerPath({
   tags: [WALLET_TAG],
   summary: 'Quote a USDT → ARS cash-out (Wapu).',
   description:
-    'USDT Wapu would take, fee included, to wire `amountArs` pesos. The ' +
-    'same on every USDT network. 404 when Wapu is not enabled.',
+    'USDT Wapu would take, fee included, to wire `amountArs` pesos from a ' +
+    'deposit on `network` (default polygon). 404 when Wapu is not enabled.',
   operationId: 'wallet.swaps.quoteUsdt',
   security: protectedSecurity,
-  request: { query: z.object({ amountArs: z.coerce.number().positive() }) },
+  request: {
+    query: z.object({
+      amountArs: z.coerce.number().positive(),
+      network: z.enum(['ethereum', 'polygon', 'arbitrum']).optional()
+    })
+  },
   responses: {
     200: inlineJsonResponse(
       'The USDT quote.',

@@ -1,4 +1,8 @@
-import type { CreateSwapRequest, SwapProviderId } from '@lawallet-nwc/shared'
+import type {
+  CreateSwapRequest,
+  SwapProviderId,
+  UsdtNetwork
+} from '@lawallet-nwc/shared'
 import type { Swap } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
 import { createLogger } from '@/lib/logger'
@@ -127,13 +131,13 @@ const PAYIN_PROVIDER: Partial<Record<SwapNetwork, SwapProviderId>> = {
 }
 
 /**
- * Fee-included USDT Wapu would take to wire `amountArs`, or null when Wapu
- * is off. Any USDT network costs the same: Wapu prices the order, not gas.
+ * Fee-included USDT Wapu would take to wire `amountArs` from a deposit on
+ * `network`, or null when Wapu is off.
  */
-export async function quoteUsdtSwap(amountArs: number) {
+export async function quoteUsdtSwap(amountArs: number, network: UsdtNetwork) {
   const cfg = await getIntegrationConfig('wapu')
   if (!cfg.enabled || !cfg.configured) return null
-  return quoteUsdt(cfg.values.wapu_api_key, amountArs)
+  return quoteUsdt(cfg.values.wapu_api_key, amountArs, network)
 }
 
 export async function createSwap(

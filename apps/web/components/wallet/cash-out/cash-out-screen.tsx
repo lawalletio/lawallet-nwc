@@ -143,26 +143,27 @@ export function CashOutScreen() {
   // Wapu's USDT price for the same amount, once USDT is picked. `usdt: null`
   // means the quote failed; a stale answer reads as "still loading".
   const [usdtResult, setUsdtResult] = useState<{
-    amount: number
+    key: string
     usdt: number | null
   } | null>(null)
+  const usdtKey = `${debouncedAmount}|${network}`
   useEffect(() => {
     if (!usdt || !debouncedAmount) return
     let cancelled = false
     apiClient
       .get<{ usdt: number }>(
-        `/api/wallet/swaps/usdt/quote?amountArs=${debouncedAmount}`
+        `/api/wallet/swaps/usdt/quote?amountArs=${debouncedAmount}&network=${network}`
       )
       .then(q => q.usdt)
       .catch(() => null)
       .then(v => {
-        if (!cancelled) setUsdtResult({ amount: debouncedAmount, usdt: v })
+        if (!cancelled) setUsdtResult({ key: usdtKey, usdt: v })
       })
     return () => {
       cancelled = true
     }
-  }, [apiClient, usdt, debouncedAmount])
-  const usdtQuote = usdtResult?.amount === debouncedAmount ? usdtResult : null
+  }, [apiClient, usdt, debouncedAmount, network, usdtKey])
+  const usdtQuote = usdtResult?.key === usdtKey ? usdtResult : null
 
   // Owner + bank preview through the alias integration, keyed the same way.
   const lookupKey = aliasEnabled ? debouncedDest : ''

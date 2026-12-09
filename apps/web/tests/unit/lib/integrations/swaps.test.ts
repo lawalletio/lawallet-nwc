@@ -251,15 +251,15 @@ describe('createSwap USDT', () => {
 describe('quoteUsdtSwap', () => {
   it('is null when Wapu is off, else Wapu’s USDT quote', async () => {
     vi.mocked(getIntegrationConfig).mockResolvedValueOnce(off as any)
-    expect(await quoteUsdtSwap(20_000)).toBeNull()
+    expect(await quoteUsdtSwap(20_000, 'polygon')).toBeNull()
     vi.mocked(getIntegrationConfig).mockResolvedValueOnce(on as any)
     quoteUsdt.mockResolvedValueOnce({ usdt: 14, arsPerUsdt: 1428, minArs: 1 })
-    expect(await quoteUsdtSwap(20_000)).toEqual({
+    expect(await quoteUsdtSwap(20_000, 'polygon')).toEqual({
       usdt: 14,
       arsPerUsdt: 1428,
       minArs: 1
     })
-    expect(quoteUsdt).toHaveBeenCalledWith('k', 20_000)
+    expect(quoteUsdt).toHaveBeenCalledWith('k', 20_000, 'polygon')
   })
 })
 
