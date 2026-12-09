@@ -58,6 +58,8 @@ import {
   CollapsibleTrigger
 } from '@/components/ui/collapsible'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { VerifiedBadge } from '@/components/shared/verified-badge'
+import { useVerifiedNip05 } from '@/lib/client/nip05-claim-status'
 import { Permission, Role } from '@/lib/auth/permissions'
 import { useAuth } from '@/components/admin/auth-context'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
@@ -301,6 +303,7 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
   const router = useRouter()
   const { pubkey, role, loginMethod, logout, isAuthorized } = useAuth()
   const { profile } = useNostrProfile(pubkey)
+  const verifiedNip05 = useVerifiedNip05()
   const { data: settings } = useSettings(!disabled)
   const { isMobile, setOpenMobile } = useSidebar()
   const [versionCheck, setVersionCheck] = React.useState<VersionCheck | null>(
@@ -597,9 +600,15 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                     {avatarFallback}
                   </AvatarFallback>
                 </Avatar>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-sm font-medium truncate">
-                    {displayName}
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
+                    <span className="truncate">{displayName}</span>
+                    {verifiedNip05 && (
+                      <VerifiedBadge
+                        label={`Verified as ${verifiedNip05}`}
+                        className="ml-auto"
+                      />
+                    )}
                   </span>
                   {loginMethodLabel && (
                     <span className="text-xs text-muted-foreground">
@@ -609,7 +618,7 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                 </div>
               </Link>
             ) : (
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Avatar className="size-8 shrink-0">
                   {profile?.picture && (
                     <AvatarImage src={profile.picture} alt={displayName} />
@@ -618,9 +627,15 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                     {avatarFallback}
                   </AvatarFallback>
                 </Avatar>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-sm font-medium truncate">
-                    {displayName}
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
+                    <span className="truncate">{displayName}</span>
+                    {verifiedNip05 && (
+                      <VerifiedBadge
+                        label={`Verified as ${verifiedNip05}`}
+                        className="ml-auto"
+                      />
+                    )}
                   </span>
                   {loginMethodLabel && (
                     <span className="text-xs text-muted-foreground">

@@ -1039,3 +1039,28 @@
     opacity: 0;
   }
 }
+
+/* NIP-05 claim dialog: the identity card rises and settles in after the
+   modal pops. */
+@keyframes claim-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94) rotate(-2deg);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.02) rotate(0.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-claim-card-in {
+  animation: claim-card-in 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-claim-card-in {
+    animation: modal-fade 150ms ease-out both;
+  }
+}

@@ -32,6 +32,27 @@ export const home: typeof En = {
       empty: 'Todavía no hay actividad.'
     }
   },
+  nip05Claim: {
+    verifiedAs: (address: string) => `Verificado como ${address}`,
+    eyebrow: 'Identidad Nostr',
+    title: 'Cuéntale a Nostr que esta dirección es tuya',
+    body: (domain: string) =>
+      `Publica una declaración firmada para que las apps de Nostr verifiquen tu dirección y te encuentren entre los miembros de ${domain}.`,
+    unclaimed: 'Sin declarar',
+    verified: 'Declarada',
+    whatGetsPublished: 'Qué se publica',
+    tagHint:
+      'Una etiqueta de identidad NIP-39 en tu clave Nostr. Tus otras cuentas vinculadas no cambian.',
+    publish: 'Publicar en Nostr',
+    signing: 'Esperando tu firma…',
+    publishing: 'Enviando a los relays…',
+    notNow: 'Ahora no',
+    successTitle: '¡Ya estás en el mapa!',
+    successBody: (address: string) =>
+      `Las apps de Nostr ya pueden verificar que ${address} es tuya.`,
+    done: 'Listo',
+    failed: 'No se pudo publicar tu declaración'
+  },
   install: {
     nativeTitle: 'Instala la billetera',
     nativeBody: 'Agrégala a tu pantalla de inicio para acceder rápido.',
