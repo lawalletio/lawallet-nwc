@@ -28,15 +28,17 @@ import {
   PROVIDER_ETA,
   PROVIDER_NAMES,
   formatArs,
-  formatRate,
+  formatPayin,
   formatSats,
+  formatSwapRate,
+  railLabel,
   type BankAccount,
   type Swap,
   type SwapPhase,
   type SwapProvider
 } from './swap-shared'
 import { BullReceipt } from './bull-receipt'
-import { OnchainDeposit } from './onchain-pay'
+import { SwapDeposit } from './onchain-pay'
 
 export type TimelineStep = 'order' | 'payment' | 'transfer' | 'delivered'
 export type StepState = 'done' | 'active' | 'pending' | 'failed'
@@ -91,10 +93,10 @@ export function SwapStepDialog({
       icon: Receipt
     },
     payment:
-      swap.network === 'bitcoin'
+      swap.network !== 'lightning'
         ? {
-            title: 'On-chain payment',
-            description: 'The bitcoin transaction that funds the order.',
+            title: `${railLabel(swap.network)} payment`,
+            description: 'The on-chain transaction that funds the order.',
             icon: Bitcoin
           }
         : {
@@ -200,8 +202,8 @@ function OrderBody({ swap }: { swap: Swap }) {
         <Row label="Provider order" value={swap.externalId} mono copy />
         <Row label="Created" value={formatDateTime(swap.createdAt)} />
         <Row label="Amount" value={formatArs(swap.amountArs)} />
-        <Row label="Price" value={formatSats(swap.amountSats)} />
-        <Row label="Rate" value={formatRate(swap.amountArs, swap.amountSats)} />
+        <Row label="Price" value={formatPayin(swap)} />
+        <Row label="Rate" value={formatSwapRate(swap)} />
         {PROVIDER_ETA[swap.provider] && (
           <Row label="Delivery time" value={PROVIDER_ETA[swap.provider]!} />
         )}
@@ -216,16 +218,10 @@ function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
   if (!swap.bolt11) {
     return (
       <>
-        {payable && swap.payinAddress && (
-          <OnchainDeposit
-            address={swap.payinAddress}
-            bip21={swap.bip21}
-            amountSats={swap.amountSats}
-          />
-        )}
+        {payable && <SwapDeposit swap={swap} />}
         <Rows>
-          <Row label="Network" value="Bitcoin on-chain" />
-          <Row label="Amount" value={formatSats(swap.amountSats)} />
+          <Row label="Network" value={railLabel(swap.network)} />
+          <Row label="Amount" value={formatPayin(swap)} />
           <Row
             label="Status"
             value={

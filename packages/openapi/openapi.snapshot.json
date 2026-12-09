@@ -2894,6 +2894,39 @@
         ],
         "description": "An on-chain BTC → ARS cash-out through Bull Bitcoin. Same fields as `CreateSwap` minus `provider`, plus `payjoin` to request a BIP77 payjoin pay-in."
       },
+      "CreateUsdtSwap": {
+        "type": "object",
+        "properties": {
+          "amountArs": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100000000
+          },
+          "destination": {
+            "type": "string",
+            "pattern": "^(\\d{22}|[a-zA-Z0-9.-]{6,20})$"
+          },
+          "holderName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "ethereum",
+              "polygon",
+              "arbitrum"
+            ]
+          }
+        },
+        "required": [
+          "amountArs",
+          "destination",
+          "network"
+        ],
+        "description": "A USDT → ARS cash-out through Wapu. Same fields as `CreateSwap` minus `provider`, plus the EVM `network` the USDT is sent on."
+      },
       "UpdateIntegration": {
         "type": "object",
         "properties": {
@@ -27114,6 +27147,397 @@
         }
       }
     },
+    "/api/wallet/swaps/usdt": {
+      "post": {
+        "x-required-role": "USER",
+        "tags": [
+          "Cash-out"
+        ],
+        "summary": "Create a USDT → ARS cash-out order (Wapu).",
+        "description": "Places a Wapu direct-fiat order funded with USDT on `network` and returns its deposit address and exact `amountUsdt`. Wapu wires the pesos on its own once the deposit lands; poll `GET /api/wallet/swaps/{id}` to follow it.",
+        "operationId": "wallet.swaps.createUsdt",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUsdtSwap"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "bullbitcoin",
+                        "wapu"
+                      ]
+                    },
+                    "externalId": {
+                      "type": "string",
+                      "description": "Provider order (or matched transfer) id."
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "holderName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "amountArs": {
+                      "type": "number"
+                    },
+                    "amountSats": {
+                      "type": "integer"
+                    },
+                    "amountUsdt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "USDT to deposit, Wapu fee included (USDT orders only)."
+                    },
+                    "network": {
+                      "type": "string",
+                      "enum": [
+                        "lightning",
+                        "bitcoin",
+                        "ethereum",
+                        "polygon",
+                        "arbitrum"
+                      ],
+                      "description": "How the order is paid: a BOLT11, an on-chain BTC deposit, or a USDT deposit on an EVM network (`amountSats` is then 0)."
+                    },
+                    "bolt11": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Lightning pay-in."
+                    },
+                    "paymentHash": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "payinAddress": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain (BTC or USDT) deposit address."
+                    },
+                    "bip21": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "PENDING",
+                        "COMPLETED",
+                        "FAILED",
+                        "EXPIRED",
+                        "CANCELED"
+                      ]
+                    },
+                    "providerStatus": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "receiptUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paidAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "provider",
+                    "externalId",
+                    "destination",
+                    "holderName",
+                    "amountArs",
+                    "amountSats",
+                    "amountUsdt",
+                    "network",
+                    "bolt11",
+                    "paymentHash",
+                    "payinAddress",
+                    "bip21",
+                    "status",
+                    "providerStatus",
+                    "receiptUrl",
+                    "expiresAt",
+                    "paidAt",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "description": "A BTC (Lightning or on-chain) or USDT → ARS cash-out order."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the configured limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wallet/swaps/usdt/quote": {
+      "get": {
+        "x-required-role": "USER",
+        "tags": [
+          "Cash-out"
+        ],
+        "summary": "Quote a USDT → ARS cash-out (Wapu).",
+        "description": "USDT Wapu would take, fee included, to wire `amountArs` pesos. The same on every USDT network. 404 when Wapu is not enabled.",
+        "operationId": "wallet.swaps.quoteUsdt",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "required": true,
+            "name": "amountArs",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The USDT quote.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "usdt": {
+                      "type": "number"
+                    },
+                    "arsPerUsdt": {
+                      "type": "number"
+                    },
+                    "minArs": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "usdt",
+                    "arsPerUsdt",
+                    "minArs"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/wallet/swaps/quote": {
       "get": {
         "x-required-role": "USER",
@@ -27326,13 +27750,23 @@
                           "amountSats": {
                             "type": "integer"
                           },
+                          "amountUsdt": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "description": "USDT to deposit, Wapu fee included (USDT orders only)."
+                          },
                           "network": {
                             "type": "string",
                             "enum": [
                               "lightning",
-                              "bitcoin"
+                              "bitcoin",
+                              "ethereum",
+                              "polygon",
+                              "arbitrum"
                             ],
-                            "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                            "description": "How the order is paid: a BOLT11, an on-chain BTC deposit, or a USDT deposit on an EVM network (`amountSats` is then 0)."
                           },
                           "bolt11": {
                             "type": [
@@ -27352,7 +27786,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "On-chain deposit address."
+                            "description": "On-chain (BTC or USDT) deposit address."
                           },
                           "bip21": {
                             "type": [
@@ -27414,6 +27848,7 @@
                           "holderName",
                           "amountArs",
                           "amountSats",
+                          "amountUsdt",
                           "network",
                           "bolt11",
                           "paymentHash",
@@ -27427,7 +27862,7 @@
                           "createdAt",
                           "updatedAt"
                         ],
-                        "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
+                        "description": "A BTC (Lightning or on-chain) or USDT → ARS cash-out order."
                       }
                     },
                     "total": {
@@ -27564,13 +27999,23 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "amountUsdt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "USDT to deposit, Wapu fee included (USDT orders only)."
+                    },
                     "network": {
                       "type": "string",
                       "enum": [
                         "lightning",
-                        "bitcoin"
+                        "bitcoin",
+                        "ethereum",
+                        "polygon",
+                        "arbitrum"
                       ],
-                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                      "description": "How the order is paid: a BOLT11, an on-chain BTC deposit, or a USDT deposit on an EVM network (`amountSats` is then 0)."
                     },
                     "bolt11": {
                       "type": [
@@ -27590,7 +28035,7 @@
                         "string",
                         "null"
                       ],
-                      "description": "On-chain deposit address."
+                      "description": "On-chain (BTC or USDT) deposit address."
                     },
                     "bip21": {
                       "type": [
@@ -27652,6 +28097,7 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "amountUsdt",
                     "network",
                     "bolt11",
                     "paymentHash",
@@ -27665,7 +28111,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) or USDT → ARS cash-out order."
                 }
               }
             }
@@ -27816,13 +28262,23 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "amountUsdt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "USDT to deposit, Wapu fee included (USDT orders only)."
+                    },
                     "network": {
                       "type": "string",
                       "enum": [
                         "lightning",
-                        "bitcoin"
+                        "bitcoin",
+                        "ethereum",
+                        "polygon",
+                        "arbitrum"
                       ],
-                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                      "description": "How the order is paid: a BOLT11, an on-chain BTC deposit, or a USDT deposit on an EVM network (`amountSats` is then 0)."
                     },
                     "bolt11": {
                       "type": [
@@ -27842,7 +28298,7 @@
                         "string",
                         "null"
                       ],
-                      "description": "On-chain deposit address."
+                      "description": "On-chain (BTC or USDT) deposit address."
                     },
                     "bip21": {
                       "type": [
@@ -27904,6 +28360,7 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "amountUsdt",
                     "network",
                     "bolt11",
                     "paymentHash",
@@ -27917,7 +28374,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) or USDT → ARS cash-out order."
                 }
               }
             }
@@ -28069,13 +28526,23 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "amountUsdt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "USDT to deposit, Wapu fee included (USDT orders only)."
+                    },
                     "network": {
                       "type": "string",
                       "enum": [
                         "lightning",
-                        "bitcoin"
+                        "bitcoin",
+                        "ethereum",
+                        "polygon",
+                        "arbitrum"
                       ],
-                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                      "description": "How the order is paid: a BOLT11, an on-chain BTC deposit, or a USDT deposit on an EVM network (`amountSats` is then 0)."
                     },
                     "bolt11": {
                       "type": [
@@ -28095,7 +28562,7 @@
                         "string",
                         "null"
                       ],
-                      "description": "On-chain deposit address."
+                      "description": "On-chain (BTC or USDT) deposit address."
                     },
                     "bip21": {
                       "type": [
@@ -28157,6 +28624,7 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "amountUsdt",
                     "network",
                     "bolt11",
                     "paymentHash",
@@ -28170,7 +28638,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) or USDT → ARS cash-out order."
                 }
               }
             }
@@ -28310,13 +28778,23 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "amountUsdt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "USDT to deposit, Wapu fee included (USDT orders only)."
+                    },
                     "network": {
                       "type": "string",
                       "enum": [
                         "lightning",
-                        "bitcoin"
+                        "bitcoin",
+                        "ethereum",
+                        "polygon",
+                        "arbitrum"
                       ],
-                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                      "description": "How the order is paid: a BOLT11, an on-chain BTC deposit, or a USDT deposit on an EVM network (`amountSats` is then 0)."
                     },
                     "bolt11": {
                       "type": [
@@ -28336,7 +28814,7 @@
                         "string",
                         "null"
                       ],
-                      "description": "On-chain deposit address."
+                      "description": "On-chain (BTC or USDT) deposit address."
                     },
                     "bip21": {
                       "type": [
@@ -28398,6 +28876,7 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "amountUsdt",
                     "network",
                     "bolt11",
                     "paymentHash",
@@ -28411,7 +28890,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) or USDT → ARS cash-out order."
                 }
               }
             }
@@ -28533,13 +29012,23 @@
                     "amountSats": {
                       "type": "integer"
                     },
+                    "amountUsdt": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "USDT to deposit, Wapu fee included (USDT orders only)."
+                    },
                     "network": {
                       "type": "string",
                       "enum": [
                         "lightning",
-                        "bitcoin"
+                        "bitcoin",
+                        "ethereum",
+                        "polygon",
+                        "arbitrum"
                       ],
-                      "description": "How the sats are paid: a BOLT11 or an on-chain deposit."
+                      "description": "How the order is paid: a BOLT11, an on-chain BTC deposit, or a USDT deposit on an EVM network (`amountSats` is then 0)."
                     },
                     "bolt11": {
                       "type": [
@@ -28559,7 +29048,7 @@
                         "string",
                         "null"
                       ],
-                      "description": "On-chain deposit address."
+                      "description": "On-chain (BTC or USDT) deposit address."
                     },
                     "bip21": {
                       "type": [
@@ -28621,6 +29110,7 @@
                     "holderName",
                     "amountArs",
                     "amountSats",
+                    "amountUsdt",
                     "network",
                     "bolt11",
                     "paymentHash",
@@ -28634,7 +29124,7 @@
                     "createdAt",
                     "updatedAt"
                   ],
-                  "description": "A BTC (Lightning or on-chain) → ARS cash-out order."
+                  "description": "A BTC (Lightning or on-chain) or USDT → ARS cash-out order."
                 }
               }
             }

@@ -8,7 +8,11 @@ vi.mock('@/lib/config', () => ({
 }))
 
 import { normalizeSwapStatus } from '@/lib/integrations/swap-provider'
-import { matchFiatTransfer, wapuProvider } from '@/lib/integrations/wapu'
+import {
+  matchFiatTransfer,
+  quoteUsdt,
+  wapuProvider
+} from '@/lib/integrations/wapu'
 import {
   bip21For,
   bullBitcoinProvider,
@@ -193,6 +197,98 @@ describe('Wapu createSell', () => {
       destination: CBU
     })
     expect(order.amountSats).toBe(expected)
+  })
+})
+
+describe('Wapu USDT', () => {
+  it('quotes the fee-included USDT total as-is', async () => {
+    let url: URL | undefined
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, ({ request }) => {
+        url = new URL(request.url)
+        return HttpResponse.json({ total_amount_usdt: 7.123456 })
+      })
+    )
+    expect(await quoteUsdt('k', 10_000)).toEqual({
+      usdt: 7.123456,
+      arsPerUsdt: 10_000 / 7.123456,
+      minArs: 10_000
+    })
+    expect(url!.searchParams.get('funding_currency')).toBe('USDT')
+  })
+
+  it('refuses a USDT quote without an amount', async () => {
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, () =>
+        HttpResponse.json({ usdt_ars_rate: 1500 })
+      )
+    )
+    await expect(quoteUsdt('k', 10_000)).rejects.toThrow(/no quote/)
+  })
+
+  it('funds the order with USDT on the picked network', async () => {
+    let body: Record<string, unknown> | undefined
+    server.use(
+      http.post(
+        `${WAPU}/transactions/direct-fiat/tentatives`,
+        async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({
+            uuid: 't-3',
+            total_amount_usdt: 7.13,
+            expires_at: '2026-12-09T19:21:08Z'
+          })
+        }
+      ),
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-3/funding`, () =>
+        HttpResponse.json({
+          deposit_transaction_id: 'dep-3',
+          deposit_address: '0xabc',
+          status: 'FUNDING_ISSUED'
+        })
+      )
+    )
+    const order = await wapuProvider('k').createSell({
+      amountArs: 10_000,
+      destination: CBU,
+      network: 'polygon'
+    })
+    expect(body).toMatchObject({ funding_method: 'USDT', network: 'POLYGON' })
+    expect(order).toMatchObject({
+      externalId: 'dep-3',
+      payinAddress: '0xabc',
+      amountUsdt: 7.13,
+      amountSats: 0
+    })
+    expect(order.bolt11).toBeUndefined()
+  })
+
+  it('refuses a USDT order that came back without an address', async () => {
+    server.use(
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({ uuid: 't-4', total_amount_usdt: 7.13 })
+      ),
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-4/funding`, () =>
+        HttpResponse.json({ status: 'FUNDING_ISSUED' })
+      )
+    )
+    await expect(
+      wapuProvider('k').createSell({
+        amountArs: 10_000,
+        destination: CBU,
+        network: 'arbitrum'
+      })
+    ).rejects.toThrow(/deposit address/)
+  })
+
+  it('refuses an on-chain Bitcoin pay-in', async () => {
+    await expect(
+      wapuProvider('k').createSell({
+        amountArs: 10_000,
+        destination: CBU,
+        network: 'bitcoin'
+      })
+    ).rejects.toThrow(/no on-chain Bitcoin/)
   })
 })
 
