@@ -57,7 +57,14 @@ export const cashOut = {
     usdt: 'USDT',
     usdtNetwork: 'Network',
     usdtWarning: (network: string) =>
-      `Send only USDT on ${network} — other tokens or networks are lost. Wapu wires the pesos as soon as it lands.`
+      `Send only USDT on ${network} — other tokens or networks are lost. Wapu wires the pesos as soon as it lands.`,
+    usdtWatching: (network: string) => `Watching ${network} for your deposit…`,
+    usdtDetected: (amount: string, confirmations: number) =>
+      `${amount} USDT received · ${confirmations} confirmation${confirmations === 1 ? '' : 's'}`,
+    usdtShort: (missing: string) =>
+      `${missing} USDT short — send the rest to the same address.`,
+    usdtConfirming: 'Waiting for Wapu to confirm it…',
+    viewTx: 'View transaction'
   },
   bullOnly: 'Lightning only',
   wapuOnly: 'No USDT',

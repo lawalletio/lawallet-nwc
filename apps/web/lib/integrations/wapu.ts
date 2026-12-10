@@ -2,6 +2,7 @@ import { ServiceUnavailableError, ValidationError } from '@/types/server/errors'
 import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import type { SwapProvider } from './swap-provider'
 import { normalizeSwapStatus } from './swap-provider'
+import { isUsdtNetwork } from './usdt-chain'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger({ module: 'integrations:wapu' })
@@ -170,9 +171,6 @@ export function shapeOf(v: unknown, depth = 0): string {
 }
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/
-
-const isUsdtNetwork = (n?: string): n is UsdtNetwork =>
-  n === 'ethereum' || n === 'polygon' || n === 'arbitrum'
 
 /**
  * Wapu timestamps: transactions use naive "YYYY-MM-DD HH:mm:ss" in Argentina
@@ -378,7 +376,13 @@ export function wapuProvider(
         takenIds(),
         findTentative(apiKey, swap.externalId)
       ])
-      const match = matchFiatTransfer(txs, swap, taken)
+      // Once Wapu executes the order it names the bank transfer; before
+      // that (or if it doesn't), fall back to matching by amount and time.
+      const executedId = tentative?.executed_transaction_id
+      const match =
+        (typeof executedId === 'string' &&
+          txs.find(t => t.transactionId === executedId)) ||
+        matchFiatTransfer(txs, swap, taken)
       if (match) {
         return {
           status: normalizeSwapStatus(match.status),
@@ -388,8 +392,8 @@ export function wapuProvider(
           paid: true
         }
       }
-      // No transfer yet: the order's Lightning `deposit` (our externalId)
-      // tells paid / still open / dropped, and carries Wapu's deadline.
+      // No transfer yet: the order's deposit (our externalId, Lightning or
+      // USDT) tells paid / still open / dropped, and carries the deadline.
       const deposit = txs.find(
         t => t.transactionId === swap.externalId && /deposit/i.test(t.type)
       )
@@ -399,7 +403,9 @@ export function wapuProvider(
       if (state === 'COMPLETED') {
         return {
           status: 'PENDING',
-          providerStatus: 'Sats received',
+          providerStatus: isUsdtNetwork(swap.network)
+            ? 'USDT received'
+            : 'Sats received',
           paid: true,
           expiresAt
         }

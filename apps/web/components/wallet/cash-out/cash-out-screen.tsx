@@ -22,6 +22,7 @@ import {
   SwapDeposit,
   isUsdtNetwork,
   usdtNetworkLabel,
+  type PayinTx,
   type SwapNetwork
 } from '@/components/admin/swaps/onchain-pay'
 
@@ -54,6 +55,7 @@ interface Swap {
   bolt11: string | null
   payinAddress: string | null
   bip21: string | null
+  payinTx: PayinTx | null
   expiresAt: string | null
   paidAt: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
