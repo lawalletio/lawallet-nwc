@@ -28,7 +28,7 @@ interface Bip353Field {
 }
 
 /** Owner-only: same 404 for "missing" and "not yours". */
-async function ownedAddress(request: Request, ctx: Ctx) {
+export async function ownedAddress(request: Request, ctx: Ctx) {
   await rateLimit(request, RateLimitPresets.sensitive)
   const { pubkey } = await authenticate(request)
   const { username } = validateParams(

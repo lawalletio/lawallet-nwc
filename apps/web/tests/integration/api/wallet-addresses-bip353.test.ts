@@ -33,6 +33,7 @@ vi.mock('@/lib/silent-payments', async importOriginal => ({
 
 import * as spRoute from '@/app/api/wallet/addresses/[username]/silent-payment/route'
 import * as bolt12Route from '@/app/api/wallet/addresses/[username]/bolt12-offer/route'
+import * as usdtRoute from '@/app/api/wallet/addresses/[username]/usdt-polygon/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { writeBip353Record } from '@/lib/silent-payments'
@@ -225,5 +226,50 @@ describe('DELETE /api/wallet/addresses/[username]/bolt12-offer', () => {
       where: { username: 'alice' },
       data: { bolt12Offer: null }
     })
+  })
+})
+
+describe('PUT/DELETE /api/wallet/addresses/[username]/usdt-polygon', () => {
+  // EIP-55 spec vector.
+  const USDT = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'
+  const put = (address: string) =>
+    usdtRoute.PUT(
+      createNextRequest(`${base}/usdt-polygon`, {
+        method: 'PUT',
+        body: { address }
+      }),
+      params()
+    )
+
+  it('stores a checksummed address without touching DNS', async () => {
+    const data = await assertResponse(await put(USDT), 200)
+    expect(data).toEqual({ username: 'alice', usdtPolygonAddress: USDT })
+    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
+      where: { username: 'alice' },
+      data: { usdtPolygonAddress: USDT }
+    })
+    expect(writeBip353Record).not.toHaveBeenCalled()
+  })
+
+  it('accepts all-lowercase, rejects a broken checksum', async () => {
+    await assertResponse(await put(USDT.toLowerCase()), 200)
+    await assertResponse(await put(USDT.slice(0, -1) + 'D'), 400)
+    expect(prismaMock.lightningAddress.update).toHaveBeenCalledTimes(1)
+  })
+
+  it("404s on someone else's address", async () => {
+    stored({ userId: 'user-2' })
+    await assertResponse(await put(USDT), 404)
+  })
+
+  it('clears it', async () => {
+    const data = await assertResponse(
+      await usdtRoute.DELETE(
+        createNextRequest(`${base}/usdt-polygon`, { method: 'DELETE' }),
+        params()
+      ),
+      200
+    )
+    expect(data).toEqual({ username: 'alice', usdtPolygonAddress: null })
   })
 })

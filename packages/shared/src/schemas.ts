@@ -422,6 +422,17 @@ export const setSilentPaymentSchema = z.object({
 })
 
 /**
+ * Polygon address that receives USDT paid to a lightning address. Shape
+ * check only; the server verifies the EIP-55 checksum of mixed-case input.
+ */
+export const setUsdtPolygonSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .regex(/^0x[0-9a-fA-F]{40}$/, 'Must be a Polygon address (0x…)')
+})
+
+/**
  * BOLT12 offer for BIP-353 publishing (`lno=`). Shape check only; the server
  * normalizes `+` splits and checks the bech32 charset.
  */

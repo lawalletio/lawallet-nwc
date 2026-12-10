@@ -119,6 +119,7 @@ const lightningAddressRow = z.object({
   // Optional keeps archives from before BIP-353 support importable.
   silentPaymentAddress: z.string().nullable().optional().default(null),
   bolt12Offer: z.string().nullable().optional().default(null),
+  usdtPolygonAddress: z.string().nullable().optional().default(null),
   createdAt: date,
   updatedAt: date
 })
