@@ -93,6 +93,9 @@ beforeEach(() => {
     method: 'jwt'
   })
   vi.mocked(resolveAccountByPubkey).mockResolvedValue({ id: 'user-1' } as any)
+  vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
+    count: 1
+  })
   stored()
 })
 
@@ -107,8 +110,8 @@ describe('PUT /api/wallet/addresses/[username]/silent-payment', () => {
       { sp: SP, lno: null },
       'silent_payments_enabled'
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { silentPaymentAddress: SP }
     })
   })
@@ -145,7 +148,7 @@ describe('PUT /api/wallet/addresses/[username]/silent-payment', () => {
       new ConflictError('Silent payments are not enabled on this server')
     )
     await assertResponse(await putSp(SP), 409)
-    expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+    expect(prismaMock.lightningAddress.updateMany).not.toHaveBeenCalled()
   })
 
   it('leaves the DB untouched when the DNS provider fails', async () => {
@@ -153,7 +156,7 @@ describe('PUT /api/wallet/addresses/[username]/silent-payment', () => {
       new ServiceUnavailableError('Cloudflare: boom')
     )
     await assertResponse(await putSp(SP), 503)
-    expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+    expect(prismaMock.lightningAddress.updateMany).not.toHaveBeenCalled()
   })
 })
 
@@ -167,8 +170,8 @@ describe('DELETE /api/wallet/addresses/[username]/silent-payment', () => {
       { sp: null, lno: OFFER },
       undefined
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { silentPaymentAddress: null }
     })
   })
@@ -192,8 +195,8 @@ describe('PUT /api/wallet/addresses/[username]/bolt12-offer', () => {
       { sp: SP, lno: OFFER },
       'bolt12_offers_enabled'
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { bolt12Offer: OFFER }
     })
   })
@@ -209,7 +212,7 @@ describe('PUT /api/wallet/addresses/[username]/bolt12-offer', () => {
       new ConflictError('BOLT12 offers are not enabled on this server')
     )
     await assertResponse(await putOffer(OFFER), 409)
-    expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+    expect(prismaMock.lightningAddress.updateMany).not.toHaveBeenCalled()
   })
 })
 
@@ -222,9 +225,23 @@ describe('DELETE /api/wallet/addresses/[username]/bolt12-offer', () => {
       { sp: null, lno: null },
       undefined
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { bolt12Offer: null }
+    })
+  })
+})
+
+describe('BIP-353 write after the username changed hands', () => {
+  it('404s and restores the record from the current row', async () => {
+    vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
+      count: 0
+    })
+    await assertResponse(await putSp(SP), 404)
+    // The stale write went out first, then the new owner's (empty) set.
+    expect(writeBip353Record).toHaveBeenLastCalledWith('alice', {
+      sp: null,
+      lno: null
     })
   })
 })
@@ -240,12 +257,6 @@ describe('PUT/DELETE /api/wallet/addresses/[username]/usdt-polygon', () => {
       }),
       params()
     )
-
-  beforeEach(() => {
-    vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
-      count: 1
-    })
-  })
 
   it('stores a checksummed address without touching DNS', async () => {
     const data = await assertResponse(await put(USDT), 200)
