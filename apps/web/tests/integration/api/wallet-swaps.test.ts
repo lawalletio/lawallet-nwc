@@ -221,8 +221,9 @@ describe('USDT cash-out (Wapu)', () => {
       ),
       http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-1/funding`, () =>
         HttpResponse.json({
-          deposit_transaction_id: 'dep-1',
-          deposit_address: '0xdeposit',
+          funding_transaction_id: 'dep-1',
+          address_destination: '0xa1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5',
+          total_amount_usdt: 14.2,
           status: 'FUNDING_ISSUED'
         })
       )
@@ -262,7 +263,7 @@ describe('USDT cash-out (Wapu)', () => {
     expect(await res.json()).toMatchObject({
       provider: 'wapu',
       network: 'arbitrum',
-      payinAddress: '0xdeposit',
+      payinAddress: '0xa1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5',
       amountUsdt: 14.2,
       amountSats: 0,
       bolt11: null
