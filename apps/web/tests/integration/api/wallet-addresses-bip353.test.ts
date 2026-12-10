@@ -241,11 +241,17 @@ describe('PUT/DELETE /api/wallet/addresses/[username]/usdt-polygon', () => {
       params()
     )
 
+  beforeEach(() => {
+    vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
+      count: 1
+    })
+  })
+
   it('stores a checksummed address without touching DNS', async () => {
     const data = await assertResponse(await put(USDT), 200)
     expect(data).toEqual({ username: 'alice', usdtPolygonAddress: USDT })
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { usdtPolygonAddress: USDT }
     })
     expect(writeBip353Record).not.toHaveBeenCalled()
@@ -254,7 +260,14 @@ describe('PUT/DELETE /api/wallet/addresses/[username]/usdt-polygon', () => {
   it('accepts all-lowercase, rejects a broken checksum', async () => {
     await assertResponse(await put(USDT.toLowerCase()), 200)
     await assertResponse(await put(USDT.slice(0, -1) + 'D'), 400)
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledTimes(1)
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('404s when the username changed hands after the ownership check', async () => {
+    vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
+      count: 0
+    })
+    await assertResponse(await put(USDT), 404)
   })
 
   it("404s on someone else's address", async () => {

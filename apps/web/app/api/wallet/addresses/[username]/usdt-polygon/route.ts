@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
+import { NotFoundError } from '@/types/server/errors'
 import { validateBody } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { setUsdtPolygonSchema } from '@/lib/validation/schemas'
@@ -24,10 +25,13 @@ async function save(
   address: Awaited<ReturnType<typeof ownedAddress>>,
   value: string | null
 ) {
-  await prisma.lightningAddress.update({
-    where: { username: address.username },
+  // Scoped to the owner checked above: if the username was deleted and
+  // re-registered meanwhile, this write must not repoint the new owner's funds.
+  const { count } = await prisma.lightningAddress.updateMany({
+    where: { username: address.username, userId: address.userId },
     data: { usdtPolygonAddress: value }
   })
+  if (count === 0) throw new NotFoundError('Address not found')
   eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
   logActivity.fireAndForget({
     category: 'ADDRESS',
