@@ -109,6 +109,33 @@ describe('watchUsdtDeposit', () => {
     )
   })
 
+  it('does not count a transfer twice when a range is scanned again', async () => {
+    polygon(1_000_010, [{ block: 1_000_005, usdt: 29.3 }])
+    const once = {
+      scannedTo: 1_000_004,
+      txs: [
+        {
+          id: '0xtx1000005:0',
+          hash: '0xtx1000005',
+          amount: 29.3,
+          block: 1_000_005
+        }
+      ],
+      confirmations: 1
+    }
+    const watch = await watchUsdtDeposit('polygon', ADDR, 0, once)
+    expect(watch.txs).toHaveLength(1)
+    expect(watch.scannedTo).toBe(1_000_010)
+    expect(watch.confirmations).toBe(6)
+  })
+
+  it('throws on an HTTP error from the node', async () => {
+    server.use(http.post(POLYGON, () => HttpResponse.json({}, { status: 502 })))
+    await expect(watchUsdtDeposit('polygon', ADDR, 0)).rejects.toThrow(
+      /HTTP 502/
+    )
+  })
+
   it('shows nothing until a transfer lands', () => {
     expect(usdtPayinDto('polygon', null)).toBeNull()
     expect(

@@ -480,6 +480,17 @@ describe('refreshSwap — USDT deposit watch', () => {
     expect(emit).toHaveBeenCalled()
   })
 
+  it('saves scan progress quietly while Wapu is down and nothing is new', async () => {
+    watchUsdtDeposit.mockResolvedValue({ ...seen, scannedTo: 120 })
+    provider.status.mockRejectedValue(new Error('Wapu: HTTP 502'))
+    await refreshSwap({ ...swap, payinWatch: seen })
+    expect(prismaMock.swap.update).toHaveBeenCalledWith({
+      where: { id: 's1' },
+      data: { payinWatch: { ...seen, scannedTo: 120 } }
+    })
+    expect(emit).not.toHaveBeenCalled()
+  })
+
   it('keeps the old watch when the RPC fails, and stops once paid', async () => {
     watchUsdtDeposit.mockRejectedValue(new Error('rate limited'))
     provider.status.mockResolvedValue({
