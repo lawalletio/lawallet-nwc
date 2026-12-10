@@ -74,11 +74,29 @@ const swapSchema = z
       .string()
       .nullable()
       .openapi({ description: 'On-chain (BTC or USDT) deposit address.' }),
-    bip21: z.string().nullable().openapi({
-      description:
-        'On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` ' +
-        'endpoint when the order was created with `payjoin`.'
-    }),
+    bip21: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` ' +
+          'endpoint when the order was created with `payjoin`.'
+      }),
+    payinTx: z
+      .object({
+        hash: z.string(),
+        amountUsdt: z
+          .number()
+          .openapi({ description: 'Total USDT received at the address.' }),
+        confirmations: z.number().int(),
+        explorerUrl: z.string()
+      })
+      .nullable()
+      .openapi({
+        description:
+          'USDT orders: the deposit seen on chain (newest transaction), ' +
+          'before Wapu confirms it. Null until one is seen.'
+      }),
     status: z.enum(['PENDING', 'COMPLETED', 'FAILED', 'EXPIRED', 'CANCELED']),
     providerStatus: z.string().nullable(),
     receiptUrl: z.string().nullable(),

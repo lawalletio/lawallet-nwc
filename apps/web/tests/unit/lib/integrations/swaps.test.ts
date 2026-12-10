@@ -27,6 +27,11 @@ vi.mock('@/lib/integrations/wapu', () => ({
   wapuProvider: vi.fn(() => provider),
   quoteUsdt
 }))
+const watchUsdtDeposit = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/integrations/usdt-chain', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  watchUsdtDeposit
+}))
 vi.mock('@/lib/invoice-utils', () => ({
   extractAmountSats: vi.fn(),
   extractPaymentHash: vi.fn(),
@@ -392,6 +397,104 @@ describe('refreshSwap', () => {
         data: expect.objectContaining({ status: 'PENDING' })
       })
     )
+  })
+})
+
+describe('refreshSwap — USDT deposit watch', () => {
+  const ADDR = '0x' + 'a1b2c3d4e5'.repeat(4)
+  const swap = {
+    id: 's1',
+    userId: 'u1',
+    provider: 'wapu',
+    externalId: 'fund-1',
+    network: 'polygon',
+    payinAddress: ADDR,
+    payinWatch: null,
+    amountArs: 50_000,
+    status: 'PENDING',
+    receiptUrl: null,
+    providerStatus: 'FUNDING_ISSUED',
+    paidAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(Date.now() - 60_000)
+  } as any
+  const seen = {
+    scannedTo: 100,
+    txs: [{ id: '0xt:0', hash: '0xt', amount: 29.3, block: 98 }],
+    confirmations: 3
+  }
+
+  beforeEach(() => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    vi.mocked(prismaMock.swap.update).mockImplementation((async ({
+      data
+    }: any) => ({ ...swap, ...data })) as any)
+  })
+
+  it('stores a transfer seen on chain and tells open tabs', async () => {
+    watchUsdtDeposit.mockResolvedValue(seen)
+    provider.status.mockResolvedValue({
+      status: 'PENDING',
+      providerStatus: 'FUNDING_ISSUED'
+    })
+    await refreshSwap(swap)
+    expect(watchUsdtDeposit).toHaveBeenCalledWith(
+      'polygon',
+      ADDR,
+      swap.createdAt.getTime(),
+      null
+    )
+    expect(prismaMock.swap.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ payinWatch: seen, paidAt: null })
+      })
+    )
+    expect(emit).toHaveBeenCalled()
+  })
+
+  it('stays quiet when the scan moved on but saw nothing new', async () => {
+    watchUsdtDeposit.mockResolvedValue({ ...seen, scannedTo: 120 })
+    provider.status.mockResolvedValue({
+      status: 'PENDING',
+      providerStatus: 'FUNDING_ISSUED'
+    })
+    await refreshSwap({ ...swap, payinWatch: seen })
+    expect(prismaMock.swap.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          payinWatch: { ...seen, scannedTo: 120 }
+        })
+      })
+    )
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('still shows the deposit while Wapu is unreachable', async () => {
+    watchUsdtDeposit.mockResolvedValue(seen)
+    provider.status.mockRejectedValue(new Error('Wapu: HTTP 502'))
+    await refreshSwap(swap)
+    expect(prismaMock.swap.update).toHaveBeenCalledWith({
+      where: { id: 's1' },
+      data: { payinWatch: seen }
+    })
+    expect(emit).toHaveBeenCalled()
+  })
+
+  it('keeps the old watch when the RPC fails, and stops once paid', async () => {
+    watchUsdtDeposit.mockRejectedValue(new Error('rate limited'))
+    provider.status.mockResolvedValue({
+      status: 'PENDING',
+      providerStatus: 'USDT received',
+      paid: true
+    })
+    await refreshSwap(swap)
+    const data = vi.mocked(prismaMock.swap.update).mock.calls[0][0].data
+    expect(data).not.toHaveProperty('payinWatch')
+    expect(data).toMatchObject({ paidAt: expect.any(Date) })
+
+    watchUsdtDeposit.mockClear()
+    await refreshSwap({ ...swap, paidAt: new Date() })
+    expect(watchUsdtDeposit).not.toHaveBeenCalled()
   })
 })
 

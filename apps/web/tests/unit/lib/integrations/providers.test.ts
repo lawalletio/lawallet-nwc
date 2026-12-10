@@ -425,6 +425,63 @@ describe('Wapu status (order deposit)', () => {
     expect(s.expiresAt?.toISOString()).toBe('2026-11-13T05:04:59.000Z')
   })
 
+  it('says USDT, not sats, once a USDT deposit lands', async () => {
+    deposit('Completed')
+    expect(
+      await wapuProvider('k').status({ ...swap, network: 'polygon' })
+    ).toMatchObject({
+      status: 'PENDING',
+      providerStatus: 'USDT received',
+      paid: true
+    })
+  })
+
+  it('follows the bank transfer Wapu names on the executed order', async () => {
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({
+          tentatives: [
+            {
+              tentative_id: 't-1',
+              funding_transaction_id: 'dep-1',
+              executed_transaction_id: 'fiat-9'
+            }
+          ]
+        })
+      ),
+      http.get(`${WAPU}/transactions/my_transactions`, () =>
+        HttpResponse.json([
+          // Same amount and time, but not this order's transfer.
+          {
+            transaction_id: 'fiat-other',
+            type: 'fiat_transfer',
+            status: 'Pending',
+            payment_amount: 50_000,
+            payment_currency: 'ARS',
+            created_at: '2026-11-13 01:50:00'
+          },
+          {
+            transaction_id: 'fiat-9',
+            type: 'fiat_transfer',
+            status: 'Completed',
+            payment_amount: 50_000,
+            payment_currency: 'ARS',
+            created_at: '2026-11-13 01:55:00',
+            receipt_image_url: 'https://r/9'
+          }
+        ])
+      )
+    )
+    expect(
+      await wapuProvider('k').status({ ...swap, network: 'polygon' })
+    ).toMatchObject({
+      status: 'COMPLETED',
+      externalId: 'fiat-9',
+      receiptUrl: 'https://r/9',
+      paid: true
+    })
+  })
+
   it('expires an unpaid deposit Wapu dropped', async () => {
     deposit('Canceled')
     expect(await wapuProvider('k').status(swap)).toMatchObject({

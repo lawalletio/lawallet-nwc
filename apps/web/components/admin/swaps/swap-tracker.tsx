@@ -51,7 +51,7 @@ import {
 import { BullReceipt } from './bull-receipt'
 import { SwapStepDialog, type TimelineStep } from './swap-step-dialog'
 import { INVOICE, WalletPicker, useSwapPayment } from './swap-pay'
-import { SwapDeposit } from './onchain-pay'
+import { SwapDeposit, isUsdtNetwork } from './onchain-pay'
 
 /**
  * Updates arrive over SSE (`swaps:updated`, emitted whenever the server sees
@@ -60,6 +60,8 @@ import { SwapDeposit } from './onchain-pay'
  * covers everyone else.
  */
 const NUDGE_MS = 20_000
+/** While a deposit is awaited: the server's per-swap throttle (10s). */
+const DEPOSIT_NUDGE_MS = 10_000
 
 const HEADLINE: Record<SwapPhase, string> = {
   awaiting: 'Waiting for your payment',
@@ -112,7 +114,13 @@ export function SwapTracker({
   // Includes an order that looks expired here but the server hasn't
   // confirmed yet — the next check lets it record EXPIRED.
   const live = swap?.status === 'PENDING'
-  useVisibleInterval(refetch, NUDGE_MS, live)
+  const awaitingDeposit =
+    phase === 'awaiting' && !!swap && swap.network !== 'lightning'
+  useVisibleInterval(
+    refetch,
+    awaitingDeposit ? DEPOSIT_NUDGE_MS : NUDGE_MS,
+    live
+  )
 
   // Flip an awaiting order to "expired" the moment its invoice lapses.
   const [, rerender] = useReducer((n: number) => n + 1, 0)
@@ -248,7 +256,11 @@ export function SwapTracker({
                   <Clock className="size-9" />
                 </div>
               )}
-              <h2 className="mt-4 text-lg font-semibold">{HEADLINE[phase]}</h2>
+              <h2 className="mt-4 text-lg font-semibold">
+                {phase === 'transferring' && isUsdtNetwork(swap.network)
+                  ? 'USDT received — pesos on the way'
+                  : HEADLINE[phase]}
+              </h2>
               <p className="mt-1 text-3xl font-semibold tabular-nums">
                 {formatArs(swap.amountArs)}
               </p>

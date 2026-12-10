@@ -1524,6 +1524,9 @@ model Swap {
   payinAddress   String?
   /// Provider BIP21 URI for the pay-in; may carry a payjoin `pj=` endpoint.
   bip21          String?
+  /// USDT orders: what the chain watch saw at `payinAddress` —
+  /// `{ scannedTo, txs: [{ id, hash, amount, block }], confirmations }`.
+  payinWatch     Json?
   status         SwapStatus @default(PENDING)
   providerStatus String?
   receiptUrl     String?
