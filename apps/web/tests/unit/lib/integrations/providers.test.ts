@@ -246,76 +246,94 @@ describe('Wapu USDT', () => {
     await expect(quoteUsdt('k', 10_000)).rejects.toThrow(/no quote/)
   })
 
+  // Field names as Wapu returned them on a real order (2026-12-09).
+  const USDT_ADDR = '0xa1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5'
+  const usdtOrder = (funding: Record<string, unknown>) =>
+    server.use(
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({
+          tentative_id: 't-3',
+          funding_amount_usdt: 29.18,
+          fee_amount_usdt: 0.12,
+          total_amount_usdt: 29.3,
+          expires_at: '2026-12-09T19:21:08Z'
+        })
+      ),
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-3/funding`, () =>
+        HttpResponse.json(funding)
+      )
+    )
+
   it('funds the order with USDT on the picked network', async () => {
     let body: Record<string, unknown> | undefined
+    usdtOrder({
+      funding_transaction_id: 'dep-3',
+      address_destination: USDT_ADDR,
+      status: 'FUNDING_ISSUED'
+    })
     server.use(
       http.post(
         `${WAPU}/transactions/direct-fiat/tentatives`,
         async ({ request }) => {
           body = (await request.json()) as Record<string, unknown>
           return HttpResponse.json({
-            uuid: 't-3',
-            total_amount_usdt: 7.13,
-            expires_at: '2026-12-09T19:21:08Z'
+            tentative_id: 't-3',
+            funding_amount_usdt: 29.18,
+            fee_amount_usdt: 0.12,
+            total_amount_usdt: 29.3
           })
         }
-      ),
-      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-3/funding`, () =>
-        HttpResponse.json({
-          deposit_transaction_id: 'dep-3',
-          deposit_address: '0xabc',
-          status: 'FUNDING_ISSUED'
-        })
       )
     )
     const order = await wapuProvider('k').createSell({
-      amountArs: 10_000,
+      amountArs: 50_000,
       destination: CBU,
       network: 'polygon'
     })
     expect(body).toMatchObject({ funding_method: 'USDT', network: 'POLYGON' })
+    // The fee-included total, not funding_amount_usdt (which underpays).
     expect(order).toMatchObject({
       externalId: 'dep-3',
-      payinAddress: '0xabc',
-      amountUsdt: 7.13,
+      payinAddress: USDT_ADDR,
+      amountUsdt: 29.3,
       amountSats: 0
     })
     expect(order.bolt11).toBeUndefined()
   })
 
-  it('falls back to the funding USDT amount', async () => {
-    server.use(
-      http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
-        HttpResponse.json({ uuid: 't-5' })
-      ),
-      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-5/funding`, () =>
-        HttpResponse.json({ deposit_address: '0xdef', funding_amount: '7.5' })
-      )
-    )
-    const order = await wapuProvider('k').createSell({
-      amountArs: 10_000,
-      destination: CBU,
-      network: 'ethereum'
-    })
-    expect(order).toMatchObject({ payinAddress: '0xdef', amountUsdt: 7.5 })
-  })
-
-  it('refuses a USDT order that came back without an address', async () => {
-    server.use(
-      http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
-        HttpResponse.json({ uuid: 't-4', total_amount_usdt: 7.13 })
-      ),
-      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-4/funding`, () =>
-        HttpResponse.json({ status: 'FUNDING_ISSUED' })
-      )
-    )
+  it.each([
+    ['no address', { status: 'FUNDING_ISSUED' }],
+    ['a non-EVM address', { address_destination: 'TCZ7Gm6gmZhAFLLZWT12Xw' }]
+  ])('refuses a USDT order with %s', async (_, funding) => {
+    usdtOrder(funding)
     await expect(
       wapuProvider('k').createSell({
-        amountArs: 10_000,
+        amountArs: 50_000,
         destination: CBU,
         network: 'arbitrum'
       })
     ).rejects.toThrow(/deposit address/)
+  })
+
+  it('refuses a USDT order without the fee-included total', async () => {
+    server.use(
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({ tentative_id: 't-6', funding_amount_usdt: 29.18 })
+      ),
+      http.post(`${WAPU}/transactions/direct-fiat/tentatives/t-6/funding`, () =>
+        HttpResponse.json({
+          address_destination: USDT_ADDR,
+          funding_amount_usdt: 29.18
+        })
+      )
+    )
+    await expect(
+      wapuProvider('k').createSell({
+        amountArs: 50_000,
+        destination: CBU,
+        network: 'ethereum'
+      })
+    ).rejects.toThrow(/deposit address or amount/)
   })
 
   it('logs a USDT reply’s shape without its text', () => {

@@ -20,8 +20,10 @@ const log = createLogger({ module: 'integrations:wapu' })
  * `network` returns a deposit address instead of a BOLT11. Wapu wires the
  * pesos on its own once the USDT lands — there is nothing for us to trigger.
  * Networks per Wapu's CLI (direct-payment): ETHEREUM, POLYGON, ARBITRUM.
- * USDT field names below are best guesses (`pick` takes the first present);
- * an order without an address or amount is refused, never shown half-built.
+ * Seen on a real order (2026-12-09): `/funding` returns the deposit address
+ * as `address_destination`, and `total_amount_usdt` = `funding_amount_usdt`
+ * (pesos at the rate) + `fee_amount_usdt`. An order without a valid address
+ * or that total is refused, never shown half-built.
  */
 
 const BASE = 'https://be-prod.wapu.app'
@@ -166,6 +168,8 @@ export function shapeOf(v: unknown, depth = 0): string {
   if (typeof v === 'string') return `str${v.length}`
   return String(v)
 }
+
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/
 
 const isUsdtNetwork = (n?: string): n is UsdtNetwork =>
   n === 'ethereum' || n === 'polygon' || n === 'arbitrum'
@@ -323,17 +327,19 @@ export function wapuProvider(
       }
 
       if (usdt) {
-        const address = pick<string>(funding, [
-          'deposit_address',
-          'funding_address',
-          'wallet_address',
-          'address'
-        ])
-        // The tentative's frozen price is the binding amount.
-        const amountUsdt = usdtAmount(tentative) ?? usdtAmount(funding)
-        if (!address || !amountUsdt) {
-          // ponytail: Wapu's USDT funding reply is undocumented; this logs
-          // its shape so the field names can be fixed from one real order.
+        const address = pick<string>(funding, ['address_destination'])
+        // Fee-included total from the tentative's frozen price. Never
+        // funding_amount_usdt: it leaves out Wapu's fee, so it underpays.
+        const amountUsdt =
+          num(tentative.total_amount_usdt) ?? num(funding.total_amount_usdt)
+        if (
+          !address ||
+          !EVM_ADDRESS.test(address) ||
+          !amountUsdt ||
+          amountUsdt <= 0
+        ) {
+          // Wapu's reply is undocumented: log its shape (no text) so a
+          // renamed field can be fixed from the log.
           log.warn(
             `wapu.usdt_order_shape tentative=${shapeOf(tentative)} funding=${shapeOf(funding)}`
           )
