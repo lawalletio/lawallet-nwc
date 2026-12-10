@@ -33,6 +33,7 @@ vi.mock('@/lib/silent-payments', async importOriginal => ({
 
 import * as spRoute from '@/app/api/wallet/addresses/[username]/silent-payment/route'
 import * as bolt12Route from '@/app/api/wallet/addresses/[username]/bolt12-offer/route'
+import * as usdtRoute from '@/app/api/wallet/addresses/[username]/usdt-polygon/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { writeBip353Record } from '@/lib/silent-payments'
@@ -92,6 +93,9 @@ beforeEach(() => {
     method: 'jwt'
   })
   vi.mocked(resolveAccountByPubkey).mockResolvedValue({ id: 'user-1' } as any)
+  vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
+    count: 1
+  })
   stored()
 })
 
@@ -106,8 +110,8 @@ describe('PUT /api/wallet/addresses/[username]/silent-payment', () => {
       { sp: SP, lno: null },
       'silent_payments_enabled'
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { silentPaymentAddress: SP }
     })
   })
@@ -144,7 +148,7 @@ describe('PUT /api/wallet/addresses/[username]/silent-payment', () => {
       new ConflictError('Silent payments are not enabled on this server')
     )
     await assertResponse(await putSp(SP), 409)
-    expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+    expect(prismaMock.lightningAddress.updateMany).not.toHaveBeenCalled()
   })
 
   it('leaves the DB untouched when the DNS provider fails', async () => {
@@ -152,7 +156,7 @@ describe('PUT /api/wallet/addresses/[username]/silent-payment', () => {
       new ServiceUnavailableError('Cloudflare: boom')
     )
     await assertResponse(await putSp(SP), 503)
-    expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+    expect(prismaMock.lightningAddress.updateMany).not.toHaveBeenCalled()
   })
 })
 
@@ -166,8 +170,8 @@ describe('DELETE /api/wallet/addresses/[username]/silent-payment', () => {
       { sp: null, lno: OFFER },
       undefined
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { silentPaymentAddress: null }
     })
   })
@@ -191,8 +195,8 @@ describe('PUT /api/wallet/addresses/[username]/bolt12-offer', () => {
       { sp: SP, lno: OFFER },
       'bolt12_offers_enabled'
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { bolt12Offer: OFFER }
     })
   })
@@ -208,7 +212,7 @@ describe('PUT /api/wallet/addresses/[username]/bolt12-offer', () => {
       new ConflictError('BOLT12 offers are not enabled on this server')
     )
     await assertResponse(await putOffer(OFFER), 409)
-    expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+    expect(prismaMock.lightningAddress.updateMany).not.toHaveBeenCalled()
   })
 })
 
@@ -221,9 +225,75 @@ describe('DELETE /api/wallet/addresses/[username]/bolt12-offer', () => {
       { sp: null, lno: null },
       undefined
     )
-    expect(prismaMock.lightningAddress.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
       data: { bolt12Offer: null }
     })
+  })
+})
+
+describe('BIP-353 write after the username changed hands', () => {
+  it('404s and restores the record from the current row', async () => {
+    vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
+      count: 0
+    })
+    await assertResponse(await putSp(SP), 404)
+    // The stale write went out first, then the new owner's (empty) set.
+    expect(writeBip353Record).toHaveBeenLastCalledWith('alice', {
+      sp: null,
+      lno: null
+    })
+  })
+})
+
+describe('PUT/DELETE /api/wallet/addresses/[username]/usdt-polygon', () => {
+  // EIP-55 spec vector.
+  const USDT = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'
+  const put = (address: string) =>
+    usdtRoute.PUT(
+      createNextRequest(`${base}/usdt-polygon`, {
+        method: 'PUT',
+        body: { address }
+      }),
+      params()
+    )
+
+  it('stores a checksummed address without touching DNS', async () => {
+    const data = await assertResponse(await put(USDT), 200)
+    expect(data).toEqual({ username: 'alice', usdtPolygonAddress: USDT })
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
+      where: { username: 'alice', userId: 'user-1' },
+      data: { usdtPolygonAddress: USDT }
+    })
+    expect(writeBip353Record).not.toHaveBeenCalled()
+  })
+
+  it('accepts all-lowercase, rejects a broken checksum', async () => {
+    await assertResponse(await put(USDT.toLowerCase()), 200)
+    await assertResponse(await put(USDT.slice(0, -1) + 'D'), 400)
+    expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('404s when the username changed hands after the ownership check', async () => {
+    vi.mocked(prismaMock.lightningAddress.updateMany).mockResolvedValue({
+      count: 0
+    })
+    await assertResponse(await put(USDT), 404)
+  })
+
+  it("404s on someone else's address", async () => {
+    stored({ userId: 'user-2' })
+    await assertResponse(await put(USDT), 404)
+  })
+
+  it('clears it', async () => {
+    const data = await assertResponse(
+      await usdtRoute.DELETE(
+        createNextRequest(`${base}/usdt-polygon`, { method: 'DELETE' }),
+        params()
+      ),
+      200
+    )
+    expect(data).toEqual({ username: 'alice', usdtPolygonAddress: null })
   })
 })

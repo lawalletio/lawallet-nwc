@@ -181,6 +181,10 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
     'repoints where BOLT12 payments to ₿user@domain go (BIP-353 DNS record)'
   ),
   'wallet.addresses.bolt12Offer.remove': WRITE,
+  'wallet.addresses.usdtPolygon.set': exclude(
+    'repoints where USDT payments to user@domain go (UMA settlement address)'
+  ),
+  'wallet.addresses.usdtPolygon.remove': WRITE,
   'wallet.addresses.invoices': READ,
 
   // Users

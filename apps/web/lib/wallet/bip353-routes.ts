@@ -12,6 +12,7 @@ import { walletAddressUsernameParam } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { writeBip353Record, type Bip353Feature } from '@/lib/silent-payments'
+import { logger } from '@/lib/logger'
 
 type Ctx = { params: Promise<{ username: string }> }
 
@@ -28,7 +29,7 @@ interface Bip353Field {
 }
 
 /** Owner-only: same 404 for "missing" and "not yours". */
-async function ownedAddress(request: Request, ctx: Ctx) {
+export async function ownedAddress(request: Request, ctx: Ctx) {
   await rateLimit(request, RateLimitPresets.sensitive)
   const { pubkey } = await authenticate(request)
   const { username } = validateParams(
@@ -53,6 +54,27 @@ async function ownedAddress(request: Request, ctx: Ctx) {
 }
 
 /**
+ * The username changed hands after our DNS write: put the record back to what
+ * the current row (if any) publishes.
+ * ponytail: compensation, not a lock; two racing writers can still interleave.
+ * Hold a row lock across the DNS call if this ever matters in practice.
+ */
+async function restoreBip353Record(username: string) {
+  const current = await prisma.lightningAddress.findUnique({
+    where: { username },
+    select: { silentPaymentAddress: true, bolt12Offer: true }
+  })
+  try {
+    await writeBip353Record(username, {
+      sp: current?.silentPaymentAddress,
+      lno: current?.bolt12Offer
+    })
+  } catch (err) {
+    logger.error({ err, username }, 'BIP-353 record restore failed')
+  }
+}
+
+/**
  * PUT sets/replaces the value, DELETE clears it. The record is rewritten
  * from every stored instruction, so changing one never drops the other.
  * DNS is written first: if the provider fails, the stored value is left
@@ -72,10 +94,17 @@ export function bip353Handlers(field: Bip353Field) {
       { sp: next.silentPaymentAddress, lno: next.bolt12Offer },
       feature
     )
-    await prisma.lightningAddress.update({
-      where: { username: address.username },
+    // Scoped to the owner checked in `ownedAddress`: if the username was
+    // deleted and re-registered meanwhile, this write must not repoint the
+    // new owner's payments.
+    const { count } = await prisma.lightningAddress.updateMany({
+      where: { username: address.username, userId: address.userId },
       data: { [column]: value }
     })
+    if (count === 0) {
+      await restoreBip353Record(address.username)
+      throw new NotFoundError('Address not found')
+    }
     eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
     logActivity.fireAndForget({
       category: 'ADDRESS',

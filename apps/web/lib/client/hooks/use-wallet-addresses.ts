@@ -25,6 +25,8 @@ export interface WalletAddress {
   silentPaymentAddress?: string | null
   /** BOLT12 offer published via BIP-353 (`lno=`), or null. */
   bolt12Offer?: string | null
+  /** Polygon address taking USDT paid to this address, or null. */
+  usdtPolygonAddress?: string | null
   createdAt: string
   updatedAt: string
   /** Protocols this address exposes to a payer. */
@@ -323,6 +325,10 @@ export function useAddressMutations() {
     { address: string } | undefined,
     { username: string; bolt12Offer: string | null }
   >()
+  const usdtPolygon = useMutation<
+    { address: string } | undefined,
+    { username: string; usdtPolygonAddress: string | null }
+  >()
 
   function invalidateAddressState(detailUsername?: string) {
     invalidateApiPath('/api/wallet/addresses')
@@ -397,6 +403,16 @@ export function useAddressMutations() {
       return result
     },
     savingBolt12Offer: bolt12Offer.loading,
+    /** Set/replace (address) or remove (null) the USDT-on-Polygon address. */
+    setUsdtPolygon: async (username: string, address: string | null) => {
+      const path = `/api/wallet/addresses/${encodeURIComponent(username)}/usdt-polygon`
+      const result = address
+        ? await usdtPolygon.mutate('put', path, { address })
+        : await usdtPolygon.mutate('del', path, undefined)
+      invalidateAddressState(username)
+      return result
+    },
+    savingUsdtPolygon: usdtPolygon.loading,
     creating: create.loading,
     updating: update.loading,
     probingAlias: probe.loading,
@@ -409,6 +425,7 @@ export function useAddressMutations() {
       setPrimary.error ??
       remove.error ??
       silentPayment.error ??
-      bolt12Offer.error
+      bolt12Offer.error ??
+      usdtPolygon.error
   }
 }

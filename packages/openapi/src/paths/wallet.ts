@@ -19,7 +19,8 @@ const walletAddressSchema = z
     remoteWalletId: z.string().nullable().optional(),
     isPrimary: z.boolean().optional(),
     silentPaymentAddress: z.string().nullable().optional(),
-    bolt12Offer: z.string().nullable().optional()
+    bolt12Offer: z.string().nullable().optional(),
+    usdtPolygonAddress: z.string().nullable().optional()
   })
   .passthrough()
   .openapi({ description: 'Per-user wallet lightning address record.' })
@@ -380,6 +381,51 @@ registry.registerPath({
     ...commonErrorResponses,
     404: responses.notFound,
     409: responses.conflict
+  }
+})
+
+const usdtPolygonResultSchema = z.object({
+  username: z.string(),
+  usdtPolygonAddress: z.string().nullable()
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'put',
+  path: '/api/wallet/addresses/{username}/usdt-polygon',
+  tags: [TAG],
+  summary:
+    'Set the Polygon address that receives USDT paid to this lightning address (UMA settlement).',
+  operationId: 'wallet.addresses.usdtPolygon.set',
+  security: protectedSecurity,
+  request: {
+    params: schemas.WalletAddressUsernameParam,
+    body: {
+      content: {
+        'application/json': { schema: schemas.WalletUsdtPolygonRequest }
+      }
+    }
+  },
+  responses: {
+    200: inlineJsonResponse('Saved.', usdtPolygonResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'delete',
+  path: '/api/wallet/addresses/{username}/usdt-polygon',
+  tags: [TAG],
+  summary: 'Stop receiving USDT on this lightning address.',
+  operationId: 'wallet.addresses.usdtPolygon.remove',
+  security: protectedSecurity,
+  request: { params: schemas.WalletAddressUsernameParam },
+  responses: {
+    200: inlineJsonResponse('Removed.', usdtPolygonResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound
   }
 })
 

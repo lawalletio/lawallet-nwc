@@ -38,6 +38,10 @@ import { resolveLocalDestination } from '@/lib/proxy/local-destination'
 import { grossRangeForDestination } from '@/lib/proxy/money'
 import { getAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import {
+  settlementAddress,
+  settlementOptions
+} from '@/lib/wallet/usdt-settlement'
+import {
   PUBLIC_READ_CORS_HEADERS,
   publicReadOptions,
   withPublicReadCors
@@ -162,6 +166,23 @@ export const GET = withErrorHandling(
 
       if (!lightningAddress) {
         throw new NotFoundError('Lightning address not found')
+      }
+
+      // UMA settlement (how Tether Wallet pays `user@tether.me`): the payer asks
+      // this same URL for the on-chain address of an advertised layer/asset and
+      // reads it from `pr`. Answered before the lightning route checks, so an
+      // address takes USDT whatever its lightning setup. Never cached: a changed
+      // address must not keep serving the old one.
+      const layer = req.nextUrl.searchParams.get('settlementLayer')
+      if (layer) {
+        const pr = settlementAddress(
+          lightningAddress,
+          layer,
+          req.nextUrl.searchParams.get('settlementAsset')
+        )
+        if (!pr) throw new NotFoundError('Settlement option not offered')
+        logger.info({ username, layer }, 'LUD16 settlement address served')
+        return NextResponse.json({ pr, routes: [] })
       }
 
       const route = resolveWalletRoute({
@@ -339,7 +360,8 @@ export const GET = withErrorHandling(
                   allowsNostr: true,
                   nostrPubkey: proxy.row.receiptPubkey
                 }
-              : {})
+              : {}),
+            ...settlementOptions(lightningAddress)
           } as LUD06Response,
           { headers: PAY_REQUEST_CACHE_HEADERS }
         )
@@ -404,7 +426,8 @@ export const GET = withErrorHandling(
           // surface — see the `allowVouchers` column comment.
           ...(lightningAddress.user.allowVouchers
             ? { allowVouchers: true }
-            : {})
+            : {}),
+          ...settlementOptions(lightningAddress)
         } as LUD06Response,
         { headers: PAY_REQUEST_CACHE_HEADERS }
       )

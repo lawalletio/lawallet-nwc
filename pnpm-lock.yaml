@@ -176,6 +176,9 @@ importers:
       '@lottiefiles/dotlottie-react':
         specifier: ^0.22.2
         version: 0.22.2(react@19.3.1)
+      '@noble/hashes':
+        specifier: ^2.0.1
+        version: 2.0.1
       '@nostrify/nostrify':
         specifier: npm:@jsr/nostrify__nostrify@^0.46.5
         version: '@jsr/nostrify__nostrify@0.46.5(nostr-wasm@0.1.0)(typescript@6.0.3)'
