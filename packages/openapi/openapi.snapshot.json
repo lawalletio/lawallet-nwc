@@ -27255,6 +27255,34 @@
                       ],
                       "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
+                    "payinTx": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "hash": {
+                          "type": "string"
+                        },
+                        "amountUsdt": {
+                          "type": "number",
+                          "description": "Total USDT received at the address."
+                        },
+                        "confirmations": {
+                          "type": "integer"
+                        },
+                        "explorerUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hash",
+                        "amountUsdt",
+                        "confirmations",
+                        "explorerUrl"
+                      ],
+                      "description": "USDT orders: the deposit seen on chain (newest transaction), before Wapu confirms it. Null until one is seen."
+                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -27314,6 +27342,7 @@
                     "paymentHash",
                     "payinAddress",
                     "bip21",
+                    "payinTx",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -27808,6 +27837,34 @@
                             ],
                             "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                           },
+                          "payinTx": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "hash": {
+                                "type": "string"
+                              },
+                              "amountUsdt": {
+                                "type": "number",
+                                "description": "Total USDT received at the address."
+                              },
+                              "confirmations": {
+                                "type": "integer"
+                              },
+                              "explorerUrl": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "hash",
+                              "amountUsdt",
+                              "confirmations",
+                              "explorerUrl"
+                            ],
+                            "description": "USDT orders: the deposit seen on chain (newest transaction), before Wapu confirms it. Null until one is seen."
+                          },
                           "status": {
                             "type": "string",
                             "enum": [
@@ -27867,6 +27924,7 @@
                           "paymentHash",
                           "payinAddress",
                           "bip21",
+                          "payinTx",
                           "status",
                           "providerStatus",
                           "receiptUrl",
@@ -28057,6 +28115,34 @@
                       ],
                       "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
+                    "payinTx": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "hash": {
+                          "type": "string"
+                        },
+                        "amountUsdt": {
+                          "type": "number",
+                          "description": "Total USDT received at the address."
+                        },
+                        "confirmations": {
+                          "type": "integer"
+                        },
+                        "explorerUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hash",
+                        "amountUsdt",
+                        "confirmations",
+                        "explorerUrl"
+                      ],
+                      "description": "USDT orders: the deposit seen on chain (newest transaction), before Wapu confirms it. Null until one is seen."
+                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -28116,6 +28202,7 @@
                     "paymentHash",
                     "payinAddress",
                     "bip21",
+                    "payinTx",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -28320,6 +28407,34 @@
                       ],
                       "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
+                    "payinTx": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "hash": {
+                          "type": "string"
+                        },
+                        "amountUsdt": {
+                          "type": "number",
+                          "description": "Total USDT received at the address."
+                        },
+                        "confirmations": {
+                          "type": "integer"
+                        },
+                        "explorerUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hash",
+                        "amountUsdt",
+                        "confirmations",
+                        "explorerUrl"
+                      ],
+                      "description": "USDT orders: the deposit seen on chain (newest transaction), before Wapu confirms it. Null until one is seen."
+                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -28379,6 +28494,7 @@
                     "paymentHash",
                     "payinAddress",
                     "bip21",
+                    "payinTx",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -28584,6 +28700,34 @@
                       ],
                       "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
+                    "payinTx": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "hash": {
+                          "type": "string"
+                        },
+                        "amountUsdt": {
+                          "type": "number",
+                          "description": "Total USDT received at the address."
+                        },
+                        "confirmations": {
+                          "type": "integer"
+                        },
+                        "explorerUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hash",
+                        "amountUsdt",
+                        "confirmations",
+                        "explorerUrl"
+                      ],
+                      "description": "USDT orders: the deposit seen on chain (newest transaction), before Wapu confirms it. Null until one is seen."
+                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -28643,6 +28787,7 @@
                     "paymentHash",
                     "payinAddress",
                     "bip21",
+                    "payinTx",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -28836,6 +28981,34 @@
                       ],
                       "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
+                    "payinTx": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "hash": {
+                          "type": "string"
+                        },
+                        "amountUsdt": {
+                          "type": "number",
+                          "description": "Total USDT received at the address."
+                        },
+                        "confirmations": {
+                          "type": "integer"
+                        },
+                        "explorerUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hash",
+                        "amountUsdt",
+                        "confirmations",
+                        "explorerUrl"
+                      ],
+                      "description": "USDT orders: the deposit seen on chain (newest transaction), before Wapu confirms it. Null until one is seen."
+                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -28895,6 +29068,7 @@
                     "paymentHash",
                     "payinAddress",
                     "bip21",
+                    "payinTx",
                     "status",
                     "providerStatus",
                     "receiptUrl",
@@ -29070,6 +29244,34 @@
                       ],
                       "description": "On-chain BIP21 URI to show as a QR; carries a payjoin `pj=` endpoint when the order was created with `payjoin`."
                     },
+                    "payinTx": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "hash": {
+                          "type": "string"
+                        },
+                        "amountUsdt": {
+                          "type": "number",
+                          "description": "Total USDT received at the address."
+                        },
+                        "confirmations": {
+                          "type": "integer"
+                        },
+                        "explorerUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "hash",
+                        "amountUsdt",
+                        "confirmations",
+                        "explorerUrl"
+                      ],
+                      "description": "USDT orders: the deposit seen on chain (newest transaction), before Wapu confirms it. Null until one is seen."
+                    },
                     "status": {
                       "type": "string",
                       "enum": [
@@ -29129,6 +29331,7 @@
                     "paymentHash",
                     "payinAddress",
                     "bip21",
+                    "payinTx",
                     "status",
                     "providerStatus",
                     "receiptUrl",

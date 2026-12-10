@@ -1,6 +1,14 @@
 'use client'
 
-import { Bitcoin, CircleDollarSign, ShieldCheck, Zap } from 'lucide-react'
+import {
+  Bitcoin,
+  CircleCheck,
+  CircleDollarSign,
+  ExternalLink,
+  ShieldCheck,
+  TriangleAlert,
+  Zap
+} from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -22,6 +30,15 @@ export const isUsdtNetwork = (n: SwapNetwork): n is UsdtNetwork =>
 export const usdtNetworkLabel = (n: SwapNetwork) =>
   USDT_NETWORKS.find(x => x.id === n)?.label ?? n
 
+/** A USDT deposit the server saw land on chain, before Wapu confirms it. */
+export interface PayinTx {
+  hash: string
+  /** Total USDT received at the address. */
+  amountUsdt: number
+  confirmations: number
+  explorerUrl: string
+}
+
 /** BTC amount for a sat count, trailing zeros trimmed ("0.0012"). */
 export const satsToBtc = (sats: number) =>
   (sats / 1e8).toFixed(8).replace(/\.?0+$/, '')
@@ -41,6 +58,11 @@ export interface OnchainLabels {
   usdt: string
   usdtNetwork: string
   usdtWarning: (network: string) => string
+  usdtWatching: (network: string) => string
+  usdtDetected: (amount: string, confirmations: number) => string
+  usdtShort: (missing: string) => string
+  usdtConfirming: string
+  viewTx: string
 }
 
 export const ONCHAIN_LABELS_EN: OnchainLabels = {
@@ -59,7 +81,14 @@ export const ONCHAIN_LABELS_EN: OnchainLabels = {
   usdt: 'USDT',
   usdtNetwork: 'Network',
   usdtWarning: network =>
-    `Send only USDT on ${network} — other tokens or networks are lost. Wapu wires the pesos as soon as it lands; this page updates then.`
+    `Send only USDT on ${network} — other tokens or networks are lost. Wapu wires the pesos as soon as it lands; this page updates then.`,
+  usdtWatching: network => `Watching ${network} for your deposit…`,
+  usdtDetected: (amount, confirmations) =>
+    `${amount} USDT received · ${confirmations} confirmation${confirmations === 1 ? '' : 's'}`,
+  usdtShort: missing =>
+    `${missing} USDT short — send the rest to the same address.`,
+  usdtConfirming: 'Waiting for Wapu to confirm it…',
+  viewTx: 'View transaction'
 }
 
 const CHIP =
@@ -216,6 +245,7 @@ export function SwapDeposit({
     bip21: string | null
     amountSats: number
     amountUsdt: number | null
+    payinTx?: PayinTx | null
   }
   labels?: OnchainLabels
 }) {
@@ -225,6 +255,7 @@ export function SwapDeposit({
       address={swap.payinAddress}
       amountUsdt={swap.amountUsdt}
       network={swap.network}
+      tx={swap.payinTx ?? null}
       labels={labels}
     />
   ) : (
@@ -246,16 +277,25 @@ export function UsdtDeposit({
   address,
   amountUsdt,
   network,
+  tx = null,
   labels = ONCHAIN_LABELS_EN
 }: {
   address: string
   amountUsdt: number
   network: SwapNetwork
+  /** What the server's chain watch saw; null while nothing has landed. */
+  tx?: PayinTx | null
   labels?: OnchainLabels
 }) {
   const amount = String(amountUsdt)
   return (
     <div className="space-y-3 animate-in fade-in zoom-in-95 duration-300">
+      <UsdtWatchStatus
+        tx={tx}
+        expected={amountUsdt}
+        network={network}
+        labels={labels}
+      />
       <p className="text-center text-sm text-muted-foreground">
         {labels.sendExactly}
       </p>
@@ -270,6 +310,76 @@ export function UsdtDeposit({
       <Field label={labels.address} value={address} copy={address} mono />
       <p className="text-center text-xs font-medium text-amber-600 dark:text-amber-400">
         {labels.usdtWarning(usdtNetworkLabel(network))}
+      </p>
+    </div>
+  )
+}
+
+/**
+ * Live state of the deposit, refreshed with the swap: watching → received
+ * (with confirmations) → waiting for Wapu. Short deposits get a warning.
+ */
+function UsdtWatchStatus({
+  tx,
+  expected,
+  network,
+  labels
+}: {
+  tx: PayinTx | null
+  expected: number
+  network: SwapNetwork
+  labels: OnchainLabels
+}) {
+  if (!tx) {
+    return (
+      <p
+        role="status"
+        className="flex items-center justify-center gap-2 text-xs text-muted-foreground"
+      >
+        <span className="relative flex size-2">
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/60" />
+          <span className="relative inline-flex size-2 rounded-full bg-primary" />
+        </span>
+        {labels.usdtWatching(usdtNetworkLabel(network))}
+      </p>
+    )
+  }
+  // Compare in micro-USDT so float sums don't read as a shortfall.
+  const missing = Math.round(expected * 1e6) - Math.round(tx.amountUsdt * 1e6)
+  const short = missing > 0
+  return (
+    <div
+      role="status"
+      className={cn(
+        'space-y-1 rounded-lg border px-3 py-2 text-xs animate-in fade-in duration-300',
+        short
+          ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+          : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+      )}
+    >
+      <p className="flex items-center gap-1.5 font-medium">
+        {short ? (
+          <TriangleAlert className="size-3.5 shrink-0" />
+        ) : (
+          <CircleCheck className="size-3.5 shrink-0" />
+        )}
+        {labels.usdtDetected(String(tx.amountUsdt), tx.confirmations)}
+      </p>
+      <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span>
+          {short
+            ? labels.usdtShort(String(missing / 1e6))
+            : labels.usdtConfirming}
+        </span>
+        <a
+          href={tx.explorerUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 underline underline-offset-2"
+        >
+          {labels.viewTx}
+          <ExternalLink className="size-3" />
+        </a>
       </p>
     </div>
   )

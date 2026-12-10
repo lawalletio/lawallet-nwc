@@ -60,7 +60,14 @@ export const cashOut: typeof En = {
     usdt: 'USDT',
     usdtNetwork: 'Red',
     usdtWarning: (network: string) =>
-      `Enviá solo USDT por ${network}: otros tokens o redes se pierden. Wapu transfiere los pesos apenas llegan.`
+      `Enviá solo USDT por ${network}: otros tokens o redes se pierden. Wapu transfiere los pesos apenas llegan.`,
+    usdtWatching: (network: string) => `Esperando tu depósito en ${network}…`,
+    usdtDetected: (amount: string, confirmations: number) =>
+      `${amount} USDT recibidos · ${confirmations} confirmaci${confirmations === 1 ? 'ón' : 'ones'}`,
+    usdtShort: (missing: string) =>
+      `Faltan ${missing} USDT: enviá el resto a la misma dirección.`,
+    usdtConfirming: 'Esperando que Wapu lo confirme…',
+    viewTx: 'Ver transacción'
   },
   bullOnly: 'Solo Lightning',
   wapuOnly: 'Sin USDT',

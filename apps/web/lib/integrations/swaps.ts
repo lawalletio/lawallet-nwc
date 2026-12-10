@@ -1,5 +1,5 @@
 import type { CreateSwapRequest, SwapProviderId } from '@lawallet-nwc/shared'
-import type { Swap } from '@/lib/generated/prisma'
+import type { Prisma, Swap } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
 import { createLogger } from '@/lib/logger'
 import { eventBus } from '@/lib/events/event-bus'
@@ -18,6 +18,12 @@ import {
 import { getIntegrationConfig } from './server'
 import { bullBitcoinProvider } from './bullbitcoin'
 import { quoteUsdt, wapuProvider } from './wapu'
+import {
+  isUsdtNetwork,
+  usdtPayinDto,
+  watchUsdtDeposit,
+  type UsdtWatch
+} from './usdt-chain'
 import { lookupAlias } from './alias'
 import type { SwapNetwork, SwapProvider } from './swap-provider'
 
@@ -220,12 +226,50 @@ export async function createSwap(
 }
 
 /**
+ * The next chain-watch state of an unpaid USDT order (undefined when there
+ * is nothing to watch or the RPC failed), and whether the user would see a
+ * difference (a new transfer or confirmation).
+ */
+async function watchPayin(
+  swap: Swap
+): Promise<{ watch: UsdtWatch; seen: boolean } | undefined> {
+  if (!isUsdtNetwork(swap.network) || !swap.payinAddress || swap.paidAt) {
+    return undefined
+  }
+  const prev = swap.payinWatch as UsdtWatch | null
+  try {
+    const watch = await watchUsdtDeposit(
+      swap.network,
+      swap.payinAddress,
+      swap.createdAt.getTime(),
+      prev
+    )
+    const seen =
+      watch.txs.length !== (prev?.txs.length ?? 0) ||
+      watch.confirmations !== (prev?.confirmations ?? 0)
+    return { watch, seen }
+  } catch (e) {
+    log.warn(
+      { swapId: swap.id, network: swap.network, err: (e as Error).message },
+      'usdt deposit watch failed'
+    )
+    return undefined
+  }
+}
+
+/**
  * Polls the provider for a pending swap and persists the result. Throttled
- * per swap; provider outages leave the row untouched.
+ * per swap; provider outages leave the row untouched. Unpaid USDT orders
+ * also scan the chain for the deposit, so the user sees it land before
+ * Wapu confirms it.
  */
 export async function refreshSwap(swap: Swap): Promise<Swap> {
   if (swap.status !== 'PENDING') return swap
   if (Date.now() - swap.updatedAt.getTime() < STATUS_REFRESH_MS) return swap
+  const payin = await watchPayin(swap)
+  const payinData = payin && {
+    payinWatch: payin.watch as unknown as Prisma.InputJsonValue
+  }
   const provider = await getSwapProvider(swap.provider as SwapProviderId)
   if (!provider) return expireIfAbandoned(swap, 'Expired (provider disabled)')
   try {
@@ -255,10 +299,12 @@ export async function refreshSwap(swap: Swap): Promise<Swap> {
         externalId: next.externalId ?? swap.externalId,
         receiptUrl: next.receiptUrl ?? swap.receiptUrl,
         paidAt,
-        expiresAt
+        expiresAt,
+        ...payinData
       }
     })
     if (
+      payin?.seen ||
       updated.status !== swap.status ||
       updated.providerStatus !== swap.providerStatus ||
       updated.receiptUrl !== swap.receiptUrl ||
@@ -273,6 +319,15 @@ export async function refreshSwap(swap: Swap): Promise<Swap> {
       { swapId: swap.id, provider: swap.provider, err: (e as Error).message },
       'swap status refresh failed'
     )
+    // A deposit seen on chain still reaches the user while Wapu is down.
+    if (payinData) {
+      const updated = await prisma.swap.update({
+        where: { id: swap.id },
+        data: payinData
+      })
+      if (payin?.seen) emitSwapsUpdated(swap.userId)
+      return updated
+    }
     // Touch updatedAt so a dead provider isn't hammered on every poll.
     return expireIfAbandoned(swap, 'Expired (provider unreachable)', true)
   }
@@ -455,6 +510,10 @@ export function toSwapDto(swap: Swap) {
     paymentHash: (swap.bolt11 && extractPaymentHash(swap.bolt11)) ?? null,
     payinAddress: swap.payinAddress,
     bip21: swap.bip21,
+    /** USDT orders: the deposit seen on chain, before Wapu confirms it. */
+    payinTx: isUsdtNetwork(swap.network)
+      ? usdtPayinDto(swap.network, swap.payinWatch as UsdtWatch | null)
+      : null,
     status: swap.status,
     providerStatus: swap.providerStatus,
     receiptUrl: swap.receiptUrl,

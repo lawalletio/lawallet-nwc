@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import {
+  type PayinTx,
   type SwapNetwork,
   isUsdtNetwork,
   usdtNetworkLabel
@@ -59,6 +60,8 @@ export interface Swap {
   /** On-chain (BTC/USDT) deposit address; BTC BIP21 URI (may carry `pj=`). */
   payinAddress: string | null
   bip21: string | null
+  /** USDT orders: the deposit seen on chain, before Wapu confirms it. */
+  payinTx: PayinTx | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
   providerStatus: string | null
   receiptUrl: string | null
