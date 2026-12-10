@@ -32,6 +32,7 @@
     "@lawallet-nwc/openapi": "workspace:*",
     "@lawallet-nwc/shared": "workspace:*",
     "@lottiefiles/dotlottie-react": "^0.22.2",
+    "@noble/hashes": "^2.0.1",
     "@nostrify/nostrify": "npm:@jsr/nostrify__nostrify@^0.46.5",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",

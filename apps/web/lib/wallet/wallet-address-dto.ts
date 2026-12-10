@@ -18,6 +18,8 @@ export interface WalletAddressDto {
   silentPaymentAddress: string | null
   /** BOLT12 offer published via BIP-353 DNS, or null. */
   bolt12Offer: string | null
+  /** Polygon address taking USDT paid to this address, or null. */
+  usdtPolygonAddress: string | null
   createdAt: string
   updatedAt: string
 }
@@ -79,6 +81,7 @@ export function toWalletAddressDto(
     nwcMode: deriveEffectiveNwcMode(address),
     silentPaymentAddress: address.silentPaymentAddress ?? null,
     bolt12Offer: address.bolt12Offer ?? null,
+    usdtPolygonAddress: address.usdtPolygonAddress ?? null,
     createdAt: address.createdAt.toISOString(),
     updatedAt: address.updatedAt.toISOString()
   }

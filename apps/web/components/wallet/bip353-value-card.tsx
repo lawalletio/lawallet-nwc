@@ -18,8 +18,10 @@ interface Props {
   /** Server can publish this instruction right now. */
   enabled: boolean
   isOwner: boolean
-  /** One line under the card explaining what paying `₿user@domain` does. */
+  /** One line under the card explaining what paying the handle does. */
   intro: string
+  /** What payers type; defaults to the BIP-353 `₿user@domain`. */
+  handle?: string
   inputLabel: string
   placeholder: string
   /** Shown instead of the form when the operator hasn't turned it on. */
@@ -32,10 +34,10 @@ interface Props {
 }
 
 /**
- * One BIP-353 payment instruction (silent payment `sp=` or BOLT12 `lno=`)
- * attached to a lightning address. Saving rewrites the address's
- * `<user>.user._bitcoin-payment.<domain>` TXT record, so wallets resolving
- * `₿user@domain` find it.
+ * One payment instruction attached to a lightning address: a BIP-353 one
+ * (silent payment `sp=` or BOLT12 `lno=`, saved into the address's
+ * `<user>.user._bitcoin-payment.<domain>` TXT record) or, with `handle`,
+ * another way payers reach `user@domain` (the USDT settlement address).
  */
 export function Bip353ValueCard({
   id,
@@ -45,6 +47,7 @@ export function Bip353ValueCard({
   enabled,
   isOwner,
   intro,
+  handle,
   inputLabel,
   placeholder,
   unavailable,
@@ -64,7 +67,7 @@ export function Bip353ValueCard({
     )
   }
 
-  const bip353 = `₿${username}@${domain}`
+  const bip353 = handle ?? `₿${username}@${domain}`
   const trimmed = value.trim()
   const dirty = trimmed !== (current ?? '')
   const editable = isOwner && enabled
@@ -91,7 +94,7 @@ export function Bip353ValueCard({
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="Copy BIP-353 address"
+              aria-label="Copy address"
               onClick={() => {
                 navigator.clipboard?.writeText(bip353)
                 toast.success('Copied')

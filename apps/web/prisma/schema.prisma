@@ -528,6 +528,10 @@ model LightningAddress {
   /// BOLT12 offer (`lno1…`) published in the same BIP-353 TXT record as
   /// `lno=`. DB is the source of truth, as for `silentPaymentAddress`.
   bolt12Offer    String?
+  /// Polygon address that receives USDT paid to this lightning address.
+  /// Advertised in the LUD-16 payRequest as a UMA `settlementOptions` entry,
+  /// the way Tether Wallet resolves `user@tether.me`.
+  usdtPolygonAddress String?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 

@@ -775,6 +775,57 @@ describe('GET /api/lud16/[username]', () => {
     expect(body.allowVouchers).toBe(true)
   })
 
+  it('offers USDT on Polygon and serves its address the way Tether Wallet asks', async () => {
+    const USDT = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: DEFAULT_WALLET,
+      usdtPolygonAddress: USDT,
+      user: { id: 'user-1', pubkey: null, allowVouchers: false }
+    } as any)
+    const get = (q = '') =>
+      Lud16Get(
+        createNextRequest(`/api/lud16/alice${q}`),
+        createParamsPromise({ username: 'alice' })
+      )
+
+    const body: any = await assertResponse(await get(), 200)
+    expect(body.settlementOptions).toEqual([
+      { settlementLayer: 'polygon', assets: [{ identifier: 'USDT' }] }
+    ])
+
+    const res = await get(
+      '?amount=1&settlementLayer=polygon&settlementAsset=USDT'
+    )
+    expect(await assertResponse(res, 200)).toEqual({ pr: USDT, routes: [] })
+    expect(res.headers.get('Cache-Control')).toBeNull()
+
+    expect(
+      (await get('?amount=1&settlementLayer=tron&settlementAsset=USDT')).status
+    ).toBe(404)
+  })
+
+  it('advertises no settlement options without a USDT address', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: DEFAULT_WALLET,
+      usdtPolygonAddress: null,
+      user: { id: 'user-1', pubkey: null, allowVouchers: false }
+    } as any)
+    const body: any = await assertResponse(
+      await Lud16Get(
+        createNextRequest('/api/lud16/alice'),
+        createParamsPromise({ username: 'alice' })
+      ),
+      200
+    )
+    expect(body.settlementOptions).toBeUndefined()
+  })
+
   describe('ALIAS self-cycle detection (followLocalAliases)', () => {
     afterEach(() => {
       // mockImplementation recurses/throws persistently; reset so the next

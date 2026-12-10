@@ -1,0 +1,133 @@
+---
+title: 'USDT on a Lightning Address'
+description: 'Receive USDT on Polygon at user@domain. How Tether-style settlement addresses work, and how a payer wallet resolves one.'
+---
+
+A LaWallet lightning address can also take **USDT**. The member pastes a Polygon address they control, and any wallet that pays USDT to a lightning address can send to `user@domain`. These wallets include Tether Wallet and the LaWallet Android app. The USDT goes on chain to that Polygon address. No lightning invoice and no swap are involved.
+
+This uses the same mechanism Tether uses for its own `user@tether.me` addresses: a **UMA-style `settlementOptions` extension** to the LUD-16 pay request. A wallet that already pays `user@tether.me` in USDT can pay a LaWallet address the same way.
+
+---
+
+## Set it up
+
+1. Open **Addresses**, choose the address, and stay on the **Setup** tab.
+2. In **USDT on Polygon**, paste the Polygon address (`0x…`) and press **Publish**.
+3. To stop taking USDT, press **Remove**.
+
+Only the address owner can set or clear it. The operator doesn't have to enable anything. Unlike silent payments and BOLT12 offers, this needs no DNS provider: the pay request itself carries the address.
+
+<Callout type="warn" title="The address is yours, not the instance's">
+  LaWallet never holds these funds and never sees the keys. USDT goes straight
+  to the address you pasted. LaWallet doesn't watch the chain for these
+  deposits, so they don't appear in the lightning address's invoice history.
+  Check them in the wallet that owns the Polygon address.
+</Callout>
+
+### Address validation
+
+The server checks the address before storing it:
+
+- It must be `0x` followed by 40 hex characters.
+- **Mixed case must carry a valid [EIP-55](https://eips.ethereum.org/EIPS/eip-55) checksum.** Most wallets copy addresses in checksummed form, so a typo in one of them is rejected. Funds sent to a mistyped address are lost.
+- All-lowercase (or all-uppercase) addresses carry no checksum and are accepted as typed. Double-check those.
+
+Use a wallet that holds **USDT on Polygon** (contract `0xc2132D05D31c914a87C6611C10748AEb04B58e8F`). Polygon addresses look the same as Ethereum ones, but USDT sent on another EVM chain never reaches this one.
+
+---
+
+## How a payer resolves it
+
+The address is resolved in two requests to the same LUD-16 URL, `https://<domain>/.well-known/lnurlp/<user>`. Both requests are public and need no authentication.
+
+### 1. Discover: the pay request lists `settlementOptions`
+
+```
+GET /.well-known/lnurlp/alice
+```
+
+```json
+{
+  "status": "OK",
+  "tag": "payRequest",
+  "callback": "https://example.com/api/lud16/alice/cb",
+  "minSendable": 1000,
+  "maxSendable": 1000000000,
+  "metadata": "[[\"text/identifier\",\"alice@example.com\"], …]",
+  "settlementOptions": [
+    {
+      "settlementLayer": "polygon",
+      "assets": [{ "identifier": "USDT" }]
+    }
+  ]
+}
+```
+
+Lightning wallets ignore the extra field and pay through `callback` as usual. A USDT wallet reads `settlementOptions` to find which networks (`settlementLayer`) take which assets (`identifier`). The field appears only when the address has a Polygon address set.
+
+### 2. Ask for the address: the reply comes back in `pr`
+
+The payer calls the **same URL** (not the callback). It sends three parameters: the chosen layer, the asset `identifier` spelled as the recipient listed it, and a placeholder `amount=1`:
+
+```
+GET /.well-known/lnurlp/alice?amount=1&settlementLayer=polygon&settlementAsset=USDT
+```
+
+```json
+{ "pr": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "routes": [] }
+```
+
+For a lightning payment `pr` holds an invoice. Here it holds the on-chain address. The payer then sends a normal USDT transfer to that address on Polygon. The amount is chosen in the payer's wallet, and `amount=1` exists only to match how Tether serves these requests.
+
+A layer or asset the address doesn't offer gets a `404`:
+
+```
+GET /.well-known/lnurlp/alice?amount=1&settlementLayer=tron&settlementAsset=USDT
+→ 404 Settlement option not offered
+```
+
+### What the LaWallet Android wallet does
+
+When you type `user@domain` in the USDT send screen, the app:
+
+1. Lists the networks it can pay on, in this order: the network of the wallet you're sending from, then your other wallets' networks, then every network the app supports (today Tron and Polygon).
+2. Fetches the pay request and keeps only the `settlementOptions` that list USDT (matched case-insensitively).
+3. Picks the **first network on its list** that the recipient offers, and asks for that address (step 2 above).
+4. Checks that the returned address is valid for that network, then shows the normal USDT send review.
+
+If the recipient settles on a different network than the current wallet, the app offers to pay from one of your wallets on that network.
+
+---
+
+## Server behaviour
+
+| Situation                                               | Result                                                                                                   |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Address set, address paid through a wallet or the proxy | `settlementOptions` advertised; `?settlementLayer=polygon` returns the address                           |
+| No Polygon address set                                  | No `settlementOptions`; settlement requests return `404`                                                 |
+| Address in **alias** mode                               | The aliased server's pay request is passed through unchanged, so LaWallet's USDT option isn't advertised |
+| Address idle or without a working lightning wallet      | The pay request itself is a `404`, so wallets never discover the option                                  |
+
+- **No caching of the address.** The pay request may be cached at the edge for 60 seconds. The settlement reply is never cached, so a changed address takes effect immediately.
+- **Lookup order.** The settlement request is answered before the lightning route checks, straight from the stored address.
+
+### API
+
+| Method   | Path                                            | Body                   |
+| -------- | ----------------------------------------------- | ---------------------- |
+| `PUT`    | `/api/wallet/addresses/{username}/usdt-polygon` | `{ "address": "0x…" }` |
+| `DELETE` | `/api/wallet/addresses/{username}/usdt-polygon` | none                   |
+
+Both return `{ "username": "alice", "usdtPolygonAddress": "0x…" | null }`. Both are owner-only and authenticated with JWT or NIP-98, like the silent payment routes. A malformed address or a bad checksum gets `400`, and another user's address gets `404`. The value also appears as `usdtPolygonAddress` on `GET /api/wallet/addresses` and `GET /api/wallet/addresses/{username}`.
+
+AI agents connected through the [MCP server](/docs/guides/mcp) can't set the address, because it decides where incoming money goes. They can still remove it.
+
+The address is stored on the `LightningAddress.usdtPolygonAddress` column and is included in backups.
+
+---
+
+## Limits
+
+- **Polygon only.** Tron and other networks would each add a `settlementOptions` entry and a stored address. The helper is `apps/web/lib/wallet/usdt-settlement.ts`.
+- **No deposit tracking.** LaWallet doesn't confirm or record incoming USDT on these addresses.
+- **Alias and idle addresses** don't advertise USDT, as the table above shows.

@@ -57,6 +57,11 @@ export interface LUD06Response {
   commentAllowed?: number
   allowsNostr?: boolean
   nostrPubkey?: string
+  /** UMA settlement: on-chain assets the address also takes (USDT on Polygon). */
+  settlementOptions?: {
+    settlementLayer: string
+    assets: { identifier: string }[]
+  }[]
 }
 
 export interface LUD06CallbackError {

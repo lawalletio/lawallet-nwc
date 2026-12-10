@@ -8,6 +8,7 @@ import {
   Ban,
   Bitcoin,
   CheckCircle2,
+  CircleDollarSign,
   ExternalLink,
   Forward,
   Hourglass,
@@ -311,7 +312,9 @@ export default function AdminAddressEditPage({ params }: PageProps) {
     setSilentPayment,
     savingSilentPayment,
     setBolt12Offer,
-    savingBolt12Offer
+    savingBolt12Offer,
+    setUsdtPolygon,
+    savingUsdtPolygon
   } = useAddressMutations()
   const redirectInputRef = useRef<HTMLInputElement>(null)
   const appliedConfigureRef = useRef<string | null>(null)
@@ -1141,6 +1144,32 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                       onSave={next => setSilentPayment(username, next)}
                       savedMessage="Silent payment address published"
                       removedMessage="Silent payment removed"
+                    />
+                  </SetupSection>
+
+                  <SetupSection
+                    icon={CircleDollarSign}
+                    title="USDT on Polygon"
+                    badge="UMA"
+                    description="Receive USDT on this lightning address. Wallets that settle on-chain (Tether Wallet, LaWallet) pay your Polygon address instead of a lightning invoice."
+                  >
+                    <Bip353ValueCard
+                      key={data.address.usdtPolygonAddress ?? ''}
+                      id="usdt-polygon"
+                      username={username}
+                      domain={domain}
+                      handle={fullAddress}
+                      current={data.address.usdtPolygonAddress ?? null}
+                      enabled
+                      isOwner={isOwner}
+                      intro="Paste a Polygon address you control. USDT wallets can then pay"
+                      inputLabel="Polygon address"
+                      placeholder="0x…"
+                      unavailable=""
+                      saving={savingUsdtPolygon}
+                      onSave={next => setUsdtPolygon(username, next)}
+                      savedMessage="USDT address saved"
+                      removedMessage="USDT address removed"
                     />
                   </SetupSection>
 
