@@ -1,0 +1,36 @@
+{
+  "headline": ["Cash", "out.", "USDT."],
+  "tagline": "Sell on-chain BTC or USDT for pesos, and receive USDT at user@domain.",
+  "cards": [
+    {
+      "dot": "green",
+      "title": "On-chain cash-out",
+      "text": "BTC → ARS via Bull Bitcoin, with payjoin"
+    },
+    {
+      "dot": "green",
+      "title": "USDT cash-out",
+      "text": "USDT → ARS via Wapu on Polygon, Arbitrum, Ethereum"
+    },
+    {
+      "dot": "green",
+      "title": "USDT receive",
+      "text": "A lightning address can take USDT on Polygon"
+    },
+    {
+      "dot": "yellow",
+      "title": "NIP-39 claim",
+      "text": "Publish your address as a Nostr identity claim"
+    },
+    {
+      "dot": "red",
+      "title": "Hardened",
+      "text": "CSP headers, SSRF guard, rate-limit IP fix"
+    },
+    {
+      "dot": "yellow",
+      "title": "Faster reads",
+      "text": "Fewer DB round-trips on wallet and admin routes"
+    }
+  ]
+}
