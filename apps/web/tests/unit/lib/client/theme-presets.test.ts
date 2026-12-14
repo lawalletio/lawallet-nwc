@@ -31,6 +31,10 @@ describe('themeBootScript', () => {
     expect(style().getPropertyValue('--lw-round-pill')).toBe('8px')
   })
 
+  it('cannot close its own inline <script> tag', () => {
+    expect(themeBootScript()).not.toMatch(/[<>]/)
+  })
+
   it('falls back to the default preset and leaves rounding to CSS when nothing is stored', () => {
     runBootScript()
 

@@ -122,13 +122,21 @@ export function themeBootScript(): string {
   const roundings = Object.fromEntries(
     ROUNDING_OPTIONS.map(o => [o, roundingVars(o)])
   )
-  return `(function(){try{var P=${JSON.stringify(presets)},R=${JSON.stringify(
+  return `(function(){try{var P=${inlineJson(presets)},R=${inlineJson(
     roundings
-  )},s=document.documentElement.style,c=localStorage.getItem(${JSON.stringify(
+  )},s=document.documentElement.style,c=localStorage.getItem(${inlineJson(
     COLOR_STORAGE_KEY
-  )}),r=localStorage.getItem(${JSON.stringify(
+  )}),r=localStorage.getItem(${inlineJson(
     ROUNDING_STORAGE_KEY
-  )}),p=(c&&P[c])||P[${JSON.stringify(
+  )}),p=(c&&P[c])||P[${inlineJson(
     DEFAULT_PRESET.hex
   )}],k;for(k in p)s.setProperty(k,p[k]);if(r&&R[r])for(k in R[r])s.setProperty(k,R[r][k])}catch(e){}})()`
+}
+
+/** JSON safe inside an inline `<script>`: nothing in it can close the tag or end a line. */
+function inlineJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[<>/\u2028\u2029]/g,
+    c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
 }

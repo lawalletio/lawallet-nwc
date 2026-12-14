@@ -670,7 +670,7 @@ export function InfrastructureTab() {
           placeholder="wss://relay.example.com"
           itemLabel="relay"
           addLabel="Add relay"
-          invalidMessage="Enter a relay URL that starts with wss:// or ws://."
+          invalidMessage="Enter a WebSocket relay URL, like wss://relay.example.com."
           status={relaysStatus}
           onChange={updateRelay}
           onRemove={removeRelay}

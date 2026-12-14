@@ -78,9 +78,9 @@ async function fetchKit(ref, dir) {
     `https://codeload.github.com/lawalletio/branding/tar.gz/${ref}`
   )
   if (!res.ok) throw new Error(`Could not download the kit at "${ref}"`)
-  const tarball = join(dir, 'kit.tar.gz')
-  writeFileSync(tarball, Buffer.from(await res.arrayBuffer()))
-  execFileSync('tar', ['-xzf', tarball, '-C', dir, '--strip-components=1'])
+  execFileSync('tar', ['-xzf', '-', '-C', dir, '--strip-components=1'], {
+    input: Buffer.from(await res.arrayBuffer())
+  })
 }
 
 const list = dir => (existsSync(dir) ? readdirSync(dir) : [])

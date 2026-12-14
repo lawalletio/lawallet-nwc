@@ -200,9 +200,8 @@ export function renderEmail(
   const e = escapeHtml
   // The headline is a sentence and ends in a full stop, unless the community
   // name that closes it already ends in punctuation ("Bitcoin Inc.").
-  const stop = /[.!?…]$/.test((copy.highlight ?? copy.heading).trim())
-    ? ''
-    : '.'
+  const last = (copy.highlight ?? copy.heading).trim().slice(-1)
+  const stop = last && '.!?…'.includes(last) ? '' : '.'
   // Only known presets: their hexes are safe to inline into CSS.
   const accent = (
     THEME_PRESETS.find(p => p.hex === brand.accent.toLowerCase()) ??
