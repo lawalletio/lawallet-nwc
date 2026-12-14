@@ -72,6 +72,7 @@ import {
 } from '@/lib/proxy/lnurl'
 import { resolveClaimWallet } from '@/lib/wallet/card-activation-onboarding'
 import { driverForWallet } from '@/lib/wallet/drivers'
+import { nwcWalletCanSend } from '@/lib/wallet/nwc-send-capability'
 import { generateToken, hashToken, sealToken } from '@/lib/withdraw-links/token'
 
 const OWNER = 'owner-user'
@@ -481,6 +482,105 @@ describe('public routes', () => {
       ]
       expect(sinks.length).toBeGreaterThan(0)
       expect(JSON.stringify(sinks)).not.toContain(token)
+    })
+  })
+})
+
+describe('edge cases', () => {
+  const createBody = (overrides: Record<string, unknown> = {}) => ({
+    remoteWalletId: SOURCE.id,
+    amountSats: 1000,
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    ...overrides
+  })
+  const post = (body: unknown) =>
+    Create(createNextRequest('/api/withdraw-links', { method: 'POST', body }))
+  const error = async (res: Response) =>
+    ((await res.json()) as any).error?.message as string
+
+  it('refuses to create a link a wallet could not honour', async () => {
+    signIn(OWNER)
+    const tooLong = await post(
+      createBody({
+        expiresAt: new Date(Date.now() + 400 * 86_400_000).toISOString()
+      })
+    )
+    expect(tooLong.status).toBe(400)
+
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValueOnce({
+      ...SOURCE,
+      status: 'DISABLED'
+    } as never)
+    const inactive = await post(createBody())
+    expect([inactive.status, await error(inactive)]).toEqual([
+      400,
+      'This wallet is not active'
+    ])
+
+    vi.mocked(driverForWallet).mockReturnValueOnce({
+      driver: { payInvoice: vi.fn() },
+      config: {}
+    } as never)
+    const noLookup = await post(createBody())
+    expect(noLookup.status).toBe(400)
+    expect(await error(noLookup)).toMatch(/can't look up payment outcomes/)
+
+    vi.mocked(nwcWalletCanSend).mockResolvedValueOnce(false)
+    const receiveOnly = await post(createBody())
+    expect(receiveOnly.status).toBe(400)
+    expect(await error(receiveOnly)).toMatch(/pay_invoice/)
+
+    expect(prismaMock.withdrawLink.create).not.toHaveBeenCalled()
+  })
+
+  it('treats a signed-in caller without an account as not found', async () => {
+    vi.mocked(authenticate).mockResolvedValue({
+      pubkey: 'f'.repeat(64),
+      role: 'USER',
+      method: 'jwt'
+    } as never)
+    vi.mocked(resolveAccountId).mockResolvedValue(null)
+    expect((await List(createNextRequest('/api/withdraw-links'))).status).toBe(
+      404
+    )
+  })
+
+  it('answers unknown tokens without touching a wallet', async () => {
+    const token = generateToken()
+    const claim = await Claim(
+      createNextRequest(`/api/withdraw-links/claim/${token}`, {
+        method: 'POST',
+        body: { method: 'invoice', invoice: signedInvoice().bolt11 }
+      }),
+      createParamsPromise({ token })
+    )
+    expect(claim.status).toBe(404)
+
+    const cb = await Callback(
+      createNextRequest('/api/withdraw-links/lnurl/cb', {
+        searchParams: { k1: token, pr: signedInvoice().bolt11 }
+      })
+    )
+    expect(await cb.json()).toEqual({
+      status: 'ERROR',
+      reason: 'This withdraw link does not exist.'
+    })
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('never shows a wallet an internal error', async () => {
+    vi.mocked(prismaMock.withdrawLink.findUnique).mockRejectedValueOnce(
+      new Error('db connection reset at 10.0.0.5')
+    )
+    const cb = await Callback(
+      createNextRequest('/api/withdraw-links/lnurl/cb', {
+        searchParams: { k1: generateToken(), pr: signedInvoice().bolt11 }
+      })
+    )
+    expect(cb.status).toBe(200)
+    expect(await cb.json()).toEqual({
+      status: 'ERROR',
+      reason: 'This withdraw link is temporarily unavailable.'
     })
   })
 })

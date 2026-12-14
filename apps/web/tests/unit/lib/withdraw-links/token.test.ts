@@ -7,6 +7,7 @@ vi.mock('@/lib/config', () => ({
 }))
 
 import { lnurlToHttpUrl } from '@/lib/client/lnurl-scan'
+import { getConfig } from '@/lib/config'
 import {
   generateToken,
   hashToken,
@@ -43,5 +44,12 @@ describe('withdraw link token', () => {
       `https://w.example.com/api/withdraw-links/lnurl/${token}`
     )
     expect(urls.shareUrl).toBe(`${urls.landingUrl}?lightning=${urls.lnurl}`)
+  })
+
+  it('refuses to seal without a vault secret rather than store it in clear', () => {
+    vi.mocked(getConfig).mockReturnValueOnce({ nwcVault: {} } as never)
+    expect(() => sealToken('link-1', generateToken())).toThrow(
+      'NWC_VAULT_SECRET is not configured'
+    )
   })
 })

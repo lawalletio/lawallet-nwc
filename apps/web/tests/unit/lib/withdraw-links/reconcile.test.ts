@@ -14,7 +14,10 @@ vi.mock('@/lib/withdraw-links/source-wallet', () => ({
   loadSourceWallet: vi.fn()
 }))
 
-import { reconcileWithdrawLink } from '@/lib/withdraw-links/reconcile'
+import {
+  reconcilePending,
+  reconcileWithdrawLink
+} from '@/lib/withdraw-links/reconcile'
 import { loadSourceWallet } from '@/lib/withdraw-links/source-wallet'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 import { withdrawLinkStore } from '@/tests/helpers/withdraw-link-store'
@@ -97,5 +100,28 @@ describe('reconcileWithdrawLink', () => {
     driver.lookupPayment.mockRejectedValueOnce(new Error('relay down'))
     await reconcileWithdrawLink(store.row)
     expect(store.row.status).toBe('PENDING')
+  })
+})
+
+describe('reconcilePending', () => {
+  it('looks up only the PENDING rows of a list and returns it fresh', async () => {
+    const store = pendingStore()
+    const idle = { ...store.row, id: 'idle', status: 'ACTIVE' as const }
+    driver.lookupPayment.mockResolvedValue({
+      state: 'settled',
+      preimage: inv.preimage
+    })
+    const out = await reconcilePending([idle, store.row])
+    expect(out.map(l => [l.id, l.status])).toEqual([
+      ['idle', 'ACTIVE'],
+      [store.row.id, 'PAID']
+    ])
+    expect(driver.lookupPayment).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the same list untouched when nothing is in flight', async () => {
+    const list = [withdrawLinkStore().row]
+    expect(await reconcilePending(list)).toBe(list)
+    expect(loadSourceWallet).not.toHaveBeenCalled()
   })
 })

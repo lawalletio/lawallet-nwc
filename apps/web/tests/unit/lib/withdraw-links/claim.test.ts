@@ -282,4 +282,91 @@ describe('claimWithdrawLink', () => {
     ).resolves.toBe(false)
     expect(store.row).toMatchObject({ status: 'PENDING', attempt: 2 })
   })
+
+  it('answers a concurrent retry of the winning invoice from the row', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    // Another request with this invoice won the gate between our read and
+    // ours: our stale snapshot still says ACTIVE.
+    const stale = { ...store.row }
+    store.row = {
+      ...store.row,
+      status: 'PENDING',
+      paymentHash: inv.paymentHash,
+      attempt: 1,
+      nextReconcileAt: new Date(Date.now() + 60_000)
+    }
+    await expect(claimWithdrawLink(stale, inv.bolt11)).resolves.toBe('PENDING')
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('refuses an unknown link', async () => {
+    const { assertClaimable } = await import('@/lib/withdraw-links/claim')
+    expect(() => assertClaimable(null)).toThrow(ClaimRejection)
+  })
+
+  it('stays PENDING when recording the wallet result itself fails', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+    const update = vi.mocked(prismaMock.withdrawLink.updateMany)
+    const real = update.getMockImplementation()!
+    // The gate succeeds; the PAID write after the wallet answered throws.
+    update.mockImplementationOnce(real).mockRejectedValueOnce(new Error('db'))
+    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
+      'PENDING'
+    )
+    expect(store.row.status).toBe('PENDING')
+  })
+})
+
+describe('claimWithdrawLink, infrastructure failures', () => {
+  it('surfaces an unexpected database error at the gate without paying', async () => {
+    const store = withdrawLinkStore()
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+      new Error('connection reset')
+    )
+    await expect(
+      claimWithdrawLink(store.row, signedInvoice().bolt11)
+    ).rejects.toThrow('connection reset')
+    expect(store.row.status).toBe('ACTIVE')
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('answers a repeat while the claim is still in flight', async () => {
+    const inv = signedInvoice()
+    const store = withdrawLinkStore({
+      status: 'PENDING',
+      paymentHash: inv.paymentHash,
+      attempt: 1,
+      nextReconcileAt: new Date(Date.now() + 60_000)
+    })
+    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
+      'PENDING'
+    )
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+})
+
+describe('lifecycle without a claim', () => {
+  it('releases and notes nothing when the row carries no payment hash', async () => {
+    const { noteUnresolved } = await import('@/lib/withdraw-links/lifecycle')
+    const idle = { id: 'l', userId: 'u', paymentHash: null, attempt: 0 }
+    await expect(releaseClaim(idle, 'X')).resolves.toBe(false)
+    await expect(noteUnresolved(idle, 'X')).resolves.toBeUndefined()
+    expect(prismaMock.withdrawLink.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('swallows a failed note: it is advisory, never a reason to fail a claim', async () => {
+    const { noteUnresolved } = await import('@/lib/withdraw-links/lifecycle')
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+      new Error('db')
+    )
+    await expect(
+      noteUnresolved(
+        { id: 'l', userId: 'u', paymentHash: 'h', attempt: 1 },
+        'OUTCOME_UNKNOWN'
+      )
+    ).resolves.toBeUndefined()
+  })
 })
