@@ -24,7 +24,8 @@ import {
   Copy,
   LogOut,
   ChevronRight,
-  ExternalLink
+  ExternalLink,
+  Gift
 } from 'lucide-react'
 import {
   Sidebar,
@@ -108,6 +109,13 @@ const platformItems: NavItem[] = [
     title: 'Vouchers',
     href: '/admin/vouchers',
     icon: Ticket
+  },
+  // Withdraw links are per-user too: each user funds them from their own
+  // wallets, so there is no permission gate.
+  {
+    title: 'Withdraw Links',
+    href: '/admin/withdraw-links',
+    icon: Gift
   },
   // Addresses is shown to every authenticated user — no `permission` set.
   // The page itself is per-user (driven by the caller's pubkey via

@@ -15,6 +15,7 @@ import { onboarding } from './onboarding'
 import { activate } from './activate'
 import { auth } from './auth'
 import { errors } from './errors'
+import { withdrawLink } from './withdrawLink'
 
 const en = {
   common,
@@ -33,7 +34,8 @@ const en = {
   onboarding,
   activate,
   auth,
-  errors
+  errors,
+  withdrawLink
 }
 
 /** Every locale must match this shape — `tsc` flags missing or extra keys. */

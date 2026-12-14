@@ -139,7 +139,8 @@ export function resetPrismaMock() {
     'swap',
     'poll',
     'pollResponse',
-    'accountRecovery'
+    'accountRecovery',
+    'withdrawLink'
   ] as const
   for (const model of models) {
     const m = (prismaMock as any)[model] as Record<
