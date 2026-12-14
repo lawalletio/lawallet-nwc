@@ -3,6 +3,7 @@
 import { Suspense, useLayoutEffect } from 'react'
 import Script from 'next/script'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { pinSanitizedLocation } from '@/lib/analytics/gtag'
 import { RouteChangeTracker } from './route-change-tracker'
 
 // G-XXXX / GT-XXXX / AW-XXXX / UA-XXXX-Y. Anything else is a typo or worse.
@@ -33,6 +34,7 @@ export function GoogleAnalytics() {
       window.dataLayer!.push(arguments)
     }
     window.gtag('js', new Date())
+    pinSanitizedLocation()
     window.gtag('config', gtagId, {
       anonymize_ip: true,
       allow_google_signals: false,

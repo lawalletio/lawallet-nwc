@@ -15,6 +15,7 @@ import { onboarding } from './onboarding'
 import { activate } from './activate'
 import { auth } from './auth'
 import { errors } from './errors'
+import { withdrawLink } from './withdrawLink'
 
 import type { Dict } from '../en'
 
@@ -35,7 +36,8 @@ const es: Dict = {
   onboarding,
   activate,
   auth,
-  errors
+  errors,
+  withdrawLink
 }
 
 export default es

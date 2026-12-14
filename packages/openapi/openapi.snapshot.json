@@ -2954,6 +2954,99 @@
           }
         },
         "description": "Toggle an integration and/or set its fields. `config` keys are the integration’s field keys; a blank secret keeps the stored one."
+      },
+      "CreateWithdrawLink": {
+        "type": "object",
+        "properties": {
+          "remoteWalletId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "amountSats": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10000000
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 140
+          }
+        },
+        "required": [
+          "remoteWalletId",
+          "amountSats",
+          "expiresAt"
+        ],
+        "description": "A fixed-sats, single-use withdraw link funded by one of the caller’s wallets. Nothing is reserved: the wallet pays only when a claim wins. `expiresAt` is an ISO instant with offset, 5 minutes to 1 year ahead."
+      },
+      "ClaimWithdrawLink": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "invoice"
+                ]
+              },
+              "invoice": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "method",
+              "invoice"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "address"
+                ]
+              },
+              "address": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 320
+              }
+            },
+            "required": [
+              "method",
+              "address"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "wallet"
+                ]
+              },
+              "walletId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "method"
+            ]
+          }
+        ],
+        "description": "Where the link’s sats go: an invoice for the exact amount, a Lightning Address, or (signed in) one of the caller’s own wallets."
       }
     },
     "parameters": {}
@@ -31965,6 +32058,1146 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/withdraw-links": {
+      "get": {
+        "x-required-role": "USER",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "List the caller’s withdraw links.",
+        "operationId": "withdrawLinks.list",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller’s links.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "walletId": {
+                        "type": "string"
+                      },
+                      "amountSats": {
+                        "type": "integer"
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "ACTIVE",
+                          "EXPIRED",
+                          "PENDING",
+                          "PAID",
+                          "REVOKED"
+                        ]
+                      },
+                      "expiresAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "claimedAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "paidAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "revokedAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "format": "date-time"
+                      },
+                      "paymentHash": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "feesPaidSats": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "lastError": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "walletId",
+                      "amountSats",
+                      "description",
+                      "status",
+                      "expiresAt",
+                      "createdAt",
+                      "claimedAt",
+                      "paidAt",
+                      "revokedAt",
+                      "paymentHash",
+                      "feesPaidSats",
+                      "lastError"
+                    ],
+                    "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "x-required-role": "USER",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "Create a fixed-sats withdraw link.",
+        "description": "Binds an amount and expiry to one of the caller’s wallets and returns the shareable bearer URLs. Creates no payment and reserves no funds; the wallet’s balance and send permission are checked when someone claims.",
+        "operationId": "withdrawLinks.create",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWithdrawLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Link created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "walletId": {
+                      "type": "string"
+                    },
+                    "amountSats": {
+                      "type": "integer"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "EXPIRED",
+                        "PENDING",
+                        "PAID",
+                        "REVOKED"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "claimedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paidAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "revokedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paymentHash": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "feesPaidSats": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "lastError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "landingUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "lnurl": {
+                      "type": "string"
+                    },
+                    "shareUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "walletId",
+                    "amountSats",
+                    "description",
+                    "status",
+                    "expiresAt",
+                    "createdAt",
+                    "claimedAt",
+                    "paidAt",
+                    "revokedAt",
+                    "paymentHash",
+                    "feesPaidSats",
+                    "lastError",
+                    "landingUrl",
+                    "lnurl",
+                    "shareUrl"
+                  ],
+                  "description": "A withdraw link with its bearer URLs. **Whoever holds these URLs can claim the sats** — only ever returned to the owner."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/withdraw-links/{id}": {
+      "get": {
+        "x-required-role": "USER",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "One of the caller’s withdraw links, with its share URLs.",
+        "operationId": "withdrawLinks.get",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "walletId": {
+                      "type": "string"
+                    },
+                    "amountSats": {
+                      "type": "integer"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "EXPIRED",
+                        "PENDING",
+                        "PAID",
+                        "REVOKED"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "claimedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paidAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "revokedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paymentHash": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "feesPaidSats": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "lastError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "landingUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "lnurl": {
+                      "type": "string"
+                    },
+                    "shareUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "walletId",
+                    "amountSats",
+                    "description",
+                    "status",
+                    "expiresAt",
+                    "createdAt",
+                    "claimedAt",
+                    "paidAt",
+                    "revokedAt",
+                    "paymentHash",
+                    "feesPaidSats",
+                    "lastError",
+                    "landingUrl",
+                    "lnurl",
+                    "shareUrl"
+                  ],
+                  "description": "A withdraw link with its bearer URLs. **Whoever holds these URLs can claim the sats** — only ever returned to the owner."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/withdraw-links/{id}/reclaim": {
+      "post": {
+        "x-required-role": "USER",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "Reclaim (void) an unclaimed withdraw link.",
+        "description": "Only an idle link can be reclaimed. 409 while a claim is in progress — its payment may already be on the way — or once paid.",
+        "operationId": "withdrawLinks.reclaim",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Link reclaimed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "walletId": {
+                      "type": "string"
+                    },
+                    "amountSats": {
+                      "type": "integer"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "EXPIRED",
+                        "PENDING",
+                        "PAID",
+                        "REVOKED"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "claimedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paidAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "revokedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "paymentHash": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "feesPaidSats": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "lastError": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "walletId",
+                    "amountSats",
+                    "description",
+                    "status",
+                    "expiresAt",
+                    "createdAt",
+                    "claimedAt",
+                    "paidAt",
+                    "revokedAt",
+                    "paymentHash",
+                    "feesPaidSats",
+                    "lastError"
+                  ],
+                  "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/withdraw-links/claim/{token}": {
+      "get": {
+        "x-required-role": "PUBLIC",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "Public preview of a withdraw link.",
+        "description": "Amount, note, expiry and live status for the claim landing. Reading it never claims or pays anything.",
+        "operationId": "withdrawLinks.preview",
+        "security": [],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "amountSats": {
+                      "type": "integer"
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "EXPIRED",
+                        "PENDING",
+                        "PAID",
+                        "REVOKED"
+                      ]
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "serverNow": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "lnurl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "amountSats",
+                    "description",
+                    "status",
+                    "expiresAt",
+                    "serverNow",
+                    "lnurl"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "x-required-role": "PUBLIC",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "Claim a withdraw link.",
+        "description": "Pays the link’s sats once. `wallet` needs a signed-in caller. `PENDING` means the payment is on its way: poll the preview.",
+        "operationId": "withdrawLinks.claim",
+        "security": [],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimWithdrawLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Claim accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "PAID",
+                        "PENDING"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/withdraw-links/lnurl/{token}": {
+      "get": {
+        "x-required-role": "PUBLIC",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "LUD-03 withdrawRequest for a withdraw link.",
+        "description": "Standard LNURL-withdraw metadata; `minWithdrawable = maxWithdrawable`.",
+        "operationId": "withdrawLinks.lnurl",
+        "security": [],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LUD-03 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "tag": {
+                          "type": "string",
+                          "enum": [
+                            "withdrawRequest"
+                          ]
+                        },
+                        "callback": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "k1": {
+                          "type": "string"
+                        },
+                        "minWithdrawable": {
+                          "type": "integer"
+                        },
+                        "maxWithdrawable": {
+                          "type": "integer"
+                        },
+                        "defaultDescription": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "tag",
+                        "callback",
+                        "k1",
+                        "minWithdrawable",
+                        "maxWithdrawable",
+                        "defaultDescription"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ERROR"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "reason"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/withdraw-links/lnurl/cb": {
+      "get": {
+        "x-required-role": "PUBLIC",
+        "tags": [
+          "Withdraw links"
+        ],
+        "summary": "LUD-03 callback for a withdraw link.",
+        "description": "`k1` is the link token, `pr` the invoice. OK once the claim is accepted (settled or in flight). Retrying the same invoice never pays twice.",
+        "operationId": "withdrawLinks.callback",
+        "security": [],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "k1",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "pr",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LUD-03 callback response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "OK"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ERROR"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "reason"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
             "content": {
               "application/json": {
                 "schema": {

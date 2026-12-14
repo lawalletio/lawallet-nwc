@@ -251,6 +251,17 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/wallet/vouchers/{id}/refresh': () =>
     import('@/app/api/wallet/vouchers/[id]/refresh/route'),
   '/api/wallet/vouchers/{id}/send': () =>
-    import('@/app/api/wallet/vouchers/[id]/send/route')
+    import('@/app/api/wallet/vouchers/[id]/send/route'),
+  '/api/withdraw-links': () => import('@/app/api/withdraw-links/route'),
+  '/api/withdraw-links/claim/{token}': () =>
+    import('@/app/api/withdraw-links/claim/[token]/route'),
+  '/api/withdraw-links/lnurl/cb': () =>
+    import('@/app/api/withdraw-links/lnurl/cb/route'),
+  '/api/withdraw-links/lnurl/{token}': () =>
+    import('@/app/api/withdraw-links/lnurl/[token]/route'),
+  '/api/withdraw-links/{id}': () =>
+    import('@/app/api/withdraw-links/[id]/route'),
+  '/api/withdraw-links/{id}/reclaim': () =>
+    import('@/app/api/withdraw-links/[id]/reclaim/route')
 }
 /* v8 ignore stop */

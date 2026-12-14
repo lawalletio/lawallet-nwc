@@ -44,7 +44,13 @@ describe('GoogleAnalytics', () => {
     const queued = (window.dataLayer ?? []).map(a =>
       Array.from(a as IArguments)
     )
+    // The sanitized location is pinned before config, so no hit carries the
+    // raw URL.
     expect(queued[1]).toEqual([
+      'set',
+      expect.objectContaining({ page_location: expect.any(String) })
+    ])
+    expect(queued[2]).toEqual([
       'config',
       'G-ABC123',
       expect.objectContaining({ anonymize_ip: true, send_page_view: false })

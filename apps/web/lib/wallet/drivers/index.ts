@@ -11,6 +11,7 @@ registerDriver(nwcDriver)
 
 export type {
   BalanceResult,
+  LookupPaymentResult,
   MakeInvoiceInput,
   MakeInvoiceResult,
   PayInvoiceInput,

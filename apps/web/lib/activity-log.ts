@@ -81,6 +81,11 @@ export const ActivityEvent = {
   // Payments sent by an MCP client through `wallet_pay_invoice`.
   MCP_PAYMENT_SENT: 'nwc.mcp_payment_sent',
   MCP_PAYMENT_FAILED: 'nwc.mcp_payment_failed',
+  // Single-use withdraw links (LUD-03 vouchers) funded by a RemoteWallet.
+  WITHDRAW_LINK_CREATED: 'nwc.withdraw_link_created',
+  WITHDRAW_LINK_RECLAIMED: 'nwc.withdraw_link_reclaimed',
+  WITHDRAW_LINK_PAID: 'nwc.withdraw_link_paid',
+  WITHDRAW_LINK_PAYMENT_FAILED: 'nwc.withdraw_link_payment_failed',
   PROXY_DESTINATION_CHANGED: 'proxy.destination_changed',
   PROXY_FORWARD_RETRY_REQUESTED: 'proxy.forward_retry_requested',
   // INVOICE

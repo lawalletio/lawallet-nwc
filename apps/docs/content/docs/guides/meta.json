@@ -5,6 +5,7 @@
     "sdk",
     "mcp",
     "jwt-authentication",
+    "withdraw-links",
     "account-deletion",
     "testing",
     "debugging",

@@ -59,6 +59,7 @@ const EVENT_PERMISSION_MAP: Record<SSEEventType, Permission | null> = {
   'remote-wallet-forwarding:updated': null,
   'remote-wallet-notifications:updated': null,
   'vouchers:updated': null,
+  'withdraw-links:updated': null,
   // Cash-out status changes; emitted with `userId` so only the owner's
   // clients (and admins) refetch.
   'swaps:updated': null

@@ -1,6 +1,7 @@
 import { getConfig } from '@/lib/config'
 import { TooManyRequestsError } from '@/types/server/errors'
 import { logger } from '@/lib/logger'
+import { redactPathBearerTokens } from '@/lib/observability/pii'
 
 /**
  * Rate limit result with metadata for headers
@@ -348,7 +349,7 @@ export async function rateLimit(
     logger.warn({
       msg: 'Rate limit exceeded',
       ip: getClientIp(request),
-      path: new URL(request.url).pathname,
+      path: redactPathBearerTokens(new URL(request.url).pathname),
       limit: result.limit,
       retryAfter
     })
@@ -394,6 +395,20 @@ export const RateLimitPresets = {
     bucket: 'cardScan',
     maxRequests: 200,
     maxRequestsAuth: 500
+  } as RateLimitOptions,
+
+  /** Withdraw-link previews and LNURL metadata (60 req/min per IP) */
+  withdrawLink: {
+    bucket: 'withdrawLink',
+    maxRequests: 60,
+    maxRequestsAuth: 120
+  } as RateLimitOptions,
+
+  /** Withdraw-link claims and LUD-03 callbacks (10 req/min per IP) */
+  withdrawLinkClaim: {
+    bucket: 'withdrawLinkClaim',
+    maxRequests: 10,
+    maxRequestsAuth: 20
   } as RateLimitOptions,
 
   /** LUD16 lookups (high volume, 120 req/min) */

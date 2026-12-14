@@ -27,14 +27,18 @@ type Mode = 'choose' | 'create'
  */
 export function InlineAuth({
   onAuthStart,
-  intent = 'activate'
+  intent = 'activate',
+  onHaveAccount
 }: {
   onAuthStart: () => void
-  /** `recover` swaps the copy for a RECOVER QR; the flow is the same. */
-  intent?: 'activate' | 'recover'
+  /** `recover` / `withdraw` swap the copy; the flow is the same. */
+  intent?: 'activate' | 'recover' | 'withdraw'
+  /** Sign in without leaving the page (e.g. open the login modal) instead of linking to /wallet/login. */
+  onHaveAccount?: () => void
 }) {
   const { login } = useAuth()
-  const dict = useT().activate
+  const all = useT()
+  const dict = all.activate
   const t =
     intent === 'recover'
       ? {
@@ -44,7 +48,15 @@ export function InlineAuth({
           activating: dict.recover.working,
           createAndActivate: dict.recover.createAndRecover
         }
-      : dict.inlineAuth
+      : intent === 'withdraw'
+        ? {
+            ...dict.inlineAuth,
+            intro: all.withdrawLink.wallet.intro,
+            introNoPasskey: all.withdrawLink.wallet.introNoPasskey,
+            activating: all.withdrawLink.wallet.working,
+            createAndActivate: all.withdrawLink.wallet.create
+          }
+        : dict.inlineAuth
   const [mode, setMode] = useState<Mode>('choose')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -95,10 +107,20 @@ export function InlineAuth({
           <KeyRound className="size-4" />
           {t.nostr}
         </Button>
-        {/* The card is remembered (pending-activation), so login returns here. */}
-        <Button asChild variant="ghost" className="h-10 w-full">
-          <Link href="/wallet/login">{t.haveAccount}</Link>
-        </Button>
+        {onHaveAccount ? (
+          <Button
+            variant="ghost"
+            className="h-10 w-full"
+            onClick={onHaveAccount}
+          >
+            {t.haveAccount}
+          </Button>
+        ) : (
+          // The card is remembered (pending-activation), so login returns here.
+          <Button asChild variant="ghost" className="h-10 w-full">
+            <Link href="/wallet/login">{t.haveAccount}</Link>
+          </Button>
+        )}
       </div>
     )
   }

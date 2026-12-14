@@ -16,6 +16,7 @@ import {
 } from './listener-transport'
 import { getServerNwcClient } from './nwc-client-cache'
 import type {
+  LookupPaymentResult,
   BalanceResult,
   LookupInvoiceInput,
   LookupInvoiceResult,
@@ -362,6 +363,20 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
         throw new DriverRemoteError('NWC lookup_invoice failed', { cause: err })
       }
     })
+  },
+
+  async lookupPayment(config, input): Promise<LookupPaymentResult> {
+    const found = await reconcileDirectNwcPayment(
+      config.connectionString,
+      input.paymentHash
+    )
+    if (found === 'rejected') return { state: 'failed' }
+    if (!found) return { state: 'pending' }
+    return {
+      state: 'settled',
+      preimage: found.preimage,
+      feesPaidSats: found.feesPaidSats
+    }
   }
 }
 

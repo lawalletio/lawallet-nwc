@@ -320,6 +320,25 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
     'hands a voucher to another address, an irreversible transfer of value'
   ),
 
+  // Withdraw links: the URLs are bearer money, so nothing that mints, reveals
+  // or redeems one is exposed to an agent.
+  'withdrawLinks.list': READ,
+  'withdrawLinks.get': exclude(
+    'reveals a withdraw link’s bearer URLs: whoever holds them can claim the sats'
+  ),
+  'withdrawLinks.create': exclude(
+    'mints a bearer link that lets anyone holding it spend from the wallet'
+  ),
+  'withdrawLinks.reclaim': WRITE,
+  'withdrawLinks.preview': exclude(
+    'public claim-landing endpoint keyed by a bearer token'
+  ),
+  'withdrawLinks.claim': exclude(MOVES_FUNDS),
+  'withdrawLinks.lnurl': exclude(
+    'LUD-03 protocol endpoint, called by a receiving wallet'
+  ),
+  'withdrawLinks.callback': exclude(MOVES_FUNDS),
+
   // Integrations (admin) + cash-out (wallet)
   'integrations.list': READ,
   'integrations.update': exclude(
@@ -342,9 +361,7 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'wallet.swaps.createOnchain': exclude(
     'places a payout of the user’s sats to a bank account'
   ),
-  'wallet.swaps.createUsdt': exclude(
-    'places a payout to a bank account'
-  ),
+  'wallet.swaps.createUsdt': exclude('places a payout to a bank account'),
   'wallet.swaps.quoteUsdt': READ,
   'wallet.alias.lookup': exclude(
     'reveals third parties’ bank account owner names and tax ids'

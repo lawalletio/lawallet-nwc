@@ -90,6 +90,14 @@ Migrations run against the per-checkout DB from `.env.local`
 - App Router params: `createParamsPromise()` from route-helpers
 - Coverage gates: statements 60 / branches 70 / functions 70 / lines 60
 
+## Withdraw links (reference: `docs/services/WITHDRAW-LINKS.md`)
+
+- Single-use LUD-03 vouchers: `lib/withdraw-links/` (one atomic claim gate in
+  `claim.ts` for every claim path), landing `app/w/[token]`.
+- A timeout or unknown error keeps a claim PENDING; only
+  `PRE_FLIGHT_REJECTIONS` (`lib/wallet/payment-outcome.ts`) or a lookup proving
+  failure may release it. Never weaken this: it is the double-spend guard.
+
 ## MCP server + OAuth (reference: `docs/MCP.md`)
 
 - `app/api/mcp/` (`/api/mcp` authenticated, `/api/mcp/public` anonymous) →

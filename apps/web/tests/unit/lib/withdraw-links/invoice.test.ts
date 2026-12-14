@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  ClaimRejection,
+  validateClaimInvoice
+} from '@/lib/withdraw-links/invoice'
+import { signedInvoice } from '@/tests/helpers/bolt11'
+
+function rejection(fn: () => unknown): string | undefined {
+  try {
+    fn()
+  } catch (err) {
+    if (err instanceof ClaimRejection) return err.reason
+    throw err
+  }
+  return undefined
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('validateClaimInvoice', () => {
+  it('accepts an exact-amount invoice, normalising prefix and case', () => {
+    const inv = signedInvoice({ sats: 1000 })
+    expect(
+      validateClaimInvoice(`lightning:${inv.bolt11.toUpperCase()}`, 1000)
+    ).toEqual({ bolt11: inv.bolt11, paymentHash: inv.paymentHash })
+  })
+
+  it('rejects any amount but the exact one, to the msat', () => {
+    expect(
+      rejection(() =>
+        validateClaimInvoice(signedInvoice({ msats: '999999' }).bolt11, 1000)
+      )
+    ).toBe('WRONG_AMOUNT')
+    expect(
+      rejection(() =>
+        validateClaimInvoice(signedInvoice({ msats: '1000001' }).bolt11, 1000)
+      )
+    ).toBe('WRONG_AMOUNT')
+  })
+
+  it('rejects amountless and tampered invoices', () => {
+    expect(
+      rejection(() =>
+        validateClaimInvoice(signedInvoice({ sats: null }).bolt11, 1000)
+      )
+    ).toBe('INVALID_INVOICE')
+    const { bolt11 } = signedInvoice()
+    const i = bolt11.length - 8
+    const tampered =
+      bolt11.slice(0, i) + (bolt11[i] === 'q' ? 'p' : 'q') + bolt11.slice(i + 1)
+    expect(rejection(() => validateClaimInvoice(tampered, 1000))).toBe(
+      'INVALID_INVOICE'
+    )
+  })
+
+  it('rejects expired invoices and ones with under 30s left', () => {
+    expect(
+      rejection(() =>
+        validateClaimInvoice(
+          signedInvoice({ expirySeconds: 60, ageSeconds: 120 }).bolt11,
+          1000
+        )
+      )
+    ).toBe('INVOICE_EXPIRED')
+    expect(
+      rejection(() =>
+        validateClaimInvoice(
+          signedInvoice({ expirySeconds: 60, ageSeconds: 40 }).bolt11,
+          1000
+        )
+      )
+    ).toBe('INVOICE_EXPIRED')
+  })
+
+  it('allows test networks in development only', () => {
+    const testnet = signedInvoice({ network: 'testnet' }).bolt11
+    const regtest = signedInvoice({ network: 'regtest' }).bolt11
+    expect(testnet.startsWith('lntb')).toBe(true)
+    expect(regtest.startsWith('lnbcrt')).toBe(true)
+    expect(validateClaimInvoice(regtest, 1000).bolt11).toBe(regtest)
+
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(rejection(() => validateClaimInvoice(testnet, 1000))).toBe(
+      'WRONG_NETWORK'
+    )
+    expect(rejection(() => validateClaimInvoice(regtest, 1000))).toBe(
+      'WRONG_NETWORK'
+    )
+    expect(rejection(() => validateClaimInvoice('garbage', 1000))).toBe(
+      'WRONG_NETWORK'
+    )
+  })
+})

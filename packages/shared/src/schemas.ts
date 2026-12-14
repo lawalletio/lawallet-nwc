@@ -2260,3 +2260,71 @@ export const renameCustomAnswerSchema = z.object({
   from: z.string().trim().min(1).max(280),
   to: z.string().trim().min(1).max(280)
 })
+
+// ── Withdraw links (LUD-03 single-use vouchers) ─────────────────────────────
+
+/** Bounds a link's lifetime: long enough to share, short enough to forget. */
+export const WITHDRAW_LINK_MIN_LIFETIME_MS = 5 * 60_000
+export const WITHDRAW_LINK_MAX_LIFETIME_MS = 365 * 24 * 60 * 60_000
+export const WITHDRAW_LINK_MAX_SATS = CARD_MAX_WITHDRAWABLE_MSATS / 1000
+export const WITHDRAW_LINK_DESCRIPTION_MAX = 140
+
+/**
+ * Create a link. Nothing is reserved or paid: the wallet pays only when a
+ * claim wins. `expiresAt` is an ISO instant (with offset) so the browser's
+ * local time can't be misread as UTC.
+ */
+export const createWithdrawLinkSchema = z.object({
+  remoteWalletId: z.string().trim().min(1).max(128),
+  amountSats: z.number().int().positive().max(WITHDRAW_LINK_MAX_SATS),
+  expiresAt: z.string().datetime({ offset: true }),
+  description: z
+    .string()
+    .trim()
+    .max(WITHDRAW_LINK_DESCRIPTION_MAX)
+    .optional()
+    .transform(v => (v ? v : undefined))
+})
+export type CreateWithdrawLinkRequest = z.infer<typeof createWithdrawLinkSchema>
+
+export const withdrawLinkTokenParam = z.object({
+  token: z.string().min(1).max(64)
+})
+
+/**
+ * Claim a link from its landing. `wallet` pays into one of the signed-in
+ * caller's own wallets (`walletId` omitted = their primary, auto-created when
+ * they have none).
+ */
+export const claimWithdrawLinkSchema = z.discriminatedUnion('method', [
+  z.object({
+    method: z.literal('invoice'),
+    invoice: z.string().trim().min(1).max(2048)
+  }),
+  z.object({
+    method: z.literal('address'),
+    address: z.string().trim().min(3).max(320)
+  }),
+  z.object({
+    method: z.literal('wallet'),
+    walletId: z.string().trim().min(1).max(128).optional()
+  })
+])
+export type ClaimWithdrawLinkRequest = z.infer<typeof claimWithdrawLinkSchema>
+
+/** LUD-03 callback query: `k1` is the link token, `pr` the invoice to pay. */
+export const withdrawLinkCallbackQuerySchema = z.object({
+  k1: z.string().min(1).max(64),
+  pr: z.string().trim().min(1).max(2048)
+})
+
+export const withdrawLinkStatusSchema = z.enum([
+  'ACTIVE',
+  'EXPIRED',
+  'PENDING',
+  'PAID',
+  'REVOKED'
+])
+export type WithdrawLinkEffectiveStatus = z.infer<
+  typeof withdrawLinkStatusSchema
+>
