@@ -8,11 +8,20 @@ import { prisma } from '@/lib/prisma'
 
 /**
  * Every transition out of PENDING is guarded on `status = PENDING` and the
- * claim's own payment hash, so a late driver result, a reconcile, a webhook
- * and a retry can race freely: whichever lands first wins, the rest no-op,
- * and nothing ever overwrites a final state.
+ * claim's own attempt and payment hash, so a late driver result, a
+ * reconcile, a webhook and a retry can race freely: whichever lands first
+ * wins, the rest no-op, and nothing for one attempt can touch a later one.
  */
-type Claimed = Pick<WithdrawLink, 'id' | 'userId' | 'paymentHash'>
+type Claimed = Pick<WithdrawLink, 'id' | 'userId' | 'paymentHash' | 'attempt'>
+
+function ownAttempt(link: Claimed) {
+  return {
+    id: link.id,
+    status: 'PENDING' as const,
+    attempt: link.attempt,
+    paymentHash: link.paymentHash
+  }
+}
 
 export function notifyOwner(userId: string): void {
   eventBus.emit({
@@ -38,7 +47,7 @@ export async function markPaid(
     return false
   }
   const { count } = await prisma.withdrawLink.updateMany({
-    where: { id: link.id, status: 'PENDING', paymentHash: link.paymentHash },
+    where: ownAttempt(link),
     data: {
       status: 'PAID',
       paidAt: new Date(),
@@ -74,7 +83,7 @@ export async function releaseClaim(
 ): Promise<boolean> {
   if (!link.paymentHash) return false
   const { count } = await prisma.withdrawLink.updateMany({
-    where: { id: link.id, status: 'PENDING', paymentHash: link.paymentHash },
+    where: ownAttempt(link),
     data: {
       status: 'ACTIVE',
       paymentHash: null,
@@ -107,7 +116,7 @@ export async function noteUnresolved(
   if (!link.paymentHash) return
   await prisma.withdrawLink
     .updateMany({
-      where: { id: link.id, status: 'PENDING', paymentHash: link.paymentHash },
+      where: ownAttempt(link),
       data: { lastError: reason }
     })
     .catch(err =>

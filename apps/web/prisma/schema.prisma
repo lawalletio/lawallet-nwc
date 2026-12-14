@@ -1653,7 +1653,21 @@ model WithdrawLink {
   revokedAt       DateTime?
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
+  attempts        WithdrawLinkAttempt[]
 
   @@index([userId, createdAt])
   @@index([walletId, paymentHash])
+}
+
+/// Every payment hash a withdraw-link claim ever dispatched, kept forever. A
+/// wallet lookup by hash can't tell two attempts apart, so a hash that was
+/// tried once (on any link) must never be paid again.
+model WithdrawLinkAttempt {
+  paymentHash String       @id
+  linkId      String
+  link        WithdrawLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  attempt     Int
+  createdAt   DateTime     @default(now())
+
+  @@index([linkId])
 }

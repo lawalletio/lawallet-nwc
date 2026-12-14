@@ -87,7 +87,7 @@ export const withdrawLink = {
       `The invoice must be for exactly ${sats} sats.`,
     WRONG_NETWORK: 'That invoice is for a different Bitcoin network.',
     INVOICE_EXPIRED: 'That invoice has expired. Create a new one.',
-    INVOICE_ALREADY_USED: 'That invoice was already used.',
+    INVOICE_ALREADY_USED: 'That invoice was already used. Create a new one.',
     SAME_WALLET: 'Pick a different wallet: this one is paying the link.',
     DESTINATION_FAILED:
       'We couldn’t get an invoice from that address. Check it and try again.',

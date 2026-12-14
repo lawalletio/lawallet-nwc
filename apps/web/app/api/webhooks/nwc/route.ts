@@ -337,7 +337,7 @@ async function handlePaymentSent(
   if (event.payment.preimage) {
     const link = await prisma.withdrawLink.findFirst({
       where: { walletId: event.walletId, paymentHash, status: 'PENDING' },
-      select: { id: true, userId: true, paymentHash: true }
+      select: { id: true, userId: true, paymentHash: true, attempt: true }
     })
     if (link) {
       await markWithdrawLinkPaid(link, {

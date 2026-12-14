@@ -23,12 +23,42 @@ function matches(row: WithdrawLink, where: Where): boolean {
 
 /**
  * A one-row in-memory `withdrawLink` table behind prismaMock, honouring the
- * guarded `updateMany` predicates the claim state machine relies on.
+ * guarded `updateMany` predicates the claim state machine relies on, plus the
+ * `withdrawLinkAttempt` hash ledger (primary key → P2002) and transaction
+ * rollback.
  */
 export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
   const store = {
-    row: createWithdrawLinkFixture(overrides) as unknown as WithdrawLink
+    row: createWithdrawLinkFixture(overrides) as unknown as WithdrawLink,
+    attemptedHashes: new Set<string>()
   }
+  vi.mocked(prismaMock.$transaction).mockImplementation((async (
+    fn: unknown
+  ) => {
+    if (typeof fn !== 'function') return Promise.all(fn as Promise<unknown>[])
+    const row = store.row
+    const hashes = new Set(store.attemptedHashes)
+    try {
+      return await fn(prismaMock)
+    } catch (err) {
+      store.row = row
+      store.attemptedHashes = hashes
+      throw err
+    }
+  }) as never)
+  vi.mocked(prismaMock.withdrawLinkAttempt.create).mockImplementation((async ({
+    data
+  }: {
+    data: { paymentHash: string }
+  }) => {
+    if (store.attemptedHashes.has(data.paymentHash)) {
+      throw Object.assign(new Error('Unique constraint failed'), {
+        code: 'P2002'
+      })
+    }
+    store.attemptedHashes.add(data.paymentHash)
+    return data
+  }) as never)
   vi.mocked(prismaMock.withdrawLink.findUnique).mockImplementation((async ({
     where
   }: {

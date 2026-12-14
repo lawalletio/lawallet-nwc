@@ -99,31 +99,48 @@ export async function claimWithdrawLink(
   const now = new Date()
   let won: number
   try {
-    // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
-    // a raw `now()` predicate if hosts ever drift meaningfully.
-    const { count } = await prisma.withdrawLink.updateMany({
-      where: {
-        id: link.id,
-        status: 'ACTIVE',
-        revokedAt: null,
-        expiresAt: { gt: now }
-      },
-      data: {
-        status: 'PENDING',
-        paymentHash: invoice.paymentHash,
-        bolt11: invoice.bolt11,
-        claimedAt: now,
-        attempt: { increment: 1 },
-        lastError: null,
-        nextReconcileAt: new Date(now.getTime() + RECONCILE_AFTER_MS)
-      }
+    won = await prisma.$transaction(async tx => {
+      // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
+      // a raw `now()` predicate if hosts ever drift meaningfully.
+      const { count } = await tx.withdrawLink.updateMany({
+        where: {
+          id: link.id,
+          status: 'ACTIVE',
+          revokedAt: null,
+          expiresAt: { gt: now }
+        },
+        data: {
+          status: 'PENDING',
+          paymentHash: invoice.paymentHash,
+          bolt11: invoice.bolt11,
+          claimedAt: now,
+          attempt: { increment: 1 },
+          lastError: null,
+          nextReconcileAt: new Date(now.getTime() + RECONCILE_AFTER_MS)
+        }
+      })
+      if (count === 0) return 0
+      // A wallet lookup by hash can't tell attempts apart, so a hash is paid
+      // at most once ever, on any link. A reused one fails this insert and
+      // rolls the gate back.
+      const row = await tx.withdrawLink.findUnique({
+        where: { id: link.id },
+        select: { attempt: true }
+      })
+      await tx.withdrawLinkAttempt.create({
+        data: {
+          paymentHash: invoice.paymentHash,
+          linkId: link.id,
+          attempt: row!.attempt
+        }
+      })
+      return count
     })
-    won = count
   } catch (err) {
     if ((err as { code?: string } | null)?.code === 'P2002') {
       throw new ClaimRejection(
         'INVOICE_ALREADY_USED',
-        'This invoice was already used for another link. Create a new one.'
+        'This invoice was already used. Create a new one.'
       )
     }
     throw err

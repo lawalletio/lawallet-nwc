@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
-import { sanitizePagePath } from '@/lib/analytics/gtag'
+import { pinSanitizedLocation, sanitizePagePath } from '@/lib/analytics/gtag'
 
 interface RouteChangeTrackerProps {
   gtagId: string
@@ -12,8 +12,9 @@ interface RouteChangeTrackerProps {
  * Fires a `page_view` event on every App Router navigation. Wrapped in
  * `<Suspense>` by the parent because `useSearchParams` requires it.
  *
- * Sensitive query params (invoice, lnurl, token, etc.) are stripped from
- * `page_path` before reporting — see `sanitizePagePath`.
+ * Bearer paths and sensitive query params are redacted from `page_path`,
+ * `page_location` and `page_referrer` before reporting — see
+ * `sanitizePagePath` and `pinSanitizedLocation`.
  */
 export function RouteChangeTracker({ gtagId }: RouteChangeTrackerProps) {
   const pathname = usePathname()
@@ -23,6 +24,7 @@ export function RouteChangeTracker({ gtagId }: RouteChangeTrackerProps) {
     if (typeof window === 'undefined' || typeof window.gtag !== 'function') {
       return
     }
+    pinSanitizedLocation()
     const pagePath = sanitizePagePath(pathname, searchParams)
     window.gtag('event', 'page_view', {
       page_path: pagePath,

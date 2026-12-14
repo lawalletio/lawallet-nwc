@@ -131,6 +131,26 @@ describe.skipIf(!runDatabaseTests)(
       expect(payInvoice).toHaveBeenCalledTimes(1)
     })
 
+    it('refuses a hash another link already tried and rolls its gate back', async () => {
+      const first = await newLink()
+      const second = await newLink()
+      const bolt11 = invoice()
+      await expect(claimWithdrawLink(first, bolt11)).resolves.toBe('PAID')
+
+      await expect(claimWithdrawLink(second, bolt11)).rejects.toMatchObject({
+        reason: 'INVOICE_ALREADY_USED'
+      })
+      const row = await prisma.withdrawLink.findUniqueOrThrow({
+        where: { id: second.id }
+      })
+      expect(row).toMatchObject({
+        status: 'ACTIVE',
+        attempt: 0,
+        paymentHash: null
+      })
+      expect(payInvoice).toHaveBeenCalledTimes(1)
+    })
+
     it('lets either a reclaim or a claim win, never both', async () => {
       for (let i = 0; i < 5; i++) {
         const link = await newLink()

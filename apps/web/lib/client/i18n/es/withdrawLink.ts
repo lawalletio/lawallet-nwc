@@ -89,7 +89,7 @@ export const withdrawLink: typeof En = {
       `La factura debe ser por exactamente ${sats} sats.`,
     WRONG_NETWORK: 'Esa factura es de otra red de Bitcoin.',
     INVOICE_EXPIRED: 'Esa factura venció. Generá una nueva.',
-    INVOICE_ALREADY_USED: 'Esa factura ya fue usada.',
+    INVOICE_ALREADY_USED: 'Esa factura ya fue usada. Creá una nueva.',
     SAME_WALLET: 'Elegí otra billetera: esta es la que paga el link.',
     DESTINATION_FAILED:
       'No pudimos obtener una factura de esa dirección. Revisala y reintentá.',

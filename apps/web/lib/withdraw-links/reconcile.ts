@@ -32,6 +32,7 @@ export async function reconcileWithdrawLink(
       where: {
         id: link.id,
         status: 'PENDING',
+        attempt: link.attempt,
         paymentHash: link.paymentHash,
         OR: [{ nextReconcileAt: null }, { nextReconcileAt: { lte: now } }]
       },

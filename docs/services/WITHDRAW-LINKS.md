@@ -41,10 +41,14 @@ callback. One conditional `updateMany`
 concurrent caller loses and gets `ALREADY_CLAIMED`. Every later transition is
 guarded on `status=PENDING AND paymentHash=<this claim>`.
 
-`paymentHash` is unique across links, so one invoice can't drain two links.
-`attempt` increments on each gate win, and the driver `requestId` is
-`<linkId>:<attempt>`. A retry after a released claim is a new payment, never a
-replay of an old in-flight one.
+Every gate winner also records its invoice's hash in `WithdrawLinkAttempt`
+(primary key), inside the gate's transaction. A wallet lookup by hash can't
+tell two attempts apart, so a hash tried once, on any link, is never paid
+again: a reused invoice is refused as `INVOICE_ALREADY_USED` and the gate
+rolls back. `attempt` increments on each gate win and is part of every
+per-attempt guard. The driver `requestId` is `<linkId>:<attempt>`, so a
+retry after a released claim is a new payment, never a replay of an old
+in-flight one.
 
 ### Timeouts are not failures
 
@@ -82,7 +86,8 @@ re-dispatch. Reconcile finishes the job when the HTLC resolves.
 The same invoice re-submitted while PENDING or PAID is answered from the row
 (after a reconcile) and never pays again. That makes the LUD-03 callback safe
 for wallets that retry. A _different_ invoice on a non-ACTIVE link gets
-`ALREADY_CLAIMED`.
+`ALREADY_CLAIMED`. After a claim is released, its invoice is spent for good:
+the recipient needs a fresh one.
 
 ## Validation before the gate
 
@@ -105,8 +110,9 @@ The token is 32 random bytes (base64url, 43 chars) and is the only credential.
 - **Re-viewing**: the owner can open a link again, so the token is also stored
   in `tokenEnc`, a vault envelope under `NWC_VAULT_SECRET` with the AAD bound to
   the link id.
-- **Logs**: our logger, rate-limit warnings, the activity log and Sentry all
-  redact `/w/<token>`, `/api/withdraw-links/{claim,lnurl}/<token>` and the `k1`
+- **Logs and analytics**: our logger, rate-limit warnings, the activity log,
+  Sentry and Google Analytics (`page_path`, `page_location`, `page_referrer`,
+  plus the `lightning` share-URL fallback) all redact `/w/<token>`, `/api/withdraw-links/{claim,lnurl}/<token>` and the `k1`
   query parameter (`lib/observability/pii.ts`).
 - **Public responses**: `toPublicDto` is an allowlist (amount, note, expiry,
   status, server time, LNURL). It never includes the owner, wallet, hash or

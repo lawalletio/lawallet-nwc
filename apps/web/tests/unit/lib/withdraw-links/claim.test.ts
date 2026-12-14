@@ -15,6 +15,7 @@ vi.mock('@/lib/withdraw-links/source-wallet', () => ({
 }))
 
 import { claimWithdrawLink, PAY_WAIT_MS } from '@/lib/withdraw-links/claim'
+import { markPaid, releaseClaim } from '@/lib/withdraw-links/lifecycle'
 import { ClaimRejection } from '@/lib/withdraw-links/invoice'
 import { loadSourceWallet } from '@/lib/withdraw-links/source-wallet'
 import { PaymentRejectedError } from '@/lib/wallet/drivers/errors'
@@ -223,5 +224,62 @@ describe('claimWithdrawLink', () => {
     ).toBe('UNAVAILABLE')
     expect(store.row).toMatchObject({ status: 'ACTIVE', attempt: 0 })
     expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('never pays an invoice it already tried, even after the claim was released', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockRejectedValueOnce(
+      new PaymentRejectedError('empty', { code: 'INSUFFICIENT_BALANCE' })
+    )
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'UNAVAILABLE'
+    )
+    expect(store.row).toMatchObject({ status: 'ACTIVE', attempt: 1 })
+
+    // Same invoice again: a lookup by its hash could report the first
+    // attempt's outcome for the second, so it is refused and the gate rolls
+    // back.
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'INVOICE_ALREADY_USED'
+    )
+    expect(store.row).toMatchObject({
+      status: 'ACTIVE',
+      attempt: 1,
+      paymentHash: null
+    })
+    expect(driver.payInvoice).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a hash another link already tried, leaving this link untouched', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    store.attemptedHashes.add(inv.paymentHash)
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'INVOICE_ALREADY_USED'
+    )
+    expect(store.row).toMatchObject({ status: 'ACTIVE', attempt: 0 })
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it("an old attempt's late result can't settle or release a newer attempt", async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockRejectedValueOnce(new Error('relay dropped'))
+    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
+      'PENDING'
+    )
+    const oldAttempt = { ...store.row }
+    // A newer attempt in flight on the same row (forced to share the hash,
+    // which the ledger otherwise prevents): the attempt guard alone holds.
+    store.row = { ...store.row, attempt: oldAttempt.attempt + 1 }
+
+    await expect(releaseClaim(oldAttempt, 'PAYMENT_FAILED')).resolves.toBe(
+      false
+    )
+    await expect(
+      markPaid(oldAttempt, { preimage: inv.preimage })
+    ).resolves.toBe(false)
+    expect(store.row).toMatchObject({ status: 'PENDING', attempt: 2 })
   })
 })

@@ -67,6 +67,7 @@ function createPrismaMock(): PrismaClient {
     oAuthGrant: createModelMock(),
     mcpPayment: createModelMock(),
     withdrawLink: createModelMock(),
+    withdrawLinkAttempt: createModelMock(),
     swap: createModelMock(),
     poll: createModelMock(),
     pollResponse: createModelMock(),
@@ -140,7 +141,8 @@ export function resetPrismaMock() {
     'poll',
     'pollResponse',
     'accountRecovery',
-    'withdrawLink'
+    'withdrawLink',
+    'withdrawLinkAttempt'
   ] as const
   for (const model of models) {
     const m = (prismaMock as any)[model] as Record<
