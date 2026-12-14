@@ -44,6 +44,8 @@ export function ClaimLanding({ token }: { token: string }) {
   const { apiClient } = useAuth()
   const [load, setLoad] = useState<Load>({ state: 'loading' })
   const [celebrate, setCelebrate] = useState(false)
+  // Only a claim into one of the visitor's own wallets earns the wallet CTA.
+  const [toOwnWallet, setToOwnWallet] = useState(false)
   const now = useNow()
 
   const refresh = useCallback(async () => {
@@ -101,12 +103,14 @@ export function ClaimLanding({ token }: { token: string }) {
     }
   }
 
-  const onClaimed = (next: ClaimStatus) =>
+  const onClaimed = (next: ClaimStatus, ownWallet: boolean) => {
+    setToOwnWallet(ownWallet)
     setLoad(prev =>
       prev.state === 'ready'
         ? { ...prev, link: { ...prev.link, status: next } }
         : prev
     )
+  }
 
   const view =
     load.state !== 'ready'
@@ -138,7 +142,10 @@ export function ClaimLanding({ token }: { token: string }) {
               <ClaimTerminal kind="failed" onRetry={() => void refresh()} />
             )}
             {link && view === 'paid' && (
-              <ClaimSuccess amountSats={link.amountSats} />
+              <ClaimSuccess
+                amountSats={link.amountSats}
+                showWallet={toOwnWallet}
+              />
             )}
             {link && view === 'claimed' && <ClaimTerminal kind="claimed" />}
             {link && view === 'EXPIRED' && <ClaimTerminal kind="expired" />}

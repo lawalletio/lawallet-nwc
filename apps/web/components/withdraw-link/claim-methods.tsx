@@ -56,7 +56,7 @@ export function ClaimMethods({
   token: string
   amountSats: number
   lnurl: string
-  onClaimed: (status: ClaimStatus) => void
+  onClaimed: (status: ClaimStatus, toOwnWallet: boolean) => void
   onStale: () => void
 }) {
   const t = useT().withdrawLink
@@ -79,7 +79,7 @@ export function ClaimMethods({
         `/api/withdraw-links/claim/${token}`,
         body
       )
-      onClaimed(status)
+      onClaimed(status, body.method === 'wallet')
     } catch (err) {
       const code = err instanceof ApiClientError ? err.code : undefined
       if (code && STALE.has(code)) return onStale()

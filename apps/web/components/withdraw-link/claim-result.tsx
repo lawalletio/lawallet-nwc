@@ -4,12 +4,16 @@ import Link from 'next/link'
 import { Ban, Clock, Loader2, SearchX, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Confetti, SuccessBadge } from '@/components/shared/success-burst'
-import { useAuth } from '@/components/admin/auth-context'
 import { useT } from '@/lib/client/i18n'
 
-export function ClaimSuccess({ amountSats }: { amountSats: number }) {
+export function ClaimSuccess({
+  amountSats,
+  showWallet
+}: {
+  amountSats: number
+  showWallet: boolean
+}) {
   const t = useT().withdrawLink
-  const { status } = useAuth()
   return (
     // pt: room for the badge's expanding rings inside AutoHeight's clip.
     <div className="flex flex-col items-center pt-8 text-center">
@@ -18,7 +22,7 @@ export function ClaimSuccess({ amountSats }: { amountSats: number }) {
       <p className="animate-fade-in mt-2 max-w-xs text-sm text-muted-foreground">
         {t.paid.body(amountSats.toLocaleString())}
       </p>
-      {status === 'authenticated' && (
+      {showWallet && (
         <Button asChild className="mt-8 h-12 w-full max-w-xs">
           <Link href="/wallet">{t.paid.openWallet}</Link>
         </Button>
