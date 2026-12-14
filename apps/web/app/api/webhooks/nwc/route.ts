@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'crypto'
+import { markPaid as markWithdrawLinkPaid } from '@/lib/withdraw-links/lifecycle'
 import { NextRequest, NextResponse } from 'next/server'
 import { after } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -328,6 +329,23 @@ async function handlePaymentSent(
       'nwc.proxy_payment_sent_preimage_mismatch'
     )
     reportError('nwc.proxy_payment_sent_preimage_mismatch', 'nwc-webhook')
+  }
+
+  // A withdraw-link claim paid from this wallet: settle it now instead of
+  // waiting for the next reconcile. markPaid verifies the preimage and only
+  // moves a PENDING row.
+  if (event.payment.preimage) {
+    const link = await prisma.withdrawLink.findFirst({
+      where: { walletId: event.walletId, paymentHash, status: 'PENDING' },
+      select: { id: true, userId: true, paymentHash: true, attempt: true }
+    })
+    if (link) {
+      await markWithdrawLinkPaid(link, {
+        preimage: event.payment.preimage,
+        feesPaidSats: msatsToSats(event.payment.feesPaidMsats)
+      })
+      return null
+    }
   }
 
   const attempt = await prisma.cardPaymentAttempt.findUnique({

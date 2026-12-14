@@ -58,6 +58,7 @@ function getEventTypeForPath(path: string): SSEEventType | null {
   // local mutation to invalidate off — the SSE bump is the only thing that
   // makes a freshly deposited coupon appear without a reload.
   if (path.startsWith('/api/wallet/vouchers')) return 'vouchers:updated'
+  if (path.startsWith('/api/withdraw-links')) return 'withdraw-links:updated'
   // Swap status moves on the provider's side; the server emits on every
   // change (refresh, reconcile tick, payment proof).
   if (path.startsWith('/api/wallet/swaps')) return 'swaps:updated'

@@ -21,6 +21,8 @@ import {
   createCardDesignSchema,
   createCardSchema,
   depositVoucherSchema,
+  createWithdrawLinkSchema,
+  claimWithdrawLinkSchema,
   sendVoucherSchema,
   updateVoucherSettingsSchema,
   updateCardSchema,
@@ -708,5 +710,24 @@ export const UpdateIntegration = registry.register(
     description:
       'Toggle an integration and/or set its fields. `config` keys are the ' +
       'integration’s field keys; a blank secret keeps the stored one.'
+  })
+)
+
+export const CreateWithdrawLink = registry.register(
+  'CreateWithdrawLink',
+  createWithdrawLinkSchema.openapi({
+    description:
+      'A fixed-sats, single-use withdraw link funded by one of the caller’s ' +
+      'wallets. Nothing is reserved: the wallet pays only when a claim wins. ' +
+      '`expiresAt` is an ISO instant with offset, 5 minutes to 1 year ahead.'
+  })
+)
+
+export const ClaimWithdrawLink = registry.register(
+  'ClaimWithdrawLink',
+  claimWithdrawLinkSchema.openapi({
+    description:
+      'Where the link’s sats go: an invoice for the exact amount, a Lightning ' +
+      'Address, or (signed in) one of the caller’s own wallets.'
   })
 )

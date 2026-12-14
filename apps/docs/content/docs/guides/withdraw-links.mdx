@@ -1,0 +1,64 @@
+---
+title: Withdraw links
+description: Send a fixed amount of sats as a single-use link or QR anyone can claim.
+---
+
+A withdraw link is a voucher you can share: a fixed amount of sats, an expiry,
+and a QR code. Whoever opens it claims the sats once, into any Lightning
+wallet. Use them for gifts, bounties, giveaways or printed vouchers.
+
+## Create a link
+
+1. Open **Dashboard → Withdraw Links** and click **New link**.
+2. Pick the wallet that pays. It must be able to send payments. For NWC, the
+   connection needs `pay_invoice` permission.
+3. Set the amount, the expiry (1 hour to 30 days, or a custom date) and an
+   optional note the recipient will see.
+4. Share the QR code or the link.
+
+<Callout type="warn">
+  The link is the money. Anyone who has it can claim it, so share it only with
+  the person it is meant for.
+</Callout>
+
+**Nothing is set aside when you create a link.** The sats leave your wallet,
+plus routing fees, only when someone claims it. The claim fails cleanly if the
+wallet doesn't hold enough at that moment.
+
+## Claiming
+
+The link opens a claim page showing the amount, your note and a countdown. The
+recipient can claim:
+
+- **With LaWallet.** They sign in or create a free wallet, then pick which of
+  their wallets receives.
+- **To a Lightning address or invoice.** They paste or scan it. An invoice must
+  be for the exact amount.
+- **By tapping NFC.** On Android Chrome, an NFC tag holding their address or
+  invoice.
+- **From any other wallet.** The page shows an LNURL-withdraw QR (LUD-03) that
+  any compatible wallet can scan. Phone cameras open the claim page; Lightning
+  wallets read the LNURL from the same QR.
+
+Opening or previewing the link never claims it.
+
+## Statuses
+
+| Status    | Meaning                                                              |
+| --------- | -------------------------------------------------------------------- |
+| Live      | Waiting to be claimed.                                               |
+| Paying    | A claim won and its payment is on the way. Nobody else can claim it. |
+| Claimed   | Paid. Final.                                                         |
+| Expired   | Not claimed in time. Nothing was sent.                               |
+| Reclaimed | You cancelled it. Nothing was sent.                                  |
+
+A link can be claimed **exactly once**. If a payment attempt fails before
+anything was sent, the link stays claimable. If the outcome is uncertain (a
+slow route or a held invoice), the link waits in **Paying** until the payment
+settles or provably fails. It is never paid twice.
+
+## Reclaiming
+
+Changed your mind? Open the row menu and choose **Reclaim**. You can reclaim
+any link that is live or expired. You can't reclaim one while a claim is in
+progress, because its payment may already be on the way.

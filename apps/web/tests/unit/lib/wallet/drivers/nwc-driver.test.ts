@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -676,6 +677,54 @@ describe('nwcDriver', () => {
       })
       // Must not propagate — best-effort teardown.
       expect(() => closeAllServerNwcClients()).not.toThrow()
+    })
+  })
+
+  describe('lookupPayment (withdraw-link reconcile)', () => {
+    const PREIMAGE = 'a1'.repeat(32)
+    const HASH = createHash('sha256')
+      .update(Buffer.from(PREIMAGE, 'hex'))
+      .digest('hex')
+
+    it('reports a settled payment only with a preimage that proves the hash', async () => {
+      lookupInvoiceMock.mockResolvedValueOnce({
+        state: 'settled',
+        preimage: PREIMAGE,
+        fees_paid: 3_000
+      })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({
+        state: 'settled',
+        preimage: PREIMAGE,
+        feesPaidSats: 3
+      })
+
+      lookupInvoiceMock.mockResolvedValueOnce({
+        state: 'settled',
+        preimage: 'b2'.repeat(32)
+      })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'pending' })
+    })
+
+    it('maps a failed payment to failed and anything unknown to pending', async () => {
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'failed' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'failed' })
+
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'pending' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'pending' })
+
+      // A relay error is never read as a failure: it could still settle.
+      lookupInvoiceMock.mockRejectedValueOnce(new Error('relay down'))
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'pending' })
     })
   })
 })

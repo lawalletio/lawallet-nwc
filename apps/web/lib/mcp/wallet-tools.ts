@@ -25,11 +25,15 @@ import { loadOwnedRemoteWallet } from '@/lib/remote-wallets/owned'
 import { LUD12_MAX_COMMENT_LENGTH } from '@/lib/validation/schemas'
 import {
   DriverError,
-  PaymentRejectedError,
   driverForWallet,
   reconcileDirectNwcPayment
 } from '@/lib/wallet/drivers'
 import { nwcWalletCanSend } from '@/lib/wallet/nwc-send-capability'
+import {
+  preFlightRejectionCode,
+  TIMED_OUT,
+  waitAtMost
+} from '@/lib/wallet/payment-outcome'
 import { getPrimaryRemoteWalletForUser } from '@/lib/wallet/primary-wallet'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import { NotFoundError } from '@/types/server/errors'
@@ -62,21 +66,6 @@ const OUTCOME_UNKNOWN =
   'The payment was handed to the wallet but its outcome is not known yet, so the funds may already have left. Do NOT retry and do NOT pay another invoice for the same purpose. Check wallet_list_payments in a few minutes.'
 const STILL_UNRESOLVED =
   'This invoice is already being paid from this account and was NOT sent again; its outcome is not known yet. Do NOT retry and do NOT pay another invoice for the same purpose. Check wallet_list_payments in a few minutes.'
-
-const TIMED_OUT = Symbol('timed out')
-
-/** Resolves with TIMED_OUT after `ms`; the operation itself keeps running. */
-function waitAtMost<T>(
-  promise: Promise<T>,
-  ms: number
-): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<typeof TIMED_OUT>(resolve => {
-    timer = setTimeout(() => resolve(TIMED_OUT), ms)
-    timer.unref?.()
-  })
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
-}
 
 /** One Zod schema both advertises the tool's input and validates it. */
 function defineTool<S extends z.ZodType>(
@@ -432,28 +421,9 @@ type Outcome =
   | { status: 'SUCCEEDED'; preimage: string; feesPaidSats: number }
   | { status: 'FAILED' | 'UNKNOWN'; error: string }
 
-/**
- * NIP-47 errors a wallet returns before any HTLC leaves it. Only these release
- * the budget. Everything else — PAYMENT_FAILED, INTERNAL, OTHER, no code — may
- * come from a wallet that gave up waiting while the payment was still in
- * flight (a payee can hold an HTLC open on purpose), so it stays UNKNOWN until
- * a lookup proves it failed (see {@link reconcile}).
- */
-const PRE_FLIGHT_REJECTIONS = new Set([
-  'INSUFFICIENT_BALANCE',
-  'QUOTA_EXCEEDED',
-  'RESTRICTED',
-  'UNAUTHORIZED',
-  'NOT_IMPLEMENTED',
-  'RATE_LIMITED'
-])
-
 function outcomeOf(error: unknown): Outcome {
-  if (error instanceof PaymentRejectedError) {
-    const code = (error.code ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, '_')
-    if (PRE_FLIGHT_REJECTIONS.has(code))
-      return { status: 'FAILED', error: code }
-  }
+  const code = preFlightRejectionCode(error)
+  if (code) return { status: 'FAILED', error: code }
   // PaymentOutcomeUnknownError, an ambiguous rejection, or anything else once
   // the driver was invoked: the payment may be out there.
   logger.error({ err: error }, 'mcp.payment_outcome_unknown')

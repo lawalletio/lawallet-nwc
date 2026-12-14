@@ -47,7 +47,7 @@ import { toast } from 'sonner'
 
 const delay = (ms: number) =>
   new Promise<void>(resolve => setTimeout(resolve, ms))
-import { AutoHeight } from './auto-height'
+import { AutoHeight } from '@/components/ui/auto-height'
 import { InfoField } from './info-field'
 import { routesThroughPrimaryWallet } from './primary-wallet'
 
