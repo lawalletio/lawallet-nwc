@@ -336,6 +336,7 @@ model User {
   currencyPrefs                      Json?
   oauthGrants                        OAuthGrant[]
   mcpPayments                        McpPayment[]
+  withdrawLinks                      WithdrawLink[]
   /// Whether a card this account holds may be used to recover the whole
   /// account onto another key (card-manager RECOVER QR). On by default; the
   /// owner turns it off in Security so a lost card can't take the account.
@@ -1596,4 +1597,63 @@ model PollResponse {
 
   @@unique([pollId, userId])
   @@index([userId])
+}
+
+/// Lifecycle of a withdraw link. EXPIRED is not stored: an ACTIVE link whose
+/// `expiresAt` has passed reads as expired (see lib/withdraw-links/status.ts),
+/// so no sweep has to flip rows and an in-flight claim can still settle.
+enum WithdrawLinkStatus {
+  /// Claimable (unless past expiresAt).
+  ACTIVE
+  /// One claim won the gate; its payment is in flight or its outcome is not
+  /// yet known. Never released on a timeout: only a pre-flight rejection or a
+  /// lookup proving failure returns the link to ACTIVE.
+  PENDING
+  /// Settled. Final.
+  PAID
+  /// Reclaimed by its owner before any claim. Final.
+  REVOKED
+}
+
+/// A fixed-sats, single-use LUD-03 withdraw link funded by one of the owner's
+/// RemoteWallets. Nothing is reserved: the wallet pays only when a claim wins.
+/// See docs/services/WITHDRAW-LINKS.md.
+model WithdrawLink {
+  id              String             @id @default(cuid())
+  userId          String
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// RemoteWallet.id that pays. Not a relation, so the history outlives the
+  /// wallet; a deleted wallet just makes claims fail.
+  walletId        String
+  amountSats      Int
+  description     String?
+  expiresAt       DateTime
+  /// sha256(token): the lookup key. The bearer token itself is never stored
+  /// in clear.
+  tokenHash       String             @unique
+  /// Vault envelope of the token, bound to the link id, so the owner can show
+  /// the QR again.
+  tokenEnc        String
+  status          WithdrawLinkStatus @default(ACTIVE)
+  /// Bumped by every claim that wins the gate; the payment requestId is
+  /// `${id}:${attempt}`, so a retry after a confirmed failure never joins the
+  /// failed dispatch.
+  attempt         Int                @default(0)
+  /// The invoice of the current (or paying) claim. Unique across links.
+  paymentHash     String?            @unique
+  bolt11          String?
+  claimedAt       DateTime?
+  paidAt          DateTime?
+  preimage        String?
+  feesPaidSats    Int?
+  /// Last wallet rejection code, for the owner only.
+  lastError       String?
+  /// Throttle for lazy reconciliation of a PENDING claim.
+  nextReconcileAt DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([walletId, paymentHash])
 }

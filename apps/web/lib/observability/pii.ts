@@ -86,8 +86,28 @@ export const BEARER_TOKEN_PATH_PATTERNS: {
     match: /^\/wallet\/activate\/[^/]+(\/|$)/,
     replace: /^(\/wallet\/activate)\/[^/]+/,
     placeholder: '[id]'
+  },
+  // Withdraw links: the token IS the money. Landing page, its API, and the
+  // LUD-03 endpoint (the callback carries it as `k1`, see BEARER_QUERY_PARAMS).
+  {
+    match: /^\/w\/[^/]+(\/|$)/,
+    replace: /^(\/w)\/[^/]+/,
+    placeholder: '[token]'
+  },
+  {
+    match: /^\/api\/withdraw-links\/claim\/[^/]+(\/|$)/,
+    replace: /^(\/api\/withdraw-links\/claim)\/[^/]+/,
+    placeholder: '[token]'
+  },
+  {
+    match: /^\/api\/withdraw-links\/lnurl\/(?!cb(?:\/|$))[^/]+(\/|$)/,
+    replace: /^(\/api\/withdraw-links\/lnurl)\/[^/]+/,
+    placeholder: '[token]'
   }
 ]
+
+/** Query parameters that carry a bearer secret (the LUD-03 callback `k1`). */
+export const BEARER_QUERY_PARAMS = ['k1']
 
 /**
  * Returns a copy of `pathname` with bearer-token dynamic segments replaced
@@ -118,11 +138,28 @@ export function redactPathBearerTokens(
  */
 function scrubUrl(value: string): string {
   try {
-    const parsed = new URL(value)
+    // Bare paths (`http.target`, breadcrumb `to`) parse against a dummy base
+    // so their query string is scrubbed too.
+    const absolute = /^[a-z][a-z0-9+.-]*:/i.test(value)
+    if (!absolute && !value.startsWith('/')) {
+      return scrubPii(redactPathBearerTokens(value))
+    }
+    const parsed = new URL(value, 'http://relative.invalid')
     parsed.pathname = redactPathBearerTokens(parsed.pathname)
-    return scrubPii(parsed.toString())
+    redactBearerQuery(parsed.searchParams)
+    return scrubPii(
+      absolute
+        ? parsed.toString()
+        : `${parsed.pathname}${parsed.search}${parsed.hash}`
+    )
   } catch {
     return scrubPii(redactPathBearerTokens(value))
+  }
+}
+
+function redactBearerQuery(params: URLSearchParams): void {
+  for (const name of BEARER_QUERY_PARAMS) {
+    if (params.has(name)) params.set(name, '[redacted]')
   }
 }
 
@@ -173,7 +210,9 @@ export function scrubEvent<T extends SentryEventLike>(event: T): T {
   }
   if (event.request?.url) event.request.url = scrubUrl(event.request.url)
   if (typeof event.request?.query_string === 'string') {
-    event.request.query_string = scrubPii(event.request.query_string)
+    const query = new URLSearchParams(event.request.query_string)
+    redactBearerQuery(query)
+    event.request.query_string = scrubPii(query.toString())
   }
   for (const span of event.spans ?? []) {
     if (span.description) span.description = scrubPii(span.description)

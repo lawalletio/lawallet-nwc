@@ -66,6 +66,7 @@ function createPrismaMock(): PrismaClient {
     oAuthClient: createModelMock(),
     oAuthGrant: createModelMock(),
     mcpPayment: createModelMock(),
+    withdrawLink: createModelMock(),
     swap: createModelMock(),
     poll: createModelMock(),
     pollResponse: createModelMock(),

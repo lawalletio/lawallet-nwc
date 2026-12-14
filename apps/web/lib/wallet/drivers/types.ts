@@ -103,6 +103,18 @@ export interface LookupInvoiceResult {
 }
 
 /** Result of a successful {@link RemoteWalletDriver.makeInvoice} call. */
+/**
+ * What became of an outgoing payment, as the wallet reports it. `pending`
+ * also covers "the wallet does not know this hash": only `settled` and
+ * `failed` are definitive.
+ */
+export interface LookupPaymentResult {
+  state: 'settled' | 'failed' | 'pending'
+  /** Present (and verified against the hash) when settled. */
+  preimage?: string
+  feesPaidSats?: number
+}
+
 export interface MakeInvoiceResult {
   /** BOLT11 invoice string to hand back to the payer. */
   bolt11: string
@@ -190,4 +202,14 @@ export interface RemoteWalletDriver<TConfig = unknown> {
     config: TConfig,
     input: LookupInvoiceInput
   ): Promise<LookupInvoiceResult>
+
+  /**
+   * Read-only: the outcome of an outgoing payment by hash. Never dispatches.
+   * Optional; a flow that must resolve a payment whose result it missed (a
+   * timeout, a restart, a held HTLC) only works with drivers that have it.
+   */
+  lookupPayment?(
+    config: TConfig,
+    input: LookupInvoiceInput
+  ): Promise<LookupPaymentResult>
 }
