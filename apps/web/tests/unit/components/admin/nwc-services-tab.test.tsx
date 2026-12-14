@@ -159,7 +159,7 @@ describe('NwcServicesTab', () => {
     )
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog.textContent).toContain('Deploying the NWC Listener')
+    expect(dialog.textContent).toContain('Deploying the NWC listener')
     expect(dialog.textContent).toContain('DATABASE_URL')
     expect(dialog.textContent).toContain('LISTENER_AUTH_SECRET')
     expect(dialog.textContent).toContain('WEB_ORIGIN')

@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-4139
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
@@ -9,7 +8,7 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<'input'>>(
       <input
         type={type}
         className={cn(
-          'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
+          'lw-field flex h-[50px] w-full rounded-xl px-4 text-base font-medium text-foreground file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:font-normal placeholder:text-subtle disabled:cursor-not-allowed disabled:opacity-40',
           className
         )}
         ref={ref}

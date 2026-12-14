@@ -10,6 +10,7 @@ import {
   useState
 } from 'react'
 import { usePathname } from 'next/navigation'
+import { cn } from '@/lib/utils'
 
 // Resources whose readiness drives the first-load bar. The home screen is the
 // usual entry point and reports all three; other entry routes only wait on
@@ -146,17 +147,18 @@ export function FirstLoadProgressProvider({
 
   return (
     <ProgressContext.Provider value={ctx}>
+      {/* A hairline in the page's tone. The fill is a full-width bar scaled
+          from the left edge, so progress never triggers layout. */}
       <div
         aria-hidden
-        className="pointer-events-none fixed inset-x-0 top-0 z-100 h-[3px]"
-        style={{ opacity: showBar ? 1 : 0, transition: 'opacity 300ms ease' }}
+        className={cn(
+          'pointer-events-none fixed inset-x-0 top-0 z-100 h-[3px] transition-opacity duration-300 ease-out',
+          showBar ? 'opacity-100' : 'opacity-0'
+        )}
       >
         <div
-          className="h-full bg-(--theme-300) shadow-[0_0_8px_var(--theme-300)]"
-          style={{
-            width: `${width}%`,
-            transition: 'width 300ms ease-out'
-          }}
+          className="h-full origin-left bg-primary transition-transform duration-300 ease-out"
+          style={{ transform: `scaleX(${width / 100})` }}
         />
       </div>
       {children}

@@ -19,6 +19,7 @@ import {
 import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
@@ -425,16 +426,19 @@ export function CardEmulator() {
       : !address.trim() || !(Number(amount) > 0))
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6 p-4 sm:p-6">
-      <header className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Nfc className="size-5" />
-          <h1 className="text-xl font-semibold">Card Emulator</h1>
-          <Badge variant="secondary" className="ml-1">
-            dev tool
-          </Badge>
+    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <header className="flex animate-fade flex-col gap-3">
+        <span className="lw-label lw-label-slashes">Dev tool</span>
+        <div className="flex items-center gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/16 text-tone-light">
+            <Nfc className="size-5" aria-hidden />
+          </span>
+          <h1 className="text-3xl font-extrabold tracking-tight">
+            Card emulator
+          </h1>
+          <Badge variant="secondary">Admin only</Badge>
         </div>
-        <p className="text-sm text-muted-foreground">
+        <p className="max-w-2xl text-sm text-muted-foreground">
           Impersonate a BoltCard tap end-to-end: the server signs the NTAG424
           SUN (keys never leave it), the emulator hits the live scan endpoint,
           and the card&apos;s wallet pays a real invoice. Admin-only.
@@ -442,10 +446,10 @@ export function CardEmulator() {
       </header>
 
       {/* Card picker */}
-      <section className="rounded-xl border border-border bg-card p-4">
+      <section className="lw-card rounded-3xl p-5 sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="flex-1 space-y-1.5">
-            <Label className="text-xs text-muted-foreground">
+          <div className="flex-1 space-y-2">
+            <Label className="text-[13px] font-medium text-muted-foreground">
               Card to emulate
             </Label>
             <Select
@@ -479,26 +483,32 @@ export function CardEmulator() {
               onClick={loadCards}
               disabled={loadingCards}
               title="Reload cards"
+              aria-label="Reload cards"
             >
-              <RefreshCw
-                className={cn('size-4', loadingCards && 'animate-spin')}
-              />
+              <RefreshCw className={cn(loadingCards && 'animate-spin')} />
             </Button>
             <Button
               variant="secondary"
               onClick={handleCreateFake}
               disabled={creating}
+              className="flex-1 sm:flex-none"
             >
-              {creating ? <Spinner size={16} /> : <Plus className="size-4" />}
+              {creating ? <Spinner size={16} /> : <Plus />}
               Create fake card
             </Button>
           </div>
         </div>
 
         {selected && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
-            <Badge variant={selected.pubkey ? 'default' : 'secondary'}>
+          <div className="mt-5 flex animate-fade flex-wrap items-center gap-2 border-t pt-4 lw-hairline">
+            <Badge variant={selected.pubkey ? 'tone' : 'secondary'}>
               {selected.pubkey ? 'Paired' : 'Unpaired'}
+            </Badge>
+            <Badge variant={selected.lastUsedAt ? 'secondary' : 'outline'}>
+              {selected.lastUsedAt ? 'Used' : 'Never tapped'}
+            </Badge>
+            <Badge variant="outline" className="font-mono tabular-nums">
+              ctr {emulatedCtr}
             </Badge>
             {selected.pubkey && (
               <span className="text-xs text-muted-foreground">
@@ -508,14 +518,9 @@ export function CardEmulator() {
                 </span>
               </span>
             )}
-            <Badge variant={selected.lastUsedAt ? 'default' : 'outline'}>
-              {selected.lastUsedAt ? 'Used' : 'Never tapped'}
-            </Badge>
-            <Badge variant="outline" className="font-mono">
-              ctr {emulatedCtr}
-            </Badge>
             {!usableSelected && (
-              <span className="text-xs text-destructive">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-danger">
+                <Ban className="size-3.5" aria-hidden />
                 No NTAG424 — can&apos;t emulate
               </span>
             )}
@@ -524,7 +529,7 @@ export function CardEmulator() {
       </section>
 
       {selected && (
-        <Tabs defaultValue="pay">
+        <Tabs defaultValue="pay" className="animate-fade">
           <TabsList className="w-full justify-start sm:w-auto">
             <TabsTrigger value="pay">
               <Zap className="mr-1.5 size-4" /> Pay
@@ -538,62 +543,52 @@ export function CardEmulator() {
           </TabsList>
 
           {/* ── Pay tab ─────────────────────────────────────────────── */}
-          <TabsContent value="pay" className="space-y-4">
-            <section
-              className={cn(
-                'space-y-4 rounded-xl border border-border bg-card p-4',
-                !usableSelected && 'pointer-events-none opacity-50'
-              )}
-            >
-              <div className="space-y-3">
-                <div className="space-y-1">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold">
-                    <Nfc className="size-4" /> Simple tap
-                  </h2>
-                  <p className="text-xs text-muted-foreground">
-                    Sign a SUN and read the scan response. Checks that{' '}
-                    <code>payLink</code> is a raw <code>lnurlp://</code> URL for
-                    this card, then follows it. Does not pay or advance the
-                    counter.
-                  </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  onClick={handleSimpleTap}
-                  disabled={!usableSelected || busy}
-                  className="w-full"
-                >
-                  {inspecting ? (
-                    <Spinner size={16} />
-                  ) : (
-                    <Nfc className="size-4" />
-                  )}
-                  {inspecting ? 'Tapping…' : 'Simple tap'}
-                </Button>
-                {tapUrl && (
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      URL emitted by the card
-                    </p>
-                    <div className="flex items-start gap-2 rounded-lg border border-border bg-background p-3">
-                      <code className="flex-1 break-all text-2xs">
-                        {tapUrl}
-                      </code>
-                      <CopyBtn value={tapUrl} />
-                    </div>
+          <TabsContent
+            value="pay"
+            className={cn(
+              'space-y-4',
+              !usableSelected && 'pointer-events-none opacity-50'
+            )}
+          >
+            <section className="lw-card space-y-4 rounded-3xl p-5 sm:p-6">
+              <PanelHeading
+                icon={<Nfc className="size-4" />}
+                title="Simple tap"
+              >
+                Sign a SUN and read the scan response. Checks that{' '}
+                <Code>payLink</Code> is a raw <Code>lnurlp://</Code> URL for
+                this card, then follows it. Does not pay or advance the counter.
+              </PanelHeading>
+              <Button
+                variant="secondary"
+                onClick={handleSimpleTap}
+                disabled={!usableSelected || busy}
+                className="w-full"
+              >
+                {inspecting ? <Spinner size={16} /> : <Nfc />}
+                {inspecting ? 'Tapping…' : 'Simple tap'}
+              </Button>
+              {tapUrl && (
+                <div className="animate-fade space-y-2">
+                  <p className="lw-label">URL emitted by the card</p>
+                  <div className="flex items-start gap-2 rounded-xl border border-border bg-black/30 py-1 pl-4 pr-1">
+                    <code className="flex-1 break-all py-2.5 font-mono text-xs text-muted-foreground">
+                      {tapUrl}
+                    </code>
+                    <CopyBtn value={tapUrl} />
                   </div>
-                )}
-              </div>
+                </div>
+              )}
+            </section>
 
-              <div className="space-y-1 border-t border-border pt-4">
-                <h2 className="flex items-center gap-2 text-sm font-semibold">
-                  <Radio className="size-4" /> Tap &amp; pay
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  Choose what the card pays, then tap. The card&apos;s wallet
-                  settles the invoice over its NWC connection.
-                </p>
-              </div>
+            <section className="lw-card space-y-5 rounded-3xl p-5 sm:p-6">
+              <PanelHeading
+                icon={<Radio className="size-4" />}
+                title="Tap & pay"
+              >
+                Choose what the card pays, then tap. The card&apos;s wallet
+                settles the invoice over its NWC connection.
+              </PanelHeading>
 
               <Tabs
                 value={destKind}
@@ -608,8 +603,8 @@ export function CardEmulator() {
                   </TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="address" className="space-y-3">
-                  <div className="space-y-1.5">
+                <TabsContent value="address" className="space-y-4">
+                  <div className="space-y-2">
                     <Label htmlFor="emu-address">Lightning address</Label>
                     <LightningAddressInput
                       id="emu-address"
@@ -618,7 +613,7 @@ export function CardEmulator() {
                       placeholder="satoshi@example.com"
                     />
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <Label htmlFor="emu-amount">Amount (sats)</Label>
                     <Input
                       id="emu-amount"
@@ -628,11 +623,12 @@ export function CardEmulator() {
                       value={amount}
                       onChange={e => setAmount(e.target.value)}
                       placeholder="21"
+                      className="tabular-nums"
                     />
                   </div>
                 </TabsContent>
 
-                <TabsContent value="invoice" className="space-y-1.5">
+                <TabsContent value="invoice" className="space-y-2">
                   <Label htmlFor="emu-invoice">bolt11 invoice</Label>
                   <Textarea
                     id="emu-invoice"
@@ -643,86 +639,91 @@ export function CardEmulator() {
                     className="font-mono text-xs"
                     spellCheck={false}
                   />
-                  <p className="text-2xs text-muted-foreground">
+                  <p className="text-xs text-subtle">
                     The amount is taken from the invoice.
                   </p>
                 </TabsContent>
               </Tabs>
 
               <Button
+                size="lg"
                 onClick={handleTapAndPay}
                 disabled={payDisabled}
                 className="w-full"
               >
-                {paying ? <Spinner size={16} /> : <Radio className="size-4" />}
+                {paying ? <Spinner size={16} /> : <Radio />}
                 {paying ? 'Tapping…' : 'Tap card & pay'}
               </Button>
+            </section>
 
-              {verdict && (
-                <div
-                  className={cn(
-                    'flex items-start gap-2 rounded-lg border p-3 text-sm',
-                    verdict.kind === 'ok'
-                      ? 'border-green-500/40 bg-green-500/10 text-foreground'
-                      : 'border-destructive/40 bg-destructive/10 text-destructive'
-                  )}
-                >
-                  {verdict.kind === 'ok' ? (
-                    <Check className="mt-0.5 size-4 shrink-0 text-green-500" />
-                  ) : (
-                    <Ban className="mt-0.5 size-4 shrink-0" />
-                  )}
-                  <div>
-                    <p className="font-medium">{verdict.title}</p>
-                    <p
-                      className={cn(
-                        'text-xs',
-                        verdict.kind === 'error' && 'text-destructive/90'
-                      )}
-                    >
-                      {verdict.text}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {steps.length > 0 && (
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    Request log
+            {verdict && (
+              <Alert
+                variant={verdict.kind === 'ok' ? 'success' : 'destructive'}
+                role="status"
+                className="animate-pop text-sm"
+              >
+                {verdict.kind === 'ok' ? (
+                  <Check className="size-4" aria-hidden />
+                ) : (
+                  <Ban className="size-4" aria-hidden />
+                )}
+                <div className="min-w-0">
+                  <p className="font-semibold">{verdict.title}</p>
+                  <p className="mt-0.5 break-words text-[13px] text-muted-foreground">
+                    {verdict.text}
                   </p>
+                </div>
+              </Alert>
+            )}
+
+            {steps.length > 0 && (
+              <section className="lw-card space-y-3 rounded-3xl p-5 sm:p-6">
+                <p className="lw-label">Request log</p>
+                <div className="stagger-in space-y-3">
                   {steps.map((s, i) => (
                     <div
                       key={i}
-                      className="rounded-lg border border-border bg-background p-3"
+                      className="rounded-xl border border-border bg-black/30 p-4"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium">{s.label}</span>
-                        <Badge variant={s.ok ? 'default' : 'destructive'}>
+                        <span className="font-mono text-xs font-medium">
+                          {s.label}
+                        </span>
+                        <Badge
+                          variant={s.ok ? 'success' : 'destructive'}
+                          className="font-mono tabular-nums"
+                        >
+                          {s.ok ? (
+                            <Check className="size-3" aria-hidden />
+                          ) : (
+                            <Ban className="size-3" aria-hidden />
+                          )}
                           {s.status}
                         </Badge>
                       </div>
-                      <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all text-2xs leading-relaxed text-muted-foreground">
+                      <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-muted-foreground">
                         {JSON.stringify(s.body, null, 2)}
                       </pre>
                     </div>
                   ))}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
           </TabsContent>
 
           {/* ── Card tab ────────────────────────────────────────────── */}
           <TabsContent value="card">
-            <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-              <h2 className="text-sm font-semibold">Card status</h2>
-              <div className="flex flex-col gap-4 sm:flex-row">
+            <section className="lw-card space-y-5 rounded-3xl p-5 sm:p-6">
+              <h2 className="text-base font-semibold tracking-tight">
+                Card status
+              </h2>
+              <div className="flex flex-col gap-6 sm:flex-row">
                 <DesignImage
                   src={selected.design?.imageUrl ?? null}
                   alt={selected.design?.description ?? 'Card design'}
-                  className="w-full shrink-0 sm:w-48"
+                  className="w-full shrink-0 self-start sm:w-56"
                 />
-                <dl className="grid flex-1 grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                <dl className="grid flex-1 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
                   <Field label="Card ID" value={selected.id} mono />
                   <Field
                     label="UID (cid)"
@@ -776,33 +777,29 @@ export function CardEmulator() {
 
           {/* ── Activation tab ──────────────────────────────────────── */}
           <TabsContent value="activation">
-            <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-              <h2 className="flex items-center gap-2 text-sm font-semibold">
-                <Ticket className="size-4" /> Activation
-              </h2>
-              <p className="text-xs text-muted-foreground">
+            <section className="lw-card space-y-4 rounded-3xl p-5 sm:p-6">
+              <PanelHeading
+                icon={<Ticket className="size-4" />}
+                title="Activation"
+              >
                 Mint a one-time activation URL for this card and open it in
                 another tab to exercise the wallet activation flow.
-              </p>
+              </PanelHeading>
               <Button
                 variant="secondary"
                 onClick={handleMintActivation}
                 disabled={minting}
               >
-                {minting ? (
-                  <Spinner size={16} />
-                ) : (
-                  <Ticket className="size-4" />
-                )}
+                {minting ? <Spinner size={16} /> : <Ticket />}
                 Mint activation URL
               </Button>
               {activationUrl && (
-                <div className="flex items-start gap-2 rounded-lg border border-border bg-background p-3">
+                <div className="flex animate-fade items-start gap-1 rounded-xl border border-border bg-black/30 py-1 pl-4 pr-1">
                   <a
                     href={activationUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex-1 break-all text-xs text-foreground underline-offset-2 hover:underline"
+                    className="flex-1 break-all py-2.5 font-mono text-xs text-tone-light underline-offset-4 hover:underline"
                   >
                     {activationUrl}
                   </a>
@@ -811,8 +808,9 @@ export function CardEmulator() {
                     href={activationUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-muted-foreground hover:text-foreground"
+                    className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
                     title="Open in a new tab"
+                    aria-label="Open in a new tab"
                   >
                     <ExternalLink className="size-4" />
                   </a>
@@ -823,13 +821,42 @@ export function CardEmulator() {
         </Tabs>
       )}
 
-      <p className="text-2xs text-muted-foreground">
-        Taps are signed server-side via <code>/api/cards/[id]/emulate-tap</code>{' '}
+      <p className="text-xs leading-relaxed text-subtle">
+        Taps are signed server-side via <Code>/api/cards/[id]/emulate-tap</Code>{' '}
         (keys never reach the browser) and verified by the real{' '}
-        <code>/api/cards/[id]/scan/cb</code> endpoint — identical math to a
+        <Code>/api/cards/[id]/scan/cb</Code> endpoint — identical math to a
         physical NTAG424 tag.
       </p>
     </div>
+  )
+}
+
+/** A panel's title with its icon, and the sentence that explains it. */
+function PanelHeading({
+  icon,
+  title,
+  children
+}: {
+  icon: React.ReactNode
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="space-y-1.5">
+      <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+        <span className="text-tone-light">{icon}</span>
+        {title}
+      </h2>
+      <p className="text-sm text-muted-foreground">{children}</p>
+    </div>
+  )
+}
+
+function Code({ children }: { children: React.ReactNode }) {
+  return (
+    <code className="rounded-xs bg-white/8 px-1 py-0.5 font-mono text-[0.92em] text-foreground">
+      {children}
+    </code>
   )
 }
 
@@ -846,12 +873,18 @@ function Field({
 }) {
   return (
     <div className="min-w-0">
-      <dt className="text-2xs uppercase tracking-wide text-muted-foreground">
-        {label}
-      </dt>
-      <dd className={cn('truncate text-sm', mono && 'font-mono text-xs')}>
+      <dt className="text-xs text-subtle">{label}</dt>
+      <dd
+        className={cn(
+          'mt-1 truncate text-sm font-medium',
+          mono && 'font-mono font-normal'
+        )}
+      >
         {href ? (
-          <Link href={href} className="text-primary hover:underline">
+          <Link
+            href={href}
+            className="text-tone-light underline-offset-4 hover:underline"
+          >
             {value}
           </Link>
         ) : (
@@ -867,8 +900,9 @@ function CopyBtn({ value }: { value: string }) {
   return (
     <button
       type="button"
-      className="text-muted-foreground hover:text-foreground"
+      className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
       title="Copy"
+      aria-label="Copy"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value)
@@ -879,7 +913,11 @@ function CopyBtn({ value }: { value: string }) {
         }
       }}
     >
-      {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+      {copied ? (
+        <Check className="size-4 text-success" />
+      ) : (
+        <Copy className="size-4" />
+      )}
     </button>
   )
 }

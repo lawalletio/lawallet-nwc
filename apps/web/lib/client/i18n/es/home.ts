@@ -13,7 +13,7 @@ export const home: typeof En = {
   dismissBonus: 'Descartar nota del bono de tarjeta',
   receive: 'Recibir',
   send: 'Enviar',
-  address: 'Dirección',
+  address: 'Dirección Lightning',
   claimAddress: 'Reclama tu dirección Lightning gratis',
   autoCreateTitle: 'Tu billetera se crea cuando recibes',
   autoCreateBody:
@@ -35,7 +35,7 @@ export const home: typeof En = {
   nip05Claim: {
     verifiedAs: (address: string) => `Verificado como ${address}`,
     eyebrow: 'Identidad Nostr',
-    title: 'Cuéntale a Nostr que esta dirección es tuya',
+    title: 'Cuéntale a Nostr que esta dirección es tuya.',
     body: (domain: string) =>
       `Publica una declaración firmada para que las apps de Nostr verifiquen tu dirección y te encuentren entre los miembros de ${domain}.`,
     unclaimed: 'Sin declarar',
@@ -47,7 +47,7 @@ export const home: typeof En = {
     signing: 'Esperando tu firma…',
     publishing: 'Enviando a los relays…',
     notNow: 'Ahora no',
-    successTitle: '¡Ya estás en el mapa!',
+    successTitle: 'Ya estás en el mapa.',
     successBody: (address: string) =>
       `Las apps de Nostr ya pueden verificar que ${address} es tuya.`,
     done: 'Listo',

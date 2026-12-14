@@ -3,7 +3,7 @@ import type { claim as En } from '../en/claim'
 export const claim: typeof En = {
   headerTitle: 'Reclamar dirección',
   paymentTitle: 'Pago',
-  heading: 'Reclama tu dirección Lightning',
+  heading: 'Reclama tu dirección Lightning.',
   introActivateFree:
     'Tu tarjeta está lista. Elige un nombre de usuario — esta primera dirección Lightning es gratis.',
   introActivate:
@@ -31,13 +31,13 @@ export const claim: typeof En = {
   newInvoice: 'Generar factura nueva',
   confirmInWallet: 'Confirma en tu billetera…',
   payWithWallet: 'Pagar con billetera',
-  copied: '¡Copiada!',
+  copied: 'Copiada',
   copyInvoice: 'Copiar factura',
   waitingPayment: 'Esperando el pago…',
   checking: 'Verificando…',
   checkNow: 'Ya pagué — verificar ahora',
-  detected: '¡Pago detectado! Reclamando dirección…',
-  claimedTitle: '¡Dirección reclamada!',
+  detected: 'Pago detectado. Reclamando dirección…',
+  claimedTitle: 'Dirección reclamada.',
   claimedBody: 'Tu nueva dirección Lightning está lista para recibir pagos.',
   goToWallet: 'Ir a la billetera',
   yourDomain: 'tu-dominio',
@@ -47,7 +47,7 @@ export const claim: typeof En = {
     creating: 'Creando…',
     create: 'Crear',
     preparingPayment: 'Preparando el pago',
-    registeredTitle: '¡Dirección registrada!',
+    registeredTitle: 'Dirección registrada.',
     registeredBody: 'Tu nueva dirección Lightning ya está activa.',
     redirecting: 'Llevándote a tu panel…',
     configure: 'Configurar'

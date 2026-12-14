@@ -1,15 +1,20 @@
 import type React from 'react'
-import type { Metadata } from 'next'
-import { Inter } from 'next/font/google'
+import type { Metadata, Viewport } from 'next'
+import { Geist, Geist_Mono } from 'next/font/google'
 import { SpeedInsights } from '@vercel/speed-insights/next'
 import { Providers } from './providers'
 import { DevBanner } from '@/components/dev-banner'
 import { themeBootScript } from '@/lib/client/theme-presets'
 import './globals.css'
 
-// `variable` feeds Tailwind's `--font-sans` (and preflight's html font), so
-// `font-sans` and anything outside <body> resolve to Inter too.
-const inter = Inter({ subsets: ['latin'], variable: '--font-sans' })
+// The brand's two families. The variables feed Tailwind's `--font-sans` and
+// `--font-mono` in globals.css, so `font-sans`, `font-mono` and preflight's
+// html font all resolve to them.
+const geist = Geist({ subsets: ['latin'], variable: '--font-geist' })
+const geistMono = Geist_Mono({
+  subsets: ['latin'],
+  variable: '--font-geist-mono'
+})
 
 export const metadata: Metadata = {
   title: 'LaWallet NWC',
@@ -21,6 +26,9 @@ export const metadata: Metadata = {
   other: { google: 'notranslate' }
 }
 
+// Night, the brand's canvas: the browser chrome matches the page.
+export const viewport: Viewport = { themeColor: '#0a0a0a' }
+
 export default function RootLayout({
   children
 }: {
@@ -30,16 +38,14 @@ export default function RootLayout({
     <html
       lang="en"
       translate="no"
-      className={`dark ${inter.variable}`}
+      className={`dark ${geist.variable} ${geistMono.variable}`}
       suppressHydrationWarning
     >
       <head>
         {/* Brand colour before first paint — see themeBootScript. */}
         <script dangerouslySetInnerHTML={{ __html: themeBootScript() }} />
       </head>
-      <body
-        className={`flex h-dvh flex-col overflow-y-auto bg-background ${inter.className}`}
-      >
+      <body className="flex h-dvh flex-col overflow-y-auto bg-background">
         {/* Visible only outside production (local `next dev`). */}
         {process.env.NODE_ENV !== 'production' && <DevBanner />}
         <Providers>{children}</Providers>

@@ -150,7 +150,7 @@ function SwitchConfirmDialog({ state }: { state: SwitchState }) {
             }}
             disabled={state.pending}
           >
-            {state.pending && <Spinner size={16} className="mr-2" />}
+            {state.pending && <Spinner size={16} />}
             Switch master card
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -168,7 +168,7 @@ export function MasterCardIcon() {
   return (
     <span title="Master card — can recover this user's account">
       <KeyRound
-        className="size-4 text-primary"
+        className="size-4 text-tone-light"
         role="img"
         aria-label="Master card"
       />
@@ -207,14 +207,14 @@ export function CardRowActions({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className="size-8">
-            <MoreHorizontal className="size-4" />
+          <Button variant="ghost" size="icon-sm" aria-label="Card actions">
+            <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {canViewDetails && (
             <DropdownMenuItem asChild>
-              <Link href={`/admin/cards/${card.id}`}>View Details</Link>
+              <Link href={`/admin/cards/${card.id}`}>View details</Link>
             </DropdownMenuItem>
           )}
           {canSetMaster && (
@@ -226,7 +226,7 @@ export function CardRowActions({
               onSelect={() => state.request(!state.isMaster)}
             >
               <KeyRound className="mr-2 size-4" />
-              {state.isMaster ? 'Remove Master' : 'Set to Master'}
+              {state.isMaster ? 'Remove master' : 'Set as master'}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>

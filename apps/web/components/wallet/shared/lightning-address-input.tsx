@@ -267,14 +267,14 @@ export function LightningAddressInput({
       className={
         variant === 'inline'
           ? 'min-h-0 flex-1 overflow-hidden'
-          : 'max-h-72 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 shadow-lg'
+          : 'lw-float max-h-72 animate-fade overflow-y-auto overscroll-contain rounded-xl p-1.5'
       }
     >
       <div
         className={
           variant === 'inline'
-            ? 'flex h-full flex-col gap-3 overflow-y-auto overscroll-y-contain pb-4 pr-1 scrollbar-gutter-stable'
-            : 'flex flex-col gap-2'
+            ? 'flex h-full flex-col gap-5 overflow-y-auto overscroll-y-contain pb-4 pr-1 scrollbar-gutter-stable'
+            : 'flex flex-col gap-3 py-1'
         }
       >
         {visibleContacts.length > 0 && (
@@ -400,8 +400,7 @@ export function LightningAddressInput({
       spellCheck={false}
       disabled={disabled}
       className={cn(
-        invalid && 'border-destructive',
-        settled && 'pl-11 pr-20',
+        settled && 'pl-[52px] pr-20',
         settledName && 'text-transparent',
         className
       )}
@@ -415,7 +414,7 @@ export function LightningAddressInput({
   const fieldWithAffordances = (
     <div className="group relative">
       {settled && (
-        <Avatar className="pointer-events-none absolute left-2 top-1/2 size-7 -translate-y-1/2 border border-border/70">
+        <Avatar className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-8 -translate-y-1/2 bg-white/8">
           {settledAvatarUrl && (
             <AvatarImage
               src={settledAvatarUrl}
@@ -432,9 +431,9 @@ export function LightningAddressInput({
       {settledName && (
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-11 right-20 flex flex-col justify-center leading-tight"
+          className="pointer-events-none absolute inset-y-0 left-[52px] right-20 flex flex-col justify-center gap-0.5 leading-tight"
         >
-          <span className="truncate text-sm font-medium text-foreground">
+          <span className="truncate text-sm font-semibold text-foreground">
             {settledName}
           </span>
           <span className="truncate text-xs text-muted-foreground">
@@ -447,7 +446,7 @@ export function LightningAddressInput({
           type="button"
           // Hidden until hover, but still tabbable and revealed on focus — a
           // keyboard user has no hover to trigger it with.
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+          className="absolute right-2 top-1/2 h-[34px] -translate-y-1/2 rounded-pill px-3 text-[13px] font-semibold text-tone-light opacity-0 transition-[opacity,background-color] duration-140 ease-ui hover:bg-white/8 focus-visible:opacity-100 disabled:pointer-events-none group-hover:opacity-100"
           onClick={() => {
             setCommittedValue(null)
             const node = localInputRef.current
@@ -509,11 +508,9 @@ export function LightningAddressOptionGroup({
   children: ReactNode
 }) {
   return (
-    <div className="space-y-1" role="group" aria-label={title}>
-      <p className="px-0.5 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-        {title}
-      </p>
-      <div className="flex flex-col gap-1">{children}</div>
+    <div className="space-y-2" role="group" aria-label={title}>
+      <p className="lw-label px-2.5 text-[11px] text-subtle">{title}</p>
+      <div className="flex flex-col gap-0.5">{children}</div>
     </div>
   )
 }
@@ -551,14 +548,14 @@ export function LightningAddressOptionButton({
       onMouseEnter={onHighlight}
       disabled={disabled}
       className={cn(
-        'flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-left transition-colors',
-        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-70',
-        active
-          ? 'border-(--theme-300) bg-accent/80'
-          : 'border-border/70 bg-card/80 hover:border-border hover:bg-card'
+        // The kit's suggestion row: no border, a 36px avatar, lit when it is
+        // the highlighted option.
+        'flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-[transform,translate,scale,rotate,background-color] duration-140 ease-ui active:scale-[0.985] active:duration-80',
+        'disabled:pointer-events-none disabled:opacity-36',
+        active ? 'bg-white/10' : 'hover:bg-white/6'
       )}
     >
-      <Avatar className="size-7 border border-border/70">
+      <Avatar className="size-9 bg-white/8">
         {avatarUrl && (
           <AvatarImage src={avatarUrl} alt="" className="object-cover" />
         )}
@@ -568,7 +565,7 @@ export function LightningAddressOptionButton({
       </Avatar>
       {/* One line only: the address already contains the username, and the
       domain was repeating what the address ends with. */}
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-foreground">
         {name}
       </span>
     </button>

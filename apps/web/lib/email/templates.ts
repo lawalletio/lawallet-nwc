@@ -1,10 +1,17 @@
 /**
- * Code-defined, branded email templates in the lawallet.io look: near-black
- * canvas, a dark card, the instance's theme gradient on the button and its
- * accent on the headline. One shared HTML shell (table layout + inline styles
- * — most clients strip <style>), per-template copy in en + es.
+ * Code-defined, branded email templates in the LaWallet brand kit's look:
+ * Night canvas, a card lit from the top left, the instance's tone as the
+ * button's fill and as light at the top of the card, its light step on the
+ * headline and the label. One shared HTML shell (table layout + inline styles
+ * — most clients strip <style>), per-template copy in en + es. Raw hex is
+ * required here: email clients resolve no CSS variables.
  */
-import { DEFAULT_PRESET, THEME_PRESETS } from '@/lib/client/theme-presets'
+import {
+  DEFAULT_PRESET,
+  mixHex,
+  onTone,
+  THEME_PRESETS
+} from '@/lib/client/theme-presets'
 
 export type EmailLocale = 'en' | 'es'
 export type EmailTemplateId = 'login' | 'signup' | 'link' | 'test'
@@ -165,18 +172,23 @@ const COPY: Record<
   }
 }
 
-// lawallet.io palette
-const BG = '#0a0a0a'
-const CARD = '#141414'
-const BORDER = '#262626'
-const TEXT = '#fafafa'
-const MUTED = '#a3a3a3'
-const SUBTLE = '#737373'
+// The kit's palette (DESIGN.md): Night, the card's gradient and rim, white
+// text with sentences at 60% and captions at 50%, never lower.
+const BG = '#0A0A0A'
+const CARD = '#141415'
+const CARD_GRADIENT =
+  'linear-gradient(135deg,#222224 0%,#141415 38%,#070707 100%)'
+const BORDER = '#242424'
+const TEXT = '#FFFFFF'
+// Used as `color:${MUTED}`: a solid step first for clients that drop rgba()
+// (Outlook's Word engine would fall back to black on Night).
+const MUTED = '#9D9D9D;color:rgba(255,255,255,0.6)'
+const SUBTLE = '#858585;color:rgba(255,255,255,0.5)'
 const FONT =
   "Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 const MONO = "'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
-/** The three dots of the LaWallet mark. */
-const DOTS = ['#55b68c', '#fdc800', '#e95052']
+/** The isotype's three fills, in its own order: Lightning, Tether, Bitcoin. */
+const DOTS = ['#4C8DFF', '#009393', '#F7931A']
 
 export function renderEmail(
   template: EmailTemplateId,
@@ -186,17 +198,26 @@ export function renderEmail(
 ): RenderedEmail {
   const copy = COPY[template][locale](brand, data)
   const e = escapeHtml
-  // Only known presets: their hexes are safe to inline into CSS, and they
-  // carry the same gradient stops the in-app "theme" button uses.
-  const theme =
+  // The headline is a sentence and ends in a full stop, unless the community
+  // name that closes it already ends in punctuation ("Bitcoin Inc.").
+  const stop = /[.!?…]$/.test((copy.highlight ?? copy.heading).trim())
+    ? ''
+    : '.'
+  // Only known presets: their hexes are safe to inline into CSS.
+  const accent = (
     THEME_PRESETS.find(p => p.hex === brand.accent.toLowerCase()) ??
     DEFAULT_PRESET
-  const accent = theme.hex
+  ).hex
+  // The in-app primary fill: lit from above, falling to the dark step.
+  const lit = mixHex(accent, 255, 0.14)
+  const deep = mixHex(accent, 0, 0.38)
+  // Text in the tone takes its light step, as in the app (`--lw-tone-light`).
+  const light = mixHex(accent, 255, 0.3)
 
   const logo =
     brand.logoUrl && !/\.svg(\?|$)/i.test(brand.logoUrl)
       ? `<img src="${e(brand.logoUrl)}" alt="${e(brand.community)}" height="32" style="display:block;height:32px;width:auto;max-width:200px;border:0;outline:none">`
-      : `<span style="font-size:22px;font-weight:800;letter-spacing:-0.5px;color:${TEXT}">${e(brand.community)}</span>`
+      : `<span style="font-family:${FONT};font-size:22px;font-weight:800;letter-spacing:-0.5px;color:${TEXT}">${e(brand.community)}</span>`
 
   const dots = DOTS.map(
     c =>
@@ -206,20 +227,20 @@ export function renderEmail(
   const button =
     copy.cta && data.link
       ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 0">
-<tr><td align="center" bgcolor="${theme.theme400}" style="border-radius:14px;background-color:${theme.theme400};background-image:linear-gradient(180deg,${theme.theme200},${theme.theme400});border:1px solid ${theme.theme300};box-shadow:0 0 32px ${accent}40">
-<a href="${e(data.link)}" target="_blank" style="display:inline-block;padding:15px 36px;font-family:${FONT};font-size:16px;font-weight:700;line-height:20px;color:#ffffff;text-decoration:none;border-radius:14px">${e(copy.cta)}&nbsp;&rarr;</a>
+<tr><td align="center" bgcolor="${accent}" style="border-radius:999px;background-color:${accent};background-image:linear-gradient(180deg,${lit},${accent} 50%,${deep})">
+<a href="${e(data.link)}" target="_blank" style="display:inline-block;padding:18px 36px;font-family:${FONT};font-size:17px;font-weight:600;line-height:20px;color:${onTone(accent)};text-decoration:none;border-radius:999px">${e(copy.cta)}</a>
 </td></tr></table>`
       : ''
 
   const meta = copy.meta?.length
-    ? `<p style="margin:16px 0 0;font-family:${MONO};font-size:12px;line-height:18px;color:${SUBTLE}">${copy.meta.map(e).join(' &nbsp;·&nbsp; ')}</p>`
+    ? `<p style="margin:18px 0 0;font-family:${MONO};font-size:11px;line-height:18px;letter-spacing:0.14em;text-transform:uppercase;color:${SUBTLE}">${copy.meta.map(e).join(' &nbsp;·&nbsp; ')}</p>`
     : ''
 
   const fallback =
     copy.fallback && data.link
       ? `<tr><td class="lw-pad" style="padding:0 40px 32px">
 <p style="margin:0 0 8px;font-family:${FONT};font-size:12px;line-height:18px;color:${SUBTLE}">${e(copy.fallback)}</p>
-<div style="padding:12px 14px;border-radius:10px;background:${BG};border:1px solid ${BORDER};font-family:${MONO};font-size:12px;line-height:18px;color:${MUTED};word-break:break-all"><a href="${e(data.link)}" target="_blank" style="color:${MUTED};text-decoration:none">${e(data.link)}</a></div>
+<div style="padding:14px 16px;border-radius:16px;background:${BG};border:1px solid ${BORDER};font-family:${MONO};font-size:12px;line-height:18px;color:${MUTED};word-break:break-all"><a href="${e(data.link)}" target="_blank" style="color:${MUTED};text-decoration:none">${e(data.link)}</a></div>
 </td></tr>`
       : ''
 
@@ -236,10 +257,10 @@ export function renderEmail(
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark">
 <title>${e(copy.subject)}</title>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600;800&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600;800&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;supported-color-schemes:dark}
-@media (max-width:520px){.lw-pad{padding-left:24px!important;padding-right:24px!important}.lw-h1{font-size:28px!important;line-height:34px!important}}
+@media (max-width:520px){.lw-pad{padding-left:24px!important;padding-right:24px!important}.lw-h1{font-size:30px!important;line-height:32px!important}}
 </style>
 </head>
 <body style="margin:0;padding:0;background:${BG};-webkit-font-smoothing:antialiased">
@@ -248,12 +269,12 @@ export function renderEmail(
 <tr><td align="center" style="padding:48px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px">
 <tr><td align="center" style="padding:0 0 28px">${logo}</td></tr>
-<tr><td style="border-radius:24px;border:1px solid ${BORDER};background-color:${CARD};background-image:radial-gradient(120% 70% at 50% 0%,${accent}26 0%,${CARD} 60%)">
+<tr><td bgcolor="${CARD}" style="border-radius:28px;border:1px solid ${BORDER};background-color:${CARD};background-image:radial-gradient(120% 70% at 50% 0%,${accent}2e 0%,${accent}00 60%),${CARD_GRADIENT}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 <tr><td class="lw-pad" style="padding:44px 40px 36px;font-family:${FONT}">
-<span style="display:inline-block;padding:5px 12px;border-radius:999px;border:1px solid ${accent}55;background:${accent}1a;font-family:${MONO};font-size:11px;line-height:14px;letter-spacing:1px;text-transform:uppercase;color:${accent}">&#9889;&nbsp;${e(copy.eyebrow)}</span>
-<h1 class="lw-h1" style="margin:24px 0 0;font-family:${FONT};font-size:34px;line-height:40px;font-weight:800;letter-spacing:-1px;color:${TEXT}">${e(copy.heading)}${copy.highlight ? `<br><span style="color:${accent}">${e(copy.highlight)}</span>` : ''}</h1>
-<p style="margin:16px 0 0;font-family:${FONT};font-size:16px;line-height:26px;color:${MUTED}">${e(copy.body)}</p>
+<p style="margin:0;font-family:${MONO};font-size:12px;line-height:14px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:${light}"><span style="opacity:0.45">//</span>&nbsp;${e(copy.eyebrow)}</p>
+<h1 class="lw-h1" style="margin:20px 0 0;font-family:${FONT};font-size:36px;line-height:38px;font-weight:800;letter-spacing:-1.1px;color:${TEXT}">${e(copy.heading)}${copy.highlight ? `<br><span style="color:${light}">${e(copy.highlight)}</span>` : ''}${stop}</h1>
+<p style="margin:16px 0 0;font-family:${FONT};font-size:16px;line-height:24px;color:${MUTED}">${e(copy.body)}</p>
 ${button}
 ${meta}
 </td></tr>
@@ -272,7 +293,7 @@ ${fallback}
 </body></html>`
 
   const text = [
-    `${copy.heading} ${copy.highlight ?? ''}`.trim(),
+    `${`${copy.heading} ${copy.highlight ?? ''}`.trim()}${stop}`,
     '',
     copy.body,
     ...(copy.cta && data.link ? ['', `${copy.cta}: ${data.link}`] : []),

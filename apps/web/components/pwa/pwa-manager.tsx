@@ -201,35 +201,44 @@ export function PwaManager() {
       className="pointer-events-none fixed inset-x-0 z-40 flex justify-center px-4"
       style={{ bottom: 'calc(7.5rem + env(safe-area-inset-bottom))' }}
     >
-      <div className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+      {/* The kit's notice: a floating bar that rises in above the tab bar,
+          one glass action and a quiet dismiss. */}
+      <div className="pointer-events-auto flex w-full max-w-md animate-fade-in items-center gap-3 rounded-2xl p-3 pr-2 lw-float">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/16 text-tone-light">
           {native ? (
-            <Download className="size-5 text-foreground" />
+            <Download className="size-5" />
           ) : (
-            <Share className="size-5 text-foreground" />
+            <Share className="size-5" />
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium leading-tight">
+          <p className="text-sm font-semibold leading-tight">
             {native ? t.nativeTitle : t.iosTitle}
           </p>
-          <p className="text-xs text-muted-foreground">
+          <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
             {native ? t.nativeBody : t.iosBody}
           </p>
         </div>
         {native && (
-          <Button size="sm" onClick={install}>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={install}
+            className="relative shrink-0 before:absolute before:inset-x-0 before:-inset-y-[5px]"
+          >
             {t.install}
           </Button>
         )}
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           onClick={dismiss}
           aria-label={t.dismiss}
-          className="text-muted-foreground transition-colors hover:text-foreground"
+          className="relative shrink-0 text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
         >
-          <X className="size-4" />
-        </button>
+          <X />
+        </Button>
       </div>
     </div>
   )

@@ -25,21 +25,21 @@ export function SetupBanner() {
   return (
     <div
       role="alert"
-      className="flex items-center justify-center gap-3 bg-amber-400 px-3 py-1 text-xs font-semibold text-black"
+      className="flex items-center justify-center gap-3 border-b border-warning/30 bg-warning/10 px-4 py-1.5 text-[13px] font-medium"
     >
-      <AlertTriangle className="size-3.5 shrink-0" />
+      <AlertTriangle className="size-4 shrink-0 text-warning" />
       <span className="min-w-0 truncate">Domain configuration is required</span>
 
       <Button
         type="button"
-        variant="ghost"
+        variant="outline"
         size="sm"
-        className="h-6 shrink-0 rounded px-2 text-xs font-semibold text-black hover:bg-black/10 hover:text-black"
+        className="shrink-0"
         onClick={() =>
           router.push('/admin/settings?tab=infrastructure&domainSetup=open')
         }
       >
-        <Route className="mr-1.5 size-3.5" />
+        <Route />
         Fix domain
       </Button>
     </div>

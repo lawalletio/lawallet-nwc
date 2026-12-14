@@ -1,5 +1,6 @@
 'use client'
 
+import { PageTone } from '@/components/ui/page-tone'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
@@ -16,6 +17,7 @@ export default function SwapDetailPage() {
 
   return (
     <div className="flex flex-col">
+      <PageTone tone="usdt" />
       <AdminTopbar
         type="subpage"
         title="Swap"
@@ -25,7 +27,7 @@ export default function SwapDetailPage() {
       <div className="px-4 py-6 sm:px-6">
         {loading ? (
           <div className="flex justify-center py-24">
-            <Spinner size={24} />
+            <Spinner size={24} className="text-muted-foreground" />
           </div>
         ) : !enabled ? (
           <SwapsUnavailable />
@@ -33,7 +35,8 @@ export default function SwapDetailPage() {
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
             <Link
               href="/admin/swaps"
-              className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              // The phone top bar already carries Back.
+              className="-my-2 hidden min-h-11 w-fit items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground md:inline-flex"
             >
               <ArrowLeft className="size-4" />
               Swaps

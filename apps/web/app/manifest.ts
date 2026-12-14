@@ -1,9 +1,10 @@
 import type { MetadataRoute } from 'next'
 import { getSettings } from '@/lib/settings'
 
-// Dynamic web app manifest — white-label per operator. Name, theme color and
-// icons come from the DB `Settings` so each domain installs with its own
-// branding without a redeploy. The manifest is wallet-scoped: installing from
+// Dynamic web app manifest — white-label per operator. Name and icons come
+// from the DB `Settings` so each domain installs with its own branding
+// without a redeploy. The canvas is always Night, so the system bars are too
+// (the community's colour is the page's light, not its chrome). The manifest is wallet-scoped: installing from
 // any `/wallet` page lands the user straight in their wallet.
 //
 // Next links this automatically into every page's <head>. Reading settings
@@ -11,25 +12,20 @@ import { getSettings } from '@/lib/settings'
 // not spam connection errors — the real values are fetched per request.
 export const dynamic = 'force-dynamic'
 
+const NIGHT = '#0a0a0a'
+
 async function loadBranding(): Promise<{
   name: string
-  themeColor: string
   isotypeUrl: string | null
 }> {
-  const fallback = {
-    name: 'LaWallet',
-    themeColor: '#0a0a0a',
-    isotypeUrl: null as string | null
-  }
+  const fallback = { name: 'LaWallet', isotypeUrl: null as string | null }
   if (process.env.NEXT_PHASE === 'phase-production-build') return fallback
   try {
-    const settings = await getSettings(
-      ['community_name', 'isotypo_url', 'brand_theme'],
-      { cache: 'hot' }
-    )
+    const settings = await getSettings(['community_name', 'isotypo_url'], {
+      cache: 'hot'
+    })
     return {
       name: settings.community_name?.trim() || fallback.name,
-      themeColor: settings.brand_theme?.trim() || fallback.themeColor,
       isotypeUrl: settings.isotypo_url?.trim() || null
     }
   } catch {
@@ -38,7 +34,7 @@ async function loadBranding(): Promise<{
 }
 
 export default async function manifest(): Promise<MetadataRoute.Manifest> {
-  const { name, themeColor, isotypeUrl } = await loadBranding()
+  const { name, isotypeUrl } = await loadBranding()
 
   // Bundled fallback icons (generated from the LaWallet isotype). When the
   // operator has set a custom isotype we prepend it as an "any"-purpose icon so
@@ -79,8 +75,8 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     scope: '/wallet',
     display: 'standalone',
     orientation: 'portrait',
-    background_color: '#0a0a0a',
-    theme_color: themeColor,
+    background_color: NIGHT,
+    theme_color: NIGHT,
     icons
   }
 }

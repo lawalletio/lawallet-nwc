@@ -3,11 +3,13 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { AlertCircle, CloudOff, Inbox } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { StatCard } from '@/components/admin/stat-card'
 import { DataTablePagination } from '@/components/admin/data-table-pagination'
 import { TableSkeleton } from '@/components/admin/skeletons/table-skeleton'
-import { Badge } from '@/components/ui/badge'
+import { Badge, type BadgeProps } from '@/components/ui/badge'
+import { BrandSymbol } from '@/components/ui/brand-symbol'
 import {
   Dialog,
   DialogContent,
@@ -36,35 +38,23 @@ import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 
 const STATE_BADGE: Record<
   ListenerConnection['state'],
-  { label: string; className: string }
+  { label: string; variant: BadgeProps['variant'] }
 > = {
-  ready: { label: 'Ready', className: 'bg-green-500/15 text-green-600' },
-  connecting: {
-    label: 'Connecting',
-    className: 'bg-yellow-500/15 text-yellow-600'
-  },
-  negotiating: {
-    label: 'Negotiating',
-    className: 'bg-yellow-500/15 text-yellow-600'
-  },
-  disconnected: {
-    label: 'Disconnected',
-    className: 'bg-muted text-muted-foreground'
-  },
-  error: { label: 'Error', className: 'bg-red-500/15 text-red-600' },
-  closed: { label: 'Closed', className: 'bg-muted text-muted-foreground' }
+  ready: { label: 'Ready', variant: 'success' },
+  connecting: { label: 'Connecting', variant: 'warning' },
+  negotiating: { label: 'Negotiating', variant: 'warning' },
+  disconnected: { label: 'Disconnected', variant: 'secondary' },
+  error: { label: 'Error', variant: 'destructive' },
+  closed: { label: 'Closed', variant: 'secondary' }
 }
 
 const WEBHOOK_BADGE: Record<
   ListenerRecentEvent['webhookStatus'],
-  { label: string; className: string }
+  { label: string; variant: BadgeProps['variant'] }
 > = {
-  delivered: {
-    label: 'Delivered',
-    className: 'bg-green-500/15 text-green-600'
-  },
-  pending: { label: 'Pending', className: 'bg-yellow-500/15 text-yellow-600' },
-  failed: { label: 'Failed', className: 'bg-red-500/15 text-red-600' }
+  delivered: { label: 'Delivered', variant: 'success' },
+  pending: { label: 'Pending', variant: 'warning' },
+  failed: { label: 'Failed', variant: 'destructive' }
 }
 
 function relayHost(url: string): string {
@@ -194,7 +184,8 @@ const CONN_META: Record<
   {
     label: string
     dot: string
-    text: string
+    badge: BadgeProps['variant']
+    /** The page's one looping animation: the dot of a feed that is live. */
     pulse: boolean
     /**
      * Feed chip. Only states where the listener is actually answering may
@@ -206,43 +197,45 @@ const CONN_META: Record<
 > = {
   loading: {
     label: 'Checking…',
-    dot: 'bg-muted-foreground',
-    text: 'text-muted-foreground',
-    pulse: true,
-    chip: 'checking'
+    dot: 'bg-white/50',
+    badge: 'secondary',
+    // The skeletons below are already moving while this state shows, and
+    // the title already says it.
+    pulse: false,
+    chip: null
   },
   connected: {
     label: 'Connected',
-    dot: 'bg-green-500',
-    text: 'text-green-600',
+    dot: 'bg-success',
+    badge: 'success',
     pulse: true,
-    chip: 'live'
+    chip: 'Live'
   },
   degraded: {
     label: 'Connected · feed degraded',
-    dot: 'bg-yellow-500',
-    text: 'text-yellow-600',
+    dot: 'bg-warning',
+    badge: 'warning',
     pulse: true,
-    chip: 'live'
+    chip: 'Live'
   },
   reconnecting: {
     label: 'Reconnecting…',
-    dot: 'bg-yellow-500',
-    text: 'text-yellow-600',
+    dot: 'bg-warning',
+    badge: 'warning',
     pulse: true,
-    chip: 'disconnected'
+    chip: 'Disconnected'
   },
   unreachable: {
     label: 'Unreachable',
-    dot: 'bg-red-500',
-    text: 'text-red-600',
+    dot: 'bg-danger',
+    badge: 'destructive',
     pulse: false,
-    chip: 'disconnected'
+    chip: 'Disconnected'
   },
   disabled: {
     label: 'Not configured',
-    dot: 'bg-muted-foreground',
-    text: 'text-muted-foreground',
+    dot: 'bg-white/50',
+    badge: 'secondary',
     pulse: false,
     chip: null
   }
@@ -265,37 +258,38 @@ function ConnectionStatusBanner({
   const meta = CONN_META[state]
   const uptimeSeconds = useLiveUptimeSeconds(status?.startedAt)
   return (
-    <div className="flex items-start gap-3 rounded-lg border bg-card p-4">
-      <span className="relative mt-1 flex size-2.5 shrink-0">
-        {meta.pulse && (
+    <section className="lw-card flex items-start gap-4 rounded-3xl p-5 sm:p-6">
+      <span className="grid size-11 shrink-0 place-items-center rounded-full bg-white/8">
+        <span className="relative flex size-2.5">
+          {meta.pulse && (
+            <span
+              className={cn(
+                'absolute inline-flex size-full animate-ring-expand rounded-full',
+                meta.dot
+              )}
+            />
+          )}
           <span
             className={cn(
-              'absolute inline-flex size-full animate-ping rounded-full opacity-75',
+              'relative inline-flex size-2.5 rounded-full',
               meta.dot
             )}
           />
-        )}
-        <span
-          className={cn('relative inline-flex size-2.5 rounded-full', meta.dot)}
-        />
+        </span>
       </span>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className={cn('text-sm font-semibold', meta.text)}>
-            Listener {meta.label}
-          </span>
-          {meta.chip && (
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              {meta.chip}
-            </span>
-          )}
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <h2 className="text-lg font-semibold leading-tight tracking-tight">
+            Listener {meta.label.toLowerCase()}
+          </h2>
+          {meta.chip && <Badge variant={meta.badge}>{meta.chip}</Badge>}
           {status?.version && (
-            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <span className="font-mono text-xs text-subtle">
               v{status.version}
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-sm text-muted-foreground">
+        <p className="mt-1.5 max-w-prose text-sm leading-relaxed text-muted-foreground tabular-nums">
           {state === 'connected' && status && (
             <>
               Up {formatUptime(uptimeSeconds ?? status.uptimeSeconds)} ·{' '}
@@ -320,16 +314,16 @@ function ConnectionStatusBanner({
               Enable it in{' '}
               <Link
                 href="/admin/settings?tab=nwc-services"
-                className="underline underline-offset-2"
+                className="font-medium text-tone-light underline-offset-4 hover:underline"
               >
-                Settings → NWC Services
+                Settings → NWC services
               </Link>{' '}
               to keep relay connections open. The platform works without it.
             </>
           )}
         </p>
       </div>
-    </div>
+    </section>
   )
 }
 
@@ -393,7 +387,7 @@ function ListenerContent() {
   return (
     <div className="flex flex-col">
       <AdminTopbar
-        title="NWC Listener"
+        title="NWC listener"
         subtitle="Live relay pool — connections, events and webhook deliveries"
         tabs={[
           {
@@ -415,7 +409,7 @@ function ListenerContent() {
         ]}
       />
 
-      <div className="px-4 py-6 sm:px-6 flex flex-col gap-6">
+      <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
         {/* Realtime listener-connection status — visible across all tabs */}
         <ConnectionStatusBanner
           state={connState}
@@ -478,9 +472,15 @@ function EmptyState({
   offline: boolean
   message: string
 }) {
+  const Icon = offline ? CloudOff : Inbox
   return (
-    <div className="rounded-md border p-6 text-sm text-muted-foreground">
-      {offline ? 'Data unavailable while the listener is offline.' : message}
+    <div className="flex flex-col items-center gap-3 rounded-2xl px-6 py-12 text-center inset-ring inset-ring-border">
+      <span className="grid size-11 place-items-center rounded-full bg-white/8 text-muted-foreground">
+        <Icon aria-hidden className="size-5" />
+      </span>
+      <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
+        {offline ? 'Data unavailable while the listener is offline.' : message}
+      </p>
     </div>
   )
 }
@@ -509,7 +509,7 @@ function ConnectionsTable({ status, loading, offline }: TabProps) {
   }
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-md border overflow-x-auto">
+      <div className="lw-card overflow-x-auto rounded-2xl">
         <Table>
           <TableHeader>
             <TableRow>
@@ -529,10 +529,10 @@ function ConnectionsTable({ status, loading, offline }: TabProps) {
                     href={walletHref(conn.walletId)}
                     className="group flex flex-col"
                   >
-                    <span className="font-medium group-hover:underline underline-offset-2">
+                    <span className="font-medium underline-offset-4 group-hover:underline">
                       {conn.walletName || 'Unnamed wallet'}
                     </span>
-                    <span className="text-xs text-muted-foreground font-mono">
+                    <span className="font-mono text-xs text-subtle">
                       {truncateHex(conn.walletId)}
                     </span>
                   </Link>
@@ -541,10 +541,7 @@ function ConnectionsTable({ status, loading, offline }: TabProps) {
                   {conn.relayUrls.map(relayHost).join(', ') || '—'}
                 </TableCell>
                 <TableCell>
-                  <Badge
-                    variant="outline"
-                    className={STATE_BADGE[conn.state].className}
-                  >
+                  <Badge variant={STATE_BADGE[conn.state].variant}>
                     {STATE_BADGE[conn.state].label}
                   </Badge>
                 </TableCell>
@@ -558,7 +555,7 @@ function ConnectionsTable({ status, loading, offline }: TabProps) {
                     ? formatRelativeTime(conn.lastCatchupAt)
                     : '—'}
                 </TableCell>
-                <TableCell className="text-sm text-muted-foreground max-w-[240px] truncate">
+                <TableCell className="max-w-[240px] truncate text-sm text-muted-foreground">
                   {conn.lastError
                     ? `${formatRelativeTime(conn.lastErrorAt)} · ${conn.lastError}`
                     : '—'}
@@ -602,7 +599,7 @@ function EventsTable({ status, loading, offline }: TabProps) {
   }
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-md border overflow-x-auto">
+      <div className="lw-card overflow-x-auto rounded-2xl">
         <Table>
           <TableHeader>
             <TableRow>
@@ -618,7 +615,7 @@ function EventsTable({ status, loading, offline }: TabProps) {
               <TableRow
                 key={event.eventKey}
                 onClick={() => setSelected(event)}
-                className="cursor-pointer"
+                className="cursor-pointer -outline-offset-2"
                 tabIndex={0}
                 role="button"
                 aria-label={`View details for ${event.type} event`}
@@ -632,14 +629,7 @@ function EventsTable({ status, loading, offline }: TabProps) {
                 <TableCell>
                   <span className="inline-flex items-center gap-1.5">
                     <Badge variant="outline">{event.type}</Badge>
-                    {event.recovered && (
-                      <Badge
-                        variant="outline"
-                        className="bg-sky-500/15 text-sky-600"
-                      >
-                        Recovered
-                      </Badge>
-                    )}
+                    {event.recovered && <Badge variant="tone">Recovered</Badge>}
                   </span>
                 </TableCell>
                 <TableCell className="text-sm">
@@ -647,7 +637,7 @@ function EventsTable({ status, loading, offline }: TabProps) {
                   <Link
                     href={walletHref(event.walletId)}
                     onClick={e => e.stopPropagation()}
-                    className="hover:underline underline-offset-2"
+                    className="underline-offset-4 hover:underline"
                   >
                     {event.walletName || (
                       <span className="font-mono">
@@ -656,16 +646,15 @@ function EventsTable({ status, loading, offline }: TabProps) {
                     )}
                   </Link>
                 </TableCell>
-                <TableCell className="text-sm">
-                  {event.amountMsats !== null
-                    ? `⚡ ${Math.floor(event.amountMsats / 1000)} sats`
-                    : '—'}
+                <TableCell className="text-sm font-medium">
+                  {event.amountMsats !== null ? (
+                    <Sats>{`${Math.floor(event.amountMsats / 1000)} sats`}</Sats>
+                  ) : (
+                    '—'
+                  )}
                 </TableCell>
                 <TableCell>
-                  <Badge
-                    variant="outline"
-                    className={WEBHOOK_BADGE[event.webhookStatus].className}
-                  >
+                  <Badge variant={WEBHOOK_BADGE[event.webhookStatus].variant}>
                     {WEBHOOK_BADGE[event.webhookStatus].label}
                   </Badge>
                 </TableCell>
@@ -684,6 +673,16 @@ function EventsTable({ status, loading, offline }: TabProps) {
       />
       <EventDetailDialog event={selected} onClose={() => setSelected(null)} />
     </div>
+  )
+}
+
+/** A Lightning amount: the bolt names the network, the figures stay white. */
+function Sats({ children }: { children: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 tabular-nums">
+      <BrandSymbol name="lightning" className="text-lw-lightning-light" />
+      {children}
+    </span>
   )
 }
 
@@ -709,9 +708,14 @@ function DetailRow({
   mono?: boolean
 }) {
   return (
-    <div className="grid grid-cols-[130px_1fr] gap-3 py-2 border-b last:border-0">
+    <div className="flex flex-col gap-1 border-b border-white/7 py-3 last:border-0 sm:grid sm:grid-cols-[130px_1fr] sm:gap-3">
       <div className="text-sm text-muted-foreground">{label}</div>
-      <div className={cn('text-sm break-all', mono && 'font-mono')}>
+      <div
+        className={cn(
+          'break-all text-sm tabular-nums',
+          mono && 'font-mono text-xs leading-relaxed'
+        )}
+      >
         {children}
       </div>
     </div>
@@ -731,26 +735,19 @@ function EventDetailDialog({
         {event && (
           <>
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
+              <DialogTitle className="flex flex-wrap items-center gap-2">
                 <Badge variant="outline">{event.type}</Badge>
-                {event.recovered && (
-                  <Badge
-                    variant="outline"
-                    className="bg-sky-500/15 text-sky-600"
-                  >
-                    Recovered
-                  </Badge>
-                )}
+                {event.recovered && <Badge variant="tone">Recovered</Badge>}
               </DialogTitle>
               <DialogDescription>
                 NWC event received by the listener and forwarded to this app.
               </DialogDescription>
             </DialogHeader>
-            <div className="max-h-[60vh] overflow-y-auto">
+            <div className="max-h-[60vh] overflow-y-auto rounded-xl bg-white/5 px-4">
               <DetailRow label="NWC connection">
                 <Link
                   href={walletHref(event.walletId)}
-                  className="hover:underline underline-offset-2"
+                  className="font-medium text-tone-light underline-offset-4 hover:underline"
                 >
                   {event.walletName || (
                     <span className="font-mono">
@@ -763,9 +760,11 @@ function EventDetailDialog({
                 {event.walletId}
               </DetailRow>
               <DetailRow label="Amount">
-                {event.amountMsats !== null
-                  ? `⚡ ${Math.floor(event.amountMsats / 1000).toLocaleString()} sats (${event.amountMsats.toLocaleString()} msats)`
-                  : '—'}
+                {event.amountMsats !== null ? (
+                  <Sats>{`${Math.floor(event.amountMsats / 1000).toLocaleString()} sats (${event.amountMsats.toLocaleString()} msats)`}</Sats>
+                ) : (
+                  '—'
+                )}
               </DetailRow>
               {event.feesPaidMsats != null && (
                 <DetailRow label="Fees">
@@ -800,10 +799,7 @@ function EventDetailDialog({
               )}
               <DetailRow label="Webhook">
                 <span className="inline-flex flex-wrap items-center gap-1.5">
-                  <Badge
-                    variant="outline"
-                    className={WEBHOOK_BADGE[event.webhookStatus].className}
-                  >
+                  <Badge variant={WEBHOOK_BADGE[event.webhookStatus].variant}>
                     {WEBHOOK_BADGE[event.webhookStatus].label}
                   </Badge>
                   {event.webhookAttempts != null && (
@@ -816,7 +812,13 @@ function EventDetailDialog({
               </DetailRow>
               {event.webhookLastError && (
                 <DetailRow label="Last error">
-                  <span className="text-red-600">{event.webhookLastError}</span>
+                  <span className="inline-flex items-start gap-1.5 text-danger">
+                    <AlertCircle
+                      aria-hidden
+                      className="mt-0.5 size-3.5 shrink-0"
+                    />
+                    {event.webhookLastError}
+                  </span>
                 </DetailRow>
               )}
               {event.webhookStatus === 'failed' &&
@@ -861,7 +863,7 @@ function RelaysTable({ status, loading, offline }: TabProps) {
   }
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-md border overflow-x-auto">
+      <div className="lw-card overflow-x-auto rounded-2xl">
         <Table>
           <TableHeader>
             <TableRow>
@@ -873,16 +875,9 @@ function RelaysTable({ status, loading, offline }: TabProps) {
           <TableBody>
             {pageRows.map(relay => (
               <TableRow key={relay.url}>
-                <TableCell className="text-sm font-mono">{relay.url}</TableCell>
+                <TableCell className="font-mono text-sm">{relay.url}</TableCell>
                 <TableCell>
-                  <Badge
-                    variant="outline"
-                    className={
-                      relay.connected
-                        ? 'bg-green-500/15 text-green-600'
-                        : 'bg-red-500/15 text-red-600'
-                    }
-                  >
+                  <Badge variant={relay.connected ? 'success' : 'destructive'}>
                     {relay.connected ? 'Connected' : 'Disconnected'}
                   </Badge>
                 </TableCell>

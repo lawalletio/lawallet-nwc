@@ -52,7 +52,7 @@ export function WalletPickerDrawer({
         <DrawerHeader className="text-left">
           <DrawerTitle>{title}</DrawerTitle>
         </DrawerHeader>
-        <div className="relative flex flex-col gap-1 overflow-y-auto px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="relative flex flex-col gap-1 overflow-y-auto px-3.5 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {rows.map(row => (
             <button
               key={row.key}
@@ -60,42 +60,46 @@ export function WalletPickerDrawer({
               onClick={row.onSelect}
               disabled={busy}
               className={cn(
-                'flex items-center gap-3 rounded-lg px-3 py-3 text-left transition-colors disabled:opacity-50',
-                row.active ? 'bg-accent' : 'hover:bg-muted/60'
+                'flex min-h-14 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors focus-visible:-outline-offset-2 disabled:opacity-36',
+                // The current binding lights in the page tone (the kit's
+                // selected card); the rest are plain list rows.
+                row.active ? 'lw-tint' : 'hover:bg-white/5 active:bg-white/8'
               )}
             >
               <span
                 className={cn(
-                  'flex size-8 shrink-0 items-center justify-center rounded-full',
-                  row.tone === 'danger' ? 'bg-destructive/10' : 'bg-muted'
+                  'grid size-[38px] shrink-0 place-items-center rounded-full',
+                  row.tone === 'danger'
+                    ? 'bg-danger/14 text-danger'
+                    : 'bg-white/8'
                 )}
               >
                 {row.tone === 'default' ? (
-                  <Star className="size-4 fill-amber-400 text-amber-400" />
+                  <Star className="size-4 fill-tone-light text-tone-light" />
                 ) : row.tone === 'danger' ? (
-                  <X className="size-4 text-destructive" />
+                  <X className="size-4" />
                 ) : (
-                  <Wallet className="size-4 text-amber-400" />
+                  <Wallet className="size-4" />
                 )}
               </span>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm font-medium">
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-[15px] font-semibold leading-tight">
                   {row.label}
                 </span>
                 {row.sublabel && (
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="truncate text-[13px] text-muted-foreground">
                     {row.sublabel}
                   </span>
                 )}
               </span>
               {row.active && (
-                <Check className="size-4 shrink-0 text-foreground" />
+                <Check className="size-4 shrink-0 text-tone-light" />
               )}
             </button>
           ))}
 
           {busy && (
-            <div className="absolute inset-0 flex items-center justify-center bg-background/60">
+            <div className="absolute inset-0 flex animate-fade items-center justify-center rounded-xl bg-black/60">
               <Spinner size={24} className="text-muted-foreground" />
             </div>
           )}

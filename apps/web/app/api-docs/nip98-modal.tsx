@@ -3,6 +3,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { NostrSigner } from '@nostrify/nostrify'
+import {
+  CircleAlert,
+  Copy,
+  Loader2,
+  PenLine,
+  Plug,
+  Send,
+  X
+} from 'lucide-react'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { createBrowserSigner } from '@/lib/client/nostr-signer'
 import { createNip98Token } from '@/lib/nip98-client'
 
@@ -125,217 +138,179 @@ export function Nip98Modal({
     await navigator.clipboard.writeText(authHeader)
   }
 
-  // All inline styles use Scalar's CSS custom properties so the modal blends
-  // with whatever theme Scalar is rendering (light / dark, custom).
+  // The kit's dialog, hand-rolled (portal + scrim) because it opens from a
+  // button injected into Scalar's DOM, outside React's tree.
   const modal = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="nip98-modal-title"
       onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.55)',
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'center',
-        padding: '5vh 1rem',
-        zIndex: 9999,
-        backdropFilter: 'blur(2px)'
-      }}
+      className="fixed inset-0 z-[9999] flex animate-fade items-start justify-center overflow-y-auto px-4 py-[5vh] lw-scrim"
     >
       <div
         ref={dialogRef}
         onClick={e => e.stopPropagation()}
-        style={{
-          background: 'var(--scalar-background-1)',
-          color: 'var(--scalar-color-1)',
-          border: '1px solid var(--scalar-border-color)',
-          borderRadius: 12,
-          width: 'min(640px, 100%)',
-          maxHeight: '90vh',
-          overflow: 'auto',
-          fontFamily: 'var(--scalar-font, inherit)',
-          fontSize: 14,
-          boxShadow: '0 24px 64px rgba(0,0,0,0.35)'
-        }}
+        className="relative grid w-full max-w-[560px] animate-pop gap-6 rounded-3xl p-[26px] text-sm text-foreground lw-dialog"
       >
-        <header
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '16px 20px',
-            borderBottom: '1px solid var(--scalar-border-color)'
-          }}
-        >
-          <div>
-            <h2
-              id="nip98-modal-title"
-              style={{ margin: 0, fontSize: 16, fontWeight: 600 }}
-            >
-              Sign with NIP-07
-            </h2>
-            <p
-              style={{
-                margin: '4px 0 0',
-                fontSize: 12,
-                color: 'var(--scalar-color-2)'
-              }}
-            >
-              Build a NIP-98 signed request using your browser&apos;s Nostr
-              extension.
-            </p>
-          </div>
-          <button
+        <header className="grid gap-2 pr-10">
+          <span className="lw-label lw-label-slashes">NIP-98</span>
+          <h2
+            id="nip98-modal-title"
+            className="text-2xl font-extrabold leading-tight tracking-[-0.03em]"
+          >
+            Sign with NIP-07
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Build a NIP-98 signed request using your browser&apos;s Nostr
+            extension.
+          </p>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Close"
             onClick={onClose}
-            style={iconBtnStyle()}
+            className="absolute right-3.5 top-3.5 text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
           >
-            ×
-          </button>
+            <X />
+          </Button>
         </header>
 
-        <div style={{ padding: 20, display: 'grid', gap: 16 }}>
-          <RowGrid>
-            <LabelText>Method</LabelText>
-            <code style={codeChipStyle()}>{method}</code>
-            <LabelText>Path</LabelText>
-            <code style={codeChipStyle()}>{path}</code>
-          </RowGrid>
-
-          <div>
-            <LabelText>Connection</LabelText>
-            <div
-              style={{
-                marginTop: 6,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 12
-              }}
-            >
-              {signer && pubkey ? (
-                <>
-                  <span
-                    style={dotStyle('var(--scalar-color-green, #22c55e)')}
-                  />
-                  <span style={{ fontSize: 13 }}>
-                    Connected as{' '}
-                    <code style={inlineCodeStyle()}>
-                      {pubkey.slice(0, 8)}…{pubkey.slice(-8)}
-                    </code>
-                  </span>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={connect}
-                  disabled={busy !== null}
-                  style={btnStyle('outline')}
-                >
-                  {busy === 'connect'
-                    ? 'Connecting…'
-                    : 'Connect browser extension'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {bodyRequired && (
-            <div>
-              <LabelText>Body (JSON, optional)</LabelText>
-              <textarea
-                value={body}
-                onChange={e => setBody(e.target.value)}
-                rows={4}
-                spellCheck={false}
-                style={inputStyle({ font: 'mono' })}
-              />
-            </div>
-          )}
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={sign}
-              disabled={!signer || busy !== null}
-              style={btnStyle('primary')}
-            >
-              {busy === 'sign' ? 'Signing…' : 'Sign'}
-            </button>
-            <button
-              type="button"
-              onClick={send}
-              disabled={!authHeader || busy !== null}
-              style={btnStyle('secondary')}
-            >
-              {busy === 'send' ? 'Sending…' : 'Send request'}
-            </button>
-            <button
-              type="button"
-              onClick={copy}
-              disabled={!authHeader}
-              style={btnStyle('outline')}
-            >
-              Copy header
-            </button>
-          </div>
-
-          {authHeader && (
-            <div>
-              <LabelText>Authorization header</LabelText>
-              <textarea
-                readOnly
-                value={authHeader}
-                rows={3}
-                style={inputStyle({ font: 'mono' })}
-              />
-            </div>
-          )}
-
-          {response && (
-            <div>
-              <LabelText>
-                Response —{' '}
-                <span
-                  style={{
-                    color:
-                      response.status < 400
-                        ? 'var(--scalar-color-green, #22c55e)'
-                        : 'var(--scalar-color-red, #ef4444)'
-                  }}
-                >
-                  {response.status} {response.statusText}
-                </span>
-              </LabelText>
-              <textarea
-                readOnly
-                value={response.body}
-                rows={8}
-                style={inputStyle({ font: 'mono' })}
-              />
-            </div>
-          )}
-
-          {error && (
-            <div
-              role="alert"
-              style={{
-                padding: '10px 12px',
-                borderRadius: 8,
-                border: '1px solid var(--scalar-color-red, #ef4444)',
-                background:
-                  'color-mix(in srgb, var(--scalar-color-red, #ef4444) 12%, transparent)',
-                color: 'var(--scalar-color-red, #ef4444)',
-                fontSize: 13
-              }}
-            >
-              {error}
-            </div>
-          )}
+        <div className="lw-inset grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2.5 rounded-2xl p-4">
+          <LabelText>Method</LabelText>
+          <code className="w-fit rounded-pill bg-white/8 px-2.5 py-1 font-mono text-xs font-semibold text-tone-light">
+            {method}
+          </code>
+          <LabelText>Path</LabelText>
+          <code className="min-w-0 break-all font-mono text-[13px]">
+            {path}
+          </code>
         </div>
+
+        <div className="grid gap-2.5">
+          <LabelText>Connection</LabelText>
+          <div className="flex items-center gap-3">
+            {signer && pubkey ? (
+              <Badge variant="success" className="h-[34px] px-3.5">
+                <span
+                  aria-hidden
+                  className="size-[7px] shrink-0 rounded-full bg-current"
+                />
+                <span>
+                  Connected as{' '}
+                  <code className="font-mono">
+                    {pubkey.slice(0, 8)}…{pubkey.slice(-8)}
+                  </code>
+                </span>
+              </Badge>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={connect}
+                disabled={busy !== null}
+              >
+                {busy === 'connect' ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <Plug />
+                )}
+                {busy === 'connect'
+                  ? 'Connecting…'
+                  : 'Connect browser extension'}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {bodyRequired && (
+          <div className="grid gap-2.5">
+            <LabelText>Body (JSON, optional)</LabelText>
+            <Textarea
+              value={body}
+              onChange={e => setBody(e.target.value)}
+              rows={4}
+              spellCheck={false}
+              className={MONO_AREA}
+            />
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            onClick={sign}
+            disabled={!signer || busy !== null}
+          >
+            {busy === 'sign' ? (
+              <Loader2 className="animate-spin" />
+            ) : (
+              <PenLine />
+            )}
+            {busy === 'sign' ? 'Signing…' : 'Sign'}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={send}
+            disabled={!authHeader || busy !== null}
+          >
+            {busy === 'send' ? <Loader2 className="animate-spin" /> : <Send />}
+            {busy === 'send' ? 'Sending…' : 'Send request'}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={copy}
+            disabled={!authHeader}
+          >
+            <Copy />
+            Copy header
+          </Button>
+        </div>
+
+        {authHeader && (
+          <div className="grid animate-fade gap-2.5">
+            <LabelText>Authorization header</LabelText>
+            <Textarea
+              readOnly
+              value={authHeader}
+              rows={3}
+              className={MONO_AREA}
+            />
+          </div>
+        )}
+
+        {response && (
+          <div className="grid animate-fade gap-2.5">
+            <LabelText>
+              Response —{' '}
+              <span
+                className={
+                  response.status < 400 ? 'text-success' : 'text-danger'
+                }
+              >
+                {response.status} {response.statusText}
+              </span>
+            </LabelText>
+            <Textarea
+              readOnly
+              value={response.body}
+              rows={8}
+              className={MONO_AREA}
+            />
+          </div>
+        )}
+
+        {error && (
+          <Alert variant="destructive" className="animate-field-in">
+            <CircleAlert className="size-4" />
+            <AlertDescription className="break-words text-foreground">
+              {error}
+            </AlertDescription>
+          </Alert>
+        )}
       </div>
     </div>
   )
@@ -344,146 +319,13 @@ export function Nip98Modal({
   return createPortal(modal, document.body)
 }
 
-// ── Styling helpers (kept in this file to avoid leaking into the project's
-// shadcn/ui tokens — the modal must stay aligned with Scalar's own theme). ──
+const MONO_AREA = 'min-h-0 resize-y font-mono text-xs'
 
+// A mono eyebrow in the quiet text colour: the tone is kept for the title's.
 function LabelText({ children }: { children: React.ReactNode }) {
   return (
-    <label
-      style={{
-        display: 'block',
-        fontSize: 12,
-        fontWeight: 600,
-        color: 'var(--scalar-color-2)',
-        textTransform: 'uppercase',
-        letterSpacing: 0.4
-      }}
-    >
-      {children}
-    </label>
+    <label className="block text-muted-foreground lw-label">{children}</label>
   )
-}
-
-function RowGrid({ children }: { children: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'auto 1fr',
-        rowGap: 6,
-        columnGap: 12,
-        alignItems: 'center'
-      }}
-    >
-      {children}
-    </div>
-  )
-}
-
-function inputStyle({
-  font = 'sans'
-}: {
-  font?: 'sans' | 'mono'
-} = {}): React.CSSProperties {
-  return {
-    width: '100%',
-    marginTop: 6,
-    padding: '8px 10px',
-    background: 'var(--scalar-background-2)',
-    color: 'var(--scalar-color-1)',
-    border: '1px solid var(--scalar-border-color)',
-    borderRadius: 6,
-    fontSize: 12,
-    fontFamily:
-      font === 'mono'
-        ? 'var(--scalar-font-code, ui-monospace, SFMono-Regular, Menlo, monospace)'
-        : 'var(--scalar-font, inherit)',
-    resize: 'vertical',
-    outline: 'none'
-  }
-}
-
-function btnStyle(
-  variant: 'primary' | 'secondary' | 'outline'
-): React.CSSProperties {
-  const base: React.CSSProperties = {
-    padding: '8px 14px',
-    borderRadius: 6,
-    fontSize: 13,
-    fontWeight: 500,
-    cursor: 'pointer',
-    transition: 'opacity 120ms',
-    border: '1px solid transparent'
-  }
-  if (variant === 'primary') {
-    return {
-      ...base,
-      background: 'var(--scalar-button-1, var(--scalar-color-accent))',
-      color: 'var(--scalar-button-1-color, white)'
-    }
-  }
-  if (variant === 'secondary') {
-    return {
-      ...base,
-      background: 'var(--scalar-background-3)',
-      color: 'var(--scalar-color-1)',
-      border: '1px solid var(--scalar-border-color)'
-    }
-  }
-  return {
-    ...base,
-    background: 'transparent',
-    color: 'var(--scalar-color-1)',
-    border: '1px solid var(--scalar-border-color)'
-  }
-}
-
-function iconBtnStyle(): React.CSSProperties {
-  return {
-    width: 28,
-    height: 28,
-    fontSize: 20,
-    lineHeight: 1,
-    border: '1px solid var(--scalar-border-color)',
-    background: 'transparent',
-    color: 'var(--scalar-color-2)',
-    borderRadius: 6,
-    cursor: 'pointer'
-  }
-}
-
-function codeChipStyle(): React.CSSProperties {
-  return {
-    padding: '2px 8px',
-    background: 'var(--scalar-background-2)',
-    border: '1px solid var(--scalar-border-color)',
-    borderRadius: 4,
-    fontSize: 12,
-    fontFamily:
-      'var(--scalar-font-code, ui-monospace, SFMono-Regular, Menlo, monospace)',
-    width: 'fit-content'
-  }
-}
-
-function inlineCodeStyle(): React.CSSProperties {
-  return {
-    padding: '1px 5px',
-    background: 'var(--scalar-background-2)',
-    borderRadius: 3,
-    fontSize: 12,
-    fontFamily:
-      'var(--scalar-font-code, ui-monospace, SFMono-Regular, Menlo, monospace)'
-  }
-}
-
-function dotStyle(color: string): React.CSSProperties {
-  return {
-    display: 'inline-block',
-    width: 8,
-    height: 8,
-    borderRadius: '50%',
-    background: color
-  }
 }
 
 function tryFormatJson(text: string): string {

@@ -1,136 +1,112 @@
 // Plain module (no 'use client') so the server root layout can inline
 // `themeBootScript()` while ThemeProvider keeps applying the same values.
 
-// ─── Theme color presets ───────────────────────────────────────────────────
-// Each preset defines HSL values for --primary and gradient stops for
-// the Button "theme" variant (border, gradient from/to, inner shadow).
+// ─── Brand colour presets ──────────────────────────────────────────────────
+// The LaWallet brand lights every page with one tone; Lightning blue is the
+// default. A community's brand colour replaces that default tone — network
+// tones (`data-tone="ln | btc | usdt | bank"`) stay the kit's own. A preset
+// is one hex: its light step, its `r g b` triplet for alpha mixes and the
+// label colour that sits on it are derived, the way the kit builds a tone.
 
 export interface ThemePreset {
   name: string
+  /** Stored in `Settings.brand_theme`; never change a shipped value. */
   hex: string
-  primary: string
-  primaryForeground: string
-  ring: string
-  // Gradient stops for "theme" button variant (darker → lighter of the accent)
-  theme200: string // darkest — border, text-shadow
-  theme300: string // border color
-  theme400: string // lightest — gradient-to, inner shadow
+  /** Backdrop pool colour as `r g b`. Defaults to the light step. */
+  pool?: string
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
-  {
-    name: 'Neutral',
-    hex: '#f5f5f5',
-    primary: '0 0% 96.1%',
-    primaryForeground: '0 0% 3.9%',
-    ring: '0 0% 45.1%',
-    theme200: '#404040',
-    theme300: '#404040',
-    theme400: '#a3a3a3'
-  },
-  {
-    name: 'Pink',
-    hex: '#ec4899',
-    primary: '330 81% 60%',
-    primaryForeground: '0 0% 100%',
-    ring: '330 81% 45%',
-    theme200: '#9d174d',
-    theme300: '#be185d',
-    theme400: '#db2777'
-  },
-  {
-    name: 'Orange',
-    hex: '#f97316',
-    primary: '25 95% 53%',
-    primaryForeground: '0 0% 100%',
-    ring: '25 95% 40%',
-    theme200: '#9a3412',
-    theme300: '#c2410c',
-    theme400: '#ea580c'
-  },
-  {
-    name: 'Yellow',
-    hex: '#eab308',
-    primary: '48 96% 47%',
-    primaryForeground: '0 0% 3.9%',
-    ring: '48 96% 35%',
-    theme200: '#854d0e',
-    theme300: '#a16207',
-    theme400: '#ca8a04'
-  },
-  {
-    name: 'Green',
-    hex: '#22c55e',
-    primary: '142 71% 45%',
-    primaryForeground: '0 0% 100%',
-    ring: '142 71% 35%',
-    theme200: '#166534',
-    theme300: '#15803d',
-    theme400: '#16a34a'
-  },
-  {
-    name: 'Blue',
-    hex: '#3b82f6',
-    primary: '217 91% 60%',
-    primaryForeground: '0 0% 100%',
-    ring: '217 91% 45%',
-    theme200: '#1e40af',
-    theme300: '#1d4ed8',
-    theme400: '#2563eb'
-  },
-  {
-    name: 'Violet',
-    hex: '#8b5cf6',
-    primary: '258 90% 66%',
-    primaryForeground: '0 0% 100%',
-    ring: '258 90% 50%',
-    theme200: '#5b21b6',
-    theme300: '#6d28d9',
-    theme400: '#7c3aed'
-  },
-  {
-    name: 'Purple',
-    hex: '#a855f7',
-    primary: '270 91% 65%',
-    primaryForeground: '0 0% 100%',
-    ring: '270 91% 50%',
-    theme200: '#6b21a8',
-    theme300: '#7e22ce',
-    theme400: '#9333ea'
-  }
+  { name: 'Lightning', hex: '#4c8dff', pool: '56 189 248' },
+  { name: 'Neutral', hex: '#f5f5f5' },
+  { name: 'Pink', hex: '#ec4899' },
+  { name: 'Orange', hex: '#f97316' },
+  { name: 'Yellow', hex: '#eab308' },
+  { name: 'Green', hex: '#22c55e' },
+  { name: 'Blue', hex: '#3b82f6' },
+  { name: 'Violet', hex: '#8b5cf6' },
+  { name: 'Purple', hex: '#a855f7' }
 ]
 
+type Rgb = [number, number, number]
+
+const NIGHT = '#0a0a0a'
+const WHITE = '#ffffff'
+
+function toRgb(hex: string): Rgb {
+  const n = parseInt(hex.slice(1), 16)
+  return [n >> 16, (n >> 8) & 255, n & 255]
+}
+
+function toHex(rgb: Rgb): string {
+  return `#${rgb.map(c => c.toString(16).padStart(2, '0')).join('')}`
+}
+
+function mix(hex: string, into: 0 | 255, amount: number): Rgb {
+  return toRgb(hex).map(c => Math.round(c + (into - c) * amount)) as Rgb
+}
+
+/** `hex` moved `amount` (0–1) of the way to white (255) or black (0). */
+export function mixHex(hex: string, into: 0 | 255, amount: number): string {
+  return toHex(mix(hex, into, amount))
+}
+
+/** WCAG 2 contrast ratio of a white label on `hex`. */
+function whiteContrast(hex: string): number {
+  const [r, g, b] = toRgb(hex).map(c => {
+    const s = c / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  })
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
+}
+
+/**
+ * Label colour on a fill of `hex`. The kit keeps white on its own tones,
+ * down to Bitcoin orange (2.3 : 1); only lighter community colours (Yellow,
+ * Neutral) flip to Night.
+ */
+export function onTone(hex: string): string {
+  return whiteContrast(hex) < 2.2 ? NIGHT : WHITE
+}
+
 // ─── Rounding presets ─────────────────────────────────────────────────────
+// `scale` multiplies every brand radius; `pill` is the radius of pill-shaped
+// controls (buttons, chips, badges). Full is the brand's own shape.
 
 export const ROUNDING_OPTIONS = ['None', 'Small', 'Medium', 'Full'] as const
 export type RoundingOption = (typeof ROUNDING_OPTIONS)[number]
 
-export const ROUNDING_VALUES: Record<RoundingOption, string> = {
-  None: '0rem',
-  Small: '0.375rem',
-  Medium: '0.75rem',
-  Full: '1.5rem'
+export const ROUNDING_VALUES: Record<
+  RoundingOption,
+  { scale: string; pill: string }
+> = {
+  None: { scale: '0', pill: '0px' },
+  Small: { scale: '0.4', pill: '8px' },
+  Medium: { scale: '0.7', pill: '14px' },
+  Full: { scale: '1', pill: '999px' }
 }
 
 export const COLOR_STORAGE_KEY = 'lawallet-theme-color'
 export const ROUNDING_STORAGE_KEY = 'lawallet-theme-rounding'
-export const DEFAULT_PRESET = THEME_PRESETS[4] // Green (matches Figma design system)
-export const DEFAULT_ROUNDING: RoundingOption = 'Medium'
+export const DEFAULT_PRESET = THEME_PRESETS[0] // Lightning, the brand's default tone
+export const DEFAULT_ROUNDING: RoundingOption = 'Full'
 
-/** The CSS custom properties a preset sets on `<html>`. */
+/** The CSS custom properties a preset sets on `<html>` (see globals.css). */
 export function presetVars(preset: ThemePreset): Record<string, string> {
+  const light = mix(preset.hex, 255, 0.3)
   return {
-    '--primary': preset.primary,
-    '--primary-foreground': preset.primaryForeground,
-    '--ring': preset.ring,
-    '--sidebar-primary': preset.primary,
-    '--sidebar-primary-foreground': preset.primaryForeground,
-    '--sidebar-ring': preset.ring,
-    // Theme button gradient stops
-    '--theme-200': preset.theme200,
-    '--theme-300': preset.theme300,
-    '--theme-400': preset.theme400
+    '--lw-brand': preset.hex,
+    '--lw-brand-rgb': toRgb(preset.hex).join(' '),
+    '--lw-brand-light': toHex(light),
+    '--lw-brand-pool-rgb': preset.pool ?? light.join(' '),
+    '--lw-brand-on': onTone(preset.hex)
   }
+}
+
+/** The CSS custom properties a rounding option sets on `<html>`. */
+export function roundingVars(option: RoundingOption): Record<string, string> {
+  const { scale, pill } = ROUNDING_VALUES[option]
+  return { '--lw-round': scale, '--lw-round-pill': pill }
 }
 
 /**
@@ -143,13 +119,16 @@ export function themeBootScript(): string {
   const presets = Object.fromEntries(
     THEME_PRESETS.map(p => [p.hex, presetVars(p)])
   )
+  const roundings = Object.fromEntries(
+    ROUNDING_OPTIONS.map(o => [o, roundingVars(o)])
+  )
   return `(function(){try{var P=${JSON.stringify(presets)},R=${JSON.stringify(
-    ROUNDING_VALUES
+    roundings
   )},s=document.documentElement.style,c=localStorage.getItem(${JSON.stringify(
     COLOR_STORAGE_KEY
   )}),r=localStorage.getItem(${JSON.stringify(
     ROUNDING_STORAGE_KEY
   )}),p=(c&&P[c])||P[${JSON.stringify(
     DEFAULT_PRESET.hex
-  )}];for(var k in p)s.setProperty(k,p[k]);if(r&&R[r])s.setProperty('--radius',R[r])}catch(e){}})()`
+  )}],k;for(k in p)s.setProperty(k,p[k]);if(r&&R[r])for(k in R[r])s.setProperty(k,R[r][k])}catch(e){}})()`
 }

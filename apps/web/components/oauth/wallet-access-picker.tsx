@@ -1,7 +1,7 @@
 'use client'
 
 import Image from 'next/image'
-import { Layers, Wallet } from 'lucide-react'
+import { CircleAlert, Layers, Wallet, WifiOff } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Fieldset, FieldsetLegend } from '@/components/ui/field'
@@ -32,8 +32,13 @@ export function walletSelectionValid(selection: WalletSelection): boolean {
   return selection === null || selection.length > 0
 }
 
+// A choice as a panel: glass until chosen, then tinted in the page's tone
+// (the same recipe as CheckboxCard).
 const OPTION =
-  'flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50'
+  'flex cursor-pointer select-none items-start gap-3 rounded-xl p-4 transition-[scale,background-color] active:scale-[0.985] active:duration-80 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-40'
+const OPTION_ON = 'lw-tint'
+const OPTION_OFF = 'bg-white/5 inset-ring inset-ring-white/8 hover:bg-white/8'
+const LEGEND = 'mb-3 text-[15px]'
 
 /**
  * Picks which of the account's wallets an MCP connection may use: all of
@@ -70,23 +75,22 @@ export function WalletAccessPicker({
 
   if (loading && wallets.length === 0) {
     return (
-      <Fieldset className="gap-2">
-        <FieldsetLegend className="mb-2 text-sm">
-          Wallets it can use
-        </FieldsetLegend>
-        <Skeleton className="h-16 w-full rounded-lg" />
-        <Skeleton className="h-16 w-full rounded-lg" />
+      <Fieldset className="gap-2.5">
+        <FieldsetLegend className={LEGEND}>Wallets it can use</FieldsetLegend>
+        {/* Both blocks breathe as one: a single loop in view. */}
+        <div aria-hidden className="flex animate-pulse flex-col gap-2.5">
+          <Skeleton className="h-[68px] w-full animate-none rounded-xl" />
+          <Skeleton className="h-[68px] w-full animate-none rounded-xl" />
+        </div>
       </Fieldset>
     )
   }
 
   if (wallets.length === 0) {
     return (
-      <Fieldset className="gap-2">
-        <FieldsetLegend className="mb-2 text-sm">
-          Wallets it can use
-        </FieldsetLegend>
-        <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+      <Fieldset className="gap-2.5">
+        <FieldsetLegend className={LEGEND}>Wallets it can use</FieldsetLegend>
+        <p className="lw-inset text-pretty rounded-2xl p-4 text-sm leading-snug text-muted-foreground">
           You have no wallets yet. The app will be able to use the wallets you
           add later; you can narrow this under Connected apps.
         </p>
@@ -95,59 +99,37 @@ export function WalletAccessPicker({
   }
 
   return (
-    <Fieldset className="gap-2">
-      <FieldsetLegend className="mb-2 text-sm">
-        Wallets it can use
-      </FieldsetLegend>
+    <Fieldset className="gap-2.5">
+      <FieldsetLegend className={LEGEND}>Wallets it can use</FieldsetLegend>
       <RadioGroup
         value={mode}
         onValueChange={setMode}
         disabled={disabled}
         aria-label="Wallet access"
-        className="grid-cols-1 sm:grid-cols-2"
+        className="grid-cols-1 gap-2.5 sm:grid-cols-2"
       >
         <label
-          className={cn(
-            OPTION,
-            mode === 'selected'
-              ? 'border-primary bg-accent'
-              : 'border-border bg-background'
-          )}
+          className={cn(OPTION, mode === 'selected' ? OPTION_ON : OPTION_OFF)}
         >
-          <RadioGroupItem
-            value="selected"
-            className="mt-0.5"
-            aria-label="Only selected wallets"
-          />
-          <span className="flex flex-col gap-0.5">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              <Wallet className="size-3.5" />
+          <RadioGroupItem value="selected" aria-label="Only selected wallets" />
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="flex items-center gap-1.5 text-[15px] font-semibold leading-snug text-foreground">
+              <Wallet aria-hidden className="size-4 shrink-0 text-tone-light" />
               Only selected
             </span>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-[13px] leading-snug text-muted-foreground">
               Pick the wallets below.
             </span>
           </span>
         </label>
-        <label
-          className={cn(
-            OPTION,
-            mode === 'all'
-              ? 'border-primary bg-accent'
-              : 'border-border bg-background'
-          )}
-        >
-          <RadioGroupItem
-            value="all"
-            className="mt-0.5"
-            aria-label="All wallets"
-          />
-          <span className="flex flex-col gap-0.5">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              <Layers className="size-3.5" />
+        <label className={cn(OPTION, mode === 'all' ? OPTION_ON : OPTION_OFF)}>
+          <RadioGroupItem value="all" aria-label="All wallets" />
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="flex items-center gap-1.5 text-[15px] font-semibold leading-snug text-foreground">
+              <Layers aria-hidden className="size-4 shrink-0 text-tone-light" />
               All wallets
             </span>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-[13px] leading-snug text-muted-foreground">
               Includes wallets you add later.
             </span>
           </span>
@@ -158,7 +140,7 @@ export function WalletAccessPicker({
       {mode === 'selected' && (
         <ul
           aria-label="Your wallets"
-          className="flex flex-col overflow-hidden rounded-lg border"
+          className="lw-inset animate-fade flex flex-col divide-y divide-white/6 overflow-hidden rounded-2xl"
         >
           {wallets.map(wallet => (
             <WalletRow
@@ -174,12 +156,13 @@ export function WalletAccessPicker({
       <p
         aria-live="polite"
         className={cn(
-          'text-xs',
-          walletSelectionValid(value)
-            ? 'text-muted-foreground'
-            : 'text-destructive'
+          'flex items-start gap-1.5 text-[13px] leading-snug',
+          walletSelectionValid(value) ? 'text-muted-foreground' : 'text-danger'
         )}
       >
+        {!walletSelectionValid(value) && (
+          <CircleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
+        )}
         {value === null
           ? `The app can use all ${wallets.length} of your wallets, and any you add later.`
           : value.length === 0
@@ -197,7 +180,7 @@ export function WalletAccessPicker({
  */
 function WalletTypeIcon({ lncurl }: { lncurl: boolean }) {
   return (
-    <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
+    <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/8">
       <Image
         src={lncurl ? '/logos/wallet-lncurl.svg' : '/logos/wallet-nwc.png'}
         alt={lncurl ? 'LNCurl' : 'NWC'}
@@ -226,11 +209,11 @@ function WalletRow({
   )
 
   return (
-    <li className="border-b border-border/60 last:border-b-0">
+    <li>
       <label
         className={cn(
-          'flex cursor-pointer items-center gap-3 bg-background px-3 py-2.5 transition-colors hover:bg-accent/50',
-          checked && 'bg-accent/60',
+          'flex min-h-16 cursor-pointer items-center gap-3 px-4 py-3 transition-colors hover:bg-white/5',
+          checked && 'bg-primary/10 hover:bg-primary/14',
           disabled && 'cursor-not-allowed'
         )}
       >
@@ -242,19 +225,17 @@ function WalletRow({
         />
         <WalletTypeIcon lncurl={wallet.provider === 'lncurl'} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium text-foreground">
+          <span className="truncate text-[15px] font-medium text-foreground">
             {wallet.name}
           </span>
           {/* The icon shows the kind (NWC or LNCurl); badges only add state. */}
           {(wallet.isDefault || !active) && (
             <span className="flex flex-wrap items-center gap-1">
-              {wallet.isDefault && (
-                <Badge className="px-1.5 py-0 text-[10px]">Primary</Badge>
-              )}
+              {wallet.isDefault && <Badge variant="tone">Primary</Badge>}
               {!active && (
                 <Badge
                   variant="outline"
-                  className="px-1.5 py-0 text-[10px] text-muted-foreground"
+                  className="capitalize text-muted-foreground"
                 >
                   {wallet.status.toLowerCase()}
                 </Badge>
@@ -262,18 +243,25 @@ function WalletRow({
             </span>
           )}
         </span>
-        <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 text-right text-[13px] tabular-nums text-muted-foreground">
           {!active ? null : loading && !balance ? (
-            <Skeleton className="h-3.5 w-14" />
+            // Still on purpose: a shimmer per row would be a wall of loops.
+            <span
+              aria-hidden
+              className="block h-3.5 w-14 rounded-md bg-white/7"
+            />
           ) : balance && balance.reachable !== false ? (
             <>
-              <span className="text-sm font-medium text-foreground">
+              <span className="text-[15px] font-semibold text-foreground">
                 {balance.balanceSats.toLocaleString()}
               </span>{' '}
               sats
             </>
           ) : (
-            'Offline'
+            <span className="inline-flex items-center gap-1.5 text-subtle">
+              <WifiOff aria-hidden className="size-3.5" />
+              Offline
+            </span>
           )}
         </span>
       </label>

@@ -3,7 +3,13 @@
 import React, { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { ChevronLeft, RefreshCw, Star, Wallet } from 'lucide-react'
+import {
+  ChevronRight,
+  RefreshCw,
+  Star,
+  TriangleAlert,
+  Wallet
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -13,6 +19,10 @@ import { Switch } from '@/components/ui/switch'
 import { CreateRemoteWalletDialog } from '@/components/admin/create-remote-wallet-dialog'
 import { CreateProxyWalletDialog } from '@/components/wallet/create-proxy-wallet-dialog'
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
+import {
+  SettingsEmpty,
+  SettingsHeader
+} from '@/components/wallet/settings/settings-ui'
 import {
   useRemoteWalletMutations,
   useRemoteWallets,
@@ -81,21 +91,11 @@ export function RemoteWalletsScreen() {
   }
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
-      <header className="sticky top-0 z-20 grid h-14 grid-cols-3 items-center bg-background/80 px-3 backdrop-blur-xl">
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="flex h-9 w-fit items-center gap-1.5 rounded-full bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-        >
-          <ChevronLeft className="size-4" />
-          {t.common.back}
-        </button>
-        <h1 className="text-center text-base font-semibold text-foreground">
-          {t.settings.remoteWallets}
-        </h1>
-        <span aria-hidden />
-      </header>
+    <div className="flex flex-1 flex-col pb-36">
+      <SettingsHeader
+        title={t.settings.remoteWallets}
+        onBack={() => router.back()}
+      />
 
       <main className="flex flex-1 flex-col gap-4 px-4 pt-4">
         {loading && !wallets ? (
@@ -106,7 +106,9 @@ export function RemoteWalletsScreen() {
           <EmptyState onCreated={refetch} />
         ) : (
           <>
-            <div className="flex flex-wrap justify-end gap-2">
+            {/* Side by side when both fit at their natural width; stacked on a
+                narrow phone or with longer labels. */}
+            <div className="flex flex-wrap gap-2 *:flex-auto">
               <CreateProxyWalletDialog
                 wallets={sortedWallets}
                 onChanged={refetch}
@@ -114,7 +116,7 @@ export function RemoteWalletsScreen() {
               <CreateRemoteWalletDialog onCreated={refetch} />
             </div>
             <section
-              className="flex flex-col gap-3"
+              className="stagger-in flex flex-col gap-3"
               aria-label={t.settings.remoteWallets}
             >
               {sortedWallets.map(wallet => (
@@ -138,6 +140,10 @@ export function RemoteWalletsScreen() {
   )
 }
 
+/**
+ * One wallet, after the kit's wallet deck: a 24px card with a 44px tile. The
+ * primary wallet is lit in the page tone; the others sit on a plain card.
+ */
 function WalletRow({
   wallet,
   pending,
@@ -162,34 +168,64 @@ function WalletRow({
   const active = wallet.status === 'ACTIVE'
   const primary = wallet.isDefault
   const canSetPrimary = !wallet.isDefault && active
-  const statusToggleDisabled = rowPending
+  const showMeta = primary || Boolean(wallet.provider) || canSetPrimary
 
-  if (!primary) {
-    return (
-      <article
-        className={cn(
-          'flex items-center gap-3 rounded-xl bg-card p-3 ring-1 ring-border/40 transition-opacity duration-200',
-          !active && 'opacity-70'
-        )}
-      >
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
+  return (
+    <article
+      className={cn(
+        'flex flex-col gap-3 rounded-2xl p-4',
+        primary ? 'lw-tint' : 'lw-card'
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden
+          className={cn(
+            'flex size-11 shrink-0 items-center justify-center rounded-lg transition-opacity duration-200',
+            primary
+              ? 'bg-primary/25 text-tone-light'
+              : 'bg-white/8 text-foreground',
+            !active && 'opacity-50'
+          )}
+        >
           <Wallet className="size-5" />
         </span>
         <Link
           href={`/wallet/settings/remote-wallets/${wallet.id}`}
-          className="min-w-0 flex-1 rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="group flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md py-1"
         >
-          <h2 className="truncate text-base font-semibold text-foreground">
-            {wallet.name}
-          </h2>
-          <p className="truncate text-xs text-muted-foreground">{updated}</p>
-          {wallet.provider && (
-            <div className="mt-1 flex">
-              <Badge variant="secondary">LNCurl</Badge>
-            </div>
-          )}
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h2
+              className={cn(
+                'truncate text-base font-semibold transition-colors',
+                active ? 'text-foreground' : 'text-muted-foreground'
+              )}
+            >
+              {wallet.name}
+            </h2>
+            <p className="truncate text-[13px] text-muted-foreground">
+              {updated}
+            </p>
+          </div>
+          <ChevronRight className="size-4 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5" />
         </Link>
-        <div className="flex shrink-0 items-center gap-2">
+        <Switch
+          checked={active}
+          disabled={rowPending}
+          aria-label={active ? l.disable(wallet.name) : l.enable(wallet.name)}
+          onCheckedChange={onToggleStatus}
+        />
+      </div>
+
+      {showMeta && (
+        <div className="flex flex-wrap items-center gap-2 pl-14">
+          {primary && (
+            <Badge variant="tone">
+              <Star className="size-3" />
+              {l.primary}
+            </Badge>
+          )}
+          {wallet.provider && <Badge variant="secondary">LNCurl</Badge>}
           {canSetPrimary && (
             <Button
               type="button"
@@ -197,64 +233,19 @@ function WalletRow({
               size="sm"
               disabled={rowPending}
               onClick={onSetPrimary}
+              // The pill is 34px; the pseudo-element makes the target 46.
+              className="relative ml-auto after:absolute after:inset-x-0 after:-inset-y-1.5"
             >
               {pending?.id === wallet.id && pending.action === 'primary' ? (
-                <Spinner data-icon="inline-start" size={16} />
+                <Spinner size={16} />
               ) : (
-                <Star data-icon="inline-start" />
+                <Star />
               )}
               {l.setPrimary}
             </Button>
           )}
-          <Switch
-            checked={active}
-            disabled={rowPending}
-            aria-label={active ? l.disable(wallet.name) : l.enable(wallet.name)}
-            onCheckedChange={onToggleStatus}
-          />
         </div>
-      </article>
-    )
-  }
-
-  return (
-    <article
-      className={cn(
-        'flex flex-col bg-card transition-[opacity,box-shadow,transform] duration-200',
-        'gap-4 rounded-2xl p-4 shadow-[0_20px_70px_-42px_hsl(var(--primary))] ring-1 ring-primary/50',
-        !active && 'opacity-70'
       )}
-    >
-      <div className="flex items-start gap-3">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
-          <Wallet className="size-5" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <div className="flex min-w-0 items-start justify-between gap-3">
-            <Link
-              href={`/wallet/settings/remote-wallets/${wallet.id}`}
-              className="min-w-0 rounded-lg focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <h2 className="truncate text-base font-semibold text-foreground">
-                {wallet.name}
-              </h2>
-              <p className="text-xs text-muted-foreground">{updated}</p>
-            </Link>
-            <Switch
-              checked={active}
-              disabled={statusToggleDisabled}
-              aria-label={
-                active ? l.disable(wallet.name) : l.enable(wallet.name)
-              }
-              onCheckedChange={onToggleStatus}
-            />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {wallet.isDefault && <Badge>{l.primary}</Badge>}
-            {wallet.provider && <Badge variant="secondary">LNCurl</Badge>}
-          </div>
-        </div>
-      </div>
     </article>
   )
 }
@@ -262,20 +253,22 @@ function WalletRow({
 function WalletSkeleton() {
   const l = useT().remoteWallets.list
   return (
-    <section className="flex flex-col gap-3" aria-label={l.loading}>
+    // The whole list breathes as one: a single loop, not one per bone.
+    <section
+      className="flex animate-pulse flex-col gap-3"
+      aria-label={l.loading}
+    >
       {Array.from({ length: 3 }).map((_, index) => (
         <div
           key={index}
-          className="flex flex-col gap-4 rounded-2xl bg-card p-4"
+          className="lw-card flex items-center gap-3 rounded-2xl p-4"
         >
-          <div className="flex gap-3">
-            <Skeleton className="size-11 rounded-xl" />
-            <div className="flex flex-1 flex-col gap-2">
-              <Skeleton className="h-5 w-32" />
-              <Skeleton className="h-4 w-44" />
-            </div>
+          <Skeleton className="size-11 animate-none rounded-lg" />
+          <div className="flex flex-1 flex-col gap-2">
+            <Skeleton className="h-5 w-32 animate-none" />
+            <Skeleton className="h-4 w-44 animate-none" />
           </div>
-          <Skeleton className="h-10 w-full rounded-xl" />
+          <Skeleton className="h-6 w-11 animate-none rounded-pill" />
         </div>
       ))}
     </section>
@@ -285,39 +278,31 @@ function WalletSkeleton() {
 function EmptyState({ onCreated }: { onCreated: () => Promise<void> }) {
   const l = useT().remoteWallets.list
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-card/40 px-6 py-12 text-center">
-      <div className="flex size-12 items-center justify-center rounded-full bg-card ring-1 ring-border/50">
-        <Wallet className="size-6 text-muted-foreground" />
-      </div>
-      <div className="flex flex-col gap-1">
-        <h2 className="text-base font-semibold text-foreground">
-          {l.emptyTitle}
-        </h2>
-        <p className="max-w-64 text-sm leading-relaxed text-muted-foreground">
-          {l.emptyBody}
-        </p>
-      </div>
+    <SettingsEmpty
+      icon={<Wallet />}
+      title={l.emptyTitle}
+      body={l.emptyBody}
+      className="animate-fade"
+    >
       <CreateRemoteWalletDialog onCreated={onCreated} />
-    </div>
+    </SettingsEmpty>
   )
 }
 
 function ErrorState({ onRetry }: { onRetry: () => Promise<void> }) {
   const t = useT()
   return (
-    <div className="flex flex-col items-center gap-4 rounded-2xl bg-card px-6 py-10 text-center">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-base font-semibold text-foreground">
-          {t.remoteWallets.list.errorTitle}
-        </h2>
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          {t.remoteWallets.list.tryAgain}
-        </p>
-      </div>
-      <Button type="button" variant="outline" onClick={() => void onRetry()}>
-        <RefreshCw data-icon="inline-start" />
+    <SettingsEmpty
+      icon={<TriangleAlert />}
+      tone="danger"
+      title={t.remoteWallets.list.errorTitle}
+      body={t.remoteWallets.list.tryAgain}
+      className="animate-fade"
+    >
+      <Button type="button" variant="secondary" onClick={() => void onRetry()}>
+        <RefreshCw />
         {t.common.retry}
       </Button>
-    </div>
+    </SettingsEmpty>
   )
 }

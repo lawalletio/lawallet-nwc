@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Fingerprint } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, type ButtonProps } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { createNsecSigner } from '@/lib/client/nostr-signer'
@@ -27,6 +28,8 @@ interface PasskeyLoginButtonProps {
   onSuccess?: () => void
   label?: string
   variant?: ButtonProps['variant']
+  /** `lg` where this is the screen's main action. */
+  size?: ButtonProps['size']
   className?: string
   /** Renders the cross-device hint copy under the button. */
   showCrossDeviceHint?: boolean
@@ -60,6 +63,7 @@ export function PasskeyLoginButton({
   onSuccess,
   label,
   variant = 'default',
+  size,
   className,
   showCrossDeviceHint = false,
   disabled = false,
@@ -117,16 +121,17 @@ export function PasskeyLoginButton({
       <Button
         type="button"
         variant={variant}
+        size={size}
         className={className}
         onClick={handleClick}
         disabled={busy || disabled}
       >
-        {busy ? <Spinner size={16} /> : <Fingerprint className="size-4" />}
+        {busy ? <Spinner size={16} /> : <Fingerprint />}
         {busy ? t.auth.waitingForDevice : buttonLabel}
       </Button>
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
       {showCrossDeviceHint && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] leading-snug text-muted-foreground">
           {t.auth.crossDeviceHint}
         </p>
       )}

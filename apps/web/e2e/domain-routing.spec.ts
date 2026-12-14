@@ -251,7 +251,7 @@ test('verified .well-known rewrite clears domain setup alerts', async ({
   await expect(
     adminPage.getByRole('button', { name: /Fix domain/i })
   ).toHaveCount(0)
-  await expect(adminPage.getByText('Setup Domain')).toHaveCount(0)
+  await expect(adminPage.getByText('Set up domain')).toHaveCount(0)
 
   await adminPage.goto('/admin/cards')
   await expect(adminPage.getByText('Configure your domain')).toHaveCount(0)

@@ -78,7 +78,7 @@ export default function AdminDashboardPage() {
           so a redundant "Home" heading is omitted (chromeless topbar). */}
       <AdminTopbar />
 
-      <div className="px-4 py-6 sm:px-6 flex flex-col gap-6">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-4 sm:px-6 sm:py-6 lg:p-8">
         {/* Hard gate: render nothing downstream until `/api/users/me`
             resolves successfully. Prevents flashing wrong empty states and
             stat cards full of `null` when the API / DB is unreachable. The
@@ -101,7 +101,7 @@ export default function AdminDashboardPage() {
             />
 
             {me?.lightningAddress && (
-              <div className="flex flex-col items-center gap-4 py-2">
+              <section className="lw-tint flex animate-fade flex-col items-center gap-5 rounded-3xl px-4 py-8 sm:py-10">
                 <IdentityCircles />
                 <LightningAddressHero
                   address={me.lightningAddress}
@@ -109,7 +109,7 @@ export default function AdminDashboardPage() {
                     me.lightningAddress.split('@')[0]
                   )}`}
                 />
-              </div>
+              </section>
             )}
 
             {/* IDLE / ALIAS primary addresses don't use NWC — swap the
@@ -151,7 +151,7 @@ export default function AdminDashboardPage() {
               ) : null
             ) : (
               <>
-                <div className="grid grid-cols-3 gap-2 sm:gap-4">
+                <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3">
                   <StatCard
                     title="Total users"
                     value={userCounts?.total}
@@ -162,7 +162,7 @@ export default function AdminDashboardPage() {
                   <StatCard
                     title="Volume"
                     value={volume?.total?.toLocaleString()}
-                    unit="SATs"
+                    unit="sats"
                     badge={{ label: 'Estimated' }}
                     description="Economic activity, not confirmed."
                     loading={volumeLoading}
@@ -170,19 +170,24 @@ export default function AdminDashboardPage() {
                   <StatCard
                     title="System"
                     value={systemStatus?.status}
-                    badge={{ label: 'Stable' }}
+                    badge={{ label: 'Stable', variant: 'success' }}
                     description={systemStatus?.lastIncident}
                     loading={systemLoading}
+                    className="max-lg:col-span-2"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                  <div className="flex flex-col gap-2">
-                    <h3 className="text-lg font-semibold">Recent Onboarding</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Latest user registrations and card pairings.
-                    </p>
-                    <div className="rounded-md border">
+                  <section className="lw-card flex min-w-0 flex-col rounded-3xl">
+                    <header className="flex flex-col gap-1.5 p-4 pb-3 sm:p-6 sm:pb-4">
+                      <h2 className="text-lg font-bold tracking-tight">
+                        Recent onboarding
+                      </h2>
+                      <p className="text-sm text-muted-foreground">
+                        Latest user registrations and card pairings.
+                      </p>
+                    </header>
+                    <div className="mx-2 mb-2 min-w-0 overflow-hidden rounded-2xl sm:mx-3 sm:mb-3">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -195,9 +200,9 @@ export default function AdminDashboardPage() {
                             <TableRow>
                               <TableCell
                                 colSpan={2}
-                                className="text-center text-muted-foreground py-8"
+                                className="py-10 text-center text-muted-foreground"
                               >
-                                No data available
+                                Nothing here yet
                               </TableCell>
                             </TableRow>
                           ) : (
@@ -217,16 +222,18 @@ export default function AdminDashboardPage() {
                         </TableBody>
                       </Table>
                     </div>
-                  </div>
+                  </section>
 
-                  <div className="flex flex-col gap-2">
-                    <h3 className="text-lg font-semibold">
-                      Recent Transactions
-                    </h3>
-                    <p className="text-sm text-muted-foreground">
-                      Latest economic activity across the platform.
-                    </p>
-                    <div className="rounded-md border">
+                  <section className="lw-card flex min-w-0 flex-col rounded-3xl">
+                    <header className="flex flex-col gap-1.5 p-4 pb-3 sm:p-6 sm:pb-4">
+                      <h2 className="text-lg font-bold tracking-tight">
+                        Recent transactions
+                      </h2>
+                      <p className="text-sm text-muted-foreground">
+                        Latest economic activity across the platform.
+                      </p>
+                    </header>
+                    <div className="mx-2 mb-2 min-w-0 overflow-hidden rounded-2xl sm:mx-3 sm:mb-3">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -241,9 +248,9 @@ export default function AdminDashboardPage() {
                             <TableRow>
                               <TableCell
                                 colSpan={4}
-                                className="text-center text-muted-foreground py-8"
+                                className="py-10 text-center text-muted-foreground"
                               >
-                                No data available
+                                Nothing here yet
                               </TableCell>
                             </TableRow>
                           ) : (
@@ -267,8 +274,8 @@ export default function AdminDashboardPage() {
                                       {tx.method}
                                     </Badge>
                                   </TableCell>
-                                  <TableCell className="text-right text-sm">
-                                    {tx.amount.toLocaleString()} SATs
+                                  <TableCell className="text-right text-sm font-medium tabular-nums">
+                                    {tx.amount.toLocaleString()} sats
                                   </TableCell>
                                 </TableRow>
                               )
@@ -277,7 +284,7 @@ export default function AdminDashboardPage() {
                         </TableBody>
                       </Table>
                     </div>
-                  </div>
+                  </section>
                 </div>
               </>
             )}

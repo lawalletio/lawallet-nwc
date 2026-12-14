@@ -98,12 +98,12 @@ function MobilePageTopbar({
   return (
     <div className="flex flex-col">
       {/* Logo bar: logo left + hamburger right */}
-      <div className="flex items-center justify-between px-4 sm:px-6 h-[56px]">
-        <BrandLogotype width={100} height={24} className="h-6 w-auto" />
+      <div className="flex h-14 items-center justify-between pl-4 pr-2 sm:pl-6 sm:pr-4">
+        <BrandLogotype width={110} height={26} className="h-[26px] w-auto" />
         <button
           aria-label="Open navigation"
           onClick={() => setOpenMobile(true)}
-          className="flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+          className="flex size-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground active:bg-white/14"
         >
           <Menu className="size-5" />
         </button>
@@ -112,17 +112,23 @@ function MobilePageTopbar({
       {/* Page header: title + subtitle stacked above the actions. On mobile
           the actions cluster (which can be several buttons wide) gets its own
           row below the title so it never crowds or overlaps the heading;
-          `flex-wrap` lets the buttons wrap on narrow screens. */}
+          the row scrolls sideways on narrow screens. */}
       {(title || subtitle || actions) && (
-        <div className="flex flex-col gap-3 px-4 sm:px-6 py-3">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            {title && <h1 className="text-base font-semibold">{title}</h1>}
-            {subtitle && (
-              <p className="text-sm text-muted-foreground">{subtitle}</p>
-            )}
-          </div>
+        <div className="flex flex-col gap-4 px-4 pb-4 pt-2 sm:px-6">
+          {(title || subtitle) && (
+            <div className="flex min-w-0 flex-col gap-1">
+              {title && (
+                <h1 className="text-2xl font-extrabold leading-tight tracking-[-0.03em]">
+                  {title}
+                </h1>
+              )}
+              {subtitle && (
+                <p className="text-sm text-muted-foreground">{subtitle}</p>
+              )}
+            </div>
+          )}
           {actions && (
-            <div className="-mx-4 sm:-mx-6 flex items-center gap-2 overflow-x-auto px-4 sm:px-6 *:shrink-0">
+            <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 py-1 *:shrink-0 sm:-mx-6 sm:px-6">
               {actions}
             </div>
           )}
@@ -131,16 +137,18 @@ function MobilePageTopbar({
 
       {/* Tabs */}
       {tabs && tabs.length > 0 && (
-        <div className="flex items-center gap-1 px-4 sm:px-6 py-1 border-b border-border overflow-x-auto">
+        <div className="lw-hairline flex items-center gap-1 overflow-x-auto border-b px-4 pb-3 sm:px-6">
           {tabs.map(tab => (
             <button
               key={tab.label}
               onClick={tab.onClick}
+              aria-current={tab.active ? 'true' : undefined}
               className={cn(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 text-sm whitespace-nowrap rounded-md transition-colors',
+                // The row scrolls, so it clips: draw the focus ring inside.
+                'inline-flex h-11 items-center gap-1.5 whitespace-nowrap rounded-pill px-4 text-sm font-semibold transition-colors focus-visible:-outline-offset-2',
                 tab.active
-                  ? 'bg-secondary text-secondary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-white/10 text-foreground'
+                  : 'text-muted-foreground hover:bg-white/5 hover:text-foreground'
               )}
             >
               {tab.label}

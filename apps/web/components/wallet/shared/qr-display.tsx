@@ -14,7 +14,8 @@ import { cn } from '@/lib/utils'
 // because it renders client-only anyway.
 const QrCodeLazy = dynamic(() => import('./qr-code-lazy'), {
   ssr: false,
-  loading: () => <Skeleton className="size-full rounded-md" />
+  // On the white tile, so the placeholder is ink rather than glass.
+  loading: () => <Skeleton className="size-full rounded-md bg-black/8" />
 })
 
 interface QrDisplayProps {
@@ -88,8 +89,10 @@ export function QrDisplay({
   const canShare = typeof navigator !== 'undefined' && 'share' in navigator
 
   return (
-    <div className={cn('flex flex-col items-center gap-4', className)}>
-      <div className="relative rounded-2xl bg-white p-4 shadow-lg">
+    <div className={cn('flex flex-col items-center gap-5', className)}>
+      {/* The kit's QR tile: white, 16px of quiet zone, no shadow. It arrives
+      once, on the pop curve. */}
+      <div className="relative animate-pop rounded-3xl bg-white p-4">
         <div style={{ width: size, height: size }}>
           <QrCodeLazy
             value={encoded}
@@ -102,7 +105,7 @@ export function QrDisplay({
         {centerImage && (
           <div
             aria-hidden
-            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full border-[3px] border-white bg-white shadow-md"
+            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full border-[3px] border-white bg-white"
             style={{ width: overlaySize, height: overlaySize }}
           >
             <img
@@ -117,7 +120,7 @@ export function QrDisplay({
       </div>
 
       {caption && (
-        <p className="text-center text-sm text-muted-foreground break-all px-4">
+        <p className="break-all px-4 text-center font-mono text-sm text-muted-foreground">
           {caption}
         </p>
       )}
@@ -129,7 +132,7 @@ export function QrDisplay({
           onClick={copy}
           className="flex-1"
         >
-          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {copied ? <Check className="text-success" /> : <Copy />}
           {copied ? t.common.copied : t.common.copy}
         </Button>
         {canShare && (
@@ -139,7 +142,7 @@ export function QrDisplay({
             onClick={share}
             className="flex-1"
           >
-            <Share2 className="size-4" />
+            <Share2 />
             {t.common.share}
           </Button>
         )}

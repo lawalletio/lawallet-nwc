@@ -7,7 +7,16 @@ import {
   type ReactNode
 } from 'react'
 import dynamic from 'next/dynamic'
-import { ClipboardPaste, ExternalLink, Nfc, QrCode, Wallet } from 'lucide-react'
+import {
+  ArrowDownToLine,
+  CircleAlert,
+  ClipboardPaste,
+  ExternalLink,
+  Nfc,
+  QrCode,
+  Wallet
+} from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InputWithQrScanner } from '@/components/ui/input-with-qr-scanner'
 import { Label } from '@/components/ui/label'
@@ -16,6 +25,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { InlineAuth } from '@/components/activate/inline-auth'
 import { useAuth } from '@/components/admin/auth-context'
+import { ErrorLine } from '@/components/wallet/onboarding/auth-screen'
 import { QrDisplay } from '@/components/wallet/shared/qr-display'
 import { ApiClientError } from '@/lib/client/api-client'
 import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
@@ -33,6 +43,7 @@ import {
   type ClaimDestination
 } from '@/lib/client/withdraw-destination'
 import type { ClaimWithdrawLinkRequest } from '@/lib/validation/schemas'
+import { cn } from '@/lib/utils'
 
 const LoginModal = dynamic(
   () => import('@/components/admin/login-modal').then(m => m.LoginModal),
@@ -98,87 +109,93 @@ export function ClaimMethods({
 
   return (
     <div className="relative">
-      <Tabs
-        defaultValue="wallet"
-        onValueChange={() => setError(null)}
-        className="w-full"
+      {/* While a claim runs the methods step back (opacity only) and the
+          status floats over them as a toast-like pill: no scrim, no blur. */}
+      <div
+        className={cn('transition-opacity duration-200', busy && 'opacity-20')}
       >
-        <TabsList
-          className="grid h-auto w-full gap-1 p-1"
-          style={{ gridTemplateColumns: `repeat(${nfc ? 4 : 3}, 1fr)` }}
+        <Tabs
+          defaultValue="wallet"
+          onValueChange={() => setError(null)}
+          className="w-full"
         >
-          <MethodTrigger
-            value="wallet"
-            icon={<Wallet />}
-            label={t.methods.wallet}
-          />
-          <MethodTrigger
-            value="paste"
-            icon={<ClipboardPaste />}
-            label={t.methods.paste}
-          />
-          {nfc && (
-            <MethodTrigger value="nfc" icon={<Nfc />} label={t.methods.nfc} />
-          )}
-          <MethodTrigger
-            value="external"
-            icon={<QrCode />}
-            label={t.methods.external}
-          />
-        </TabsList>
+          <TabsList
+            className="grid w-full items-stretch"
+            style={{ gridTemplateColumns: `repeat(${nfc ? 4 : 3}, 1fr)` }}
+          >
+            <MethodTrigger
+              value="wallet"
+              icon={<Wallet />}
+              label={t.methods.wallet}
+            />
+            <MethodTrigger
+              value="paste"
+              icon={<ClipboardPaste />}
+              label={t.methods.paste}
+            />
+            {nfc && (
+              <MethodTrigger value="nfc" icon={<Nfc />} label={t.methods.nfc} />
+            )}
+            <MethodTrigger
+              value="external"
+              icon={<QrCode />}
+              label={t.methods.external}
+            />
+          </TabsList>
 
-        <div className="mt-5">
-          <Panel value="wallet">
-            <WalletMethod
-              sats={sats}
-              busy={busy}
-              onClaim={walletId => void claim({ method: 'wallet', walletId })}
-            />
-          </Panel>
-          <Panel value="paste">
-            <PasteMethod
-              sats={sats}
-              amountSats={amountSats}
-              busy={busy}
-              onClaim={claimTo}
-            />
-          </Panel>
-          {nfc && (
-            <Panel value="nfc">
-              <NfcMethod busy={busy} onClaim={claimTo} />
+          <div className="mt-6">
+            <Panel value="wallet">
+              <WalletMethod
+                sats={sats}
+                busy={busy}
+                onClaim={walletId => void claim({ method: 'wallet', walletId })}
+              />
             </Panel>
-          )}
-          <Panel value="external">
-            <div className="flex flex-col items-center gap-4">
-              <p className="text-center text-sm text-muted-foreground">
-                {t.external.intro}
-              </p>
-              <QrDisplay value={lnurl} size={220} className="w-full" />
-              <Button asChild variant="outline" className="h-11 w-full gap-2">
-                <a href={`lightning:${lnurl}`}>
-                  <ExternalLink className="size-4" />
-                  {t.external.open}
-                </a>
-              </Button>
-            </div>
-          </Panel>
-        </div>
-      </Tabs>
+            <Panel value="paste">
+              <PasteMethod
+                sats={sats}
+                amountSats={amountSats}
+                busy={busy}
+                onClaim={claimTo}
+              />
+            </Panel>
+            {nfc && (
+              <Panel value="nfc">
+                <NfcMethod busy={busy} onClaim={claimTo} />
+              </Panel>
+            )}
+            <Panel value="external">
+              <div className="flex flex-col items-center gap-5">
+                <p className="text-pretty text-center text-[15px] leading-snug text-muted-foreground">
+                  {t.external.intro}
+                </p>
+                <QrDisplay value={lnurl} size={220} className="w-full" />
+                <Button asChild size="lg" className="w-full">
+                  <a href={`lightning:${lnurl}`}>
+                    <ExternalLink />
+                    {t.external.open}
+                  </a>
+                </Button>
+              </div>
+            </Panel>
+          </div>
+        </Tabs>
 
-      {error && (
-        <p
-          role="alert"
-          className="mt-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-center text-sm text-destructive animate-in fade-in-0 slide-in-from-top-1"
-        >
-          {error}
-        </p>
-      )}
+        {error && (
+          <div className="mt-5">
+            <ErrorLine>{error}</ErrorLine>
+          </div>
+        )}
+      </div>
 
       {busy && (
-        <div className="absolute inset-0 z-10 grid place-items-center rounded-xl bg-background/80 backdrop-blur-sm animate-in fade-in-0">
-          <div className="flex flex-col items-center gap-3" role="status">
-            <Spinner size={32} />
-            <p className="text-sm font-medium">{t.claiming}</p>
+        <div className="absolute inset-0 z-10 grid place-items-center">
+          <div
+            className="lw-float animate-pop flex h-14 items-center gap-3 rounded-pill pl-5 pr-6 text-base font-medium text-foreground"
+            role="status"
+          >
+            <Spinner size={24} className="text-tone-light" />
+            {t.claiming}
           </div>
         </div>
       )}
@@ -220,22 +237,22 @@ function MethodTrigger({
   label: string
 }) {
   return (
+    // Icon over label; a long label wraps to a second line instead of
+    // truncating when NFC makes it four across.
     <TabsTrigger
       value={value}
-      className="flex h-auto flex-col gap-1 px-1 py-2 text-[11px] leading-tight [&_svg]:size-4"
+      className="h-auto flex-col justify-start gap-1.5 whitespace-normal px-1 pb-2.5 pt-2 text-xs leading-tight [&_svg]:size-5"
     >
       {icon}
-      <span className="truncate">{label}</span>
+      <span className="text-balance">{label}</span>
     </TabsTrigger>
   )
 }
 
+/** The primitive's own `animate-fade` brings a panel in. */
 function Panel({ value, children }: { value: string; children: ReactNode }) {
   return (
-    <TabsContent
-      value={value}
-      className="mt-0 animate-in fade-in-0 slide-in-from-bottom-2 duration-300 focus-visible:outline-none"
-    >
+    <TabsContent value={value} className="mt-0 focus-visible:outline-none">
       {children}
     </TabsContent>
   )
@@ -257,8 +274,8 @@ function WalletMethod({
 
   if (status === 'loading') {
     return (
-      <div className="grid place-items-center py-8">
-        <Spinner />
+      <div className="grid place-items-center py-8 text-tone-light">
+        <Spinner size={24} />
       </div>
     )
   }
@@ -301,37 +318,43 @@ function WalletPicker({
     picked ?? active.find(w => w.isDefault)?.id ?? active[0]?.id ?? null
 
   return (
-    <div className="flex flex-col gap-4 animate-in fade-in-0">
+    <div className="animate-fade flex flex-col gap-5">
       {loading && !wallets ? (
         <p className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground">
-          <Spinner size={12} /> {t.wallet.loadingWallets}
+          <Spinner size={16} className="text-tone-light" />
+          {t.wallet.loadingWallets}
         </p>
       ) : active.length === 0 ? (
-        <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+        <p className="lw-inset flex items-center gap-3 rounded-2xl p-4 text-pretty text-[15px] leading-snug text-muted-foreground">
+          <Wallet className="size-5 shrink-0 text-tone-light" aria-hidden />
           {t.wallet.noWallet}
         </p>
       ) : (
-        <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">
-            {t.wallet.receiveInto}
-          </Label>
+        <div className="space-y-3">
+          <p className="lw-label">{t.wallet.receiveInto}</p>
           <RadioGroup
             value={selected ?? undefined}
             onValueChange={setPicked}
             className="gap-2"
           >
             {active.map(w => (
+              // A choice row: glass until chosen, then tinted in the tone.
               <Label
                 key={w.id}
                 htmlFor={`wl-to-${w.id}`}
-                className="flex cursor-pointer items-center gap-3 rounded-lg border p-3 transition-colors hover:bg-muted/50 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5"
+                className={cn(
+                  'flex min-h-14 cursor-pointer select-none items-center gap-3 rounded-xl px-4 py-3 transition-[scale,background-color] active:scale-[0.985] active:duration-80',
+                  w.id === selected
+                    ? 'lw-tint'
+                    : 'bg-white/5 inset-ring inset-ring-white/8 hover:bg-white/8'
+                )}
               >
                 <RadioGroupItem id={`wl-to-${w.id}`} value={w.id} />
-                <span className="flex-1 truncate font-medium">{w.name}</span>
+                <span className="flex-1 truncate text-[15px] font-semibold">
+                  {w.name}
+                </span>
                 {w.isDefault && (
-                  <span className="text-xs text-muted-foreground">
-                    {t.wallet.primary}
-                  </span>
+                  <Badge variant="secondary">{t.wallet.primary}</Badge>
                 )}
               </Label>
             ))}
@@ -339,10 +362,12 @@ function WalletPicker({
         </div>
       )}
       <Button
-        className="h-12 w-full"
+        size="lg"
+        className="w-full"
         disabled={busy || (loading && !wallets)}
         onClick={() => onClaim(selected ?? undefined)}
       >
+        <ArrowDownToLine />
         {t.wallet.claim(sats)}
       </Button>
     </div>
@@ -406,16 +431,25 @@ function PasteMethod({
         spellCheck={false}
         disabled={busy}
       />
+      {/* The hint becomes the error in place: the danger colour with its icon. */}
       <p
-        className={
-          hint
-            ? 'text-xs text-destructive animate-in fade-in-0'
-            : 'text-xs text-muted-foreground'
-        }
+        className={cn(
+          'flex items-start gap-1.5 text-[13px] leading-snug',
+          hint ? 'animate-fade text-danger' : 'text-muted-foreground'
+        )}
       >
-        {hint ?? t.paste.hint(sats)}
+        {hint && (
+          <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+        )}
+        <span>{hint ?? t.paste.hint(sats)}</span>
       </p>
-      <Button type="submit" className="h-12" disabled={busy || !value.trim()}>
+      <Button
+        type="submit"
+        size="lg"
+        className="mt-2 w-full"
+        disabled={busy || !value.trim()}
+      >
+        <ArrowDownToLine />
         {t.paste.claim}
       </Button>
     </form>
@@ -516,28 +550,46 @@ function NfcMethod({
 
   return (
     <div className="flex flex-col items-center gap-4 text-center">
-      <span className="relative grid size-20 place-items-center rounded-full border bg-muted/40">
+      {/* While listening, one ring leaves the mark: the viewport's one loop. */}
+      <span className="relative grid size-20 place-items-center">
         {phase === 'scanning' && (
-          <span className="absolute inset-0 animate-ping rounded-full border-2 border-primary/50 motion-reduce:hidden" />
+          <span
+            aria-hidden
+            className="animate-ring-expand absolute inset-0 rounded-full bg-primary/30"
+          />
         )}
-        <Nfc className="size-9 text-primary" aria-hidden />
+        <span className="relative grid size-20 place-items-center rounded-full bg-primary/16 text-tone-light">
+          <Nfc className="size-9" aria-hidden />
+        </span>
       </span>
-      <p className="text-sm text-muted-foreground" aria-live="polite">
+      <p
+        className="text-pretty text-[15px] leading-snug text-muted-foreground"
+        aria-live="polite"
+      >
         {phase === 'scanning' ? t.nfc.scanning : t.nfc.intro}
       </p>
       {message && (
-        <p className="text-sm font-medium animate-in fade-in-0">{message}</p>
+        <p className="animate-fade text-[15px] font-medium text-foreground">
+          {message}
+        </p>
       )}
       {phase === 'scanning' ? (
-        <Button variant="secondary" className="h-12 w-full" onClick={stop}>
+        <Button
+          variant="secondary"
+          size="lg"
+          className="mt-2 w-full"
+          onClick={stop}
+        >
           {t.nfc.cancel}
         </Button>
       ) : (
         <Button
-          className="h-12 w-full"
+          size="lg"
+          className="mt-2 w-full"
           disabled={busy}
           onClick={() => void start()}
         >
+          <Nfc />
           {t.nfc.start}
         </Button>
       )}

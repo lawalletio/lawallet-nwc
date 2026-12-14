@@ -23,19 +23,38 @@ const SHOULDERS: [string, number][] = [
   ['56,64 49,51 38,45 32,64', 40]
 ]
 
+/** The brand colours a placeholder can be cut from: [base, light step]. */
+const TONES = {
+  bank: ['--lw-color-bank', '--lw-color-bank-light'],
+  ln: ['--lw-color-lightning', '--lw-color-lightning-light'],
+  btc: ['--lw-color-bitcoin', '--lw-color-bitcoin-light'],
+  usdt: ['--lw-color-tether', '--lw-color-tether-light']
+} as const
+
+/** The brightest facet: it takes the light step whole. */
+const TOP_LIGHTNESS = 82
+
+/** `pct`% of a brand colour, the rest Night: a shade that stays in the system. */
+const onNight = (token: string, pct: number) =>
+  `color-mix(in srgb, var(${token}) ${pct}%, var(--lw-color-night))`
+
 /**
- * Placeholder person for any avatar without a picture: a low-poly face whose
- * tint is derived from `hue`, so different identities stay distinguishable.
+ * Placeholder person for any avatar without a picture: a low-poly face cut
+ * from one brand colour, each facet a step of its light tone towards Night.
+ * The default is Bank, the kit's neutral, so a list of people never reads as
+ * a network; pass `tone` only where the avatar names one.
  * Pure SVG — scales to any avatar size.
  */
 export function LowPolyAvatar({
-  hue = 210,
+  tone = 'bank',
   className
 }: {
-  hue?: number
+  tone?: keyof typeof TONES
   className?: string
 }) {
-  const facet = (l: number) => `hsl(${hue} 32% ${l}%)`
+  const [base, light] = TONES[tone]
+  const facet = (l: number) =>
+    onNight(light, Math.round((l / TOP_LIGHTNESS) * 100))
   // Unique per instance: a shared id breaks when the first copy is hidden.
   const id = `lpa-bg-${useId().replace(/:/g, '')}`
   return (
@@ -48,8 +67,8 @@ export function LowPolyAvatar({
     >
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor={`hsl(${hue} 45% 30%)`} />
-          <stop offset="1" stopColor={`hsl(${(hue + 30) % 360} 50% 14%)`} />
+          <stop offset="0" style={{ stopColor: onNight(base, 42) }} />
+          <stop offset="1" style={{ stopColor: onNight(base, 12) }} />
         </linearGradient>
       </defs>
       <rect width="64" height="64" fill={`url(#${id})`} />
@@ -57,8 +76,8 @@ export function LowPolyAvatar({
         <polygon
           key={points}
           points={points}
-          fill={facet(l)}
-          stroke={facet(l)}
+          // `style`, not the fill attribute: var() only resolves in CSS.
+          style={{ fill: facet(l), stroke: facet(l) }}
           strokeWidth="0.4"
           strokeLinejoin="round"
         />

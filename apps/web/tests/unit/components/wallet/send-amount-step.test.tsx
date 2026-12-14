@@ -118,7 +118,8 @@ function stubPayRequest(commentAllowed?: number) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === LNURLP_URL) return payRequestResponse(commentAllowed)
+      if (String(input) === LNURLP_URL)
+        return payRequestResponse(commentAllowed)
       return new Response(null, { status: 404 })
     })
   )
@@ -161,7 +162,7 @@ describe('SendAmountStep payer note', () => {
     expect(screen.getByLabelText('Note for recipient')).toBeInTheDocument()
     expect(screen.getByText('The recipient will see this.')).toBeInTheDocument()
     expect(screen.queryByText(/\d+ max/)).toBeNull()
-    expect(document.querySelector('.animate-pulse')).toBeNull()
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull()
   })
 
   it('hides the note when the address does not accept comments', async () => {
@@ -287,7 +288,9 @@ describe('SendAmountStep payer note', () => {
     stubPayRequest(32)
     render(<SendAmountStep />)
 
-    expect(await screen.findByLabelText('Note for recipient')).toBeInTheDocument()
+    expect(
+      await screen.findByLabelText('Note for recipient')
+    ).toBeInTheDocument()
     expect(await screen.findByText('32 max')).toBeInTheDocument()
   })
 })

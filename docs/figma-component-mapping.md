@@ -1,5 +1,11 @@
 # Figma → shadcn/ui Component Mapping
 
+> **Superseded by [`apps/web/DESIGN.md`](../apps/web/DESIGN.md).** This page
+> maps the retired v2.2 Figma file (white primary, Inter, the v2 palette and
+> radii). The app now follows the LaWallet brand kit: read `apps/web/DESIGN.md`
+> and the Design system section of `apps/web/CLAUDE.md` instead. Kept for
+> history only; do not style from it.
+
 > **Figma File:** LaWallet v2.2 Master (`jcjT53BBQ4wx94XwpbEZXl`)
 > **Figma Page:** Components (node `3030:135`)
 > **Theme:** Dark mode (neutral base)

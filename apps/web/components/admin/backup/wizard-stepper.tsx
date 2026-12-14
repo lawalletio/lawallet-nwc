@@ -9,8 +9,10 @@ export interface StepperStep {
 }
 
 /**
- * Segmented step indicator with an animated connector line that fills as the
- * wizard advances. Labels hide on small screens (dots only).
+ * Step indicator: a circle per step and a line to the next one, which fills
+ * in the page's tone as the wizard advances. The fill is a full-width bar
+ * scaled on its transform, so nothing lays out while it moves. On small
+ * screens only the current step keeps its label.
  */
 export function WizardStepper({
   steps,
@@ -19,56 +21,56 @@ export function WizardStepper({
   steps: StepperStep[]
   currentIndex: number
 }) {
-  const clamped = Math.max(0, Math.min(currentIndex, steps.length - 1))
-  const pct = steps.length > 1 ? (clamped / (steps.length - 1)) * 100 : 0
-
   return (
-    <div className="w-full" aria-hidden={false}>
-      <div className="relative flex items-center justify-between">
-        <div
-          className="absolute inset-x-0 top-4 h-0.5 -translate-y-1/2 bg-muted"
-          aria-hidden
-        />
-        <div
-          className="absolute left-0 top-4 h-0.5 -translate-y-1/2 bg-primary transition-[width] duration-500 ease-out motion-reduce:transition-none"
-          style={{ width: `${pct}%` }}
-          aria-hidden
-        />
-        {steps.map((step, index) => {
-          const done = index < currentIndex
-          const active = index === currentIndex
-          return (
-            <div
-              key={step.key}
-              className="relative z-10 flex flex-col items-center gap-2"
-            >
-              <div
-                className={cn(
-                  'flex size-8 items-center justify-center rounded-full border-2 bg-background text-xs font-semibold transition-colors',
-                  done && 'border-primary bg-primary text-primary-foreground',
-                  active &&
-                    'border-primary text-primary animate-pulse-glow motion-reduce:animate-none',
-                  !done && !active && 'border-muted text-muted-foreground'
-                )}
-              >
-                {done ? (
-                  <Check className="size-4 animate-in zoom-in-50 duration-300 motion-reduce:animate-none" />
-                ) : (
-                  index + 1
-                )}
-              </div>
+    <ol className="flex w-full">
+      {steps.map((step, index) => {
+        const done = index < currentIndex
+        const active = index === currentIndex
+        const last = index === steps.length - 1
+        return (
+          <li
+            key={step.key}
+            aria-current={active ? 'step' : undefined}
+            className={cn('relative flex flex-col gap-2.5', !last && 'flex-1')}
+          >
+            {!last && (
               <span
-                className={cn(
-                  'hidden text-xs font-medium sm:block',
-                  active ? 'text-foreground' : 'text-muted-foreground'
-                )}
+                aria-hidden
+                className="absolute left-10 right-2 top-4 h-0.5 -translate-y-1/2 overflow-hidden rounded-pill bg-white/12"
               >
-                {step.label}
+                <span
+                  className={cn(
+                    'block h-full w-full origin-left rounded-pill bg-primary transition-transform duration-300 ease-out',
+                    done ? 'scale-x-100' : 'scale-x-0'
+                  )}
+                />
               </span>
-            </div>
-          )
-        })}
-      </div>
-    </div>
+            )}
+            <span
+              className={cn(
+                'grid size-8 place-items-center rounded-full text-xs font-semibold tabular-nums transition-colors duration-200',
+                done && 'bg-primary text-primary-foreground',
+                active && 'lw-tint text-tone-light',
+                !done &&
+                  !active &&
+                  'bg-white/5 text-subtle inset-ring inset-ring-input'
+              )}
+            >
+              {done ? <Check className="size-4 animate-pop" /> : index + 1}
+            </span>
+            <span
+              className={cn(
+                'whitespace-nowrap text-[13px] font-medium transition-colors duration-200 sm:block',
+                // A phone has room for one label: the step you are on.
+                !active && 'hidden',
+                done || active ? 'text-foreground' : 'text-subtle'
+              )}
+            >
+              {step.label}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
   )
 }

@@ -44,13 +44,19 @@ export function CopyButton({
     <Button
       type="button"
       variant={variant}
-      size={size}
+      // Inline by nature: the 34px disc, with `after:` widening the hit area
+      // to 44px so dense rows stay tappable.
+      size={size === 'icon' ? 'icon-sm' : size}
       onClick={() => void copy()}
       aria-label={`Copy ${label.toLowerCase()}`}
-      className={cn(size === 'icon' && 'size-7 shrink-0', className)}
+      className={cn(
+        size === 'icon' &&
+          'relative shrink-0 after:absolute after:-inset-[5px]',
+        className
+      )}
     >
       {copied ? (
-        <Check data-icon="inline-start" />
+        <Check data-icon="inline-start" className="animate-pop text-success" />
       ) : (
         <Copy data-icon="inline-start" />
       )}

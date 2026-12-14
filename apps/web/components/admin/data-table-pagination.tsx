@@ -1,5 +1,6 @@
 'use client'
 
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
 interface DataTablePaginationProps {
@@ -44,43 +45,63 @@ export function DataTablePagination({
   const pages = getPageNumbers(page, totalPages)
 
   return (
-    <div className="flex items-center justify-center gap-1">
+    <nav
+      aria-label="Pagination"
+      className="flex items-center justify-center gap-1"
+    >
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
+        className="text-muted-foreground hover:text-foreground"
         onClick={() => onPageChange(page - 1)}
         disabled={page <= 1}
       >
+        <ChevronLeft />
         Previous
       </Button>
       {pages.map((p, i) =>
         p === 'ellipsis' ? (
           <span
             key={`ellipsis-${i}`}
-            className="px-2 text-sm text-muted-foreground"
+            aria-hidden
+            className="px-1.5 text-sm text-subtle"
           >
-            ...
+            …
           </span>
+        ) : p === page ? (
+          // The current page is a tone tint, not a second primary fill.
+          <Button
+            key={p}
+            variant="ghost"
+            size="sm"
+            aria-current="page"
+            onClick={() => onPageChange(p)}
+            className="lw-tint min-w-[34px] px-2 tabular-nums text-foreground"
+          >
+            {p}
+          </Button>
         ) : (
           <Button
             key={p}
-            variant={p === page ? 'default' : 'outline'}
+            variant="ghost"
             size="sm"
             onClick={() => onPageChange(p)}
-            className="min-w-[36px]"
+            className="min-w-[34px] px-2 tabular-nums text-muted-foreground hover:text-foreground"
           >
             {p}
           </Button>
         )
       )}
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
+        className="text-muted-foreground hover:text-foreground"
         onClick={() => onPageChange(page + 1)}
         disabled={page >= totalPages}
       >
         Next
+        <ChevronRight />
       </Button>
-    </div>
+    </nav>
   )
 }

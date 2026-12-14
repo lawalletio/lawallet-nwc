@@ -2,12 +2,14 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Search } from 'lucide-react'
+import { Search, ShieldCheck, Users } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { StatCard } from '@/components/admin/stat-card'
 import { DataTablePagination } from '@/components/admin/data-table-pagination'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
   Table,
@@ -27,11 +29,16 @@ import {
 } from '@/lib/client/format'
 import { Role } from '@/lib/auth/permissions'
 
-const ROLE_VARIANT: Record<Role, 'default' | 'secondary' | 'outline'> = {
-  ADMIN: 'default',
+const ROLE_VARIANT: Record<Role, 'tone' | 'secondary' | 'outline'> = {
+  ADMIN: 'tone',
   OPERATOR: 'secondary',
   VIEWER: 'secondary',
   USER: 'outline'
+}
+
+/** `ADMIN` → `Admin`: sentence case everywhere outside mono labels. */
+function roleLabel(role: Role) {
+  return role.charAt(0) + role.slice(1).toLowerCase()
 }
 
 export default function UsersPage() {
@@ -70,7 +77,7 @@ export default function UsersPage() {
       <AdminTopbar title="Users" subtitle="Everyone who has signed in." />
 
       <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
-        <div className="grid grid-cols-2 gap-2 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <StatCard
             title="Total users"
             value={totals.total}
@@ -80,7 +87,7 @@ export default function UsersPage() {
           <StatCard
             title="With address"
             value={totals.withAddress}
-            description="Own at least one lightning address."
+            description="Own at least one Lightning address."
             loading={loading}
           />
           <StatCard
@@ -102,46 +109,66 @@ export default function UsersPage() {
             the table's natural width and pushes the whole page past the
             viewport on mobile. */}
         <div className="flex min-w-0 flex-col gap-4">
-          <div className="relative max-w-sm">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <div className="relative w-full sm:max-w-sm">
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle"
+              aria-hidden
+            />
             <Input
               placeholder="Search by pubkey or address..."
+              aria-label="Search users"
               value={search}
               onChange={e => handleSearch(e.target.value)}
-              className="pl-9"
+              className="pl-11"
             />
           </div>
 
-          <div className="rounded-md border">
+          <div className="lw-card overflow-hidden rounded-3xl">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>User</TableHead>
-                  <TableHead>Primary address</TableHead>
-                  <TableHead>Role</TableHead>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="whitespace-nowrap">User</TableHead>
+                  <TableHead className="whitespace-nowrap">
+                    Primary address
+                  </TableHead>
+                  <TableHead className="whitespace-nowrap">Role</TableHead>
                   {/* Joined column is low-priority metadata; drop it on
                       narrow screens so the higher-signal columns (avatar,
                       address, role) can keep their own widths. */}
-                  <TableHead className="hidden sm:table-cell">Joined</TableHead>
+                  <TableHead className="whitespace-nowrap hidden sm:table-cell">
+                    Joined
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {loading ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={4}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      Loading...
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={4} className="py-16 text-center">
+                      <Spinner size={24} className="mx-auto" />
+                      <span className="sr-only">Loading...</span>
                     </TableCell>
                   </TableRow>
                 ) : paginated.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={4}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      No users found.
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={4} className="px-6 py-16 text-center">
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-4">
+                        <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                          <Users className="size-5" aria-hidden />
+                        </span>
+                        <p className="text-sm text-muted-foreground">
+                          No users found.
+                        </p>
+                        {search && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handleSearch('')}
+                          >
+                            Clear search
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -183,10 +210,10 @@ function UserRow({ user, onClick }: { user: AdminUser; onClick: () => void }) {
   const fallback = npubInitials(user.pubkey)
 
   return (
-    <TableRow onClick={onClick} className="cursor-pointer hover:bg-muted/50">
+    <TableRow onClick={onClick} className="cursor-pointer hover:bg-white/5">
       <TableCell>
         <div className="flex items-center gap-3">
-          <Avatar className="size-8 shrink-0">
+          <Avatar className="size-9 shrink-0">
             {profile?.picture && (
               <AvatarImage src={profile.picture} alt={displayName} />
             )}
@@ -199,13 +226,13 @@ function UserRow({ user, onClick }: { user: AdminUser; onClick: () => void }) {
                 readable 8-char version kicks in from `sm` up. Both carry
                 the full pubkey in `title` for hover. */}
             <span
-              className="truncate font-mono text-[10px] text-muted-foreground sm:hidden"
+              className="truncate font-mono text-xs text-subtle sm:hidden"
               title={user.pubkey}
             >
               {truncateNpub(user.pubkey, 4)}
             </span>
             <span
-              className="hidden truncate font-mono text-[10px] text-muted-foreground sm:inline"
+              className="hidden truncate font-mono text-xs text-subtle sm:inline"
               title={user.pubkey}
             >
               {truncateNpub(user.pubkey)}
@@ -217,18 +244,21 @@ function UserRow({ user, onClick }: { user: AdminUser; onClick: () => void }) {
         {user.primaryAddress ? (
           <span className="text-sm">{user.primaryAddress}</span>
         ) : (
-          <span className="text-sm text-muted-foreground">—</span>
+          <span className="text-sm text-subtle">—</span>
         )}
         {user.addressCount > 1 && (
-          <span className="ml-2 text-xs text-muted-foreground">
+          <span className="ml-2 text-xs tabular-nums text-subtle">
             +{user.addressCount - 1} more
           </span>
         )}
       </TableCell>
       <TableCell>
         <div className="flex items-center gap-2">
-          <Badge variant={ROLE_VARIANT[user.role]} className="text-xs">
-            {user.role}
+          <Badge variant={ROLE_VARIANT[user.role]}>
+            {user.role === Role.ADMIN && (
+              <ShieldCheck className="size-3" aria-hidden />
+            )}
+            {roleLabel(user.role)}
           </Badge>
           {/* Dev-only: view the app as this user. Renders nothing in prod. */}
           <ImpersonateUserButton pubkey={user.pubkey} className="-my-1" />

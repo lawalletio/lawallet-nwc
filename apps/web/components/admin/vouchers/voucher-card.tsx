@@ -30,34 +30,44 @@ export function VoucherCard({
   const spent = isSpent(voucher.status)
 
   return (
-    <article
-      className={cn(
-        'group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-shadow hover:shadow-md',
-        // A spent coupon still belongs in the stash as a record, but it should
-        // never compete for attention with one that can still be used.
-        spent && 'opacity-60 grayscale'
-      )}
-    >
+    <article className="lw-card group flex flex-col overflow-hidden rounded-3xl">
       <Link
         href={`/admin/vouchers/${voucher.id}`}
-        className="relative block overflow-hidden border-b border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative block overflow-hidden rounded-t-3xl focus-visible:-outline-offset-2"
       >
         {/* The zoom lives on a wrapper, not on DesignImage's `img`, so it
             doesn't fight that element's own opacity transition — and so the
             "No image" placeholder zooms identically. `overflow-hidden` on the
-            link is what crops the overshoot. */}
-        <div className="transition-transform duration-500 ease-out group-hover:scale-[1.06] motion-reduce:transition-none motion-reduce:group-hover:scale-100">
-          <DesignImage src={voucher.imageUrl} alt="" className="rounded-none" />
+            link is what crops the overshoot.
+            A spent coupon still belongs in the stash as a record, but it
+            should never compete for attention with one that can still be
+            used: its artwork steps back, its words stay readable. */}
+        <div
+          className={cn(
+            'transition-transform duration-300 ease-out group-hover:scale-[1.03]',
+            spent && 'opacity-50 grayscale'
+          )}
+        >
+          <DesignImage
+            src={voucher.imageUrl}
+            alt=""
+            className="aspect-video rounded-none after:border-0"
+          />
         </div>
         <MerchantOverlay pubkey={voucher.merchantPubkey} />
       </Link>
 
-      <div className="flex flex-1 flex-col gap-3 p-4">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="min-w-0 flex-1 font-semibold leading-tight">
+      <div className="flex flex-1 flex-col gap-3 p-5">
+        <div className="flex items-start justify-between gap-3">
+          <h3
+            className={cn(
+              'min-w-0 flex-1 text-lg font-semibold leading-tight tracking-tight',
+              spent && 'text-muted-foreground'
+            )}
+          >
             <Link
               href={`/admin/vouchers/${voucher.id}`}
-              className="hover:underline"
+              className="underline-offset-4 hover:underline"
             >
               {voucher.name}
             </Link>
@@ -80,7 +90,7 @@ export function VoucherCard({
           </p>
         ) : null}
 
-        <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+        <div className="mt-auto flex min-h-[34px] items-center justify-between gap-2 pt-1">
           <ExpiryNote voucher={voucher} />
           {/* Terminal statuses can't change, so the refresh would be a no-op
               round-trip against somebody else's service. */}
@@ -123,7 +133,7 @@ function MerchantOverlay({ pubkey }: { pubkey: string }) {
     // Recedes on hover rather than disappearing: the merchant is why you
     // recognise the card, so it stays legible enough to keep your place while
     // the artwork it was covering comes forward.
-    <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2.5 bg-linear-to-b from-black/70 via-black/35 to-transparent p-3 pb-8 transition-opacity duration-300 ease-out group-hover:opacity-30 motion-reduce:transition-none">
+    <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2.5 bg-linear-to-b from-black/75 via-black/40 to-transparent p-4 pb-10 transition-opacity duration-200 ease-out group-hover:opacity-60">
       <Avatar className="size-9 shrink-0 ring-1 ring-white/25">
         {profile?.picture ? <AvatarImage src={profile.picture} alt="" /> : null}
         <AvatarFallback className="bg-black/50 text-[11px] font-medium text-white">
@@ -131,9 +141,7 @@ function MerchantOverlay({ pubkey }: { pubkey: string }) {
         </AvatarFallback>
       </Avatar>
       <Store className="size-3.5 shrink-0 text-white/70" aria-hidden />
-      <span className="truncate text-sm font-medium text-white drop-shadow-xs">
-        {name}
-      </span>
+      <span className="truncate text-sm font-semibold text-white">{name}</span>
     </div>
   )
 }
@@ -143,14 +151,14 @@ function ExpiryNote({ voucher }: { voucher: Voucher }) {
 
   if (voucher.status === 'TRANSFERRED') {
     return (
-      <p className="truncate text-xs text-muted-foreground">
+      <p className="truncate text-xs text-subtle">
         Sent{voucher.transferredTo ? ` to ${voucher.transferredTo}` : ''}
       </p>
     )
   }
   if (voucher.status === 'CLAIMED' && voucher.claimedAt) {
     return (
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs tabular-nums text-subtle">
         Redeemed {new Date(voucher.claimedAt).toLocaleDateString()}
       </p>
     )
@@ -163,8 +171,8 @@ function ExpiryNote({ voucher }: { voucher: Voucher }) {
   return (
     <p
       className={cn(
-        'text-xs text-muted-foreground',
-        days <= 3 && days > 0 && 'font-medium text-foreground'
+        'text-xs tabular-nums text-subtle',
+        days <= 3 && days > 0 && 'font-semibold text-warning'
       )}
     >
       {days <= 0

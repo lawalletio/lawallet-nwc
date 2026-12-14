@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Camera, ChevronLeft } from 'lucide-react'
+import { Camera } from 'lucide-react'
 import { toast } from 'sonner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
+import { SettingsHeader } from '@/components/wallet/settings/settings-ui'
 import { useAuth } from '@/components/admin/auth-context'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
@@ -90,23 +91,10 @@ export function ProfileScreen() {
   }
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
-      <header className="sticky top-0 z-20 grid h-14 grid-cols-3 items-center bg-background/80 px-3 backdrop-blur-xl">
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="flex h-9 w-fit items-center gap-1.5 rounded-full bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-        >
-          <ChevronLeft className="size-4" />
-          {t.common.back}
-        </button>
-        <h1 className="text-center text-base font-semibold text-foreground">
-          {t.settings.profile}
-        </h1>
-        <span aria-hidden />
-      </header>
+    <div className="flex flex-1 flex-col pb-10">
+      <SettingsHeader title={t.settings.profile} onBack={() => router.back()} />
 
-      <main className="flex flex-1 flex-col gap-6 px-4 pt-6">
+      <main className="flex flex-1 flex-col gap-7 px-4 pt-4">
         {loading ? (
           <div className="flex flex-1 items-center justify-center">
             <Spinner size={24} />
@@ -114,23 +102,25 @@ export function ProfileScreen() {
         ) : (
           <>
             {isSetup && (
-              <div className="animate-fade-in space-y-1 text-center">
-                <h2 className="text-xl font-semibold text-foreground">
+              <div className="animate-fade flex flex-col gap-2 px-1">
+                <h2 className="text-2xl font-extrabold leading-tight tracking-tight text-foreground">
                   {p.welcomeTitle}
                 </h2>
-                <p className="text-sm text-muted-foreground">{p.welcomeBody}</p>
+                <p className="text-base text-muted-foreground">
+                  {p.welcomeBody}
+                </p>
               </div>
             )}
 
-            <div className="animate-scale-in flex flex-col items-center gap-2">
+            <div className="animate-pop flex flex-col items-center gap-1">
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
                 disabled={uploading}
                 aria-label={p.changePhoto}
-                className="group relative size-28 overflow-hidden rounded-full ring-4 ring-primary/30 transition-shadow hover:ring-primary/60"
+                className="group relative size-28 rounded-full"
               >
-                <Avatar className="size-full">
+                <Avatar className="size-full ring-1 ring-white/14">
                   {picture && (
                     <AvatarImage
                       src={picture}
@@ -138,28 +128,33 @@ export function ProfileScreen() {
                       className="object-cover"
                     />
                   )}
-                  <AvatarFallback className="text-2xl">
+                  <AvatarFallback className="text-3xl font-bold">
                     {name.trim().slice(0, 2).toUpperCase() ||
                       npubInitials(pubkey)}
                   </AvatarFallback>
                 </Avatar>
-                <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition-all group-hover:bg-black/45 group-hover:opacity-100">
+                <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity duration-200 group-hover:opacity-100">
                   <Camera className="size-6" />
                 </span>
-                {uploading && (
-                  <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-semibold text-white tabular-nums">
+                {uploading ? (
+                  <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/60 text-sm font-semibold tabular-nums text-white">
                     {progress}%
+                  </span>
+                ) : (
+                  <span className="absolute bottom-0 right-0 flex size-9 items-center justify-center rounded-full bg-card text-foreground ring-1 ring-white/14">
+                    <Camera className="size-4" />
                   </span>
                 )}
               </button>
-              <button
+              <Button
                 type="button"
-                className="text-sm font-medium text-primary"
+                variant="ghost"
+                className="text-tone-light"
                 onClick={() => fileRef.current?.click()}
                 disabled={uploading}
               >
                 {uploading ? p.uploading(progress) : p.changePhoto}
-              </button>
+              </Button>
               <input
                 ref={fileRef}
                 type="file"
@@ -172,9 +167,14 @@ export function ProfileScreen() {
               />
             </div>
 
-            <div className="space-y-4 rounded-2xl bg-card p-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="profile-name">{p.name}</Label>
+            <div className="lw-card animate-fade flex flex-col gap-5 rounded-3xl p-5">
+              <div className="flex flex-col gap-2">
+                <Label
+                  htmlFor="profile-name"
+                  className="text-[13px] text-muted-foreground"
+                >
+                  {p.name}
+                </Label>
                 <Input
                   id="profile-name"
                   value={name}
@@ -184,8 +184,13 @@ export function ProfileScreen() {
                   autoComplete="nickname"
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="profile-about">{p.about}</Label>
+              <div className="flex flex-col gap-2">
+                <Label
+                  htmlFor="profile-about"
+                  className="text-[13px] text-muted-foreground"
+                >
+                  {p.about}
+                </Label>
                 <Textarea
                   id="profile-about"
                   value={about}
@@ -197,10 +202,10 @@ export function ProfileScreen() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="mt-auto flex flex-col gap-2">
               <Button
-                variant="theme"
-                className="h-12 w-full"
+                size="lg"
+                className="w-full"
                 onClick={handleSave}
                 disabled={saving || uploading || !name.trim()}
               >
@@ -216,7 +221,7 @@ export function ProfileScreen() {
               {isSetup && (
                 <Button
                   variant="ghost"
-                  className="h-11 w-full"
+                  className="w-full"
                   onClick={() => router.replace('/wallet')}
                 >
                   {p.skip}

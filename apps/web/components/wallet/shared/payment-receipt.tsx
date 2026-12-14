@@ -4,9 +4,11 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { Check, Clock, Eye, EyeOff, Share2, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Separator } from '@/components/ui/separator'
+import { amountSizeClass } from '@/components/wallet/shared/amount-display'
 import { CurrencyToggle } from '@/components/wallet/shared/currency-toggle'
 import {
   useActiveCurrencies,
@@ -72,11 +74,15 @@ export function PaymentReceiptLayout({
   footer: ReactNode
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 pb-4 pt-8 scrollbar-gutter-stable">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-clip">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 pb-10 pt-4 scrollbar-gutter-stable">
         {children}
       </div>
-      <div className="relative z-10 shrink-0 border-t border-border/60 bg-background/90 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl">
+      {/* No rule and no blur: the receipt fades out above the actions. Both
+          layers are full-bleed, so on a wide screen they never draw a
+          column-wide box over the page's light (ancestors clip only
+          vertically, `overflow-y-clip`). */}
+      <div className="relative z-10 shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 before:pointer-events-none before:absolute before:bottom-full before:left-1/2 before:h-10 before:w-screen before:-translate-x-1/2 before:bg-linear-to-t before:from-background before:to-transparent after:absolute after:inset-y-0 after:left-1/2 after:-z-10 after:w-screen after:-translate-x-1/2 after:bg-background">
         {footer}
       </div>
     </div>
@@ -86,30 +92,29 @@ export function PaymentReceiptLayout({
 function ReceiptStatusMark({ status }: { status: PaymentReceiptStatus }) {
   if (status === 'pending') {
     return (
-      <div className="relative flex size-10 shrink-0 items-center justify-center">
-        <span aria-hidden className="absolute inset-0 rounded-full bg-muted" />
-        <Clock className="relative size-5 text-muted-foreground" />
+      <div className="flex size-14 shrink-0 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+        <Clock className="size-6" />
       </div>
     )
   }
   if (status === 'failed') {
     return (
-      <div className="relative flex size-10 shrink-0 items-center justify-center">
-        <span
-          aria-hidden
-          className="absolute inset-0 rounded-full bg-destructive/15"
-        />
-        <X className="relative size-5 text-destructive" />
+      <div className="flex size-14 shrink-0 items-center justify-center rounded-full bg-danger/14 text-danger">
+        <X className="size-6" />
       </div>
     )
   }
+  // Money gets a moment: the disc pops, then the check draws itself.
   return (
-    <div className="relative flex size-10 shrink-0 items-center justify-center">
+    <div className="relative flex size-14 shrink-0 items-center justify-center text-success">
       <span
         aria-hidden
-        className="absolute inset-0 rounded-full bg-(--theme-400)/15 animate-success-pop"
+        className="absolute inset-0 animate-success-pop rounded-full bg-success/14"
       />
-      <Check className="relative size-5 text-(--theme-400)" />
+      <Check
+        className="relative size-7 animate-[draw-check_300ms_var(--lw-ease-out)_300ms_forwards] [stroke-dasharray:24] [stroke-dashoffset:24]"
+        strokeWidth={2.5}
+      />
     </div>
   )
 }
@@ -118,18 +123,17 @@ function ReceiptStatusBadge({ status }: { status: PaymentReceiptStatus }) {
   const t = useT()
   const label = t.shared.receipt[status]
   return (
-    <span
-      className={cn(
-        'rounded-full border px-3 py-1 text-xs font-semibold',
+    <Badge
+      variant={
         status === 'failed'
-          ? 'border-destructive/40 bg-destructive/15 text-destructive'
+          ? 'destructive'
           : status === 'pending'
-            ? 'border-border bg-muted text-muted-foreground'
-            : 'border-(--theme-300) bg-(--theme-400)/20 text-foreground'
-      )}
+            ? 'secondary'
+            : 'success'
+      }
     >
       {label}
-    </span>
+    </Badge>
   )
 }
 
@@ -155,45 +159,51 @@ export function PaymentReceiptCard({
   const satsSubline =
     currencyCode === 'SAT' ? null : `${amountSats.toLocaleString()} sats`
 
+  const amount = formatSatsAmount(amountSats, currencyCode, rates)
+
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-border bg-card shadow-[0_20px_60px_rgba(0,0,0,0.24)]">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent via-(--theme-300) to-transparent" />
-
-      <div className="flex flex-col items-center gap-3 px-5 pb-4 pt-5 text-center">
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
-          <ReceiptStatusMark status={status} />
-          <h1 className="text-xl font-semibold text-foreground">{title}</h1>
-          <ReceiptStatusBadge status={status} />
-        </div>
-
+    <section className="lw-card animate-fade-in overflow-hidden rounded-3xl">
+      <div className="flex flex-col items-center gap-6 px-6 pb-7 pt-8 text-center">
         <div className="flex flex-col items-center gap-3">
-          <div aria-live="polite" className="flex flex-col items-center gap-1">
-            <div className="flex max-w-full items-baseline justify-center gap-2 tabular-nums">
-              <span className="whitespace-nowrap text-[clamp(1.65rem,7.2vw,2.5rem)] font-semibold leading-none text-foreground">
-                {formatSatsAmount(amountSats, currencyCode, rates)}
-              </span>
-              <span className="shrink-0 text-base font-semibold text-muted-foreground">
-                {currencyUnitLabel(currencyCode)}
-              </span>
-            </div>
-            {satsSubline && (
-              <p className="text-sm text-muted-foreground">{satsSubline}</p>
-            )}
+          <ReceiptStatusMark status={status} />
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-2">
+            <h1 className="text-[17px] font-semibold tracking-tight text-foreground">
+              {title}
+            </h1>
+            <ReceiptStatusBadge status={status} />
           </div>
-          <CurrencyToggle
-            currencies={currencies}
-            value={currencyCode}
-            onChange={onCurrencyChange}
-          />
         </div>
+
+        <div aria-live="polite" className="flex flex-col items-center gap-2">
+          <div className="flex max-w-full items-baseline justify-center gap-2">
+            <span
+              className={cn(
+                'lw-balance whitespace-nowrap text-foreground',
+                amountSizeClass(amount)
+              )}
+            >
+              {amount}
+            </span>
+            <span className="shrink-0 text-lg font-medium text-muted-foreground">
+              {currencyUnitLabel(currencyCode)}
+            </span>
+          </div>
+          {satsSubline && (
+            <p className="text-[15px] tabular-nums text-muted-foreground">
+              {satsSubline}
+            </p>
+          )}
+        </div>
+
+        <CurrencyToggle
+          currencies={currencies}
+          value={currencyCode}
+          onChange={onCurrencyChange}
+        />
       </div>
 
       {children ? (
-        <div className="border-t border-border/70 bg-background/35 p-4">
-          <div className="rounded-2xl border border-border/70 bg-card/70 p-3">
-            {children}
-          </div>
-        </div>
+        <div className="border-t border-white/8 px-6 py-5">{children}</div>
       ) : null}
     </section>
   )
@@ -216,7 +226,7 @@ export function ReceiptDetailList({ items }: { items: ReceiptDetailItem[] }) {
     <>
       {visible.map((item, index) => (
         <Fragment key={item.label}>
-          {index > 0 ? <Separator className="my-3" /> : null}
+          {index > 0 ? <Separator className="my-3.5 bg-white/8" /> : null}
           <ReceiptDetailRow
             label={item.label}
             value={item.value}
@@ -242,12 +252,12 @@ export function ReceiptDetailRow({
 }) {
   const t = useT()
   return (
-    <div className="flex items-start justify-between gap-3 text-sm">
+    <div className="flex items-start justify-between gap-4 text-[15px] leading-snug">
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <span
         className={cn(
-          'min-w-0 flex-1 text-right font-medium break-all',
-          value ? 'text-foreground' : 'text-muted-foreground',
+          'min-w-0 flex-1 break-all text-right font-medium',
+          value ? 'text-foreground' : 'text-subtle',
           valueClassName
         )}
       >
@@ -260,16 +270,16 @@ export function ReceiptDetailRow({
 export function PaymentProofCard({ children }: { children: ReactNode }) {
   const t = useT()
   return (
-    <section className="mt-5 rounded-3xl border border-border/80 bg-card/85 p-4 shadow-xs">
-      <div className="flex flex-col gap-1">
-        <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+    <section className="lw-card mt-4 rounded-3xl p-6">
+      <div className="flex flex-col gap-3">
+        <p className="lw-label lw-label-slashes">
           {t.shared.receipt.proofTitle}
         </p>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm leading-relaxed text-muted-foreground">
           {t.shared.receipt.proofHint}
         </p>
       </div>
-      <div className="mt-4 flex flex-col gap-4">{children}</div>
+      <div className="mt-5 flex flex-col gap-5">{children}</div>
     </section>
   )
 }
@@ -289,13 +299,9 @@ export function ReceiptProofRow({
 
   if (!trimmed) {
     return (
-      <div className="flex flex-col gap-1">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-          {label}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {t.shared.receipt.notProvided}
-        </p>
+      <div className="flex flex-col gap-2">
+        <p className="lw-label text-[11px] text-subtle">{label}</p>
+        <p className="text-sm text-subtle">{t.shared.receipt.notProvided}</p>
       </div>
     )
   }
@@ -303,18 +309,16 @@ export function ReceiptProofRow({
   const display = secret && !revealed ? maskProofValue(trimmed) : trimmed
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-          {label}
-        </p>
-        <div className="flex items-center">
+        <p className="lw-label text-[11px] text-subtle">{label}</p>
+        <div className="flex items-center gap-1">
           {secret && (
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="size-7 shrink-0"
+              size="icon-sm"
+              className="shrink-0 text-muted-foreground"
               aria-label={
                 revealed
                   ? t.shared.receipt.hide(label)
@@ -330,12 +334,16 @@ export function ReceiptProofRow({
               )}
             </Button>
           )}
-          <CopyButton value={trimmed} label={label} className="size-7" />
+          <CopyButton
+            value={trimmed}
+            label={label}
+            className="size-[34px] text-muted-foreground"
+          />
         </div>
       </div>
       <code
         className={cn(
-          'block rounded-md bg-muted/60 px-2.5 py-2 font-mono text-[10px] leading-relaxed text-muted-foreground',
+          'block rounded-lg bg-white/5 px-3 py-2.5 font-mono text-xs leading-relaxed text-muted-foreground',
           secret && revealed ? 'break-all' : 'truncate',
           secret && !revealed && 'select-none'
         )}
@@ -361,17 +369,17 @@ export function PaymentReceiptActions({
         <Button
           type="button"
           variant="secondary"
-          className="h-12 flex-1"
+          className="flex-1"
           onClick={onShare}
         >
           <Share2 data-icon="inline-start" />
           {t.common.share}
         </Button>
-        <Button asChild variant="secondary" className="h-12 flex-1">
+        <Button asChild variant="secondary" className="flex-1">
           <Link href="/wallet/activity">{t.shared.receipt.viewActivity}</Link>
         </Button>
       </div>
-      <Button onClick={onDone} className="h-12 w-full">
+      <Button onClick={onDone} size="lg" className="w-full">
         {t.common.done}
       </Button>
     </div>

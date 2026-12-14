@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { TreasureChest } from '@/components/wallet/withdraw/treasure-chest'
 import { cn } from '@/lib/utils'
@@ -241,7 +242,7 @@ export function ClaimCelebration({
   if (!mounted) return null
 
   return createPortal(
-    <div className="fixed inset-0 z-80 flex justify-center bg-[#070604] text-amber-50">
+    <div className="fixed inset-0 z-80 flex justify-center bg-background text-foreground">
       <div className="relative flex h-full w-full max-w-md flex-col overflow-hidden">
         <VaultAtmosphere glow={celebrate && opened} />
         <div className="pointer-events-none absolute inset-0 z-0 flex -translate-y-24 items-center justify-center">
@@ -253,14 +254,14 @@ export function ClaimCelebration({
               onStart={animate ? start : undefined}
             />
           </div>
-          {animate && stage !== 'idle' && <CoinBurst key={runId} />}
+          {animate && stage === 'open' && <SparkBurst key={runId} />}
         </div>
         <header className="relative z-10 flex items-center justify-between px-3 pt-3">
           <button
             type="button"
             onClick={celebrate ? onDone : onDismiss}
             aria-label={celebrate ? t.common.close : t.common.back}
-            className="flex size-11 items-center justify-center rounded-2xl text-amber-100/80 transition-colors hover:bg-white/5"
+            className="flex size-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
           >
             <X className="size-5" />
           </button>
@@ -269,7 +270,7 @@ export function ClaimCelebration({
             onClick={toggleMute}
             aria-pressed={muted || claimSoundMuted()}
             aria-label={muted ? c.unmute : c.mute}
-            className="flex size-11 items-center justify-center rounded-2xl text-amber-100/80 transition-colors hover:bg-white/5"
+            className="flex size-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
           >
             {muted ? (
               <VolumeX className="size-5" />
@@ -279,23 +280,23 @@ export function ClaimCelebration({
           </button>
         </header>
 
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-6 text-center">
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center">
           <div
             key={`${phase}-${runId}`}
             className={cn(
-              'flex flex-col items-center',
+              'flex flex-col items-center pt-2',
               animate && !opened && 'opacity-0',
               animate && opened && 'claim-rise'
             )}
           >
-            <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-amber-200/70">
+            <p className="lw-label lw-label-slashes">
               {celebrate ? c.eyebrowClaimed : c.eyebrowClaiming}
             </p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-amber-50">
+            <h1 className="lw-headline mt-3 text-foreground">
               {celebrate ? (settled ? c.won : c.onItsWay) : c.opening}
             </h1>
             {!(celebrate && settled) && (
-              <p className="mt-1 max-w-xs text-sm text-amber-100/60">
+              <p className="mt-2 max-w-xs text-[15px] text-muted-foreground">
                 {celebrate
                   ? c.pendingBody
                   : c.calling(amountSats.toLocaleString())}
@@ -315,18 +316,17 @@ export function ClaimCelebration({
             <div
               key={landed ? `pop-${runId}` : 'count'}
               className={cn(
-                'relative flex items-baseline justify-center gap-2',
+                'flex items-baseline justify-center gap-2',
                 landed && animate && 'claim-pop'
               )}
             >
-              {landed && animate && <LandingGlints />}
               <span
                 aria-hidden
-                className="claim-gold text-[clamp(2.8rem,13vw,4.6rem)] font-bold leading-none tabular-nums"
+                className="lw-balance text-[clamp(2.8rem,13vw,4.6rem)] text-success"
               >
                 +<span ref={amountRef}>{amountText}</span>
               </span>
-              <span className="text-lg font-medium text-amber-200/80">
+              <span className="text-lg font-medium text-muted-foreground">
                 sats
               </span>
             </div>
@@ -347,36 +347,30 @@ export function ClaimCelebration({
             filled={celebrate && final}
             settled={settled && celebrate}
             pending={!celebrate}
-            flowing={animate && stage === 'open'}
             landed={landed}
             amountSats={amountSats}
           />
 
-          <div className="mt-5 flex w-full flex-col gap-2">
+          <div className="mt-4 flex w-full flex-col gap-2">
             {celebrate ? (
               <>
                 <Button
                   type="button"
+                  size="lg"
                   onClick={onDone}
-                  className="h-12 w-full bg-linear-to-b from-amber-300 to-amber-500 text-base font-semibold text-amber-950 shadow-[0_8px_30px_-8px_rgba(251,191,36,0.7)] hover:from-amber-200 hover:to-amber-400"
+                  className="w-full"
                 >
                   {c.collect}
                 </Button>
                 {canReplay && (
-                  <button
-                    type="button"
-                    onClick={replay}
-                    className="inline-flex items-center justify-center gap-1.5 py-1 text-sm text-amber-200/70 underline-offset-4 hover:underline"
-                  >
-                    <RotateCcw className="size-3.5" />
+                  <Button type="button" variant="ghost" onClick={replay}>
+                    <RotateCcw />
                     {c.replay}
-                  </button>
+                  </Button>
                 )}
               </>
             ) : (
-              <p className="claim-listening py-6 text-xs uppercase tracking-[0.22em] text-amber-200/50">
-                {c.listening}
-              </p>
+              <p className="lw-label py-6">{c.listening}</p>
             )}
           </div>
         </div>
@@ -386,30 +380,23 @@ export function ClaimCelebration({
   )
 }
 
+// The page's tone as light: a dome behind the chest that brightens as it opens.
 function VaultAtmosphere({ glow }: { glow: boolean }) {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0">
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_38%,rgb(var(--lw-tone-rgb)/0.16),transparent_46%)]" />
       <div
-        className="absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(ellipse at 50% 38%, rgba(56,189,248,0.16), transparent 46%), radial-gradient(ellipse at 50% 100%, rgba(255,186,72,0.12), transparent 42%)'
-        }}
-      />
-      <div
-        className="absolute inset-0 transition-opacity duration-700"
-        style={{
-          opacity: glow ? 1 : 0,
-          background:
-            'radial-gradient(circle at 50% 34%, rgba(255,214,107,0.22), transparent 42%)'
-        }}
+        className={cn(
+          'absolute inset-0 bg-[radial-gradient(circle_at_50%_34%,rgb(var(--lw-tone-rgb)/0.3),transparent_46%)] transition-opacity duration-600 ease-out',
+          glow ? 'opacity-100' : 'opacity-0'
+        )}
       />
     </div>
   )
 }
 
 // Fixed spray so every replay looks the same and render stays pure.
-const COINS = Array.from({ length: 22 }, (_, i) => {
+const SPARKS = Array.from({ length: 22 }, (_, i) => {
   const jitter = Math.sin(i * 12.9898) * 0.5 + 0.5
   const angle = ((-90 + (jitter - 0.5) * 150) * Math.PI) / 180
   const dist = 150 + ((i * 37) % 120)
@@ -418,71 +405,40 @@ const COINS = Array.from({ length: 22 }, (_, i) => {
     dy: Math.round(Math.sin(angle) * dist),
     fall: 360 + ((i * 53) % 140),
     rot: (i % 2 ? 1 : -1) * (240 + ((i * 71) % 300)),
-    size: 14 + ((i * 7) % 12),
-    delay: (i % 11) * 0.08 + Math.floor(i / 11) * 0.45,
-    dur: 1.35 + ((i * 13) % 50) / 100
+    size: 4 + ((i * 7) % 6),
+    // Two waves, all spent within the ~2.5s count so none is cut on landing.
+    delay: (i % 11) * 0.06 + Math.floor(i / 11) * 0.35,
+    dur: 1.1 + ((i * 13) % 40) / 100
   }
 })
 
-function CoinBurst() {
+/**
+ * Light thrown out of the chest as the lid opens. Mounted only while the
+ * count runs, so nothing keeps animating once the sats have landed.
+ */
+function SparkBurst() {
   return (
     <div aria-hidden className="absolute left-1/2 top-1/2 size-0 translate-y-4">
-      <span className="claim-flash" />
-      {COINS.map((c, i) => (
+      {SPARKS.map((spark, i) => (
         <span
           key={i}
           className="claim-coin"
           style={
             {
-              '--dx': `${c.dx}px`,
-              '--dy': `${c.dy}px`,
-              '--fall': `${c.fall}px`,
-              '--r': `${c.rot}deg`,
-              '--size': `${c.size}px`,
-              animationDelay: `${c.delay}s`,
-              animationDuration: `${c.dur}s`
+              '--dx': `${spark.dx}px`,
+              '--dy': `${spark.dy}px`,
+              '--fall': `${spark.fall}px`,
+              '--r': `${spark.rot}deg`,
+              '--size': `${spark.size}px`,
+              animationDelay: `${spark.delay}s`,
+              animationDuration: `${spark.dur}s`
             } as CSSProperties
           }
         >
-          <span className="claim-coin-face" />
+          <span className="block size-(--size) rounded-full bg-white/80" />
         </span>
       ))}
     </div>
-  )
-}
-
-const GLINTS = Array.from({ length: 10 }, (_, i) => {
-  const angle = (i / 10) * Math.PI * 2 + 0.3
-  const dist = 70 + (i % 3) * 22
-  return {
-    dx: Math.round(Math.cos(angle) * dist * 1.5),
-    dy: Math.round(Math.sin(angle) * dist * 0.8),
-    size: 8 + (i % 3) * 4
-  }
-})
-
-function LandingGlints() {
-  return (
-    <span
-      aria-hidden
-      className="pointer-events-none absolute left-1/2 top-1/2 size-0"
-    >
-      <span className="claim-halo" />
-      {GLINTS.map((g, i) => (
-        <span
-          key={i}
-          className="claim-glint"
-          style={
-            {
-              '--dx': `${g.dx}px`,
-              '--dy': `${g.dy}px`,
-              '--size': `${g.size}px`,
-              animationDelay: `${(i % 4) * 0.04}s`
-            } as CSSProperties
-          }
-        />
-      ))}
-    </span>
   )
 }
 
@@ -496,7 +452,6 @@ function BalanceCard({
   filled,
   settled,
   pending,
-  flowing,
   landed,
   amountSats
 }: {
@@ -509,7 +464,6 @@ function BalanceCard({
   filled: boolean
   settled: boolean
   pending: boolean
-  flowing: boolean
   landed: boolean
   amountSats: number
 }) {
@@ -517,46 +471,36 @@ function BalanceCard({
   const share = hasBase ? pour : 1
   const base = hasBase ? (1 - share) * 100 : 0
   return (
-    <section
-      className={cn(
-        'mt-5 w-full rounded-3xl border bg-black/35 px-4 py-3 text-left transition-colors duration-700',
-        landed && settled ? 'border-amber-300/40' : 'border-amber-200/15'
-      )}
-    >
-      <div className="flex items-baseline justify-between gap-3">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-amber-200/60">
-          {c.balance}
-        </p>
+    <section className="lw-card mt-4 w-full rounded-3xl p-4 text-left">
+      <div className="flex h-6 items-center justify-between gap-3">
+        <p className="lw-label">{c.balance}</p>
         {pending ? (
-          <p className="text-xs text-amber-200/70">{c.holding}</p>
+          <Badge variant="secondary">{c.holding}</Badge>
         ) : !settled ? (
-          <p className="text-xs text-amber-200/70">{c.pending}</p>
+          <Badge variant="secondary">{c.pending}</Badge>
         ) : landed ? (
-          <p className="claim-chip rounded-full bg-amber-300/15 px-2 py-0.5 text-xs font-semibold text-amber-200">
+          <Badge variant="success" className="animate-pop tabular-nums">
             +{amountSats.toLocaleString()} sats
-          </p>
+          </Badge>
         ) : null}
       </div>
-      <div className="mt-1 flex items-baseline gap-2">
+      <div className="mt-3 flex items-baseline gap-2">
         {balance == null ? (
-          <span className="text-2xl font-semibold text-amber-100/80">
+          <span className="text-2xl font-semibold text-muted-foreground">
             {c.syncing}
           </span>
         ) : (
           <span
             ref={balanceRef}
-            className="text-2xl font-semibold tabular-nums text-amber-50"
+            className="lw-balance text-3xl text-foreground"
           >
             {balance.toLocaleString()}
           </span>
         )}
-        <span className="text-sm text-amber-200/60">sats</span>
+        <span className="text-sm text-muted-foreground">sats</span>
       </div>
       <div
-        className={cn(
-          'claim-track mt-3 flex h-4 gap-[3px] rounded-full p-[3px]',
-          landed && settled && 'is-landed'
-        )}
+        className="mt-4 flex h-2 gap-[3px]"
         role="meter"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -565,20 +509,18 @@ function BalanceCard({
       >
         {base > 0 && (
           <div
-            className="claim-track-base h-full rounded-full"
+            className="h-full rounded-pill bg-white/25"
             style={{ flex: base }}
           />
         )}
         <div
-          className="relative h-full overflow-hidden rounded-full"
+          className="relative h-full overflow-hidden rounded-pill bg-white/8"
           style={{ flex: share * 100 }}
         >
           <div
             ref={barRef}
             className={cn(
-              'claim-fill absolute inset-0 rounded-full',
-              flowing && 'is-flowing',
-              landed && settled && 'is-landed',
+              'absolute inset-0 rounded-pill bg-success',
               !settled && 'opacity-55'
             )}
             style={{ transform: `translateX(${filled ? 0 : -100}%)` }}
@@ -586,13 +528,13 @@ function BalanceCard({
         </div>
       </div>
       {before != null && (
-        <div className="mt-2 flex items-center justify-between text-[11px] tabular-nums text-amber-200/50">
+        <div className="mt-3 flex items-center justify-between text-xs tabular-nums text-subtle">
           <span className="flex items-center gap-1.5">
-            <span className="claim-track-base size-1.5 rounded-full" />
+            <span className="size-1.5 rounded-full bg-white/25" />
             {c.before(before.toLocaleString())}
           </span>
-          <span className="flex items-center gap-1.5 text-amber-200/80">
-            <span className="size-1.5 rounded-full bg-amber-300" />
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <span className="size-1.5 rounded-full bg-success" />
             {c.claimed(amountSats.toLocaleString())}
           </span>
         </div>

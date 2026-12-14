@@ -4,6 +4,7 @@ import React from 'react'
 import { ExternalLink, RefreshCw, Ticket } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { VoucherCard } from '@/components/admin/vouchers/voucher-card'
@@ -30,12 +31,12 @@ function DocsLink({ className }: { className?: string }) {
       target="_blank"
       rel="noreferrer"
       className={cn(
-        'inline-flex items-center gap-1 text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground',
+        'inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-tone-light underline-offset-4 hover:underline',
         className
       )}
     >
       How vouchers work
-      <ExternalLink className="size-3" />
+      <ExternalLink className="size-3.5" />
     </a>
   )
 }
@@ -122,16 +123,19 @@ export default function VouchersPage() {
       <AdminTopbar title="Vouchers" />
 
       <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">Your vouchers</h2>
-            <p className="text-sm text-muted-foreground">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col gap-2">
+            <span className="lw-label lw-label-slashes">Coupons</span>
+            <h2 className="text-3xl font-extrabold tracking-tight">
+              Your vouchers
+            </h2>
+            <p className="max-w-xl text-sm text-muted-foreground">
               Coupons that merchants have issued to your Nostr identity. Show
               the code at the till to redeem.
             </p>
-            <DocsLink className="mt-1" />
+            <DocsLink />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 lg:shrink-0">
             {refreshable.length > 0 ? (
               <Button
                 variant="outline"
@@ -153,7 +157,11 @@ export default function VouchersPage() {
         </div>
 
         {error ? (
-          <ErrorState message={error.message} onRetry={refetch} />
+          <EndpointError
+            error={error}
+            label="Couldn’t load your vouchers"
+            onRetry={refetch}
+          />
         ) : loading && !vouchers ? (
           <VouchersSkeleton />
         ) : !vouchers || vouchers.length === 0 ? (
@@ -161,7 +169,7 @@ export default function VouchersPage() {
         ) : (
           <section
             aria-label="Your vouchers"
-            className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+            className="stagger-in grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
           >
             {vouchers.map(voucher => (
               <VoucherCard
@@ -187,10 +195,10 @@ function VouchersSkeleton() {
       {Array.from({ length: 3 }).map((_, index) => (
         <div
           key={index}
-          className="flex flex-col overflow-hidden rounded-xl border border-border bg-card"
+          className="lw-card flex flex-col overflow-hidden rounded-3xl"
         >
           <Skeleton className="aspect-video rounded-none" />
-          <div className="flex flex-col gap-3 p-4">
+          <div className="flex flex-col gap-3 p-5">
             <Skeleton className="h-5 w-2/3" />
             <Skeleton className="h-4 w-1/3" />
             <Skeleton className="h-4 w-full" />
@@ -203,43 +211,25 @@ function VouchersSkeleton() {
 
 function EmptyState({ onCreated }: { onCreated?: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-card/40 px-6 py-12 text-center">
-      <span className="flex size-12 items-center justify-center rounded-full bg-card ring-1 ring-border/50">
-        <Ticket className="size-6 text-muted-foreground" />
+    <div className="flex animate-fade flex-col items-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
+      <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+        <Ticket className="size-6" aria-hidden />
       </span>
-      <h3 className="text-base font-semibold">No vouchers yet</h3>
+      <h3 className="text-2xl font-extrabold tracking-tight">
+        No vouchers yet.
+      </h3>
       <p className="max-w-md text-sm text-muted-foreground">
         Merchants issue coupons to your Nostr identity, and they show up here
         automatically. Nothing to set up — though you can restrict which
         services are allowed to send you one.
       </p>
-      <div className="flex flex-wrap items-center justify-center gap-3">
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
         <VoucherSettingsDialog />
+        {process.env.NODE_ENV === 'development' && (
+          <DevCreateVoucher onCreated={onCreated} />
+        )}
         <DocsLink />
       </div>
-      {process.env.NODE_ENV === 'development' && (
-        <DevCreateVoucher onCreated={onCreated} />
-      )}
-    </div>
-  )
-}
-
-function ErrorState({
-  message,
-  onRetry
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex flex-col items-center gap-3 rounded-2xl bg-card px-6 py-10 text-center">
-      <p className="text-sm text-muted-foreground">
-        Couldn’t load your vouchers: {message}
-      </p>
-      <Button variant="outline" onClick={onRetry}>
-        <RefreshCw data-icon="inline-start" />
-        Try again
-      </Button>
     </div>
   )
 }

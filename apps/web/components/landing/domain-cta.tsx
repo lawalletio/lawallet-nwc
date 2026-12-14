@@ -1,29 +1,27 @@
 'use client'
 
-import { ArrowUpRight, Zap } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
+import { CONTAINER } from '@/components/landing/section'
+import { cn } from '@/lib/utils'
 
 /**
- * Slim closing band that points operators to lawallet.io to spin up their own
- * Lightning domain / community instance. Theme-driven, opens in a new tab.
+ * Slim closing line that points operators to lawallet.io to spin up their own
+ * Lightning domain / community instance. Opens in a new tab.
  */
 export function DomainCta() {
   return (
-    <section className="mx-auto max-w-3xl px-4 pb-24 pt-4 text-center">
+    <section className={cn(CONTAINER, 'pb-16 md:pb-24 lg:pb-32')}>
       <a
         href="https://lawallet.io"
         target="_blank"
         rel="noopener noreferrer"
-        className="group inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/10 bg-white/3 px-5 py-2.5 text-sm text-muted-foreground backdrop-blur-xs transition-colors hover:border-white/20 hover:text-foreground"
+        className="group inline-flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
-        <Zap
-          className="size-4 shrink-0"
-          style={{ color: 'var(--theme-400)' }}
-        />
         <span>Create your own Lightning domain with</span>
-        <span className="font-semibold" style={{ color: 'var(--theme-400)' }}>
-          lawallet.io
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <span className="font-mono text-tone-light">lawallet.io</span>
+          <ArrowUpRight className="size-4 shrink-0 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
         </span>
-        <ArrowUpRight className="size-4 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
       </a>
     </section>
   )

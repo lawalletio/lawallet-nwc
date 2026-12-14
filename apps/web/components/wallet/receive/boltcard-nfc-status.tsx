@@ -1,20 +1,12 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, Nfc } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import type { BoltcardNfcPhase } from '@/lib/client/hooks/use-boltcard-nfc'
 import { useT } from '@/lib/client/i18n'
 import { errorText } from '@/lib/client/i18n/errors'
-
-const CONFETTI_COLORS = [
-  'hsl(var(--primary))',
-  '#F5A623',
-  '#E53935',
-  '#A78BFA',
-  '#ffffff'
-]
 
 const CONFIRM_SLOW_MS = 20_000
 
@@ -30,83 +22,44 @@ export function BoltcardAccepted({ amountSats }: { amountSats: number }) {
     const timer = setTimeout(() => setSlow(true), CONFIRM_SLOW_MS)
     return () => clearTimeout(timer)
   }, [])
-  const confetti = useMemo(
-    () =>
-      Array.from({ length: 28 }, (_, i) => {
-        const r = (n: number) => ((Math.sin(i * 9301 + n * 49297) + 1) / 2) % 1
-        return {
-          left: `${Math.round(r(1) * 100)}%`,
-          delay: `${(r(2) * 0.45).toFixed(2)}s`,
-          duration: `${(1.6 + r(3) * 1.1).toFixed(2)}s`,
-          dx: `${Math.round((r(4) - 0.5) * 160)}px`,
-          rot: `${Math.round(360 + r(5) * 720)}deg`,
-          size: 6 + Math.round(r(6) * 6),
-          color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-          round: r(7) > 0.55
-        }
-      }),
-    []
-  )
 
+  // Pop, check and two rings finish inside the hold before the summary opens
+  // (BOLTCARD_SUCCESS_HOLD_MS): a payment's moment, about a second.
   return (
     <div
-      className="relative flex w-full flex-col items-center overflow-hidden py-4"
+      className="flex w-full flex-col items-center py-4 text-center"
       role="status"
       aria-live="polite"
     >
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {confetti.map((piece, i) => (
-          <span
-            key={i}
-            className="absolute top-0 block"
-            style={{
-              left: piece.left,
-              width: piece.size,
-              height: piece.size,
-              background: piece.color,
-              borderRadius: piece.round ? '9999px' : '2px',
-              animation: `confetti-fall ${piece.duration} linear ${piece.delay} forwards`,
-              ['--dx' as string]: piece.dx,
-              ['--rot' as string]: piece.rot
-            }}
-          />
-        ))}
-      </div>
-
       <div className="animate-success-pop relative grid size-24 place-items-center">
-        <span className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary" />
-        <span
-          className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary"
-          style={{ animationDelay: '0.45s' }}
-        />
-        <span
-          className="grid size-20 place-items-center rounded-full border border-(--theme-300) bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground"
-          style={{ boxShadow: '0 0 36px hsl(var(--primary) / 0.55)' }}
-        >
-          <svg viewBox="0 0 52 52" className="size-10" fill="none" aria-hidden>
+        <span className="absolute inset-0 animate-ring-once [animation-delay:150ms] rounded-full border-2 border-success/60" />
+        <span className="absolute inset-0 animate-ring-once [animation-delay:400ms] rounded-full border-2 border-success/60" />
+        <span className="relative grid size-20 place-items-center rounded-full bg-background text-success ring-1 ring-inset ring-success/40 before:absolute before:inset-0 before:rounded-full before:bg-success/14">
+          <svg
+            viewBox="0 0 52 52"
+            className="relative size-10"
+            fill="none"
+            aria-hidden
+          >
             <path
               d="M14 27 L23 36 L39 18"
               stroke="currentColor"
               strokeWidth="4"
               strokeLinecap="round"
               strokeLinejoin="round"
-              style={{
-                strokeDasharray: 48,
-                strokeDashoffset: 48,
-                animation: 'draw-check 0.5s ease-out 0.35s forwards'
-              }}
+              className="animate-[draw-check_400ms_var(--lw-ease-out)_300ms_forwards] [stroke-dasharray:48] [stroke-dashoffset:48]"
             />
           </svg>
         </span>
       </div>
 
-      <p className="mt-4 text-base font-medium text-foreground">
+      <p className="mt-5 text-lg font-semibold text-foreground">
         {t.receive.nfc.cardAccepted}
       </p>
-      <p className="mt-1 text-sm tabular-nums text-muted-foreground">
+      <p className="mt-1 text-[15px] tabular-nums text-muted-foreground">
         {t.common.sats(amountSats.toLocaleString())}
       </p>
-      <p className="mt-1 text-xs text-muted-foreground">
+      <p className="mt-3 max-w-xs text-[13px] text-subtle">
         {slow ? t.receive.nfc.slowConfirm : t.receive.nfc.confirming}
       </p>
     </div>
@@ -130,7 +83,7 @@ export function BoltcardNfcStatus({
   if (phase === 'unsupported') {
     return (
       <p
-        className="flex items-center justify-center gap-2 text-center text-xs text-muted-foreground"
+        className="flex items-center justify-center gap-2 text-center text-xs text-subtle"
         role="status"
       >
         <Nfc className="size-3.5 shrink-0" aria-hidden />
@@ -142,10 +95,10 @@ export function BoltcardNfcStatus({
   if (phase === 'needs-permission') {
     return (
       <div className="flex flex-col items-center gap-3" role="status">
-        <p className="text-center text-xs text-muted-foreground">
+        <p className="max-w-xs text-center text-[13px] text-muted-foreground">
           {t.receive.nfc.needsPermission}
         </p>
-        <Button type="button" variant="outline" size="sm" onClick={onEnable}>
+        <Button type="button" variant="secondary" onClick={onEnable}>
           <Nfc aria-hidden />
           {t.receive.nfc.allow}
         </Button>
@@ -156,16 +109,17 @@ export function BoltcardNfcStatus({
   if (phase === 'scanning') {
     return (
       <div
-        className="flex flex-col items-center gap-2"
+        className="flex flex-col items-center gap-3"
         role="status"
         aria-live="polite"
       >
-        <div className="relative flex size-14 items-center justify-center">
-          <span className="absolute inset-0 animate-ping rounded-full bg-primary/15" />
-          <span className="absolute inset-2 animate-pulse rounded-full bg-primary/10" />
-          <Nfc className="relative size-6 text-primary" aria-hidden />
+        <div className="relative flex size-12 items-center justify-center">
+          <span className="absolute inset-0 animate-ring-expand rounded-full bg-primary/20" />
+          <span className="lw-tint relative flex size-12 items-center justify-center rounded-full text-tone-light">
+            <Nfc className="size-5" aria-hidden />
+          </span>
         </div>
-        <p className="text-center text-xs text-muted-foreground">
+        <p className="text-center text-[13px] text-muted-foreground">
           {t.receive.nfc.scanning}
         </p>
       </div>
@@ -175,12 +129,12 @@ export function BoltcardNfcStatus({
   if (phase === 'charging') {
     return (
       <div
-        className="flex items-center justify-center gap-2 text-sm text-foreground"
+        className="flex items-center justify-center gap-2 text-[15px] font-medium text-foreground"
         role="status"
         aria-live="polite"
         aria-busy="true"
       >
-        <Spinner size={16} />
+        <Spinner size={16} className="text-tone-light" />
         {t.receive.nfc.charging}
       </div>
     )
@@ -189,7 +143,7 @@ export function BoltcardNfcStatus({
   const blocked = phase === 'denied'
   return (
     <div className="flex flex-col items-center gap-3" role="alert">
-      <p className="flex items-start justify-center gap-2 text-center text-xs text-destructive">
+      <p className="flex max-w-xs items-start justify-center gap-2 text-center text-[13px] text-danger">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         <span>
           {detail
@@ -199,7 +153,7 @@ export function BoltcardNfcStatus({
               : t.receive.nfc.failed}
         </span>
       </p>
-      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+      <Button type="button" variant="secondary" onClick={onRetry}>
         {t.receive.nfc.tryAgain}
       </Button>
     </div>

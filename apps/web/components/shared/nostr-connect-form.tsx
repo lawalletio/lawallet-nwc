@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import {
+  Check,
+  CircleAlert,
   Eye,
   EyeOff,
   Puzzle,
@@ -14,8 +16,8 @@ import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Separator } from '@/components/ui/separator'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import {
@@ -85,21 +87,19 @@ export function NostrConnectForm({
   const defaultHandler = useDefaultLoginHandler()
   const onSigner = handleSigner ?? defaultHandler
 
+  // One primary action per screen: the extension when it is offered (one
+  // tap, nothing to type), else the form's own submit.
+  const extensionOffered = showExtension && extensionAvailable
+
   return (
     <div className="w-full space-y-6">
       {/* Tabs: Private key / Bunker */}
       <Tabs defaultValue="nsec" className="w-full">
-        <TabsList className="h-auto w-full bg-transparent p-0 border-b border-border rounded-none">
-          <TabsTrigger
-            value="nsec"
-            className="flex-1 rounded-none bg-transparent py-4 text-sm data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b data-[state=active]:border-primary"
-          >
+        <TabsList className="flex w-full">
+          <TabsTrigger value="nsec" className="flex-1">
             {t.auth.privateKeyTab}
           </TabsTrigger>
-          <TabsTrigger
-            value="bunker"
-            className="flex-1 rounded-none bg-transparent py-4 text-sm data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b data-[state=active]:border-primary"
-          >
+          <TabsTrigger value="bunker" className="flex-1">
             Bunker
           </TabsTrigger>
         </TabsList>
@@ -110,6 +110,7 @@ export function NostrConnectForm({
             submitLabel={submitLabel}
             loadingLabel={loadingLabel}
             onSigner={onSigner}
+            primary={!extensionOffered}
           />
         </TabsContent>
         <TabsContent value="bunker">
@@ -118,21 +119,21 @@ export function NostrConnectForm({
             submitLabel={submitLabel}
             loadingLabel={loadingLabel}
             onSigner={onSigner}
+            primary={!extensionOffered}
           />
         </TabsContent>
       </Tabs>
 
-      {showExtension && extensionAvailable && (
+      {extensionOffered && (
         <>
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <Separator className="w-full" />
-            </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-background px-2 text-muted-foreground">
-                {t.auth.orContinueWith}
-              </span>
-            </div>
+          {/* Hairlines either side of the label: no patch of background, so
+              it sits on a page, a card or a dialog alike. */}
+          <div className="flex items-center gap-3">
+            <span aria-hidden className="h-px flex-1 bg-white/8" />
+            <span className="lw-label text-[11px] text-subtle">
+              {t.auth.orContinueWith}
+            </span>
+            <span aria-hidden className="h-px flex-1 bg-white/8" />
           </div>
 
           <ExtensionButton onSuccess={onSuccess} onSigner={onSigner} />
@@ -142,18 +143,25 @@ export function NostrConnectForm({
   )
 }
 
+/** The eye inside a secret field: 40px, clear of the text. */
+const FIELD_TOGGLE =
+  'absolute right-1.5 top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-full text-subtle transition-colors hover:bg-white/8 hover:text-foreground'
+
 // ─── Private Key Form ──────────────────────────────────────────────────────
 
 function NsecForm({
   onSuccess,
   submitLabel,
   loadingLabel,
-  onSigner
+  onSigner,
+  primary
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
+  /** This submit is the screen's primary action. */
+  primary: boolean
 }) {
   const t = useT()
   const [nsec, setNsec] = useState('')
@@ -180,7 +188,7 @@ function NsecForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-6 pt-4">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-5 pt-1">
       <div className="space-y-2">
         <div className="relative">
           <Input
@@ -191,7 +199,8 @@ function NsecForm({
               setNsec(e.target.value)
               setError(null)
             }}
-            className={cn('pr-10', error && 'border-destructive')}
+            aria-invalid={error ? true : undefined}
+            className="pr-12"
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
@@ -200,7 +209,7 @@ function NsecForm({
           <button
             type="button"
             onClick={() => setShowKey(!showKey)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            className={FIELD_TOGGLE}
             tabIndex={-1}
           >
             {showKey ? (
@@ -210,18 +219,19 @@ function NsecForm({
             )}
           </button>
         </div>
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && <FieldError>{error}</FieldError>}
       </div>
 
       <Button
         type="submit"
-        variant="secondary"
+        variant={primary ? 'default' : 'secondary'}
+        size={primary ? 'lg' : 'default'}
         disabled={!nsec.trim() || loading}
-        className="w-full h-[44px]"
+        className="w-full"
       >
         {loading ? (
           <>
-            <Spinner size={16} className="mr-2" />
+            <Spinner size={16} />
             {loadingLabel}
           </>
         ) : (
@@ -258,43 +268,51 @@ function BunkerForm({
   onSuccess,
   submitLabel,
   loadingLabel,
-  onSigner
+  onSigner,
+  primary
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
+  primary: boolean
 }) {
   const t = useT()
   const [mode, setMode] = useState<'qr' | 'paste'>('qr')
+  const segment = (active: boolean) =>
+    cn(
+      'relative inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-pill text-[13.5px] font-semibold transition-colors [&_svg]:size-3.5',
+      active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+    )
 
   return (
-    <div className="flex flex-col gap-4 pt-4">
-      <div className="flex gap-1 rounded-lg bg-muted p-1">
+    <div className="flex flex-col gap-5 pt-1">
+      {/* The kit's segmented pill: the active segment is a glass thumb that
+          slides (transform only) under the two labels. */}
+      <div className="relative flex rounded-pill bg-white/6 p-1 inset-ring inset-ring-white/10">
+        <span
+          aria-hidden
+          className={cn(
+            'lw-glass absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-pill transition-transform duration-300 ease-pop',
+            mode === 'paste' && 'translate-x-full'
+          )}
+        />
         <button
           type="button"
           onClick={() => setMode('qr')}
-          className={cn(
-            'flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-            mode === 'qr'
-              ? 'bg-background text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground'
-          )}
+          aria-pressed={mode === 'qr'}
+          className={segment(mode === 'qr')}
         >
-          <QrCode className="mr-1.5 inline size-3.5" />
+          <QrCode />
           {t.auth.showQr}
         </button>
         <button
           type="button"
           onClick={() => setMode('paste')}
-          className={cn(
-            'flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-            mode === 'paste'
-              ? 'bg-background text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground'
-          )}
+          aria-pressed={mode === 'paste'}
+          className={segment(mode === 'paste')}
         >
-          <Link className="mr-1.5 inline size-3.5" />
+          <Link />
           {t.auth.pasteUrl}
         </button>
       </div>
@@ -307,6 +325,7 @@ function BunkerForm({
           submitLabel={submitLabel}
           loadingLabel={loadingLabel}
           onSigner={onSigner}
+          primary={primary}
         />
       )}
     </div>
@@ -385,7 +404,10 @@ function BunkerQRMode({
 
   if (status === 'generating') {
     return (
-      <div className="flex flex-col items-center gap-3 py-6">
+      <div
+        role="status"
+        className="flex flex-col items-center gap-3 py-8 text-tone-light"
+      >
         <Spinner size={24} />
         <p className="text-sm text-muted-foreground">
           {t.auth.generatingConnection}
@@ -396,7 +418,10 @@ function BunkerQRMode({
 
   if (status === 'connecting') {
     return (
-      <div className="flex flex-col items-center gap-3 py-6">
+      <div
+        role="status"
+        className="flex flex-col items-center gap-3 py-8 text-tone-light"
+      >
         <Spinner size={24} />
         <p className="text-sm text-muted-foreground">
           {t.auth.signerConnected}
@@ -407,10 +432,13 @@ function BunkerQRMode({
 
   if (status === 'error') {
     return (
-      <div className="flex flex-col items-center gap-3 py-6">
-        <p className="text-sm text-destructive text-center">{error}</p>
+      <div className="flex flex-col items-center gap-4 py-8">
+        <p className="flex items-start gap-1.5 text-center text-sm leading-snug text-danger">
+          <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>{error}</span>
+        </p>
         <Button variant="outline" size="sm" onClick={startConnection}>
-          <RefreshCw className="mr-2 size-3.5" />
+          <RefreshCw />
           {t.auth.tryAgain}
         </Button>
       </div>
@@ -419,32 +447,31 @@ function BunkerQRMode({
 
   return (
     <div className="flex flex-col items-center gap-3">
-      <div className="rounded-lg bg-white p-3">
+      {/* A QR is always dark modules on a white tile, with a quiet zone. */}
+      <div className="animate-pop rounded-3xl bg-white p-4">
         <QRCodeSVG value={uri!} size={200} />
       </div>
 
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={handleCopy}
-        className="text-xs"
-      >
-        <Copy className="mr-1.5 size-3.5" />
-        {copied ? t.auth.copiedBang : t.auth.copyUri}
+      <Button variant="ghost" size="sm" onClick={handleCopy}>
+        {copied ? <Check className="animate-pop text-success" /> : <Copy />}
+        {copied ? t.common.copied : t.auth.copyUri}
       </Button>
 
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Spinner size={12} />
+      <div
+        role="status"
+        className="flex items-center gap-2 text-[13px] text-muted-foreground"
+      >
+        <Spinner size={12} className="text-tone-light" />
         {t.auth.waitingForSigner}
       </div>
 
-      <p className="text-xs text-muted-foreground text-center">
+      <p className="text-pretty text-center text-[13px] leading-snug text-subtle">
         {t.auth.scanWithSignerPrefix}
         <a
           href="https://nsec.app"
           target="_blank"
           rel="noopener noreferrer"
-          className="underline hover:text-foreground"
+          className="text-tone-light underline-offset-4 hover:underline"
         >
           nsec.app
         </a>
@@ -460,12 +487,14 @@ function BunkerPasteMode({
   onSuccess,
   submitLabel,
   loadingLabel,
-  onSigner
+  onSigner,
+  primary
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
+  primary: boolean
 }) {
   const t = useT()
   const [bunkerUrl, setBunkerUrl] = useState('')
@@ -499,7 +528,7 @@ function BunkerPasteMode({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-5">
       <div className="space-y-2">
         <div className="relative">
           <Input
@@ -510,7 +539,8 @@ function BunkerPasteMode({
               setBunkerUrl(e.target.value)
               setError(null)
             }}
-            className={cn('pr-10', error && 'border-destructive')}
+            aria-invalid={error ? true : undefined}
+            className="pr-12"
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
@@ -520,7 +550,7 @@ function BunkerPasteMode({
           <button
             type="button"
             onClick={() => setShowUrl(!showUrl)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            className={FIELD_TOGGLE}
             tabIndex={-1}
           >
             {showUrl ? (
@@ -530,18 +560,19 @@ function BunkerPasteMode({
             )}
           </button>
         </div>
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && <FieldError>{error}</FieldError>}
       </div>
 
       <Button
         type="submit"
-        variant="secondary"
+        variant={primary ? 'default' : 'secondary'}
+        size={primary ? 'lg' : 'default'}
         disabled={!bunkerUrl.trim() || loading}
-        className="w-full h-[44px]"
+        className="w-full"
       >
         {loading ? (
           <>
-            <Spinner size={16} className="mr-2" />
+            <Spinner size={16} />
             {loadingLabel}
           </>
         ) : (
@@ -581,18 +612,19 @@ function ExtensionButton({
 
   return (
     <Button
+      size="lg"
       onClick={handleConnect}
       disabled={loading}
-      className="w-full h-[52px]"
+      className="w-full"
     >
       {loading ? (
         <>
-          <Spinner size={16} className="mr-2" />
+          <Spinner size={16} />
           {t.auth.connecting}
         </>
       ) : (
         <>
-          <Puzzle className="mr-2 size-4" />
+          <Puzzle />
           {t.auth.withExtension}
         </>
       )}

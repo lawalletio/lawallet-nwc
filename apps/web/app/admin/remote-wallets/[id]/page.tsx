@@ -3,9 +3,18 @@
 import React, { useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { ArrowLeft, ExternalLink, Star, Wallet, Zap } from 'lucide-react'
+import {
+  ArrowLeft,
+  ExternalLink,
+  Eye,
+  Star,
+  TriangleAlert,
+  Wallet,
+  Zap
+} from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { Badge } from '@/components/ui/badge'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import {
@@ -28,12 +37,19 @@ import { RemoteWalletNotificationsPanel } from '@/components/wallet/remote-walle
 
 const STATUS_VARIANT: Record<
   RemoteWalletData['status'],
-  'default' | 'secondary' | 'destructive' | 'outline'
+  'success' | 'secondary' | 'destructive' | 'outline'
 > = {
-  ACTIVE: 'default',
+  ACTIVE: 'success',
   DISABLED: 'secondary',
   REVOKED: 'outline',
   DEAD: 'destructive'
+}
+
+const STATUS_LABEL: Record<RemoteWalletData['status'], string> = {
+  ACTIVE: 'Active',
+  DISABLED: 'Disabled',
+  REVOKED: 'Revoked',
+  DEAD: 'Dead'
 }
 
 export default function RemoteWalletDetailPage() {
@@ -71,7 +87,7 @@ export default function RemoteWalletDetailPage() {
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 sm:px-6">
         <Link
           href="/admin/remote-wallets"
-          className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          className="-my-2 inline-flex min-h-11 w-fit items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <ArrowLeft className="size-4" />
           Remote wallets
@@ -82,20 +98,28 @@ export default function RemoteWalletDetailPage() {
             <Spinner size={24} className="text-muted-foreground" />
           </div>
         ) : error || !wallet ? (
-          <div className="rounded-md border border-destructive/50 bg-destructive/10 p-6 text-center text-sm text-destructive">
+          <div
+            role="alert"
+            className="lw-tint lw-tint-danger flex animate-fade flex-col items-center gap-3 rounded-3xl px-6 py-12 text-center text-sm"
+          >
+            <span className="flex size-12 items-center justify-center rounded-full bg-danger/14 text-danger">
+              <TriangleAlert className="size-5" aria-hidden />
+            </span>
             {error ? 'Couldn’t load this wallet.' : 'Wallet not found.'}
           </div>
         ) : (
           <>
             {/* Header */}
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex flex-col gap-2">
-                <h1 className="flex items-center gap-2 text-xl font-semibold">
-                  <Wallet className="size-5 shrink-0 text-amber-400" />
+            <div className="flex animate-fade items-start justify-between gap-4">
+              <div className="flex min-w-0 flex-col gap-3">
+                <h1 className="flex items-center gap-3 text-3xl font-extrabold tracking-tight">
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+                    <Wallet className="size-5" aria-hidden />
+                  </span>
                   <span className="break-all">{wallet.name}</span>
                   {wallet.isDefault && (
                     <Star
-                      className="size-4 shrink-0 fill-amber-400 text-amber-400"
+                      className="size-4 shrink-0 fill-current text-tone-light"
                       aria-label="Primary"
                     />
                   )}
@@ -103,7 +127,7 @@ export default function RemoteWalletDetailPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{wallet.type}</Badge>
                   <Badge variant={STATUS_VARIANT[wallet.status]}>
-                    {wallet.status}
+                    {STATUS_LABEL[wallet.status]}
                   </Badge>
                   {isLncurl && (
                     <a
@@ -111,8 +135,12 @@ export default function RemoteWalletDetailPage() {
                       target="_blank"
                       rel="noreferrer"
                       title="Open the LNCurl server that created this wallet"
+                      className="rounded-pill"
                     >
-                      <Badge className="gap-1 border-emerald-500/40 bg-emerald-500/10 text-emerald-600 transition-opacity hover:opacity-80 dark:text-emerald-400">
+                      <Badge
+                        variant="secondary"
+                        className="transition-colors hover:bg-white/14"
+                      >
                         <Zap className="size-3" />
                         LNCurl
                         <ExternalLink className="size-3" />
@@ -120,8 +148,8 @@ export default function RemoteWalletDetailPage() {
                     </a>
                   )}
                   {wallet.isDefault && (
-                    <Badge variant="secondary" className="gap-1">
-                      <Star className="size-3 fill-amber-400 text-amber-400" />
+                    <Badge variant="tone">
+                      <Star className="size-3 fill-current" />
                       Primary
                     </Badge>
                   )}
@@ -133,29 +161,35 @@ export default function RemoteWalletDetailPage() {
             </div>
 
             {!isOwner && (
-              <div className="rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
-                Viewing another user’s wallet (read-only). Its balance and
-                connection are private to the owner
-                {wallet.ownerPubkey ? (
-                  <>
-                    {' '}
-                    <Link
-                      href={`/admin/users/${wallet.ownerPubkey}`}
-                      className="underline underline-offset-2"
-                    >
-                      {truncateNpub(wallet.ownerPubkey)}
-                    </Link>
-                  </>
-                ) : null}
-                .
+              <div className="lw-inset flex items-start gap-3 rounded-xl px-4 py-3.5 text-sm text-muted-foreground">
+                <Eye className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span>
+                  Viewing another user’s wallet (read-only). Its balance and
+                  connection are private to the owner
+                  {wallet.ownerPubkey ? (
+                    <>
+                      {' '}
+                      <Link
+                        href={`/admin/users/${wallet.ownerPubkey}`}
+                        className="font-mono text-tone-light underline-offset-4 hover:underline"
+                      >
+                        {truncateNpub(wallet.ownerPubkey)}
+                      </Link>
+                    </>
+                  ) : null}
+                  .
+                </span>
               </div>
             )}
 
             {!isActive && (
-              <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-700 dark:text-amber-400">
-                This wallet is {wallet.status.toLowerCase()} — its live balance
-                and activity aren’t available.
-              </div>
+              <Alert variant="warning" role="status">
+                <TriangleAlert className="size-4" aria-hidden />
+                <AlertDescription>
+                  This wallet is {wallet.status.toLowerCase()} — its live
+                  balance and activity aren’t available.
+                </AlertDescription>
+              </Alert>
             )}
 
             <RemoteWalletReceiveProtocols
@@ -194,8 +228,8 @@ export default function RemoteWalletDetailPage() {
                   )}
                 </div>
 
-                <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-                  <h2 className="text-sm font-semibold">Balance over time</h2>
+                <div className="lw-card flex flex-col gap-4 rounded-3xl p-6">
+                  <h2 className="lw-label">Balance over time</h2>
                   <WalletBalanceChart
                     transactions={txs.data ?? []}
                     currentBalanceSats={balanceSats}
@@ -248,49 +282,48 @@ function BalanceHero({
   }[state]
 
   return (
-    <div className="relative overflow-hidden rounded-lg border border-border bg-linear-to-br from-card to-card/40 p-5">
-      <div className="pointer-events-none absolute -right-16 -top-16 size-56 rounded-full bg-amber-400/10 blur-3xl" />
-
-      <div
-        className="absolute right-3 top-3 z-10 flex items-center gap-1.5 text-xs text-muted-foreground"
-        aria-label={`Balance ${state}`}
-      >
+    <div className="lw-card flex flex-col gap-6 rounded-3xl p-6">
+      <div className="flex items-center justify-between gap-3">
+        <span className="lw-label">Balance</span>
         <span
-          className={cn(
-            'inline-block size-1.5 shrink-0 rounded-full',
-            state === 'connected' && 'bg-emerald-400',
-            state === 'searching' && 'animate-pulse bg-amber-400',
-            state === 'error' && 'bg-destructive',
-            state === 'disabled' && 'bg-muted-foreground'
-          )}
-        />
-        {stateLabel}
-      </div>
-
-      <div className="relative space-y-1 text-center">
-        <div className="text-xs uppercase tracking-wider text-muted-foreground">
-          Balance
-        </div>
-        <div className="flex items-baseline justify-center gap-2 tabular-nums">
+          className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+          aria-label={`Balance ${state}`}
+        >
           <span
             className={cn(
-              'text-4xl font-semibold leading-none transition-colors',
-              receiving && 'animate-pulse text-emerald-500'
+              'inline-block size-1.5 shrink-0 rounded-full',
+              state === 'connected' && 'bg-success',
+              state === 'searching' && 'bg-warning',
+              state === 'error' && 'bg-danger',
+              state === 'disabled' && 'bg-white/50'
+            )}
+          />
+          {stateLabel}
+        </span>
+      </div>
+
+      <div className="flex flex-col items-center gap-2 py-2 text-center">
+        <div className="flex items-baseline justify-center gap-2">
+          <span
+            className={cn(
+              'lw-balance text-5xl transition-colors sm:text-6xl',
+              !hasBalance && 'text-subtle',
+              receiving && 'text-success'
             )}
           >
             {hasBalance ? animatedSats.toLocaleString() : '—'}
           </span>
-          <span className="text-base text-muted-foreground">sats</span>
+          <span className="text-lg text-muted-foreground">sats</span>
         </div>
         {receiving && (
-          <div className="flex items-center justify-center gap-1.5 pt-1 text-xs font-medium text-emerald-500 animate-in fade-in-0 duration-200">
+          <div className="flex animate-fade items-center justify-center gap-1.5 text-xs font-medium text-success">
             <Spinner className="size-3" />
             Incoming payment…
           </div>
         )}
       </div>
 
-      <div className="relative mt-6">
+      <div>
         <WalletActions
           walletId={wallet.id}
           walletName={wallet.name}

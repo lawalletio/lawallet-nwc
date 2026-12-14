@@ -12,9 +12,11 @@ export default function ApiDocsPage() {
     <>
       {/* Hide Scalar's "Powered by Scalar" branding (footer link + sidebar
           version chip). Both link to scalar.com — selectors target the
-          stable href so they survive Scalar class-name changes. */}
+          href (with or without its campaign query) so they survive Scalar
+          class-name changes. */}
       <style>{`
         a[href="https://www.scalar.com"],
+        a[href*="scalar.com/?utm_source=powered-by"],
         .scalar-version-number,
         .disclaimerLink {
           display: none !important;

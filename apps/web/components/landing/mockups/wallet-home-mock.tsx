@@ -1,184 +1,115 @@
 'use client'
 
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  Eye,
-  QrCode,
-  ScanLine,
-  Zap
-} from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Copy, ScanQrCode } from 'lucide-react'
+import { cn } from '@/lib/utils'
 
 /**
- * Stylised, theme-driven recreation of the mobile wallet home for the landing
- * showcase — NOT the live screen. Mirrors the real layout (balance → actions →
- * address → activity) with every accent reading from `--theme-*`, so it
- * repaints with the community's brand colour.
+ * A still of the wallet home for the landing showcase, NOT the live screen.
+ * Same order as the app: the address pill, the balance as the largest thing,
+ * activity, and the glass bar with Receive · scan · Send. Every colour reads
+ * from the page tone, so it repaints with the community's brand colour.
  */
 
 const ACTIVITY = [
-  { dir: 'in' as const, label: 'Received', sub: 'from bob', amount: '+2,100' },
-  { dir: 'out' as const, label: 'Sent', sub: 'coffee shop', amount: '-850' }
+  {
+    incoming: true,
+    label: 'bob@lawallet.io',
+    sub: 'Just now',
+    amount: '+2,100'
+  },
+  { incoming: false, label: 'Coffee', sub: 'Settled · 2h ago', amount: '−350' }
 ]
+
+const BAR_ACTION =
+  'lw-glass flex h-full flex-1 flex-col items-center justify-center gap-1 rounded-pill text-[10px] font-medium leading-none text-lw-paper'
 
 export function WalletHomeMock() {
   return (
-    <div className="flex h-full w-full flex-col bg-lw-dark px-4 pb-4 pt-3 text-foreground">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2">
-        <span
-          className="flex size-9 items-center justify-center rounded-full text-[11px] font-bold"
-          style={{
-            background:
-              'linear-gradient(135deg, var(--theme-300), color-mix(in srgb, var(--theme-400) 60%, #000))',
-            color: '#fff'
-          }}
-        >
-          ay
-        </span>
-        <span className="flex h-9 flex-1 items-center justify-center rounded-2xl bg-white/4 text-[11px] font-semibold tracking-tight text-foreground">
-          lawallet
-        </span>
-        <span className="flex size-9 items-center justify-center rounded-2xl bg-white/4 text-muted-foreground">
-          <Eye className="size-4" />
+    <div
+      role="img"
+      aria-label="The wallet home: ana@lawallet.io, a balance of 21,000 sats, and Receive, scan and Send"
+      className="relative flex h-full w-full flex-col items-center overflow-hidden bg-background px-3 pb-3 pt-4"
+    >
+      {/* The tone as light: a dome from above, sized to this small screen. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(290px circle at 50% 20%, rgb(var(--lw-tone-rgb) / var(--lw-tone-dome-alpha)), rgb(var(--lw-tone-rgb) / calc(var(--lw-tone-dome-alpha) * 0.35)) 55%, transparent)'
+        }}
+      />
+
+      {/* Address pill */}
+      <div className="lw-tint relative flex flex-col items-center gap-1.5 rounded-pill px-4 py-2">
+        <span className="lw-label text-[8px]">Lightning address</span>
+        <span className="flex items-center gap-1.5 text-[13px] font-medium leading-none">
+          ana@lawallet.io
+          <Copy className="size-3 text-muted-foreground" />
         </span>
       </div>
 
       {/* Balance */}
-      <div className="flex flex-col items-center gap-2 pb-4 pt-7">
-        <span className="text-[8px] uppercase tracking-[0.2em] text-muted-foreground">
-          Your balance
-        </span>
-        <div className="flex items-baseline gap-1.5">
-          <span className="text-4xl font-semibold tabular-nums tracking-tight">
-            21,000
-          </span>
-          <span className="text-sm font-normal text-muted-foreground">
-            sats
-          </span>
-        </div>
-        <div className="mt-1 flex items-center gap-1 rounded-full bg-white/4 p-0.5">
-          <span
-            className="rounded-full px-2.5 py-0.5 text-[9px] font-medium text-foreground shadow-xs"
-            style={{
-              background:
-                'color-mix(in srgb, var(--theme-400) 20%, transparent)'
-            }}
-          >
-            sats
-          </span>
-          <span className="rounded-full px-2.5 py-0.5 text-[9px] font-medium text-muted-foreground">
-            USD
-          </span>
-        </div>
-      </div>
+      <p className="lw-balance relative mt-9 text-[44px]">21,000</p>
+      <p className="relative mt-2 text-xs tabular-nums text-muted-foreground">
+        ≈ $ 20.16
+      </p>
 
-      {/* Actions */}
-      <div className="flex gap-2.5">
-        <button
-          type="button"
-          tabIndex={-1}
-          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/6 text-[12px] font-semibold text-foreground"
-        >
-          <ArrowDownLeft className="size-3.5" />
-          Receive
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12px] font-semibold text-white"
-          style={{
-            background:
-              'linear-gradient(180deg, var(--theme-400), var(--theme-300))',
-            boxShadow:
-              '0 8px 20px -8px color-mix(in srgb, var(--theme-400) 70%, transparent)'
-          }}
-        >
-          <ArrowUpRight className="size-3.5" />
-          Send
-        </button>
-      </div>
-
-      {/* Address pill */}
-      <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-white/6 bg-white/3 px-3 py-2.5">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="text-[8px] uppercase tracking-wider text-muted-foreground">
-            Address
-          </span>
-          <span className="flex items-center gap-1 truncate text-[12px] font-semibold">
-            <Zap className="size-3" style={{ color: 'var(--theme-400)' }} />
-            satoshi@lawallet.io
-          </span>
-        </div>
-        <span className="flex size-7 items-center justify-center rounded-lg bg-white/5 text-muted-foreground">
-          <QrCode className="size-3.5" />
-        </span>
+      {/* Currency switch */}
+      <div className="relative mt-5 flex items-center rounded-pill bg-white/5 p-0.5 text-[10px] font-semibold leading-none inset-ring inset-ring-white/10">
+        <span className="lw-glass rounded-pill px-3 py-1.5">sats</span>
+        <span className="px-3 py-1.5 text-muted-foreground">USD</span>
       </div>
 
       {/* Activity */}
-      <div className="mt-4 flex items-center justify-between">
-        <span className="text-[10px] font-semibold text-foreground">
-          Activity
-        </span>
-        <span className="text-[9px] text-muted-foreground">View all</span>
-      </div>
-      <div className="mt-2 flex flex-col gap-px overflow-hidden rounded-xl bg-white/3">
-        {ACTIVITY.map((tx, i) => {
-          const incoming = tx.dir === 'in'
-          return (
-            <div
-              key={i}
-              className="flex items-center gap-2.5 border-b border-white/4 px-3 py-2 last:border-b-0"
+      <p className="lw-label relative mt-7 self-start px-1 text-[9px]">
+        Activity
+      </p>
+      <ul className="lw-card relative mt-2.5 w-full rounded-2xl px-2 py-1">
+        {ACTIVITY.map(tx => (
+          <li key={tx.label} className="flex items-center gap-2 py-2">
+            <span
+              className={cn(
+                'flex size-7 shrink-0 items-center justify-center rounded-full',
+                tx.incoming ? 'bg-success/14 text-success' : 'bg-white/8'
+              )}
             >
-              <span
-                className="flex size-7 shrink-0 items-center justify-center rounded-full"
-                style={
-                  incoming
-                    ? {
-                        background:
-                          'color-mix(in srgb, var(--theme-400) 16%, transparent)',
-                        color: 'var(--theme-400)'
-                      }
-                    : { background: 'rgba(255,255,255,0.05)', color: '#a3a3a3' }
-                }
-              >
-                {incoming ? (
-                  <ArrowDownLeft className="size-3.5" />
-                ) : (
-                  <ArrowUpRight className="size-3.5" />
-                )}
+              {tx.incoming ? (
+                <ArrowDownLeft className="size-3.5" />
+              ) : (
+                <ArrowUpRight className="size-3.5" />
+              )}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-1 leading-none">
+              <span className="truncate text-[11px] font-medium">
+                {tx.label}
               </span>
-              <span className="flex min-w-0 flex-1 flex-col leading-tight">
-                <span className="text-[11px] font-medium text-foreground">
-                  {tx.label}
-                </span>
-                <span className="truncate text-[8px] text-muted-foreground">
-                  {tx.sub}
-                </span>
-              </span>
-              <span
-                className="font-mono text-[11px] font-semibold tabular-nums"
-                style={{ color: incoming ? 'var(--theme-400)' : '#d4d4d4' }}
-              >
-                {tx.amount}
-              </span>
-            </div>
-          )
-        })}
-      </div>
+              <span className="truncate text-[9px] text-subtle">{tx.sub}</span>
+            </span>
+            <span
+              className={cn(
+                'text-[11px] font-semibold tabular-nums',
+                tx.incoming && 'text-success'
+              )}
+            >
+              {tx.amount}
+            </span>
+          </li>
+        ))}
+      </ul>
 
-      {/* Floating scan tab hint */}
-      <div className="mt-auto flex justify-center pt-4">
-        <span
-          className="flex size-10 items-center justify-center rounded-full text-white shadow-lg"
-          style={{
-            background:
-              'linear-gradient(180deg, var(--theme-400), var(--theme-300))',
-            boxShadow:
-              '0 10px 24px -8px color-mix(in srgb, var(--theme-400) 70%, transparent)'
-          }}
-        >
-          <ScanLine className="size-5" />
+      {/* The bar: Receive · scan · Send */}
+      <div className="relative mt-auto flex h-14 w-full items-center rounded-pill bg-white/5 p-1 inset-ring inset-ring-white/10">
+        <span className={BAR_ACTION}>
+          <ArrowDownLeft className="size-3.5" />
+          Receive
+        </span>
+        <span className="lw-fill z-10 -mx-1 flex size-16 shrink-0 items-center justify-center rounded-full">
+          <ScanQrCode className="size-[26px]" />
+        </span>
+        <span className={BAR_ACTION}>
+          <ArrowUpRight className="size-3.5" />
+          Send
         </span>
       </div>
     </div>

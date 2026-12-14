@@ -3,7 +3,6 @@
 import React, { useState } from 'react'
 import { AtSign, Star } from 'lucide-react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import {
   useAddressMutations,
   type WalletAddress
@@ -97,46 +96,52 @@ export function AddressTab({ addresses, wallets, onOpenDetail }: Props) {
 
   if (addresses.length === 0) {
     return (
-      <p className="px-1 py-8 text-center text-sm text-muted-foreground">
-        No lightning addresses yet.
-      </p>
+      <div className="flex flex-col items-center gap-3 px-1 py-12 text-center">
+        <span className="grid size-11 place-items-center rounded-full bg-white/8 text-muted-foreground">
+          <AtSign className="size-5" />
+        </span>
+        <p className="text-sm text-muted-foreground">
+          No Lightning addresses yet.
+        </p>
+      </div>
     )
   }
 
   return (
     <>
-      <ul className="flex flex-col gap-2">
+      <ul className="stagger-in flex flex-col gap-2.5">
         {addresses.map(addr => {
           const chip = chipFor(addr, wallets)
           return (
             <li key={addr.username}>
-              <div className="flex w-full items-center rounded-lg border border-border bg-card transition-colors hover:bg-muted/40">
+              <div className="lw-card flex w-full items-center rounded-2xl">
                 <button
                   type="button"
                   aria-label={`Open ${addr.username} details`}
                   onClick={() => onOpenDetail(addr.username)}
-                  className="flex min-w-0 flex-1 items-center gap-3 rounded-l-lg px-3 py-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  className="flex min-h-16 min-w-0 flex-1 items-center gap-3 rounded-l-2xl py-3 pl-4 pr-3 text-left transition-colors hover:bg-white/5 focus-visible:-outline-offset-2 active:bg-white/8"
                 >
-                  <AtSign className="size-4 shrink-0 text-emerald-400" />
+                  {/* The address IS Lightning: its icon carries the
+                      network colour. */}
+                  <span className="grid size-[38px] shrink-0 place-items-center rounded-full bg-lw-lightning/16 text-lw-lightning-light">
+                    <AtSign className="size-4" />
+                  </span>
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="flex items-center gap-1 truncate text-sm font-medium">
+                    <span className="flex items-center gap-1 text-[15px] font-semibold leading-tight">
                       <span className="truncate">{addr.username}</span>
                       {addr.isPrimary && (
                         <Star
-                          className="size-3 shrink-0 fill-amber-400 text-amber-400"
+                          className="size-3 shrink-0 fill-tone-light text-tone-light"
                           aria-label="Primary"
                         />
                       )}
                     </span>
-                    <Badge
-                      variant="outline"
-                      className="mt-0.5 w-fit text-[10px] font-normal"
-                    >
+                    <span className="lw-label mt-1.5 truncate text-[10px] text-subtle">
                       {addr.mode}
-                    </Badge>
+                    </span>
                   </div>
                 </button>
-                <div className="shrink-0 pr-3">
+                <div className="shrink-0 pl-1 pr-4">
                   <BindingChip
                     label={chip.label}
                     tone={chip.tone}

@@ -47,7 +47,7 @@ export const cashOut: typeof En = {
   onchain: {
     payWith: 'Pagar con',
     lightning: 'Lightning',
-    onchain: 'On-chain',
+    onchain: 'Onchain',
     payjoin: 'Usar payjoin',
     payjoinHint:
       'Bull Bitcoin suma una entrada propia a tu transacción, lo que rompe las suposiciones habituales del análisis de cadena. Las billeteras sin payjoin envían normalmente.',

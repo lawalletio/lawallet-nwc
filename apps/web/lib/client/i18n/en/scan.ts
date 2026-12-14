@@ -1,5 +1,6 @@
 export const scan = {
   title: 'Scan',
+  tagline: 'Scan. Pay anything.',
   foreignCard: (cardHost: string, here: string) =>
     `This card belongs to ${cardHost}, not ${here}. Open it there to activate.`,
   differentCommunity: 'Different community',

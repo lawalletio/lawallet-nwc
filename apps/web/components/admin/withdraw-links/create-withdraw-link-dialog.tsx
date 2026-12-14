@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useMemo, useState } from 'react'
-import { Plus, ShieldAlert } from 'lucide-react'
+import { CircleAlert, Plus, ShieldAlert, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -141,13 +141,13 @@ export function CreateWithdrawLinkDialog({
       }}
     >
       <DialogTrigger asChild>
-        <Button size="sm" className="gap-2">
-          <Plus className="size-4" />
+        <Button>
+          <Plus />
           New link
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
           <DialogHeader>
             <DialogTitle>New withdraw link</DialogTitle>
             <DialogDescription>
@@ -156,8 +156,8 @@ export function CreateWithdrawLinkDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-5 py-5">
-            <div className="space-y-2">
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-2">
               <Label htmlFor="wl-wallet">Pay from</Label>
               <Select
                 value={selectedId}
@@ -177,21 +177,21 @@ export function CreateWithdrawLinkDialog({
                   {activeWallets.map(w => (
                     <SelectItem key={w.id} value={w.id}>
                       {w.name}
-                      <span className="ml-2 text-xs text-muted-foreground">
+                      <span className="ml-2 font-mono text-xs text-subtle">
                         {w.type}
                       </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <p className="text-xs text-muted-foreground tabular-nums">
+              <p className="text-xs leading-relaxed text-subtle tabular-nums">
                 {balance
                   ? `Balance: ${balance.balanceSats.toLocaleString()} sats`
                   : 'The wallet must be able to send payments.'}
               </p>
             </div>
 
-            <div className="space-y-2">
+            <div className="flex flex-col gap-2">
               <Label htmlFor="wl-amount">Amount</Label>
               <div className="relative">
                 <Input
@@ -204,33 +204,38 @@ export function CreateWithdrawLinkDialog({
                   className="pr-14 text-lg tabular-nums"
                   autoComplete="off"
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
+                <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
                   sats
                 </span>
               </div>
               {overBalance && (
-                <p className="text-xs text-amber-500 animate-in fade-in-0">
+                <p className="flex animate-fade items-start gap-1.5 text-xs leading-relaxed text-warning">
+                  <TriangleAlert
+                    className="mt-0.5 size-3.5 shrink-0"
+                    aria-hidden
+                  />
                   More than this wallet holds right now — the claim will fail
                   unless it’s topped up first.
                 </p>
               )}
             </div>
 
-            <div className="space-y-2">
+            <div className="flex flex-col gap-2">
               <Label>Expires in</Label>
+              {/* One segmented tray: five short labels fit a phone on one row. */}
               <ToggleGroup
                 type="single"
-                variant="outline"
+                size="sm"
                 value={preset}
                 onValueChange={v => v && setPreset(v as Preset)}
-                className="flex w-full flex-wrap justify-start"
+                className="w-full"
                 disabled={loading}
               >
                 {PRESETS.map(p => (
                   <ToggleGroupItem
                     key={p.value}
                     value={p.value}
-                    className="flex-1 text-xs"
+                    className="min-w-0 flex-1 whitespace-nowrap px-1.5 text-xs"
                   >
                     {p.label}
                   </ToggleGroupItem>
@@ -245,21 +250,26 @@ export function CreateWithdrawLinkDialog({
                   )}
                   onChange={e => setCustom(e.target.value)}
                   disabled={loading}
-                  className="animate-in fade-in-0 slide-in-from-top-1"
+                  aria-invalid={!expiryValid}
+                  className="animate-field-in"
                 />
               )}
               {!expiryValid && (
-                <p className="text-xs text-destructive">
+                <p className="flex animate-fade items-center gap-1.5 text-xs text-danger">
+                  <CircleAlert className="size-3.5 shrink-0" aria-hidden />
                   Pick a time at least 5 minutes from now.
                 </p>
               )}
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="wl-note">Note (optional)</Label>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="wl-note">
+                Note
+                <span className="font-normal text-subtle"> (optional)</span>
+              </Label>
               <Input
                 id="wl-note"
-                placeholder="Happy birthday!"
+                placeholder="Happy birthday"
                 maxLength={WITHDRAW_LINK_DESCRIPTION_MAX}
                 value={description}
                 onChange={e => setDescription(e.target.value)}
@@ -267,9 +277,12 @@ export function CreateWithdrawLinkDialog({
               />
             </div>
 
-            <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-              <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-400" />
-              <p>
+            <div className="lw-tint lw-tint-warning flex items-start gap-3 rounded-xl px-4 py-3.5 text-sm leading-relaxed">
+              <ShieldAlert
+                className="mt-0.5 size-4 shrink-0 text-warning"
+                aria-hidden
+              />
+              <p className="text-muted-foreground">
                 Whoever holds the link can claim it. The sats are not set aside:
                 they leave your wallet (plus routing fees) only when the link is
                 claimed. You can reclaim it any time before then.
@@ -292,7 +305,7 @@ export function CreateWithdrawLinkDialog({
             >
               {loading ? (
                 <>
-                  <Spinner size={16} className="mr-2" />
+                  <Spinner size={16} />
                   Creating…
                 </>
               ) : (

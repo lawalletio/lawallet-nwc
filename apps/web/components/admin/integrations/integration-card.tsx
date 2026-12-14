@@ -3,7 +3,9 @@
 import React, { useState } from 'react'
 import { CheckCircle2, ExternalLink, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
+import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import {
   Dialog,
   DialogContent,
@@ -18,7 +20,6 @@ import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
 import { useMutation } from '@/lib/client/hooks/use-api'
 import type { IntegrationMeta } from '@/lib/integrations/catalog'
-import { cn } from '@/lib/utils'
 import { IntegrationIcon } from './brand-icons'
 
 export interface IntegrationState extends IntegrationMeta {
@@ -43,31 +44,17 @@ type TestResult = { ok: boolean; detail: string }
 
 type Status = 'not_set_up' | 'configured' | 'enabled' | 'incomplete' | 'error'
 
-const STATUS: Record<Status, { label: string; className: string }> = {
-  not_set_up: {
-    label: 'Not set up',
-    className: 'border-border bg-muted/50 text-muted-foreground'
-  },
-  configured: {
-    label: 'Configured',
-    className: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-  },
-  enabled: {
-    label: 'Enabled',
-    className:
-      'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-  },
+const STATUS: Record<
+  Status,
+  { label: string; variant: BadgeProps['variant'] }
+> = {
+  not_set_up: { label: 'Not set up', variant: 'secondary' },
+  configured: { label: 'Configured', variant: 'tone' },
+  enabled: { label: 'Enabled', variant: 'success' },
   // Enabled but a required field went missing: users can't use it.
-  incomplete: {
-    label: 'Incomplete',
-    className:
-      'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-  },
+  incomplete: { label: 'Incomplete', variant: 'warning' },
   // The last connection test in this session failed.
-  error: {
-    label: 'Connection failed',
-    className: 'border-destructive/40 bg-destructive/10 text-destructive'
-  }
+  error: { label: 'Connection failed', variant: 'destructive' }
 }
 
 export function integrationStatus(
@@ -81,17 +68,12 @@ export function integrationStatus(
 }
 
 function StatusBadge({ status }: { status: Status }) {
-  const { label, className } = STATUS[status]
+  const { label, variant } = STATUS[status]
   return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium',
-        className
-      )}
-    >
+    <Badge variant={variant} className="shrink-0">
       <span aria-hidden className="size-1.5 rounded-full bg-current" />
       {label}
-    </span>
+    </Badge>
   )
 }
 
@@ -105,39 +87,43 @@ export function IntegrationCard({ integration: it, onSaved }: Props) {
   return (
     <article
       aria-labelledby={titleId}
-      className={cn(
-        'group flex flex-col gap-4 rounded-xl border bg-card p-5 transition-colors hover:border-foreground/20',
-        status === 'enabled' && 'border-emerald-500/30'
-      )}
+      className="lw-card flex flex-col gap-5 rounded-3xl p-6"
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start justify-between gap-3">
         <IntegrationIcon id={it.id} />
-        <div className="min-w-0 flex-1">
-          <h3 id={titleId} className="text-sm leading-snug font-semibold">
-            {it.name}
-          </h3>
-          <p className="text-xs text-muted-foreground">{KIND_LABEL[it.kind]}</p>
-        </div>
         <StatusBadge status={status} />
       </div>
 
-      <p className="line-clamp-3 flex-1 text-sm text-muted-foreground">
-        {it.description}
-      </p>
+      <div className="flex flex-1 flex-col gap-2">
+        <div>
+          <p className="lw-label mb-2 text-[11px]">{KIND_LABEL[it.kind]}</p>
+          <h3
+            id={titleId}
+            className="text-lg font-semibold leading-snug tracking-tight"
+          >
+            {it.name}
+          </h3>
+        </div>
+        <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground">
+          {it.description}
+        </p>
+      </div>
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 border-t border-white/7 pt-4">
         <a
           href={it.website}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-sm text-[13px] font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
         >
-          Website <ExternalLink aria-hidden className="size-3" />
+          Website <ExternalLink aria-hidden className="size-3.5" />
           <span className="sr-only">(opens in a new tab)</span>
         </a>
+        {/* A catalogue repeats this button on every tile, so it is never the
+            primary: the one tone fill is Save, inside the dialog. */}
         <Button
           size="sm"
-          variant={it.configured ? 'outline' : 'default'}
+          variant={it.configured ? 'outline' : 'secondary'}
           onClick={() => setOpen(true)}
           aria-label={`${it.configured ? 'Configure' : 'Set up'} ${it.name}`}
         >
@@ -146,7 +132,7 @@ export function IntegrationCard({ integration: it, onSaved }: Props) {
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg">
           {/* Mounted only while open: drafts start fresh from the server each time. */}
           {open && (
             <IntegrationConfig
@@ -240,9 +226,9 @@ function IntegrationConfig({
 
   return (
     <form onSubmit={saveConfig} className="flex flex-col gap-5">
-      <DialogHeader className="flex-row items-start gap-3 space-y-0 pr-6 text-left">
+      <DialogHeader className="flex-row items-start gap-3.5 space-y-0">
         <IntegrationIcon id={it.id} className="size-12 p-2" />
-        <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle>{it.name}</DialogTitle>
             <StatusBadge status={status} />
@@ -252,19 +238,22 @@ function IntegrationConfig({
             href={it.website}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded-sm text-xs underline underline-offset-4 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex items-center gap-1.5 rounded-sm text-[13px] font-medium text-tone-light underline-offset-4 hover:underline"
           >
             {new URL(it.website).hostname.replace(/^www\./, '')}
-            <ExternalLink aria-hidden className="size-3" />
+            <ExternalLink aria-hidden className="size-3.5" />
             <span className="sr-only">(opens in a new tab)</span>
           </a>
         </div>
       </DialogHeader>
 
-      <div className="flex items-center justify-between gap-4 rounded-lg border bg-muted/30 p-3">
-        <div className="space-y-0.5">
+      <div className="lw-inset flex items-center justify-between gap-4 rounded-xl p-4">
+        <div className="space-y-1">
           <Label htmlFor={switchId}>Enabled</Label>
-          <p id={`${switchId}-hint`} className="text-xs text-muted-foreground">
+          <p
+            id={`${switchId}-hint`}
+            className="text-[13px] text-muted-foreground"
+          >
             {canToggle
               ? 'Members can use it while it is on.'
               : 'Save the required fields to turn it on.'}
@@ -285,11 +274,11 @@ function IntegrationConfig({
           const id = `${it.id}-${f.key}`
           const helpId = `${id}-help`
           return (
-            <div key={f.key} className="space-y-1.5">
+            <div key={f.key} className="space-y-2">
               <Label htmlFor={id}>
                 {f.label}
                 {f.required ? (
-                  <span aria-hidden className="text-destructive">
+                  <span aria-hidden className="text-danger">
                     {' '}
                     *
                   </span>
@@ -320,7 +309,7 @@ function IntegrationConfig({
               {f.help && (
                 <p
                   id={helpId}
-                  className="text-xs break-words text-muted-foreground"
+                  className="break-words text-[13px] leading-relaxed text-subtle"
                 >
                   {f.help}
                 </p>
@@ -331,28 +320,24 @@ function IntegrationConfig({
       </div>
 
       {test && (
-        <div
+        <Alert
+          variant={test.ok ? 'success' : 'destructive'}
           role="status"
-          className={cn(
-            'flex items-start gap-2 rounded-lg border p-3 text-sm',
-            test.ok
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-destructive/40 bg-destructive/10 text-destructive'
-          )}
+          className="animate-fade text-sm"
         >
           {test.ok ? (
-            <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <CheckCircle2 aria-hidden className="size-4" />
           ) : (
-            <XCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <XCircle aria-hidden className="size-4" />
           )}
-          <span className="break-words">{test.detail}</span>
-        </div>
+          <p className="break-words">{test.detail}</p>
+        </Alert>
       )}
 
-      <DialogFooter className="gap-2 sm:gap-0">
+      <DialogFooter>
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           disabled={!it.configured || runTest.loading || dirty}
           title={dirty ? 'Save your changes first' : undefined}
           onClick={check}
