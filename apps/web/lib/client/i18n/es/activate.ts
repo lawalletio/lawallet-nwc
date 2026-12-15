@@ -30,7 +30,7 @@ export const activate: typeof En = {
     body: 'Este enlace de activación fue revocado. Pídele un QR nuevo a quien emitió la tarjeta.'
   },
   success: {
-    title: '¡Tarjeta activada!',
+    title: 'Tarjeta activada.',
     linkedNamed:
       ' ya está vinculada a tu billetera y lista para pagar con un toque.',
     linked:
@@ -73,7 +73,7 @@ export const activate: typeof En = {
       body: 'Iniciaste sesión en una cuenta que ya tiene datos. Al recuperar, todo lo de la cuenta de la tarjeta pasa a esta.',
       yours: 'Tu cuenta',
       incoming: 'De la cuenta de la tarjeta',
-      noAddress: 'Sin dirección lightning',
+      noAddress: 'Sin dirección Lightning',
       cards: n => (n === 1 ? '1 tarjeta' : `${n} tarjetas`),
       wallets: n => (n === 1 ? '1 billetera' : `${n} billeteras`),
       keepsPrimary:
@@ -85,7 +85,7 @@ export const activate: typeof En = {
       title: 'Cuenta recuperada',
       body: 'Todo lo de la cuenta de la tarjeta ya está en esta billetera.',
       merged: 'Todo lo de la cuenta de la tarjeta se unió a esta billetera.',
-      addresses: 'Direcciones lightning',
+      addresses: 'Direcciones Lightning',
       cards: 'Tarjetas',
       wallets: 'Billeteras remotas',
       totalBalance: 'Saldo total',

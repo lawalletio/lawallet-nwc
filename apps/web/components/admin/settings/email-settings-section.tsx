@@ -1,12 +1,12 @@
 'use client'
 
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Mail, Send, Star } from 'lucide-react'
+import { Check, ChevronDown, Mail, Send, Star } from 'lucide-react'
 import { toast } from 'sonner'
-import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Spinner } from '@/components/ui/spinner'
 import {
   Collapsible,
   CollapsibleContent,
@@ -16,6 +16,12 @@ import {
   SettingSwitch,
   SettingTextInput
 } from '@/components/admin/settings/auto-save-controls'
+import {
+  Field,
+  FieldMessage,
+  SettingRow,
+  SettingsSection
+} from '@/components/admin/settings/settings-layout'
 import { useMutation } from '@/lib/client/hooks/use-api'
 import type { SettingsData } from '@/lib/client/hooks/use-settings'
 import { cn } from '@/lib/utils'
@@ -203,204 +209,217 @@ export function EmailSettingsSection({
   }
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-      <div>
-        <h3 className="text-sm font-semibold">Email</h3>
-        <p className="text-sm text-muted-foreground mt-1">
-          Configure one or more providers and pick the default. Used for
-          magic-link login and other notifications.
-        </p>
-      </div>
-      <div className="flex flex-col gap-6">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <Label>From address</Label>
-            <SettingTextInput
-              type="email"
-              placeholder="hello@example.com"
-              value={values.email_from_address ?? ''}
-              onValueChange={setValue('email_from_address')}
-              isInvalidValue={v =>
-                v.trim() !== '' && !EMAIL_PATTERN.test(v.trim())
-              }
-              invalid={
-                (values.email_from_address ?? '').trim() !== '' &&
-                !EMAIL_PATTERN.test((values.email_from_address ?? '').trim())
-              }
-              save={v =>
-                saveSetting({ email_from_address: v.trim().toLowerCase() })
-              }
-            />
-          </div>
-          <div className="space-y-1">
-            <Label>From name</Label>
-            <SettingTextInput
-              placeholder={settings.community_name || 'LaWallet'}
-              value={values.email_from_name ?? ''}
-              onValueChange={setValue('email_from_name')}
-              save={v => saveSetting({ email_from_name: v.trim() })}
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-3">
-          {PROVIDER_ORDER.map(type => {
-            const p = PROVIDERS[type]
-            const configured = p.configured(settings)
-            const isDefault = defaultProvider === type
-            return (
-              <Collapsible
-                key={type}
-                open={open === type}
-                onOpenChange={o => setOpen(o ? type : null)}
-                className={cn(
-                  'rounded-xl border transition-colors',
-                  isDefault && 'border-primary/60 bg-primary/5'
-                )}
-              >
-                <div className="flex items-center gap-3 p-4">
-                  <CollapsibleTrigger className="flex flex-1 items-center gap-3 text-left">
-                    <Mail className="size-4 text-muted-foreground" />
-                    <div className="flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium">{p.label}</span>
-                        <Badge variant={configured ? 'default' : 'secondary'}>
-                          {configured ? 'Configured' : 'Not configured'}
-                        </Badge>
-                        {isDefault && (
-                          <Badge variant="outline" className="gap-1">
-                            <Star className="size-3 fill-current" /> Default
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        {p.description}
-                      </p>
-                    </div>
-                    <ChevronDown
-                      className={cn(
-                        'size-4 text-muted-foreground transition-transform',
-                        open === type && 'rotate-180'
-                      )}
-                    />
-                  </CollapsibleTrigger>
-                </div>
-                <CollapsibleContent className="data-[state=open]:animate-in data-[state=open]:fade-in">
-                  <div className="flex flex-col gap-4 border-t p-4">
-                    {p.fields.map(f => {
-                      const value = values[f.key] ?? ''
-                      const invalid = f.isInvalid?.(value) ?? false
-                      const secretSet =
-                        f.secret &&
-                        readValue(settings, `${f.key}_configured`) === 'true'
-                      return (
-                        <div key={f.key} className="space-y-1">
-                          <Label>{f.label}</Label>
-                          <SettingTextInput
-                            type={f.secret ? 'password' : 'text'}
-                            autoComplete={f.secret ? 'new-password' : 'off'}
-                            inputMode={f.inputMode}
-                            placeholder={
-                              secretSet
-                                ? '•••••••• (configured)'
-                                : f.placeholder
-                            }
-                            value={value}
-                            onValueChange={setValue(f.key)}
-                            invalid={invalid}
-                            isInvalidValue={v =>
-                              (f.isInvalid?.(v) ?? false) ||
-                              // Secrets are write-only: clearing the input
-                              // must not wipe the stored value.
-                              (f.secret === true && v === '')
-                            }
-                            save={v =>
-                              saveSetting({
-                                [f.key]: f.secret ? v : v.trim()
-                              })
-                            }
-                          />
-                          {invalid && f.hint && (
-                            <p className="text-xs text-destructive">{f.hint}</p>
-                          )}
-                        </div>
-                      )
-                    })}
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <Button
-                        size="sm"
-                        variant={isDefault ? 'secondary' : 'default'}
-                        disabled={isDefault}
-                        onClick={() =>
-                          saveSetting({ email_default_provider: type }).catch(
-                            err =>
-                              toast.error(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Failed to save'
-                              )
-                          )
-                        }
-                      >
-                        <Star className="size-4 mr-1" />
-                        {isDefault ? 'Default provider' : 'Make default'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!configured || testing !== null}
-                        onClick={() => sendTest(type)}
-                      >
-                        <Send className="size-4 mr-1" />
-                        {testing === type ? 'Sending…' : 'Send test email'}
-                      </Button>
-                    </div>
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-            )
-          })}
-        </div>
-
-        <div className="space-y-1">
-          <Label>Send test emails to</Label>
-          <Input
+    <SettingsSection
+      title="Email"
+      description="Configure one or more providers and pick the default. Used for magic-link login and other notifications."
+    >
+      <div className="grid gap-5 sm:grid-cols-2">
+        <Field label="From address" htmlFor="email-from-address">
+          <SettingTextInput
+            id="email-from-address"
             type="email"
-            placeholder="you@example.com"
-            value={testTo}
-            onChange={e => setTestTo(e.target.value)}
+            placeholder="hello@example.com"
+            value={values.email_from_address ?? ''}
+            onValueChange={setValue('email_from_address')}
+            isInvalidValue={v =>
+              v.trim() !== '' && !EMAIL_PATTERN.test(v.trim())
+            }
+            invalid={
+              (values.email_from_address ?? '').trim() !== '' &&
+              !EMAIL_PATTERN.test((values.email_from_address ?? '').trim())
+            }
+            save={v =>
+              saveSetting({ email_from_address: v.trim().toLowerCase() })
+            }
           />
-        </div>
+        </Field>
+        <Field label="From name" htmlFor="email-from-name">
+          <SettingTextInput
+            id="email-from-name"
+            placeholder={settings.community_name || 'LaWallet'}
+            value={values.email_from_name ?? ''}
+            onValueChange={setValue('email_from_name')}
+            save={v => saveSetting({ email_from_name: v.trim() })}
+          />
+        </Field>
+      </div>
 
-        <div className="flex items-start justify-between gap-4 rounded-xl border p-4">
-          <div>
-            <p className="text-sm font-medium">Email login</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
+      <div className="flex flex-col gap-2.5">
+        {PROVIDER_ORDER.map(type => {
+          const p = PROVIDERS[type]
+          const configured = p.configured(settings)
+          const isDefault = defaultProvider === type
+          return (
+            <Collapsible
+              key={type}
+              open={open === type}
+              onOpenChange={o => setOpen(o ? type : null)}
+              className={cn(
+                'rounded-2xl transition-colors',
+                isDefault
+                  ? 'lw-tint'
+                  : 'bg-white/5 inset-ring inset-ring-white/8'
+              )}
+            >
+              <CollapsibleTrigger className="group flex min-h-16 w-full items-center gap-3.5 rounded-2xl px-4 py-3.5 text-left">
+                <span
+                  className={cn(
+                    'grid size-10 shrink-0 place-items-center rounded-lg',
+                    isDefault
+                      ? 'bg-primary/20 text-tone-light'
+                      : 'bg-white/8 text-muted-foreground'
+                  )}
+                >
+                  <Mail className="size-[18px]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[15px] font-semibold">{p.label}</span>
+                    <Badge variant={configured ? 'success' : 'secondary'}>
+                      {configured && <Check className="size-3" />}
+                      {configured ? 'Configured' : 'Not configured'}
+                    </Badge>
+                    {isDefault && (
+                      <Badge variant="tone">
+                        <Star className="size-3 fill-current" /> Default
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[13px] leading-snug text-muted-foreground">
+                    {p.description}
+                  </p>
+                </div>
+                <ChevronDown
+                  className={cn(
+                    'size-4 shrink-0 text-subtle transition-transform duration-200 ease-pop group-hover:text-foreground',
+                    open === type && 'rotate-180'
+                  )}
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="data-[state=open]:animate-fade">
+                <div className="lw-hairline flex flex-col gap-5 border-t p-4">
+                  {p.fields.map(f => {
+                    const value = values[f.key] ?? ''
+                    const invalid = f.isInvalid?.(value) ?? false
+                    const secretSet =
+                      f.secret &&
+                      readValue(settings, `${f.key}_configured`) === 'true'
+                    const id = `email-${f.key}`
+                    return (
+                      <Field
+                        key={f.key}
+                        label={f.label}
+                        htmlFor={id}
+                        error={invalid && f.hint}
+                      >
+                        <SettingTextInput
+                          id={id}
+                          type={f.secret ? 'password' : 'text'}
+                          autoComplete={f.secret ? 'new-password' : 'off'}
+                          inputMode={f.inputMode}
+                          placeholder={
+                            secretSet ? '•••••••• (configured)' : f.placeholder
+                          }
+                          value={value}
+                          onValueChange={setValue(f.key)}
+                          invalid={invalid}
+                          isInvalidValue={v =>
+                            (f.isInvalid?.(v) ?? false) ||
+                            // Secrets are write-only: clearing the input
+                            // must not wipe the stored value.
+                            (f.secret === true && v === '')
+                          }
+                          save={v =>
+                            saveSetting({
+                              [f.key]: f.secret ? v : v.trim()
+                            })
+                          }
+                        />
+                      </Field>
+                    )
+                  })}
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={isDefault}
+                      onClick={() =>
+                        saveSetting({ email_default_provider: type }).catch(
+                          err =>
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : 'Failed to save'
+                            )
+                        )
+                      }
+                    >
+                      <Star />
+                      {isDefault ? 'Default provider' : 'Make default'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!configured || testing !== null}
+                      onClick={() => sendTest(type)}
+                    >
+                      {testing === type ? <Spinner size={16} /> : <Send />}
+                      {testing === type ? 'Sending…' : 'Send test email'}
+                    </Button>
+                  </div>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          )
+        })}
+      </div>
+
+      <Field
+        label="Send test emails to"
+        htmlFor="email-test-to"
+        className="max-w-sm"
+      >
+        <Input
+          id="email-test-to"
+          type="email"
+          placeholder="you@example.com"
+          value={testTo}
+          onChange={e => setTestTo(e.target.value)}
+        />
+      </Field>
+
+      <SettingRow
+        title="Email login"
+        description={
+          <>
+            <p>
               Let anyone sign in or sign up with a magic link. New users get a
               server-custodied Nostr key.
             </p>
             {!emailReady && (
-              <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+              <FieldMessage variant="warning" className="mt-1.5">
                 Configure a default provider and a &ldquo;from&rdquo; address
                 first.
-              </p>
+              </FieldMessage>
             )}
             {!vaultReady && (
-              <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+              <FieldMessage variant="warning" className="mt-1.5">
                 Requires KEY_VAULT_SECRET (or JWT_SECRET) to be set.
-              </p>
+              </FieldMessage>
             )}
-          </div>
-          <SettingSwitch
-            checked={loginEnabled}
-            disabled={!loginEnabled && (!emailReady || !vaultReady)}
-            onCheckedChange={setLoginEnabled}
-            save={checked =>
-              saveSetting({ email_login_enabled: checked ? 'true' : 'false' })
-            }
-          />
-        </div>
-      </div>
-    </div>
+          </>
+        }
+        className="lw-hairline border-t pt-5"
+      >
+        <SettingSwitch
+          checked={loginEnabled}
+          disabled={!loginEnabled && (!emailReady || !vaultReady)}
+          onCheckedChange={setLoginEnabled}
+          save={checked =>
+            saveSetting({ email_login_enabled: checked ? 'true' : 'false' })
+          }
+        />
+      </SettingRow>
+    </SettingsSection>
   )
 }

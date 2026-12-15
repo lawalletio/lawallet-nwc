@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-4549
 import * as React from 'react'
 import { ChevronDown } from 'lucide-react'
 
@@ -9,15 +8,17 @@ export interface NativeSelectProps extends React.SelectHTMLAttributes<HTMLSelect
   placeholder?: string
 }
 
+// The platform's own picker inside the kit's 50px glass field. `error` sets
+// aria-invalid, which is what lights the field's danger line.
 const NativeSelect = React.forwardRef<HTMLSelectElement, NativeSelectProps>(
   ({ className, error, children, placeholder, ...props }, ref) => {
     return (
       <div className="relative">
         <select
           ref={ref}
+          aria-invalid={error || undefined}
           className={cn(
-            'appearance-none h-9 w-full bg-background border border-border rounded-md pl-3 pr-9 py-2 text-sm text-foreground shadow-2xs focus:border-ring focus:ring-[3px] focus:ring-ring/50 disabled:opacity-50 disabled:cursor-not-allowed',
-            error && 'border-destructive focus:ring-destructive/20',
+            'lw-field h-[50px] w-full appearance-none truncate rounded-xl pl-4 pr-11 text-base font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-40',
             className
           )}
           {...props}
@@ -29,7 +30,7 @@ const NativeSelect = React.forwardRef<HTMLSelectElement, NativeSelectProps>(
           )}
           {children}
         </select>
-        <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+        <ChevronDown className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-subtle" />
       </div>
     )
   }

@@ -2,7 +2,7 @@ import { Suspense } from 'react'
 import { AccountScreen } from '@/components/admin/account/account-screen'
 
 export const metadata = {
-  title: 'Account Settings - LaWallet Admin'
+  title: 'Account settings - LaWallet Admin'
 }
 
 export default function AccountSettingsPage() {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { Check, ExternalLink } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import {
   Dialog,
@@ -29,22 +29,19 @@ function protocolStateLabel(state: ProtocolState, t: Dict): string {
   return state ? t.shared.protocol.supported : t.shared.protocol.notSupported
 }
 
-function stateBadgeVariant(state: ProtocolState) {
-  return state ? 'outline' : 'secondary'
-}
-
 function StateBadge({ state }: { state: ProtocolState }) {
   const t = useT()
   const unknown = state === null || state === undefined
   return (
     <Badge
-      variant={stateBadgeVariant(state)}
+      variant={state ? 'success' : unknown ? 'outline' : 'secondary'}
+      // Not checked is neither on nor off: a dashed rim instead of a solid one.
       className={cn(
-        state === true &&
-          'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-        unknown && 'border-dashed'
+        unknown &&
+          'border border-dashed border-white/25 text-muted-foreground inset-ring-0'
       )}
     >
+      {state ? <Check className="size-3" aria-hidden /> : null}
       {protocolStateLabel(state, t)}
     </Badge>
   )
@@ -86,28 +83,28 @@ export function ProtocolInfoDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <p className="text-sm leading-relaxed text-muted-foreground">
+        <p className="text-[15px] leading-relaxed text-muted-foreground">
           {info.description}
         </p>
 
         {detail && (
-          <div className="rounded-lg border bg-muted/40 p-3">
-            <p className="text-xs font-medium">
-              {t.shared.protocol.onThisAddress}
+          <div className="lw-inset rounded-xl p-4">
+            <p className="lw-label">{t.shared.protocol.onThisAddress}</p>
+            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+              {detail}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
           </div>
         )}
 
         <div>
-          <p className="text-xs font-medium">{t.shared.protocol.useCases}</p>
-          <ul className="mt-1.5 space-y-1">
+          <p className="lw-label">{t.shared.protocol.useCases}</p>
+          <ul className="mt-3 space-y-2">
             {info.useCases.map(useCase => (
               <li
                 key={useCase}
-                className="flex gap-2 text-xs text-muted-foreground"
+                className="flex gap-2 text-[13px] leading-relaxed text-muted-foreground"
               >
-                <span aria-hidden className="text-muted-foreground/60">
+                <span aria-hidden className="text-subtle">
                   —
                 </span>
                 <span>{useCase}</span>
@@ -117,17 +114,15 @@ export function ProtocolInfoDialog({
         </div>
 
         <div>
-          <p className="text-xs font-medium">
-            {t.shared.protocol.specification}
-          </p>
-          <ul className="mt-1.5 space-y-1">
+          <p className="lw-label">{t.shared.protocol.specification}</p>
+          <ul className="mt-3 space-y-2">
             {info.specs.map(spec => (
               <li key={spec.href}>
                 <a
                   href={spec.href}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline"
+                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-tone-light underline-offset-4 hover:underline"
                 >
                   {spec.label}
                   <ExternalLink className="size-3" aria-hidden />
@@ -181,7 +176,7 @@ export function ProtocolInfoTrigger({
                 )
               }
               className={cn(
-                'rounded-full transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background hover:opacity-80',
+                'rounded-pill transition-[transform,translate,scale,rotate,opacity] duration-140 ease-ui hover:opacity-80 active:scale-[0.96] active:duration-80',
                 className
               )}
             >
@@ -192,13 +187,11 @@ export function ProtocolInfoTrigger({
             <p className="font-medium">
               {info.label} · {info.name}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">{info.summary}</p>
+            <p className="mt-1 text-xs opacity-70">{info.summary}</p>
             {/* What is true HERE — who serves it when this address aliases
             another, or why it is off. Worth reading on hover, not only after
             opening the dialog. */}
-            {detail && (
-              <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-            )}
+            {detail && <p className="mt-1 text-xs opacity-70">{detail}</p>}
             <p className="mt-1 text-xs">
               {protocolStateLabel(state, t)} ·{' '}
               {t.shared.protocol.clickForDetails}

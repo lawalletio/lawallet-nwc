@@ -58,7 +58,7 @@ describe('ClaimAddressScreen', () => {
     render(<ClaimAddressScreen />)
 
     expect(
-      screen.getByRole('heading', { name: 'Claim your Lightning address' })
+      screen.getByRole('heading', { name: 'Claim your Lightning address.' })
     ).toBeTruthy()
     expect(
       screen.getByRole('button', { name: /claim address/i })
@@ -71,7 +71,7 @@ describe('ClaimAddressScreen', () => {
 
     expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull()
     expect(
-      screen.getByRole('heading', { name: 'Claim your Lightning address' })
+      screen.getByRole('heading', { name: 'Claim your Lightning address.' })
     ).toBeTruthy()
   })
 
@@ -168,7 +168,7 @@ describe('ClaimAddressScreen', () => {
     await userEvent.click(cta)
 
     expect(createAddressMock).toHaveBeenCalledWith({ username: 'satoshi' })
-    expect(await screen.findByText('Address claimed!')).toBeTruthy()
+    expect(await screen.findByText('Address claimed.')).toBeTruthy()
 
     await userEvent.click(screen.getByRole('button', { name: /go to wallet/i }))
     expect(replaceMock).toHaveBeenCalledWith('/wallet')

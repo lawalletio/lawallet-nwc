@@ -6,7 +6,6 @@ import {
   type BackupTableName,
   tableLabel
 } from '@/lib/client/backup-types'
-import { cn } from '@/lib/utils'
 
 /** Per-table analysis cards with new / conflict / identical / invalid badges. */
 export function TableSummaryGrid({
@@ -31,37 +30,23 @@ export function TableSummaryGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {nonEmpty.map(([table, analysis], index) => {
+    <div className="stagger-in grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {nonEmpty.map(([table, analysis]) => {
         const counts = analysis!.counts
         return (
-          <div
-            key={table}
-            className="rounded-lg border p-3 animate-in fade-in slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
-            style={{ animationDelay: `${index * 30}ms` }}
-          >
-            <div className="flex items-baseline justify-between">
-              <p className="text-sm font-medium">{tableLabel(table)}</p>
-              <span className="text-xs text-muted-foreground">
-                {counts.total}
-              </span>
+          <div key={table} className="lw-card rounded-2xl p-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="truncate text-sm font-semibold">
+                {tableLabel(table)}
+              </p>
+              <span className="lw-balance text-xl">{counts.total}</span>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-3 flex flex-wrap gap-1.5 tabular-nums">
               {counts.new > 0 && (
-                <Badge
-                  variant="secondary"
-                  className={cn(
-                    'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  )}
-                >
-                  {counts.new} new
-                </Badge>
+                <Badge variant="success">+{counts.new} new</Badge>
               )}
               {counts.conflicting > 0 && (
-                <Badge
-                  variant="secondary"
-                  className="bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                >
+                <Badge variant="warning">
                   {counts.conflicting} conflict
                   {counts.conflicting === 1 ? '' : 's'}
                 </Badge>

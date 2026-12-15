@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { AlertCircle, AlertTriangle, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import {
   Table,
   TableBody,
@@ -52,9 +53,9 @@ function StatNumber({
 }) {
   const shown = useCountUp(value)
   return (
-    <div className="rounded-lg border p-3 text-center">
-      <p className={cn('text-2xl font-semibold tabular-nums', tone)}>{shown}</p>
-      <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="lw-card flex flex-col gap-2.5 rounded-2xl p-4">
+      <p className="lw-label text-[11px]">{label}</p>
+      <p className={cn('lw-balance text-3xl', tone)}>{shown}</p>
     </div>
   )
 }
@@ -104,19 +105,23 @@ export function ResultSummary({
   )
 
   return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex flex-col items-center gap-2 text-center">
+    <div className="animate-fade-in space-y-7">
+      <div className="flex flex-col items-center gap-4 text-center">
         {result.hadErrors ? (
-          <AlertTriangle className="size-14 text-amber-500 animate-in zoom-in-50 duration-500 motion-reduce:animate-none" />
+          <span className="grid size-16 animate-pop place-items-center rounded-full bg-warning/14 text-warning">
+            <AlertTriangle aria-hidden className="size-7" />
+          </span>
         ) : (
-          <CheckCircle2 className="size-14 text-emerald-500 animate-in zoom-in-50 duration-500 motion-reduce:animate-none" />
+          <span className="grid size-16 animate-pop place-items-center rounded-full bg-success/14 text-success">
+            <Check aria-hidden className="size-8" strokeWidth={2.5} />
+          </span>
         )}
-        <h2 className="text-xl font-semibold">
+        <h2 className="text-[28px] font-extrabold leading-tight tracking-[-0.03em]">
           {result.hadErrors
-            ? 'Restore finished with issues'
-            : 'Restore complete'}
+            ? 'Restore finished with issues.'
+            : 'Restore complete.'}
         </h2>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-[15px] leading-relaxed text-muted-foreground">
           {result.mode === 'replace'
             ? 'Data was replaced from the backup.'
             : 'The backup was merged into your data.'}
@@ -127,7 +132,7 @@ export function ResultSummary({
         <StatNumber
           value={totals.imported}
           label="Imported"
-          tone="text-emerald-600 dark:text-emerald-400"
+          tone={totals.imported > 0 ? 'text-success' : undefined}
         />
         <StatNumber value={totals.overwritten} label="Overwritten" />
         <StatNumber value={totals.renamed} label="Renamed" />
@@ -138,12 +143,12 @@ export function ResultSummary({
         <StatNumber
           value={totals.failed}
           label="Failed"
-          tone={totals.failed > 0 ? 'text-destructive' : undefined}
+          tone={totals.failed > 0 ? 'text-danger' : undefined}
         />
       </div>
 
       {active.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border">
+        <div className="lw-card overflow-x-auto rounded-2xl">
           <Table>
             <TableHeader>
               <TableRow>
@@ -184,7 +189,7 @@ export function ResultSummary({
                   <TableCell
                     className={cn(
                       'text-right tabular-nums',
-                      t.failed > 0 && 'text-destructive'
+                      t.failed > 0 && 'font-semibold text-danger'
                     )}
                   >
                     {t.failed}
@@ -197,9 +202,12 @@ export function ResultSummary({
       )}
 
       {result.errors.length > 0 && (
-        <div className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-          <p className="text-sm font-medium text-destructive">Errors</p>
-          <ul className="list-inside list-disc space-y-0.5 text-xs text-muted-foreground">
+        <Alert variant="destructive" role="status" className="space-y-2.5 p-4">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <AlertCircle aria-hidden className="size-4 text-danger" />
+            Errors
+          </p>
+          <ul className="list-inside list-disc space-y-1 text-[13px] leading-relaxed text-muted-foreground">
             {result.errors.slice(0, 20).map((error, index) => (
               <li key={index}>
                 {error.table ? `${tableLabel(error.table)}: ` : ''}
@@ -207,7 +215,7 @@ export function ResultSummary({
               </li>
             ))}
           </ul>
-        </div>
+        </Alert>
       )}
 
       <div className="flex justify-end">

@@ -28,11 +28,15 @@ interface Props {
  *   - `AddressDetailDialog` (Balance InfoField, size="md", routed
  *     through whichever wallet the LA binds to)
  *
- * Status dot semantics:
- *   - emerald, solid           : connected (fresh balance in hand)
- *   - amber, animate-pulse     : searching (first fetch in flight)
- *   - destructive, solid       : last fetch errored
- *   - muted-foreground, solid  : idle (walletId === null)
+ * Status dot semantics (a state colour never stands alone, so the dot is
+ * always followed by the amount, the `— sats` placeholder or a word):
+ *   - success, solid        : connected (fresh balance in hand)
+ *   - warning               : searching (first fetch in flight). It pulses
+ *                             only at `md` (one dialog, one loop); on the
+ *                             canvas and in lists (`sm`) it holds still, so a
+ *                             column of wallets never runs a pulse each.
+ *   - danger, solid         : last fetch errored, reads "Unavailable"
+ *   - white 40%, solid      : idle (walletId === null)
  *
  * The number itself rolls between the previous and new value via
  * `useAnimatedNumber` (odometer). `tabular-nums` keeps the digits
@@ -55,9 +59,9 @@ export function WalletLiveBalance({ walletId, size = 'md' }: Props) {
   return (
     <span
       className={cn(
-        'flex items-center tabular-nums',
+        'flex items-center font-medium tabular-nums',
         size === 'sm'
-          ? 'gap-1.5 text-[10px] text-muted-foreground'
+          ? 'gap-1.5 text-xs text-muted-foreground'
           : 'gap-2 text-sm'
       )}
       aria-label={`Balance ${state}`}
@@ -66,13 +70,18 @@ export function WalletLiveBalance({ walletId, size = 'md' }: Props) {
         className={cn(
           'inline-block shrink-0 rounded-full',
           size === 'sm' ? 'size-1.5' : 'size-2',
-          state === 'connected' && 'bg-emerald-400',
-          state === 'searching' && 'animate-pulse bg-amber-400',
-          state === 'error' && 'bg-destructive',
-          state === 'idle' && 'bg-muted-foreground'
+          state === 'connected' && 'bg-success',
+          state === 'searching' && 'bg-warning',
+          state === 'searching' && size === 'md' && 'animate-pulse',
+          state === 'error' && 'bg-danger',
+          state === 'idle' && 'bg-white/40'
         )}
       />
-      {hasValue ? `${animatedSats.toLocaleString()} sats` : '— sats'}
+      {hasValue
+        ? `${animatedSats.toLocaleString()} sats`
+        : state === 'error'
+          ? 'Unavailable'
+          : '— sats'}
     </span>
   )
 }

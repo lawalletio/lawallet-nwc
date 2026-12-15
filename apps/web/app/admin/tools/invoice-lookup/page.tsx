@@ -15,6 +15,7 @@ import {
   ShieldCheck
 } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -28,7 +29,6 @@ import {
   humanizeStatus,
   truncateNpub
 } from '@/lib/client/format'
-import { cn } from '@/lib/utils'
 import {
   decodeInvoiceFields,
   normalizeInvoice,
@@ -69,8 +69,6 @@ function decodeInput(raw: string): Decoded {
   }
 }
 
-const ENTER = 'animate-in fade-in slide-in-from-bottom-2 duration-300'
-
 export default function InvoiceLookupPage() {
   const router = useRouter()
   const [input, setInput] = useState('')
@@ -100,12 +98,12 @@ export default function InvoiceLookupPage() {
     <div className="flex flex-col">
       <AdminTopbar
         type="subpage"
-        title="Lightning Invoice lookup"
+        title="Lightning invoice lookup"
         subtitle="Paste a bolt11 to decode it and find everything we know about it."
         onBack={() => router.push('/admin/tools')}
       />
-      <div className="flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6">
-        <div className="flex flex-col gap-1.5">
+      <div className="flex max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
+        <div className="flex flex-col gap-2">
           <InputWithQrScanner
             value={input}
             onChange={change}
@@ -114,23 +112,24 @@ export default function InvoiceLookupPage() {
             aria-label="Lightning invoice"
             aria-invalid={decoded.state === 'invalid'}
             autoFocus
-            className="font-mono text-xs"
+            className="font-mono text-sm"
           />
           {decoded.state === 'invalid' && (
-            <p
-              className={cn(
-                'flex items-center gap-1.5 text-xs text-destructive',
-                ENTER
-              )}
-            >
-              <AlertCircle className="size-3.5" />
+            <p className="flex animate-field-in items-center gap-1.5 px-1 text-[13px] text-danger">
+              <AlertCircle aria-hidden className="size-3.5 shrink-0" />
               {decoded.message}
+            </p>
+          )}
+          {decoded.state === 'empty' && (
+            <p className="px-1 text-[13px] text-subtle">
+              Decoding happens in your browser. Local records and the payee node
+              are looked up once the invoice is valid.
             </p>
           )}
         </div>
 
         {decoded.state === 'ok' && (
-          <div key={decoded.invoice} className="flex flex-col gap-4">
+          <div key={decoded.invoice} className="stagger-in flex flex-col gap-4">
             <SummaryCard
               decoded={decoded}
               result={result}
@@ -167,55 +166,46 @@ function SummaryCard({
   const { fields, expired } = decoded
   const localStatus = result?.local.invoice?.status
   return (
-    <Card className={ENTER}>
-      <CardContent className="flex flex-col gap-3 pt-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-3xl font-semibold tracking-tight tabular-nums">
-              {fields.amountMsats ? formatMsats(fields.amountMsats) : 'Any amount'}
-            </p>
-            <p className="mt-1 break-words text-sm text-muted-foreground">
-              {fields.description ||
-                (fields.descriptionHash
-                  ? 'Description committed by hash'
-                  : 'No description')}
-            </p>
-          </div>
+    <Card>
+      <CardContent className="flex flex-col gap-5 p-6 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="lw-label lw-label-slashes">Invoice</p>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge
-              variant="outline"
-              className={cn(
-                'gap-1',
-                expired
-                  ? 'border-destructive/40 text-destructive'
-                  : 'border-green-500/40 text-green-600'
-              )}
-            >
-              <Clock className="size-3" />
+            <Badge variant={expired ? 'destructive' : 'success'}>
+              <Clock aria-hidden className="size-3" />
               {expired ? 'Expired' : 'Unexpired'}
             </Badge>
             {result ? (
               <Badge
-                className={cn(
-                  'animate-in fade-in zoom-in-95 duration-300',
-                  result.isLocal
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-secondary text-secondary-foreground'
-                )}
+                variant={result.isLocal ? 'tone' : 'secondary'}
+                className="animate-pop"
               >
                 {result.isLocal
                   ? `Local${localStatus ? ` · ${humanizeStatus(localStatus)}` : ''}`
                   : 'External'}
               </Badge>
             ) : failed ? null : (
-              <Badge variant="outline" className="gap-1 text-muted-foreground">
-                <Loader2 className="size-3 animate-spin" />
+              <Badge variant="outline" className="text-muted-foreground">
+                <Loader2 aria-hidden className="size-3 animate-spin" />
                 Looking up…
               </Badge>
             )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <div className="min-w-0">
+          <p className="lw-balance text-4xl sm:text-5xl">
+            {fields.amountMsats
+              ? formatMsats(fields.amountMsats)
+              : 'Any amount'}
+          </p>
+          <p className="mt-2 break-words text-[15px] leading-relaxed text-muted-foreground">
+            {fields.description ||
+              (fields.descriptionHash
+                ? 'Description committed by hash'
+                : 'No description')}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1.5 border-t border-white/7 pt-4 text-[13px] tabular-nums text-subtle">
           <span>Created {formatDateTime(fields.createdAt, '—')}</span>
           <span>
             {expired ? 'Expired' : 'Expires'}{' '}
@@ -230,18 +220,19 @@ function SummaryCard({
 
 function LookupSkeleton() {
   return (
-    <Card className={ENTER} aria-busy="true">
-      <CardHeader>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
+    <Card aria-busy="true">
+      <CardHeader className="p-6 pb-4 sm:px-7">
+        <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+          <Loader2 aria-hidden className="size-4 animate-spin" />
           Searching local records and the Lightning graph…
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      {/* The spinner above is the one loop; the placeholders hold still. */}
+      <CardContent className="flex flex-col gap-3.5 px-6 pb-6 sm:px-7">
         {[40, 64, 52, 72].map((w, i) => (
           <div key={i} className="flex items-center gap-4">
-            <Skeleton className="h-4 w-28 shrink-0" />
-            <Skeleton className="h-4" style={{ width: `${w}%` }} />
+            <Skeleton className="h-4 w-28 shrink-0 animate-none" />
+            <Skeleton className="h-4 animate-none" style={{ width: `${w}%` }} />
           </div>
         ))}
       </CardContent>
@@ -251,16 +242,10 @@ function LookupSkeleton() {
 
 function LookupError({ message }: { message: string }) {
   return (
-    <div
-      role="alert"
-      className={cn(
-        'flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive',
-        ENTER
-      )}
-    >
-      <AlertCircle className="mt-0.5 size-4 shrink-0" />
-      <span>{message}</span>
-    </div>
+    <Alert variant="destructive">
+      <AlertCircle aria-hidden className="size-4" />
+      <AlertDescription>{message}</AlertDescription>
+    </Alert>
   )
 }
 
@@ -279,11 +264,8 @@ function DetailsCard({
       description="Decoded in your browser."
       badges={
         payeeNodeKey ? (
-          <Badge
-            variant="outline"
-            className="animate-in fade-in gap-1 border-green-500/40 text-green-600 duration-300"
-          >
-            <ShieldCheck className="size-3" />
+          <Badge variant="success" className="animate-fade">
+            <ShieldCheck aria-hidden className="size-3" />
             Signature verified
           </Badge>
         ) : null
@@ -328,10 +310,12 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
     <>
       {received && (
         <Section
-          icon={<ArrowDownLeft className="size-4 text-green-600" />}
+          icon={<ArrowDownLeft className="size-4 text-success" />}
           title="Received here"
           description="Minted by this instance for one of its users."
-          badges={<Badge>{humanizeStatus(received.status)}</Badge>}
+          badges={
+            <Badge variant="tone">{humanizeStatus(received.status)}</Badge>
+          }
         >
           <UserField user={received.user} />
           <Field
@@ -351,9 +335,7 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
           <Field label="Zap receipt" value={received.zapReceiptEventId} mono />
           <Field
             label="Metadata"
-            value={
-              received.metadata ? JSON.stringify(received.metadata) : null
-            }
+            value={received.metadata ? JSON.stringify(received.metadata) : null}
             mono
           />
           {received.proxyPayment && (
@@ -379,7 +361,7 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
 
       {hasPayments && (
         <Section
-          icon={<ArrowUpRight className="size-4 text-orange-500" />}
+          icon={<ArrowUpRight className="size-4" />}
           title="Paid from here"
           description="Local cards or swaps that paid this invoice."
         >
@@ -460,7 +442,7 @@ function NodeSection({
     <Section
       icon={
         <span
-          className="size-3 rounded-full ring-2 ring-border"
+          className="size-3.5 rounded-full bg-white/50"
           style={{ backgroundColor: node.color ?? undefined }}
         />
       }
@@ -471,9 +453,9 @@ function NodeSection({
           href={node.url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-medium text-tone-light underline-offset-4 hover:underline"
         >
-          Amboss <ExternalLink className="size-3" />
+          Amboss <ExternalLink aria-hidden className="size-3.5" />
         </a>
       }
     >
@@ -522,20 +504,30 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <Card className={ENTER}>
-      <CardHeader>
-        <div className="flex flex-wrap items-center gap-2">
-          {icon}
-          <CardTitle className="text-base">{title}</CardTitle>
-          <div className="ml-auto flex items-center gap-1.5">{badges}</div>
-        </div>
-        {description && (
-          <p className="text-sm text-muted-foreground">{description}</p>
+    <Card>
+      <CardHeader className="flex-row items-start gap-3.5 space-y-0 p-6 sm:px-7">
+        {icon && (
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-white/8">
+            {icon}
+          </span>
         )}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex min-h-6 flex-wrap items-center gap-2">
+            <CardTitle className="text-base">{title}</CardTitle>
+            <div className="ml-auto flex items-center gap-1.5">{badges}</div>
+          </div>
+          {description && (
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          )}
+        </div>
       </CardHeader>
       {children && (
-        <CardContent>
-          <dl className="flex flex-col divide-y divide-border">{children}</dl>
+        <CardContent className="px-6 pb-4 sm:px-7">
+          <dl className="flex flex-col divide-y divide-white/7 border-t border-white/7">
+            {children}
+          </dl>
         </CardContent>
       )}
     </Card>
@@ -550,9 +542,11 @@ function Row({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-1 py-2 text-sm sm:flex-row sm:items-center sm:gap-4">
+    <div className="flex min-h-12 flex-col gap-1 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-4">
       <dt className="shrink-0 text-muted-foreground sm:w-40">{label}</dt>
-      <dd className="flex min-w-0 flex-1 items-center gap-1">{children}</dd>
+      <dd className="flex min-w-0 flex-1 items-center gap-1.5 tabular-nums">
+        {children}
+      </dd>
     </div>
   )
 }
@@ -573,7 +567,11 @@ function Field({
 }) {
   if (!value) return null
   const text = (
-    <span className={mono ? 'font-mono text-xs break-all' : 'break-words'}>
+    <span
+      className={
+        mono ? 'break-all font-mono text-xs leading-relaxed' : 'break-words'
+      }
+    >
       {value}
     </span>
   )
@@ -582,7 +580,7 @@ function Field({
       {href ? (
         <Link
           href={href}
-          className="min-w-0 underline-offset-4 hover:underline"
+          className="min-w-0 text-tone-light underline-offset-4 hover:underline"
         >
           {text}
         </Link>

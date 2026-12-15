@@ -75,12 +75,12 @@ function SettingsContent() {
             onClick: () => navigate('/admin/settings?tab=wallet')
           },
           {
-            label: 'NWC Services',
+            label: 'NWC services',
             active: activeTab === 'nwc-services',
             onClick: () => navigate('/admin/settings?tab=nwc-services')
           },
           {
-            label: 'Backup & Restore',
+            label: 'Backup & restore',
             active: activeTab === 'backup',
             onClick: () => navigate('/admin/settings?tab=backup')
           }

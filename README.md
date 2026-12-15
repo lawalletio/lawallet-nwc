@@ -1,7 +1,12 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="/apps/web/public/logos/lawallet.svg">
-  <img src="/apps/web/public/logos/lawallet.png" alt="LaWallet Logo" width="400" />
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="/apps/web/public/logos/lawallet.svg">
+    <source media="(prefers-color-scheme: light)" srcset="/apps/web/public/logos/lawallet.png">
+    <img src="/apps/web/public/logos/lawallet.png" alt="LaWallet" width="360" />
+  </picture>
+</p>
+
+<p align="center"><strong>Your keys. Your sats.</strong></p>
 
 ---
 
@@ -12,11 +17,11 @@
 [![Release](https://img.shields.io/github/v/release/lawalletio/lawallet-nwc?include_prereleases&sort=semver)](https://github.com/lawalletio/lawallet-nwc/releases)
 [![Last Commit](https://img.shields.io/github/last-commit/lawalletio/lawallet-nwc)](https://github.com/lawalletio/lawallet-nwc/commits/main)
 
-[![Status: Pre-Alpha](https://img.shields.io/badge/status-pre--alpha-orange)](./README.md)
+[![Status: Pre-Alpha](https://img.shields.io/badge/status-pre--alpha-FBBF24)](./README.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0%2B-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
 [![Node](https://img.shields.io/badge/node-%E2%89%A524.22-339933?logo=node.js&logoColor=white)](./.nvmrc)
-[![⚡ Lightning](https://img.shields.io/badge/⚡-Lightning_Network-792EE5)](https://lightning.network)
+[![⚡ Lightning](https://img.shields.io/badge/⚡-Lightning_Network-4C8DFF)](https://lightning.network)
 [![Nostr](https://img.shields.io/badge/Nostr-Protocol-8E44AD)](https://nostr.com)
 [![Funded by OpenSats](https://img.shields.io/badge/Funded_by-OpenSats-F7931A)](https://opensats.org)
 
@@ -28,15 +33,15 @@ An open-source platform for creating, managing, and serving Lightning Addresses 
 
 > **Pre-Alpha** — Do not use real funds. Expect breaking changes.
 
-# Try Demo 👇
+## Try the demo
 
 <p align="center">
-  <a href="https://beta.lawallet.io"><img src="https://img.shields.io/badge/Live_Demo-beta.lawallet.io-F5A623?style=for-the-badge&logo=lightning&logoColor=white" alt="Live Demo" /></a>
-  <a href="https://docs.lawallet.io"><img src="https://img.shields.io/badge/Documentation-docs.lawallet.io-26A69A?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation" /></a>
-  <a href="https://beta.lawallet.io/api-docs"><img src="https://img.shields.io/badge/API_Playground-Try_it_live-3178C6?style=for-the-badge&logo=swagger&logoColor=white" alt="API Playground" /></a>
+  <a href="https://beta.lawallet.io"><img src="https://img.shields.io/badge/Live_Demo-beta.lawallet.io-4C8DFF?style=for-the-badge&logo=lightning&logoColor=white" alt="Live Demo" /></a>
+  <a href="https://docs.lawallet.io"><img src="https://img.shields.io/badge/Documentation-docs.lawallet.io-262626?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation" /></a>
+  <a href="https://beta.lawallet.io/api-docs"><img src="https://img.shields.io/badge/API_Playground-Try_it_live-262626?style=for-the-badge&logo=swagger&logoColor=white" alt="API Playground" /></a>
 </p>
 
-# One Click Deploy 👇
+## One-click deploy
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Flawalletio%2Flawallet-nwc&project-name=lawallet-nwc&repository-name=lawallet-nwc&root-directory=apps%2Fweb&demo-title=lawallet%20nwc&integration-ids=oac_3sK3gnG06emjIEVL09jjntDD&env=JWT_SECRET%2CNWC_VAULT_SECRET&envDescription=JWT_SECRET%20and%20NWC_VAULT_SECRET%20must%20each%20be%20a%20different%2032%2B%20character%20random%20string.%20Generate%20each%20with%3A%20openssl%20rand%20-base64%2032&envLink=https%3A%2F%2Fgithub.com%2Flawalletio%2Flawallet-nwc%2Fblob%2Fmain%2Fapps%2Fweb%2F.env.example)
 [![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/lawalletio/lawallet-nwc)
@@ -73,15 +78,22 @@ for what each value does and where to place it.
 
 ## Features
 
-### Admin Dashboard
+### Admin dashboard
 
 - Nostr-based login (NIP-07 browser extension, NIP-46 remote signing, nsec)
 - BoltCard fleet management — designs, NTAG424 cards, OTC activation
 - Lightning Address management — domain claim, alias / NWC modes, LUD-16 routing
-- Multi-tab Settings — Branding (8 presets + image uploads), Wallet, Infrastructure
+- Multi-tab Settings — Branding (9 colour presets, 4 roundings, logo uploads), Wallet, Infrastructure
 - Activity Log + real-time stats via Server-Sent Events
 
-### User Wallet
+### Look and feel
+
+- Built on the [LaWallet brand kit](https://github.com/lawalletio/branding): a near-black canvas, one tone of light per page, Geist type and glass controls — dark only
+- White-label by default: each community picks its colour, rounding and logos, and screens about one kind of money (USDT swaps, bank cash-out) take that money's tone
+- Motion stays on opacity and transform, and honours reduced motion
+- The kit is vendored with `pnpm brand:sync`; the rules live in [`apps/web/DESIGN.md`](./apps/web/DESIGN.md)
+
+### User wallet
 
 - Onboarding flow with Send / Receive / Scan
 - Lightning Address claim and management
@@ -89,7 +101,7 @@ for what each value does and where to place it.
 - NWC connection (Alby, Primal, or any NWC-compatible wallet)
 - Offline cache for resilience
 
-### Developer Surface
+### Developer surface
 
 - OpenAPI 3.1 spec + interactive [Scalar Playground](https://beta.lawallet.io/api-docs)
 - Remote MCP server at `/api/mcp` — connect Claude, ChatGPT, Cursor or Claude Code to an instance with OAuth sign-in and an opt-in daily spend limit ([guide](https://docs.lawallet.io/docs/guides/mcp))
@@ -112,22 +124,22 @@ Three independent containerized services with no shared infrastructure:
 
 ---
 
-## Tech Stack
+## Tech stack
 
-| Layer           | Technology                                                                                                                                                            |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Language        | [TypeScript 5.9](https://www.typescriptlang.org/)                                                                                                                     |
-| Framework       | [Next.js 16](https://nextjs.org/) (App Router)                                                                                                                        |
-| Database        | [PostgreSQL](https://www.postgresql.org/) via [Prisma 7.10](https://www.prisma.io/)                                                                                   |
-| Styling         | [Tailwind CSS 4](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) + [Radix UI](https://www.radix-ui.com/)                                              |
-| Lightning / NWC | [Alby SDK 8](https://github.com/getAlby/js-sdk), [nostr-tools](https://github.com/nbd-wtf/nostr-tools), [@nostrify/nostrify](https://gitlab.com/soapbox-pub/nostrify) |
-| Testing         | [Vitest 5](https://vitest.dev/) + [MSW](https://mswjs.io/) + [happy-dom](https://github.com/capricorn86/happy-dom)                                                    |
-| Tooling         | [pnpm 11](https://pnpm.io/) workspaces + [Turborepo 2](https://turbo.build/)                                                                                          |
-| Runtime         | [Node.js ≥24.22](./.nvmrc)                                                                                                                                            |
+| Layer           | Technology                                                                                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language        | [TypeScript 5.9](https://www.typescriptlang.org/)                                                                                                                                                                               |
+| Framework       | [Next.js 16](https://nextjs.org/) (App Router)                                                                                                                                                                                  |
+| Database        | [PostgreSQL](https://www.postgresql.org/) via [Prisma 7.10](https://www.prisma.io/)                                                                                                                                             |
+| Styling         | [LaWallet brand kit](https://github.com/lawalletio/branding) on [Tailwind CSS 4](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) + [Radix UI](https://www.radix-ui.com/), [Geist](https://vercel.com/font) type |
+| Lightning / NWC | [Alby SDK 8](https://github.com/getAlby/js-sdk), [nostr-tools](https://github.com/nbd-wtf/nostr-tools), [@nostrify/nostrify](https://gitlab.com/soapbox-pub/nostrify)                                                           |
+| Testing         | [Vitest 5](https://vitest.dev/) + [MSW](https://mswjs.io/) + [happy-dom](https://github.com/capricorn86/happy-dom)                                                                                                              |
+| Tooling         | [pnpm 11](https://pnpm.io/) workspaces + [Turborepo 2](https://turbo.build/)                                                                                                                                                    |
+| Runtime         | [Node.js ≥24.22](./.nvmrc)                                                                                                                                                                                                      |
 
 ---
 
-## Open Standards
+## Open standards
 
 | Standard        | Protocol                                                           | Usage                    |
 | --------------- | ------------------------------------------------------------------ | ------------------------ |
@@ -142,9 +154,9 @@ Three independent containerized services with no shared infrastructure:
 
 ---
 
-## Getting Started
+## Getting started
 
-### Quick Start (development)
+### Quick start (development)
 
 Prerequisites: [Node v24.22](./.nvmrc) (`nvm use`), pnpm 11 (via Corepack), and Docker.
 
@@ -164,7 +176,7 @@ server.
 The same flow gives every [git worktree](./CONTRIBUTING.md#multi-worktree-local-databases)
 its own database, ports, and env — parallel checkouts never collide.
 
-### Bootstrap With the CLI
+### Bootstrap with the CLI
 
 The standalone bootstrap flow is designed for a hosted `curl | bash` install:
 
@@ -285,7 +297,7 @@ The full rendered docs live at **[docs.lawallet.io](https://docs.lawallet.io)**.
 | [DOCKER.md](./docs/DOCKER.md)             | Docker setup and containerized deployment                     |
 | [VISION.md](./docs/VISION.md)             | Long-term vision: CRM + AI + Nostr communications (Beyond M8) |
 
-### Roadmap by Month
+### Roadmap by month
 
 | Month                          | Phase        | Focus                                                              | Status                                                |
 | ------------------------------ | ------------ | ------------------------------------------------------------------ | ----------------------------------------------------- |

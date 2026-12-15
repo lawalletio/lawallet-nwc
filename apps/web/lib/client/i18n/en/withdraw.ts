@@ -15,7 +15,7 @@ export const withdraw = {
     unmute: 'Unmute claim sound',
     eyebrowClaimed: 'Treasure claimed',
     eyebrowClaiming: 'Lightning claim',
-    won: 'You won!',
+    won: 'You won.',
     onItsWay: 'Prize on its way',
     opening: 'Opening the treasure',
     pendingBody:

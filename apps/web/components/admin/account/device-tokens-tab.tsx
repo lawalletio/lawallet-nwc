@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { KeyRound, ShieldAlert, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -108,6 +109,11 @@ const EXPIRY_PRESETS: { value: string; label: string }[] = [
   { value: 'custom', label: 'Custom…' }
 ]
 
+/** `ADMIN` → `Admin`: sentence case everywhere outside mono labels. */
+function roleLabel(role: string) {
+  return role.charAt(0) + role.slice(1).toLowerCase()
+}
+
 export function DeviceTokensTab() {
   const { generate, loading: generating } = useGenerateDeviceToken()
   const { role } = useAuth()
@@ -168,210 +174,233 @@ export function DeviceTokensTab() {
   // ── Result view: render the minted token as a QR ───────────────────────────
   if (result) {
     return (
-      <div className="flex flex-col items-center gap-6 px-4 pt-10 pb-8 w-full max-w-[560px] mx-auto">
-        <div className="text-center">
-          <h3 className="text-lg font-semibold">Scan to sign in</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Open <span className="font-medium">card-installer</span> or{' '}
-            <span className="font-medium">card-manager</span> and scan this
-            code. The token is also copyable below.
-          </p>
-        </div>
+      <div className="mx-auto w-full max-w-[560px] px-4 py-6 sm:px-6">
+        <div className="lw-card flex animate-pop flex-col items-center gap-6 rounded-3xl p-5 sm:p-7">
+          <div className="text-center">
+            <h3 className="text-2xl font-extrabold leading-tight tracking-tight">
+              Scan to sign in.
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+              Open{' '}
+              <span className="font-medium text-foreground">
+                card-installer
+              </span>{' '}
+              or{' '}
+              <span className="font-medium text-foreground">card-manager</span>{' '}
+              and scan this code. The token is also copyable below.
+            </p>
+          </div>
 
-        <QrDisplay value={result.jwt} size={260} />
+          <QrDisplay value={result.jwt} size={260} />
 
-        <div className="w-full rounded-lg border bg-muted/40 p-4 text-sm">
-          <dl className="grid grid-cols-[100px_1fr] gap-y-2">
-            <dt className="text-muted-foreground">Acts as</dt>
-            <dd className="font-medium break-all">
-              {result.user.pubkey
-                ? truncateNpub(result.user.pubkey)
-                : result.user.id}{' '}
-              <span className="text-muted-foreground">
-                ({result.user.role})
-              </span>
-            </dd>
-            <dt className="text-muted-foreground">Expires in</dt>
-            <dd className="font-medium">{String(result.expiresIn)}</dd>
-            <dt className="text-muted-foreground">Scopes</dt>
-            <dd className="flex flex-wrap gap-1">
-              {result.scopes.map(s => (
-                <span
-                  key={s}
-                  className="rounded bg-background px-1.5 py-0.5 text-xs font-mono border"
-                >
-                  {s}
+          <dl className="w-full text-sm">
+            <div className="grid grid-cols-[100px_1fr] gap-3 border-b py-3 lw-hairline">
+              <dt className="text-muted-foreground">Acts as</dt>
+              <dd className="break-all font-mono">
+                {result.user.pubkey
+                  ? truncateNpub(result.user.pubkey)
+                  : result.user.id}{' '}
+                <span className="font-sans text-muted-foreground">
+                  ({roleLabel(result.user.role)})
                 </span>
-              ))}
-            </dd>
+              </dd>
+            </div>
+            <div className="grid grid-cols-[100px_1fr] gap-3 border-b py-3 lw-hairline">
+              <dt className="text-muted-foreground">Expires in</dt>
+              <dd className="font-medium tabular-nums">
+                {String(result.expiresIn)}
+              </dd>
+            </div>
+            <div className="grid grid-cols-[100px_1fr] gap-3 py-3">
+              <dt className="text-muted-foreground">Scopes</dt>
+              <dd className="flex flex-wrap gap-1.5">
+                {result.scopes.map(s => (
+                  <span
+                    key={s}
+                    className="rounded-md bg-white/8 px-2 py-1 font-mono text-xs text-foreground"
+                  >
+                    {s}
+                  </span>
+                ))}
+              </dd>
+            </div>
           </dl>
-        </div>
 
-        <div className="flex items-start gap-2 text-xs text-muted-foreground">
-          <ShieldAlert className="size-4 shrink-0 mt-0.5" />
-          <p>
-            Anyone holding this token can act as the selected user, with the
-            scopes above, until it expires. It can&apos;t be revoked — keep it
-            private and prefer short expirations.
-          </p>
-        </div>
+          <Alert
+            variant="warning"
+            role="status"
+            className="text-[13px] leading-relaxed text-muted-foreground"
+          >
+            <ShieldAlert className="size-4" aria-hidden />
+            <p>
+              Anyone holding this token can act as the selected user, with the
+              scopes above, until it expires. It can&apos;t be revoked — keep it
+              private and prefer short expirations.
+            </p>
+          </Alert>
 
-        <Button variant="secondary" onClick={reset} className="w-full">
-          <RotateCcw className="size-4" />
-          Generate another
-        </Button>
+          <Button variant="secondary" onClick={reset} className="w-full">
+            <RotateCcw aria-hidden />
+            Generate another
+          </Button>
+        </div>
       </div>
     )
   }
 
   // ── Form view ───────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col gap-8 px-4 pt-10 pb-8 w-full max-w-[1024px] mx-auto">
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Device Tokens</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Generate a scoped, stateless login token for the card apps
-            (card-installer, card-manager). Shown as a QR to scan.
-          </p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="device-token-user">User</Label>
-          {isAdmin ? (
-            <UserSelector
-              value={userId}
-              onValueChange={setUserId}
-              placeholder="Select a user"
-            />
-          ) : (
-            <p className="text-sm font-medium">You</p>
-          )}
-          <p className="text-xs text-muted-foreground">
-            {isAdmin
-              ? "The device authenticates as this user. Role-gated actions still respect the user's role; the scopes below narrow what the token can do."
-              : 'The device authenticates as you. The scopes below narrow what the token can do.'}
-          </p>
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Permissions</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            The token is limited to the scopes you tick. Must be a subset of
-            your own permissions.
-          </p>
-          <div className="flex flex-wrap gap-2 mt-3">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPermissions(CARD_PROVISIONING_PRESET)}
-            >
-              Card provisioning
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setPermissions([])}
-            >
-              Clear
-            </Button>
+    <div className="mx-auto w-full max-w-[1024px] px-4 py-6 sm:px-6">
+      <div className="lw-card flex animate-fade flex-col gap-7 rounded-3xl p-5 sm:p-7">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-[260px_1fr] md:gap-10">
+          <div>
+            <h3 className="lw-label lw-label-slashes">Device tokens</h3>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              Generate a scoped, stateless login token for the card apps
+              (card-installer, card-manager). Shown as a QR to scan.
+            </p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="device-token-user">User</Label>
+            {isAdmin ? (
+              <UserSelector
+                value={userId}
+                onValueChange={setUserId}
+                placeholder="Select a user"
+              />
+            ) : (
+              <p className="text-sm font-medium">You</p>
+            )}
+            <p className="text-[13px] leading-relaxed text-subtle">
+              {isAdmin
+                ? "The device authenticates as this user. Role-gated actions still respect the user's role; the scopes below narrow what the token can do."
+                : 'The device authenticates as you. The scopes below narrow what the token can do.'}
+            </p>
           </div>
         </div>
-        <div className="space-y-5">
-          {permissionGroups.map(group => (
-            <div key={group.label} className="space-y-2">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                {group.label}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {group.permissions.map(permission => {
-                  const id = `perm-${permission}`
-                  return (
-                    <label
-                      key={permission}
-                      htmlFor={id}
-                      className="flex items-center gap-2 text-sm cursor-pointer select-none"
-                    >
-                      <Checkbox
-                        id={id}
-                        checked={permissions.includes(permission)}
-                        onCheckedChange={checked =>
-                          togglePermission(permission, checked === true)
-                        }
-                      />
-                      {PERMISSION_LABELS[permission]}
-                    </label>
-                  )
-                })}
+
+        <Separator />
+
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-[260px_1fr] md:gap-10">
+          <div>
+            <h3 className="lw-label lw-label-slashes">Permissions</h3>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              The token is limited to the scopes you tick. Must be a subset of
+              your own permissions.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setPermissions(CARD_PROVISIONING_PRESET)}
+              >
+                Card provisioning
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setPermissions([])}
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+          <div className="space-y-6">
+            {permissionGroups.map(group => (
+              <div key={group.label} className="space-y-1.5">
+                <p className="lw-label text-[11px] text-subtle">
+                  {group.label}
+                </p>
+                <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+                  {group.permissions.map(permission => {
+                    const id = `perm-${permission}`
+                    return (
+                      <label
+                        key={permission}
+                        htmlFor={id}
+                        className="flex min-h-11 cursor-pointer select-none items-center gap-3 text-[15px]"
+                      >
+                        <Checkbox
+                          id={id}
+                          checked={permissions.includes(permission)}
+                          onCheckedChange={checked =>
+                            togglePermission(permission, checked === true)
+                          }
+                        />
+                        {PERMISSION_LABELS[permission]}
+                      </label>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-      </div>
 
-      <Separator />
+        <Separator />
 
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Expiration</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Tokens can&apos;t be revoked, so prefer short lifetimes. No maximum,
-            but a longer lifetime is a longer-lived risk if the token leaks.
-          </p>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-[260px_1fr] md:gap-10">
+          <div>
+            <h3 className="lw-label lw-label-slashes">Expiration</h3>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              Tokens can&apos;t be revoked, so prefer short lifetimes. No
+              maximum, but a longer lifetime is a longer-lived risk if the token
+              leaks.
+            </p>
+          </div>
+          <div className="space-y-3">
+            <Select value={expiryPreset} onValueChange={setExpiryPreset}>
+              <SelectTrigger id="device-token-expiry" className="sm:w-[240px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {EXPIRY_PRESETS.map(p => (
+                  <SelectItem key={p.value} value={p.value}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {expiryPreset === 'custom' && (
+              <div className="animate-field-in space-y-2">
+                <Input
+                  placeholder="e.g. 12h, 3d, 90m"
+                  value={customExpiry}
+                  onChange={e => setCustomExpiry(e.target.value)}
+                  className="sm:w-[240px]"
+                />
+                <p className="text-[13px] text-subtle [&>code]:font-mono [&>code]:text-muted-foreground">
+                  A duration like <code>12h</code>, <code>3d</code>, or a number
+                  of seconds.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
-        <div className="space-y-3">
-          <Select value={expiryPreset} onValueChange={setExpiryPreset}>
-            <SelectTrigger id="device-token-expiry" className="sm:w-[240px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {EXPIRY_PRESETS.map(p => (
-                <SelectItem key={p.value} value={p.value}>
-                  {p.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {expiryPreset === 'custom' && (
-            <div className="space-y-1">
-              <Input
-                placeholder="e.g. 12h, 3d, 90m"
-                value={customExpiry}
-                onChange={e => setCustomExpiry(e.target.value)}
-                className="sm:w-[240px]"
-              />
-              <p className="text-xs text-muted-foreground">
-                A duration like <code>12h</code>, <code>3d</code>, or a number
-                of seconds.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
 
-      <div className="flex justify-end">
-        <Button
-          variant="theme"
-          disabled={!canGenerate}
-          onClick={handleGenerate}
-        >
-          {generating ? (
-            <>
-              <Spinner size={16} className="mr-2" />
-              Generating…
-            </>
-          ) : (
-            <>
-              <KeyRound className="size-4" />
-              Generate token
-            </>
-          )}
-        </Button>
+        <Separator />
+
+        <div className="flex justify-end">
+          <Button
+            disabled={!canGenerate}
+            onClick={handleGenerate}
+            className="w-full sm:w-auto"
+          >
+            {generating ? (
+              <>
+                <Spinner size={16} />
+                Generating…
+              </>
+            ) : (
+              <>
+                <KeyRound aria-hidden />
+                Generate token
+              </>
+            )}
+          </Button>
+        </div>
       </div>
     </div>
   )

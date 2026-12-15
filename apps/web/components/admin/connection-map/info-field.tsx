@@ -4,7 +4,8 @@ import React from 'react'
 import { cn } from '@/lib/utils'
 
 /**
- * Reusable two-line "label + value" cell for the detail dialogs.
+ * Reusable two-line "label + value" cell for the detail dialogs: a mono
+ * eyebrow over the value.
  * Mirrors the inline `InfoField` used in `apps/web/app/admin/cards/[id]/page.tsx`
  * so the three Connection Map dialogs feel like a natural extension of
  * the existing card detail page.
@@ -23,9 +24,14 @@ export function InfoField({
   mono?: boolean
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <div className={cn('text-sm', mono && 'break-all font-mono')}>
+    <div className="flex min-w-0 flex-col gap-2">
+      <span className="lw-label text-[10px] text-subtle">{label}</span>
+      <div
+        className={cn(
+          'text-sm font-medium',
+          mono && 'break-all font-mono text-[13px] font-normal'
+        )}
+      >
         {value}
       </div>
     </div>

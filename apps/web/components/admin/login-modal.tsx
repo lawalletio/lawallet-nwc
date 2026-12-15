@@ -8,7 +8,9 @@ import {
   Plug,
   Eye,
   EyeOff,
+  AlertCircle,
   AlertTriangle,
+  Check,
   Fingerprint,
   QrCode,
   Copy,
@@ -35,6 +37,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
@@ -116,7 +119,6 @@ export function LoginModal({ open, onOpenChange, onSuccess }: LoginModalProps) {
   return (
     <Dialog open={open} onOpenChange={dismissible ? onOpenChange : undefined}>
       <DialogContent
-        className="sm:max-w-md"
         onInteractOutside={e => {
           if (!dismissible) e.preventDefault()
         }}
@@ -129,30 +131,27 @@ export function LoginModal({ open, onOpenChange, onSuccess }: LoginModalProps) {
           <Button
             type="button"
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             onClick={() => {
               if (!backTo) return
               setStep(backTo)
               setEmailSent(false)
             }}
             aria-label="Back"
-            className="absolute left-3 top-3 size-8 rounded-full text-muted-foreground"
+            className="absolute left-3.5 top-3.5 animate-fade text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
           >
-            <ChevronLeft className="size-4" />
+            <ChevronLeft />
           </Button>
         )}
 
-        <DialogHeader className="items-center">
-          <BrandLogotype width={128} height={28} className="mb-1 h-7" />
-          <DialogTitle className="text-center text-xl">
+        <DialogHeader className="items-center pt-2 text-center">
+          <BrandLogotype width={128} height={28} className="mb-3 h-7" />
+          <DialogTitle className="text-2xl font-extrabold leading-tight tracking-[-0.03em]">
             Connect to LaWallet
           </DialogTitle>
           <DialogDescription
             id="login-description"
-            className={cn(
-              'text-center',
-              step === 'email' && emailSent && 'sr-only'
-            )}
+            className={cn(step === 'email' && emailSent && 'sr-only')}
           >
             {STEP_DESCRIPTIONS[step]}
           </DialogDescription>
@@ -212,7 +211,6 @@ export function LoginStepContent({
       )}
       {step === 'email' && (
         <EmailLoginForm
-          className="mt-2"
           context={emailContext}
           claimUsername={claimUsername}
           onSentChange={onEmailSentChange}
@@ -238,14 +236,16 @@ function ChooseMethodStep({
   const { data: settings } = useSettings()
 
   return (
-    <div className="flex flex-col gap-3 pt-2">
+    <div className="stagger-in flex flex-col gap-2.5">
       {extensionAvailable && (
         <MethodButton
           highlight
-          icon={loading ? <Spinner size={16} /> : <Globe />}
+          icon={
+            loading ? <Spinner size={16} className="text-current" /> : <Globe />
+          }
           title="Extension"
           subtitle={
-            loading ? 'Connecting...' : 'Alby, nos2x or another NIP-07 signer'
+            loading ? 'Connecting…' : 'Alby, nos2x or another NIP-07 signer'
           }
           disabled={loading}
           onClick={connect}
@@ -278,9 +278,9 @@ function ChooseMethodStep({
 }
 
 /**
- * A branded method row for the picker: a filled `secondary` button with the
- * icon in a LaWallet-green chip, a title/subtitle, and a forward chevron —
- * proper button-component styling instead of a flat outline card.
+ * A method row for the picker: a tall pill with the icon in a disc, a
+ * title/subtitle, and a forward chevron. Glass by default; `highlight` is the
+ * step's one primary (the one-tap extension path).
  */
 function MethodButton({
   icon,
@@ -295,38 +295,39 @@ function MethodButton({
   subtitle: string
   onClick: () => void
   disabled?: boolean
-  /** Primary (theme) styling — the one-tap extension path. */
+  /** Primary (tone) styling — the one-tap extension path. */
   highlight?: boolean
 }) {
   return (
     <Button
       type="button"
-      variant={highlight ? 'theme' : 'secondary'}
+      variant={highlight ? 'default' : 'secondary'}
       onClick={onClick}
       disabled={disabled}
-      // whitespace-normal overrides the button base's `whitespace-nowrap`, and
-      // min-w-0 lets the label shrink — otherwise a long subtitle's no-wrap
-      // min-content stretches the dialog's grid track past its padding and
-      // pushes every row off-centre on wide viewports.
-      className="h-auto w-full justify-between gap-3 whitespace-normal px-3 py-3 text-left"
+      // Two lines of copy need more than a button's height. whitespace-normal
+      // overrides the button base's `whitespace-nowrap`, and min-w-0 lets the
+      // label shrink — otherwise a long subtitle's no-wrap min-content
+      // stretches the dialog's grid track past its padding and pushes every
+      // row off-centre on wide viewports.
+      className="h-auto min-h-16 w-full justify-between gap-3 whitespace-normal py-2.5 pl-3 pr-4 text-left active:scale-[0.98]"
     >
       <span className="flex min-w-0 flex-1 items-center gap-3">
         <span
           className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-lg',
-            highlight
-              ? 'bg-black/15 text-foreground'
-              : 'bg-green-500/10 text-green-400'
+            'flex size-10 shrink-0 items-center justify-center rounded-full [&_svg]:size-[18px]',
+            highlight ? 'bg-black/15' : 'bg-white/8 text-tone-light'
           )}
         >
           {icon}
         </span>
-        <span className="flex min-w-0 flex-col items-start">
-          <span className="text-sm font-semibold text-foreground">{title}</span>
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          <span className="text-[15px] font-semibold leading-tight">
+            {title}
+          </span>
           <span
             className={cn(
-              'text-xs font-normal',
-              highlight ? 'text-foreground/80' : 'text-muted-foreground'
+              'text-[13px] font-normal leading-snug',
+              highlight ? 'opacity-80' : 'text-muted-foreground'
             )}
           >
             {subtitle}
@@ -335,11 +336,56 @@ function MethodButton({
       </span>
       <ChevronRight
         className={cn(
-          'shrink-0',
-          highlight ? 'text-foreground/80' : 'text-muted-foreground'
+          'size-4! shrink-0',
+          highlight ? 'opacity-80' : 'text-subtle'
         )}
       />
     </Button>
+  )
+}
+
+/** A field or step error: danger, always with its icon. */
+function ErrorNote({
+  children,
+  className
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <p
+      role="alert"
+      className={cn(
+        'flex animate-field-in items-start gap-1.5 text-[13px] leading-snug text-danger',
+        className
+      )}
+    >
+      <AlertCircle className="mt-px size-4 shrink-0" />
+      <span className="min-w-0">{children}</span>
+    </p>
+  )
+}
+
+/** The "keep your key safe" notice: warning, with its icon. */
+function KeyNotice({ children }: { children: React.ReactNode }) {
+  return (
+    <Alert variant="warning" role="status">
+      <AlertTriangle className="size-4" aria-hidden />
+      <p className="text-[13px] leading-snug text-muted-foreground [&_strong]:font-semibold [&_strong]:text-foreground">
+        {children}
+      </p>
+    </Alert>
+  )
+}
+
+/** "New here?" between a step's main path and its create-an-account path. */
+function OrDivider({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Separator className="flex-1" />
+      <span className="text-xs text-subtle">{children}</span>
+      <Separator className="flex-1" />
+    </div>
   )
 }
 
@@ -411,13 +457,13 @@ function NostrMethods({
   return (
     <Tabs defaultValue="nsec" className="w-full">
       {!bunkerBusy && (
-        <TabsList className="mt-3 grid w-full grid-cols-2">
-          <TabsTrigger value="nsec" className="text-xs">
-            <Key className="mr-1 size-3.5" />
-            Secret Key
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="nsec">
+            <Key className="size-4" />
+            Secret key
           </TabsTrigger>
-          <TabsTrigger value="bunker" className="text-xs">
-            <Plug className="mr-1 size-3.5" />
+          <TabsTrigger value="bunker">
+            <Plug className="size-4" />
             Bunker
           </TabsTrigger>
         </TabsList>
@@ -433,18 +479,10 @@ function NostrMethods({
       {/* Symmetric with the Passkey step's "New here?" — a first-class path to
           mint a fresh Nostr key. Hidden during the bunker QR takeover. */}
       {!bunkerBusy && (
-        <div className="mt-4">
-          <div className="flex items-center gap-3">
-            <Separator className="flex-1" />
-            <span className="text-xs text-muted-foreground">New to Nostr?</span>
-            <Separator className="flex-1" />
-          </div>
-          <Button
-            variant="outline"
-            onClick={onCreateNew}
-            className="mt-3 h-11 w-full"
-          >
-            <Sparkles className="mr-2 size-4" />
+        <div className="mt-5 flex flex-col gap-3">
+          <OrDivider>New to Nostr?</OrDivider>
+          <Button variant="secondary" onClick={onCreateNew} className="w-full">
+            <Sparkles />
             Generate a new key
           </Button>
         </div>
@@ -482,9 +520,9 @@ function NsecTab() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4 pt-4">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <div className="space-y-2">
-        <Label htmlFor="nsec-input">Private Key (nsec or hex)</Label>
+        <Label htmlFor="nsec-input">Private key (nsec or hex)</Label>
         <div className="relative">
           <Input
             id="nsec-input"
@@ -495,7 +533,8 @@ function NsecTab() {
               setNsec(e.target.value)
               setError(null)
             }}
-            className={cn('pr-10', error && 'border-destructive')}
+            className="pr-12"
+            aria-invalid={error ? true : undefined}
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
@@ -504,7 +543,8 @@ function NsecTab() {
           <button
             type="button"
             onClick={() => setShowKey(!showKey)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            aria-label={showKey ? 'Hide key' : 'Show key'}
+            className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
             tabIndex={-1}
           >
             {showKey ? (
@@ -514,17 +554,14 @@ function NsecTab() {
             )}
           </button>
         </div>
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && <ErrorNote>{error}</ErrorNote>}
       </div>
 
-      <div className="flex items-start gap-2 rounded-md bg-muted/50 p-3">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-yellow-500" />
-        <p className="text-xs text-muted-foreground">
-          Your key is used locally for signing and is{' '}
-          <strong>never sent to the server</strong>. For better security,
-          consider using a browser extension or NsecBunker.
-        </p>
-      </div>
+      <KeyNotice>
+        Your key is used locally for signing and is{' '}
+        <strong>never sent to the server</strong>. For better security, consider
+        using a browser extension or NsecBunker.
+      </KeyNotice>
 
       <Button
         type="submit"
@@ -533,13 +570,13 @@ function NsecTab() {
       >
         {loading ? (
           <>
-            <Spinner size={16} className="mr-2" />
-            Signing in...
+            <Spinner size={16} className="text-current" />
+            Signing in…
           </>
         ) : (
           <>
-            <Key className="mr-2 size-4" />
-            Sign In
+            <Key />
+            Sign in
           </>
         )}
       </Button>
@@ -565,35 +602,31 @@ function BunkerTab({
   }, [busy, onBusyChange])
 
   return (
-    <div className="flex flex-col gap-4 pt-4">
+    <div className="flex flex-col gap-4">
       {!busy && (
-        <div className="flex gap-1 rounded-lg bg-muted p-1">
-          <button
-            type="button"
-            onClick={() => setMode('qr')}
-            className={cn(
-              'flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-              mode === 'qr'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            <QrCode className="mr-1.5 inline size-3.5" />
-            Show QR
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('paste')}
-            className={cn(
-              'flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-              mode === 'paste'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            <Link className="mr-1.5 inline size-3.5" />
-            Paste URL
-          </button>
+        <div className="flex gap-1 rounded-pill bg-white/6 p-1 inset-ring inset-ring-white/10">
+          {(
+            [
+              { value: 'qr', label: 'Show QR', icon: QrCode },
+              { value: 'paste', label: 'Paste URL', icon: Link }
+            ] as const
+          ).map(option => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={mode === option.value}
+              onClick={() => setMode(option.value)}
+              className={cn(
+                'flex h-9 flex-1 items-center justify-center gap-1.5 rounded-pill text-[13px] font-semibold transition-colors',
+                mode === option.value
+                  ? 'bg-white/14 text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <option.icon className="size-4" />
+              {option.label}
+            </button>
+          ))}
         </div>
       )}
 
@@ -681,21 +714,19 @@ function BunkerQRMode({
 
   if (status === 'generating') {
     return (
-      <div className="flex flex-col items-center gap-3 py-6">
-        <Spinner size={24} />
-        <p className="text-sm text-muted-foreground">
-          Generating connection...
-        </p>
+      <div className="flex flex-col items-center gap-3 py-8">
+        <Spinner size={24} className="text-tone-light" />
+        <p className="text-sm text-muted-foreground">Generating connection…</p>
       </div>
     )
   }
 
   if (status === 'connecting') {
     return (
-      <div className="flex flex-col items-center gap-3 py-6">
-        <Spinner size={24} />
+      <div className="flex flex-col items-center gap-3 py-8">
+        <Spinner size={24} className="text-tone-light" />
         <p className="text-sm text-muted-foreground">
-          Signer connected, logging in...
+          Signer connected, signing in…
         </p>
       </div>
     )
@@ -703,11 +734,16 @@ function BunkerQRMode({
 
   if (status === 'error') {
     return (
-      <div className="flex flex-col items-center gap-3 py-6">
-        <p className="text-sm text-destructive text-center">{error}</p>
-        <Button variant="outline" size="sm" onClick={startConnection}>
-          <RefreshCw className="mr-2 size-3.5" />
-          Try Again
+      <div className="flex animate-fade flex-col items-center gap-4 py-6 text-center">
+        <span className="flex size-12 items-center justify-center rounded-full bg-danger/15 text-danger">
+          <AlertCircle className="size-5" />
+        </span>
+        <p role="alert" className="text-sm text-muted-foreground">
+          {error}
+        </p>
+        <Button variant="secondary" onClick={startConnection}>
+          <RefreshCw />
+          Try again
         </Button>
       </div>
     )
@@ -715,47 +751,39 @@ function BunkerQRMode({
 
   // status === 'waiting'
   return (
-    <div className="flex flex-col items-center gap-3">
-      <div className="rounded-lg bg-white p-3">
+    <div className="flex animate-fade flex-col items-center gap-4">
+      <div className="rounded-2xl bg-white p-4">
         <QRCodeSVG value={uri!} size={200} />
       </div>
 
-      <div className="flex w-full flex-col gap-2 sm:flex-row">
+      <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+        <Spinner size={12} className="text-tone-light" />
+        Waiting for signer to connect…
+      </div>
+
+      <div className="flex w-full flex-col gap-2.5">
         {isMobile && (
-          <Button
-            asChild
-            className="flex-1 bg-amber-400 text-black hover:bg-amber-300"
-          >
+          <Button asChild className="w-full">
             <a href={uri!}>
-              <Smartphone className="mr-2 size-4" />
-              Login with Amber
+              <Smartphone />
+              Log in with Amber
             </a>
           </Button>
         )}
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleCopy}
-          className="flex-1 text-xs"
-        >
-          <Copy className="mr-1.5 size-3.5" />
-          {copied ? 'Copied!' : 'Copy URI'}
+        <Button variant="secondary" onClick={handleCopy} className="w-full">
+          {copied ? <Check className="text-success" /> : <Copy />}
+          {copied ? 'Copied' : 'Copy URI'}
         </Button>
       </div>
 
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Spinner size={12} />
-        Waiting for signer to connect...
-      </div>
-
-      <p className="text-xs text-muted-foreground text-center">
+      <p className="text-center text-[13px] text-subtle">
         Scan with your signer app (
         <a
           href="https://nsec.app"
           target="_blank"
           rel="noopener noreferrer"
-          className="underline hover:text-foreground"
+          className="text-tone-light underline-offset-4 hover:underline"
         >
           nsec.app
         </a>
@@ -823,23 +851,23 @@ function BunkerPasteMode({
             setBunkerUrl(e.target.value)
             setError(null)
           }}
-          className={cn(error && 'border-destructive')}
+          aria-invalid={error ? true : undefined}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
           disabled={loading}
         />
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && <ErrorNote>{error}</ErrorNote>}
       </div>
 
-      <p className="text-xs text-muted-foreground">
+      <p className="text-[13px] text-muted-foreground">
         Get a bunker URL from your{' '}
         <a
           href="https://nsec.app"
           target="_blank"
           rel="noopener noreferrer"
-          className="underline hover:text-foreground"
+          className="text-tone-light underline-offset-4 hover:underline"
         >
           NsecBunker
         </a>{' '}
@@ -853,12 +881,12 @@ function BunkerPasteMode({
       >
         {loading ? (
           <>
-            <Spinner size={16} className="mr-2" />
-            Connecting to bunker...
+            <Spinner size={16} className="text-current" />
+            Connecting to bunker…
           </>
         ) : (
           <>
-            <Plug className="mr-2 size-4" />
+            <Plug />
             Connect
           </>
         )}
@@ -913,14 +941,11 @@ function NostrCreateStep() {
   }
 
   return (
-    <div className="flex flex-col gap-4 pt-2">
-      <div className="flex items-start gap-2 rounded-md bg-muted/50 p-3">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-yellow-500" />
-        <p className="text-xs text-muted-foreground">
-          Save this key somewhere safe — it&apos;s the only way back into your
-          account and is <strong>never sent to the server</strong>.
-        </p>
-      </div>
+    <div className="flex flex-col gap-4">
+      <KeyNotice>
+        Save this key somewhere safe — it&apos;s the only way back into your
+        account and is <strong>never sent to the server</strong>.
+      </KeyNotice>
 
       <SecretKeyReveal
         nsec={nsec}
@@ -929,7 +954,7 @@ function NostrCreateStep() {
         onConfirmedChange={setConfirmed}
       />
 
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <ErrorNote>{error}</ErrorNote>}
 
       <Button
         type="button"
@@ -939,8 +964,8 @@ function NostrCreateStep() {
       >
         {loading ? (
           <>
-            <Spinner size={16} className="mr-2" />
-            Creating account...
+            <Spinner size={16} className="text-current" />
+            Creating account…
           </>
         ) : (
           'Continue'
@@ -954,15 +979,14 @@ function NostrCreateStep() {
 
 function PasskeyTab() {
   return (
-    <div className="space-y-4 pt-2">
-      <p className="text-sm text-muted-foreground">
-        Sign in with your passkey — it syncs across your devices through iCloud
-        Keychain or Google Password Manager. Use Face ID, Touch ID, or your
-        screen lock; no keys to paste.
+    <div className="flex flex-col gap-4">
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        Your passkey syncs across your devices through iCloud Keychain or Google
+        Password Manager. No keys to paste.
       </p>
       <PasskeyLoginButton
         mode="authenticate"
-        className="h-11 w-full"
+        className="w-full"
         showCrossDeviceHint
         surfaceCancel
       />
@@ -972,16 +996,12 @@ function PasskeyTab() {
           /wallet/create-passkey flow). Creating one derives a fresh Nostr
           identity from the passkey; claiming root then happens through the
           setup wizard as usual. */}
-      <div className="flex items-center gap-3 pt-1">
-        <Separator className="flex-1" />
-        <span className="text-xs text-muted-foreground">New here?</span>
-        <Separator className="flex-1" />
-      </div>
+      <OrDivider>New here?</OrDivider>
       <PasskeyLoginButton
         mode="register"
-        variant="outline"
+        variant="secondary"
         label="Create a passkey account"
-        className="h-11 w-full"
+        className="w-full"
       />
     </div>
   )

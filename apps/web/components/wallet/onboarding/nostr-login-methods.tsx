@@ -2,7 +2,11 @@
 
 import { useRouter } from 'next/navigation'
 import { NostrConnectForm } from '@/components/shared/nostr-connect-form'
-import { ScreenHeader } from '@/components/wallet/shared/screen-header'
+import {
+  AuthIntro,
+  AuthScreen,
+  riseDelay
+} from '@/components/wallet/onboarding/auth-screen'
 import { postAuthPath } from '@/lib/client/pending-activation'
 import { useT } from '@/lib/client/i18n'
 
@@ -19,23 +23,18 @@ export function NostrLoginMethods() {
   const t = useT().onboarding.nostr
 
   return (
-    <div className="flex flex-1 flex-col">
-      <ScreenHeader onBack={() => router.push('/wallet/login')} />
+    <AuthScreen onBack={() => router.push('/wallet/login')}>
+      <div className="flex flex-1 flex-col gap-8 pt-6">
+        <AuthIntro title={t.title} lead={t.subtitle} />
 
-      <div className="flex flex-1 flex-col gap-8 pb-8 pt-2">
-        <div className="space-y-2">
-          <h1 className="text-2xl font-semibold text-foreground">{t.title}</h1>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {t.subtitle}
-          </p>
+        <div className="animate-rise" style={riseDelay(2)}>
+          <NostrConnectForm
+            submitLabel={t.submit}
+            loadingLabel={t.loading}
+            onSuccess={() => router.replace(postAuthPath('/wallet'))}
+          />
         </div>
-
-        <NostrConnectForm
-          submitLabel={t.submit}
-          loadingLabel={t.loading}
-          onSuccess={() => router.replace(postAuthPath('/wallet'))}
-        />
       </div>
-    </div>
+    </AuthScreen>
   )
 }

@@ -125,10 +125,10 @@ export function RelayEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Radio className="size-4" />
+          <DialogTitle className="flex items-center gap-2.5">
+            <Radio className="size-[18px] text-tone-light" aria-hidden />
             Nostr relays
           </DialogTitle>
           <DialogDescription>
@@ -137,31 +137,27 @@ export function RelayEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
           {rows.map((relay, index) => (
-            <div key={index} className="flex items-center gap-2">
+            <div key={index} className="flex items-center gap-1.5">
               <Input
                 value={relay}
                 onChange={e => setRow(index, e.target.value)}
                 placeholder="wss://relay.example.com"
                 spellCheck={false}
                 autoCapitalize="none"
-                className={cn(
-                  'flex-1 font-mono text-sm',
-                  invalid[index] &&
-                    'border-destructive focus-visible:ring-destructive'
-                )}
+                className="flex-1 font-mono text-sm"
                 aria-invalid={invalid[index] || undefined}
               />
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-9 shrink-0 text-muted-foreground hover:text-foreground"
+                className="-mr-2 shrink-0 text-muted-foreground hover:text-foreground"
                 onClick={() => removeRow(index)}
                 aria-label="Remove relay"
               >
-                <X className="size-4" />
+                <X />
               </Button>
             </div>
           ))}
@@ -170,26 +166,24 @@ export function RelayEditorDialog({
             type="button"
             variant="outline"
             size="sm"
-            className="mt-1 self-start"
+            className="relative mt-1 self-start before:absolute before:-inset-y-[5px] before:inset-x-0"
             onClick={addRow}
           >
-            <Plus className="size-4" />
+            <Plus />
             Add relay
           </Button>
         </div>
 
         {suggestions.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              Popular relays
-            </span>
-            <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-col gap-3">
+            <span className="lw-label">Popular relays</span>
+            <div className="flex flex-wrap gap-2">
               {suggestions.map(url => (
                 <button
                   key={url}
                   type="button"
                   onClick={() => addSuggestion(url)}
-                  className="inline-flex items-center gap-1 rounded-full border border-input bg-background px-2.5 py-1 font-mono text-xs text-foreground transition hover:bg-accent hover:text-accent-foreground"
+                  className="relative inline-flex h-[34px] items-center gap-1.5 rounded-pill bg-white/5 px-3 font-mono text-xs text-muted-foreground inset-ring inset-ring-input transition-[transform,translate,scale,rotate,background-color,color] before:absolute before:-inset-y-[5px] before:inset-x-0 hover:bg-white/10 hover:text-foreground active:scale-[0.96] active:duration-80"
                 >
                   <Plus className="size-3" />
                   {url.replace(/^wss:\/\//, '')}
@@ -202,20 +196,23 @@ export function RelayEditorDialog({
         {/* Soft guidance: fewer than 7 relays. Turns into a warning at/above it. */}
         <p
           className={cn(
-            'flex items-center gap-1.5 text-xs',
-            overSuggested
-              ? 'text-amber-600 dark:text-amber-500'
-              : 'text-muted-foreground'
+            'flex items-start gap-2 text-xs leading-relaxed',
+            overSuggested ? 'text-foreground' : 'text-subtle'
           )}
         >
-          {overSuggested && <TriangleAlert className="size-3.5 shrink-0" />}
+          {overSuggested && (
+            <TriangleAlert
+              className="mt-0.5 size-3.5 shrink-0 text-warning"
+              aria-hidden
+            />
+          )}
           {overSuggested
             ? `You have ${filled.length} relays. We suggest keeping fewer than ${SUGGESTED_MAX} — more relays slow down publishing without much benefit.`
             : `Tip: keep it under ${SUGGESTED_MAX} relays for faster publishing.`}
         </p>
 
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={handleSave} disabled={hasInvalid || loading}>

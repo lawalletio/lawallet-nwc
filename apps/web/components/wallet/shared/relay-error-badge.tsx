@@ -25,8 +25,8 @@ interface RelayErrorBadgeProps {
  * Inline indicator for the wallet relay's connection state.
  *
  * - `connected` + no error → renders nothing.
- * - `disconnected` (or any error) with a cached value showing → small red
- *   dot, tappable to open a popover with the actual error message and a
+ * - `disconnected` (or any error) with a cached value showing → small alert
+ *   mark in the danger colour, tappable to open a popover with the actual error message and a
  *   Retry action. The wallet stays usable; the dot just signals "stale".
  * - `disconnected` with no cache → a more prominent red chip with an
  *   AlertCircle icon, same popover behaviour. The user has nothing to
@@ -56,18 +56,17 @@ export function RelayErrorBadge({
           // Only the dot variant needs a label; the pill's visible text names it.
           aria-label={hasCachedValue ? t.shared.relay.badge : undefined}
           className={cn(
-            'inline-flex items-center gap-1 rounded-full transition-colors',
+            'inline-flex items-center text-danger transition-[transform,translate,scale,rotate,background-color] duration-140 ease-ui active:scale-[0.96] active:duration-80',
             hasCachedValue
-              ? 'h-4 w-4 justify-center bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              : 'h-7 px-2 text-xs font-medium border border-destructive/40 bg-destructive/15 text-destructive hover:bg-destructive/25',
+              ? // A 20px mark next to the balance; the pseudo-element gives
+                // it a 44px touch target.
+                'relative size-5 justify-center rounded-full after:absolute after:-inset-3 hover:bg-danger/14'
+              : 'h-7 gap-1.5 rounded-pill border border-danger/40 bg-danger/14 px-2.5 text-xs font-semibold hover:bg-danger/24',
             className
           )}
         >
           {hasCachedValue ? (
-            <span
-              className="size-2 rounded-full bg-destructive-foreground"
-              aria-hidden
-            />
+            <AlertCircle className="size-4" aria-hidden />
           ) : (
             <>
               <AlertCircle className="size-3.5" />
@@ -79,12 +78,12 @@ export function RelayErrorBadge({
       <PopoverContent align="center" className="w-72">
         <div className="flex flex-col gap-3">
           <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger" />
             <div className="flex flex-col gap-1">
               <p className="text-sm font-semibold text-foreground">
                 {t.shared.relay.title}
               </p>
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {message}
               </p>
             </div>
@@ -96,7 +95,7 @@ export function RelayErrorBadge({
             onClick={onRetry}
             className="self-start"
           >
-            <RefreshCw className="size-3.5" />
+            <RefreshCw />
             {t.common.retry}
           </Button>
         </div>

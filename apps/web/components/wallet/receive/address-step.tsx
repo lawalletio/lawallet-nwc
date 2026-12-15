@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Plus } from 'lucide-react'
+import { AtSign, Plus } from 'lucide-react'
 import { useApi } from '@/lib/client/hooks/use-api'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { useWalletNwcTransactions } from '@/components/wallet/nwc-provider'
 import { QrDisplay } from '@/components/wallet/shared/qr-display'
 import { useT } from '@/lib/client/i18n'
 
-const QR_CREDIT_MS = 1_800
+// Matches the credit's rise below: a payment's moment stays near a second.
+const QR_CREDIT_MS = 1_200
 
 interface UserMeResponse {
   lightningAddress: string | null
@@ -37,7 +39,8 @@ export function ReceiveAddressStep() {
 
   if (loading) {
     return (
-      <div className="flex flex-1 items-center justify-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3">
+        <Spinner size={24} className="text-tone-light" aria-hidden />
         <span className="text-sm text-muted-foreground">
           {t.common.loading}
         </span>
@@ -47,9 +50,14 @@ export function ReceiveAddressStep() {
 
   if (!me?.lightningAddress) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-        <p className="text-sm text-muted-foreground">{t.receive.noAddress}</p>
-        <Button asChild variant="secondary">
+      <div className="flex flex-1 animate-fade flex-col items-center justify-center gap-5 px-6 text-center">
+        <span className="lw-tint flex size-14 items-center justify-center rounded-full text-tone-light">
+          <AtSign className="size-6" aria-hidden />
+        </span>
+        <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
+          {t.receive.noAddress}
+        </p>
+        <Button asChild>
           <Link href="/wallet/claim-username">{t.receive.claimUsername}</Link>
         </Button>
       </div>
@@ -57,8 +65,9 @@ export function ReceiveAddressStep() {
   }
 
   return (
-    <div className="flex flex-1 flex-col px-4 pb-6">
-      <div className="flex flex-1 flex-col items-center justify-center gap-6">
+    <div className="flex flex-1 flex-col px-4">
+      <div className="flex flex-1 animate-fade flex-col items-center justify-center gap-6 py-4">
+        <p className="lw-label lw-label-slashes">{t.send.kind.address}</p>
         <QrDisplay
           value={me.lightningAddress}
           caption={me.lightningAddress}
@@ -69,21 +78,25 @@ export function ReceiveAddressStep() {
                 key={credit.id}
                 role="status"
                 aria-atomic="true"
-                className="animate-qr-credit pointer-events-none absolute inset-0 flex items-center justify-center text-3xl font-semibold tabular-nums text-green-600"
+                className="pointer-events-none absolute inset-0 flex animate-qr-credit items-center justify-center motion-reduce:animate-fade"
               >
-                +{credit.amountSats.toLocaleString()}
+                <span className="lw-float lw-balance rounded-pill px-5 py-2.5 text-3xl text-success">
+                  +{credit.amountSats.toLocaleString()}
+                </span>
               </span>
             ) : null
           }
         />
       </div>
 
-      <Button asChild variant="secondary" className="mt-6 h-12 w-full">
-        <Link href="/wallet/receive/amount">
-          <Plus className="size-4" />
-          {t.receive.requestAmount}
-        </Link>
-      </Button>
+      <div className="shrink-0 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
+        <Button asChild size="lg" className="w-full">
+          <Link href="/wallet/receive/amount">
+            <Plus />
+            {t.receive.requestAmount}
+          </Link>
+        </Button>
+      </div>
     </div>
   )
 }

@@ -8,6 +8,8 @@ import { ServerSelector, loadStoredServer } from './server-selector'
 import { Nip07Connect, type Nip07Connection } from './nip07-connect'
 import { LawalletLogo } from './lawallet-logo'
 import { createAutoSignFetch } from './auto-sign-fetch'
+import { badgeVariants, type BadgeProps } from '@/components/ui/badge'
+import { cn } from '@/lib/utils'
 
 type RequiredRole = 'PUBLIC' | 'USER' | 'VIEWER' | 'OPERATOR' | 'ADMIN'
 
@@ -114,13 +116,19 @@ function defaultBodyFor(
   }
 }
 
-const ROLE_COLORS: Record<RequiredRole, string> = {
-  PUBLIC: 'var(--scalar-color-green)',
-  USER: 'var(--scalar-color-blue)',
-  VIEWER: 'var(--scalar-color-purple)',
-  OPERATOR: 'var(--scalar-color-orange)',
-  ADMIN: 'var(--scalar-color-red)'
+// A role is a state on the endpoint: its colour always comes with its name.
+const ROLE_BADGE: Record<RequiredRole, BadgeProps['variant']> = {
+  PUBLIC: 'success',
+  USER: 'tone',
+  VIEWER: 'secondary',
+  OPERATOR: 'warning',
+  ADMIN: 'destructive'
 }
+
+// Chips injected into Scalar's DOM (outside React), so they are built from
+// class strings: the kit's badge, set in the mono label face. Their margins
+// are `!important` because Scalar resets margins inside its own markup.
+const CHIP_FONT = 'font-mono tracking-[0.08em]'
 
 const ROLE_TITLES: Record<RequiredRole, string> = {
   PUBLIC: 'No authentication required',
@@ -143,6 +151,85 @@ function isRequiredRole(value: unknown): value is RequiredRole {
     value === 'ADMIN'
   )
 }
+
+// Scalar's theme variables, pointed at the brand tokens: Night canvas, Geist
+// and Geist Mono, links and accents in the light step of the page's tone,
+// method chips in the state colours. It is plain CSS in the page, so the
+// white-label tone and rounding flow through the same variables.
+const SCALAR_THEME = `
+.light-mode,
+.dark-mode {
+  color-scheme: dark;
+  --scalar-font: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --scalar-font-code: var(--font-geist-mono), ui-monospace, Menlo, monospace;
+
+  --scalar-background-1: var(--lw-color-night);
+  --scalar-background-2: var(--lw-color-neutral-900);
+  --scalar-background-3: var(--lw-color-neutral-800);
+  --scalar-background-4: var(--lw-color-neutral-700);
+  --scalar-background-accent: rgb(var(--lw-tone-rgb) / 0.12);
+  --scalar-color-1: var(--lw-color-text);
+  --scalar-color-2: var(--lw-color-text-2);
+  --scalar-color-3: var(--lw-color-text-3);
+  --scalar-color-accent: var(--lw-tone-light);
+  --scalar-border-color: var(--lw-color-rim);
+
+  --scalar-link-color: var(--lw-tone-light);
+  --scalar-link-color-hover: var(--lw-color-text);
+  --scalar-link-color-visited: var(--lw-tone-light);
+  --scalar-focus-color: var(--lw-tone-light);
+
+  --scalar-color-blue: var(--lw-tone-light);
+  --scalar-color-green: var(--lw-color-success);
+  --scalar-color-yellow: var(--lw-color-warning);
+  --scalar-color-orange: var(--lw-color-warning);
+  --scalar-color-red: var(--lw-color-danger);
+  --scalar-color-purple: var(--lw-color-text-2);
+  --scalar-color-danger: var(--lw-color-danger);
+  --scalar-color-alert: var(--lw-color-warning);
+
+  --scalar-button-1: var(--lw-tone);
+  --scalar-button-1-hover: color-mix(in srgb, var(--lw-tone) 88%, white);
+  --scalar-button-1-color: var(--lw-on-tone);
+
+  --scalar-radius: var(--lw-radius-small);
+  --scalar-radius-md: var(--lw-radius-small);
+  --scalar-radius-lg: var(--lw-radius-tile);
+  --scalar-radius-xl: var(--lw-radius-control);
+  --scalar-radius-2xl: var(--lw-radius-panel);
+  --scalar-radius-3xl: var(--lw-radius-card);
+
+  --scalar-shadow-1: none;
+  --scalar-shadow-2: var(--lw-shadow-float);
+  --scalar-scrollbar-color: rgb(255 255 255 / 0.14);
+  --scalar-scrollbar-color-active: rgb(255 255 255 / 0.3);
+
+  --scalar-sidebar-background-1: var(--lw-color-night);
+  --scalar-sidebar-color-1: var(--lw-color-text);
+  --scalar-sidebar-color-2: var(--lw-color-text-2);
+  --scalar-sidebar-color-active: var(--lw-tone-light);
+  --scalar-sidebar-border-color: var(--lw-color-rim);
+  --scalar-sidebar-item-hover-background: rgb(255 255 255 / 0.08);
+  --scalar-sidebar-item-hover-color: var(--lw-color-text);
+  --scalar-sidebar-item-active-background: rgb(var(--lw-tone-rgb) / 0.12);
+  --scalar-sidebar-search-background: var(--lw-color-glass);
+  --scalar-sidebar-search-border-color: var(--lw-color-rim-strong);
+  --scalar-sidebar-search-color: var(--lw-color-text-3);
+}
+/* Our header sticks above the reference on wide screens only (Scalar turns
+   to its stacked layout at 1000px, where the header scrolls away). */
+@media (min-width: 1001px) {
+  :root {
+    --scalar-custom-header-height: 68px;
+  }
+}
+/* The kit's headlines: heavy and tight. */
+.scalar-app h1,
+.scalar-app h2 {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+`
 
 export function ApiDocsClient() {
   const [opened, setOpened] = useState<OpenedOperation | null>(null)
@@ -296,22 +383,11 @@ export function ApiDocsClient() {
       const badge = document.createElement('span')
       badge.setAttribute(ROLE_MARKER, '')
       badge.title = ROLE_TITLES[op.role]
-      badge.style.cssText = [
-        'display: inline-flex',
-        'align-items: center',
-        'gap: 4px',
-        'padding: 2px 10px',
-        'margin-left: 10px',
-        'border-radius: 4px',
-        `border: 1px solid color-mix(in srgb, ${ROLE_COLORS[op.role]} 60%, transparent)`,
-        `background: color-mix(in srgb, ${ROLE_COLORS[op.role]} 18%, transparent)`,
-        `color: ${ROLE_COLORS[op.role]}`,
-        'font-size: 11px',
-        'font-weight: 600',
-        'letter-spacing: 0.4px',
-        'vertical-align: middle',
-        'white-space: nowrap'
-      ].join(';')
+      badge.className = cn(
+        badgeVariants({ variant: ROLE_BADGE[op.role] }),
+        CHIP_FONT,
+        'ml-3! align-middle text-[11px]'
+      )
       badge.textContent = op.role
       heading.appendChild(badge)
     }
@@ -350,28 +426,12 @@ export function ApiDocsClient() {
         const chip = document.createElement('span')
         chip.setAttribute(SIDEBAR_MARKER, '')
         chip.title = ROLE_TITLES[op.role]
-        // Tinted background + colored text + soft border, matching the panel
-        // badge style. Less shouty than a solid chip, blends with Scalar's
-        // muted sidebar palette.
-        chip.style.cssText = [
-          'display: inline-flex',
-          'align-items: center',
-          'justify-content: center',
-          'margin-left: 8px',
-          'padding: 1px 6px',
-          'border-radius: 3px',
-          `background: color-mix(in srgb, ${ROLE_COLORS[op.role]} 14%, transparent)`,
-          `border: 1px solid color-mix(in srgb, ${ROLE_COLORS[op.role]} 32%, transparent)`,
-          `color: ${ROLE_COLORS[op.role]}`,
-          'font-size: 9px',
-          'font-weight: 600',
-          'letter-spacing: 0.5px',
-          'line-height: 1.2',
-          'shrink: 0',
-          'align-self: start',
-          'margin-top: 2px',
-          'white-space: nowrap'
-        ].join(';')
+        // The same badge, smaller and quieter for the sidebar's density.
+        chip.className = cn(
+          badgeVariants({ variant: ROLE_BADGE[op.role] }),
+          CHIP_FONT,
+          'ml-2! mt-0.5! h-4 shrink-0 self-start px-1.5 text-[9px] leading-none'
+        )
         chip.textContent = op.role
         // Sit between the label and the method chip — visually "right of the
         // endpoint title", with the method chip pushed to the row's far edge.
@@ -391,9 +451,7 @@ export function ApiDocsClient() {
         trigger = document.createElement('button')
         trigger.setAttribute(TRIGGER_MARKER, '')
         trigger.type = 'button'
-        // Match Scalar's badge typography so the chip blends in.
-        trigger.className =
-          'security-requirement-badge inline-flex w-fit items-center justify-center gap-1 text-sm font-medium'
+        // Scalar's class keeps it in the badge row; the look is set per state.
         trigger.addEventListener('click', e => {
           e.preventDefault()
           e.stopPropagation()
@@ -409,27 +467,19 @@ export function ApiDocsClient() {
       const nextState = isConnected ? 'connected' : 'disconnected'
       if (trigger.dataset.state !== nextState) {
         trigger.dataset.state = nextState
+        trigger.className = cn(
+          'security-requirement-badge',
+          badgeVariants({ variant: isConnected ? 'success' : 'tone' }),
+          // `!`: Scalar's badge class sets its own colours.
+          isConnected
+            ? 'cursor-default bg-success/14! text-success!'
+            : 'cursor-pointer bg-primary/16! text-tone-light! transition-colors hover:bg-primary/24!'
+        )
         if (isConnected) {
-          trigger.style.cssText = [
-            'padding: 2px 10px',
-            'border-radius: 4px',
-            'border: 1px solid color-mix(in srgb, var(--scalar-color-green, #2ea043) 60%, transparent)',
-            'background: color-mix(in srgb, var(--scalar-color-green, #2ea043) 14%, transparent)',
-            'color: var(--scalar-color-green, #2ea043)',
-            'cursor: default'
-          ].join(';')
           trigger.title =
             'NIP-07 extension already connected — requests are auto-signed'
           trigger.textContent = 'Already connected'
         } else {
-          trigger.style.cssText = [
-            'padding: 2px 10px',
-            'border-radius: 4px',
-            'border: 1px solid var(--scalar-color-accent)',
-            'background: color-mix(in srgb, var(--scalar-color-accent) 14%, transparent)',
-            'color: var(--scalar-color-accent)',
-            'cursor: pointer'
-          ].join(';')
           trigger.title = 'Sign this request with a NIP-07 browser extension'
           trigger.textContent = 'Sign with NIP-07'
         }
@@ -465,31 +515,13 @@ export function ApiDocsClient() {
   }, [ops, connection])
 
   return (
-    <div className="min-h-dvh">
+    // `shrink-0`: <body> is a fixed-height flex column that scrolls, so a
+    // shrinkable wrapper would stay one viewport tall and the sticky header
+    // would scroll away with it.
+    <div className="min-h-dvh shrink-0 bg-background">
       {localUrl && (
-        <div
-          style={{
-            position: 'sticky',
-            top: 0,
-            zIndex: 50,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 16,
-            flexWrap: 'wrap',
-            padding: '8px 16px',
-            background: 'var(--scalar-background-1)',
-            borderBottom: '1px solid var(--scalar-border-color)'
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 16,
-              flexWrap: 'wrap'
-            }}
-          >
+        <header className="relative z-50 flex animate-fade flex-col items-start gap-3 border-b bg-background px-4 py-3 lw-hairline min-[1001px]:sticky min-[1001px]:top-0 min-[1001px]:h-[68px] min-[1001px]:flex-row min-[1001px]:items-center min-[1001px]:justify-between min-[1001px]:gap-6 min-[1001px]:px-5 min-[1001px]:py-0">
+          <div className="flex w-full min-w-0 flex-col items-start gap-3 min-[1001px]:w-auto min-[1001px]:flex-row min-[1001px]:items-center min-[1001px]:gap-6">
             <LawalletLogo height={24} />
             <ServerSelector
               localUrl={localUrl}
@@ -502,7 +534,7 @@ export function ApiDocsClient() {
             connection={connection}
             onChange={setConnection}
           />
-        </div>
+        </header>
       )}
       {/* `key` forces Scalar to re-mount when the spec URL OR the connected
           JWT changes — the component caches its config internally and won't
@@ -512,6 +544,13 @@ export function ApiDocsClient() {
           key={`${specUrl}|${connection?.jwt ? 'auth' : 'noauth'}`}
           configuration={{
             url: specUrl,
+            // The kit is dark only and brings its own type: no Scalar preset,
+            // no light mode, no fonts from Scalar's CDN.
+            theme: 'none',
+            forceDarkModeState: 'dark',
+            hideDarkModeToggle: true,
+            withDefaultFonts: false,
+            customCss: SCALAR_THEME,
             metaData: { title: 'LaWallet NWC API Reference' },
             authentication: connection?.jwt
               ? {

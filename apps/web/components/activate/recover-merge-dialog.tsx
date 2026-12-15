@@ -53,11 +53,13 @@ export function RecoverMergeDialog({
           <AlertDialogDescription>{t.body}</AlertDialogDescription>
         </AlertDialogHeader>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3">
           <SideSummary label={t.yours} side={existing} />
           <SideSummary label={t.incoming} side={incoming} highlight />
         </div>
-        <p className="text-xs text-muted-foreground">{t.keepsPrimary}</p>
+        <p className="text-[13px] leading-snug text-muted-foreground">
+          {t.keepsPrimary}
+        </p>
 
         <AlertDialogFooter>
           <AlertDialogCancel>{t.cancel}</AlertDialogCancel>
@@ -86,17 +88,14 @@ function SideSummary({
 }) {
   const t = useT().activate.recover.merge
   return (
+    // What arrives is lit in the page's tone; what is already here stays glass.
     <div
       className={
-        highlight
-          ? 'rounded-xl border border-primary/40 bg-primary/5 p-3'
-          : 'rounded-xl border border-border bg-card p-3'
+        highlight ? 'lw-tint rounded-xl p-4' : 'lw-inset rounded-xl p-4'
       }
     >
-      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {label}
-      </p>
-      <ul className="mt-2 space-y-1 text-sm">
+      <p className={highlight ? 'lw-label' : 'lw-label text-subtle'}>{label}</p>
+      <ul className="mt-3 space-y-1 text-[15px]">
         {side.lightningAddresses.length > 0 ? (
           side.lightningAddresses.map(address => (
             <li key={address} className="truncate font-medium text-foreground">
@@ -106,7 +105,7 @@ function SideSummary({
         ) : (
           <li className="text-muted-foreground">{t.noAddress}</li>
         )}
-        <li className="text-muted-foreground">
+        <li className="text-[13px] text-muted-foreground">
           {t.cards(side.cards)} · {t.wallets(side.remoteWallets)}
         </li>
       </ul>

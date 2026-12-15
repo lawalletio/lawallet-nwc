@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-4981
 'use client'
 
 import * as React from 'react'
@@ -32,16 +31,15 @@ const ScrollBar = React.forwardRef<
     ref={ref}
     orientation={orientation}
     className={cn(
-      'flex touch-none select-none transition-colors',
-      orientation === 'vertical' &&
-        'h-full w-2.5 border-l border-l-transparent p-px',
-      orientation === 'horizontal' &&
-        'h-2.5 flex-col border-t border-t-transparent p-px',
+      // The kit's thin scrollbar: a 4px thumb in white 22%, brighter on hover.
+      'flex touch-none select-none p-[3px]',
+      orientation === 'vertical' && 'h-full w-2.5',
+      orientation === 'horizontal' && 'h-2.5 flex-col',
       className
     )}
     {...props}
   >
-    <ScrollAreaPrimitive.ScrollAreaThumb className="relative flex-1 rounded-full bg-border" />
+    <ScrollAreaPrimitive.ScrollAreaThumb className="relative flex-1 rounded-pill bg-white/22 transition-colors hover:bg-white/40" />
   </ScrollAreaPrimitive.ScrollAreaScrollbar>
 ))
 ScrollBar.displayName = ScrollAreaPrimitive.ScrollAreaScrollbar.displayName

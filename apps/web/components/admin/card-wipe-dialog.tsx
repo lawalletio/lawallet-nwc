@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from 'react'
 import {
-  ArrowRight,
   ChevronLeft,
   Copy,
   Eraser,
@@ -149,15 +148,19 @@ export function CardWipeDialog({
         {step === 'reset' ? (
           <>
             <DialogHeader className="items-center text-center">
-              <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-muted">
-                <Eraser className="size-5 text-muted-foreground" aria-hidden />
+              <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+                <Eraser className="size-5" aria-hidden />
               </div>
               <DialogTitle>Reset the card</DialogTitle>
               <DialogDescription>
                 Scan with the BoltCard NFC Card Creator app (or any
                 BoltCard-compatible tool) to reset the NTAG424 keys to factory
                 defaults so the card can be reused. Scanning the QR or revealing
-                the keys <strong>unpairs the card from its user</strong>.
+                the keys{' '}
+                <strong className="font-semibold text-foreground">
+                  unpairs the card from its user
+                </strong>
+                .
               </DialogDescription>
             </DialogHeader>
 
@@ -165,15 +168,15 @@ export function CardWipeDialog({
                 items below their natural size on short viewports (clipping the
                 URL text vertically) instead of letting this area scroll. */}
             <div className="flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto py-3">
-              <div className="shrink-0 rounded-lg bg-white p-3">
+              <div className="shrink-0 rounded-3xl bg-white p-4">
                 {url ? (
                   <QRCodeSVG value={url} size={208} />
                 ) : (
-                  <div className="size-52 animate-pulse bg-muted/40" />
+                  <div className="size-52 rounded-xl bg-black/5" />
                 )}
               </div>
 
-              <div className="w-full shrink-0 overflow-hidden rounded-md border bg-muted/40 px-3 py-2">
+              <div className="lw-inset w-full shrink-0 overflow-hidden rounded-xl px-4 py-3">
                 <p
                   className="truncate font-mono text-xs text-muted-foreground"
                   title={url}
@@ -184,28 +187,22 @@ export function CardWipeDialog({
 
               {/* Keys are revealed on demand (the fetch unpairs the card). */}
               {wipeData ? (
-                <div className="w-full shrink-0 rounded-md border">
-                  <div className="flex items-center justify-between border-b px-3 py-2">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      NTAG424 keys
-                    </span>
+                <div className="lw-inset w-full shrink-0 animate-fade overflow-hidden rounded-2xl">
+                  <div className="flex items-center justify-between border-b py-1.5 pl-4 pr-1.5">
+                    <span className="lw-label">NTAG424 keys</span>
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-7 px-2"
                       onClick={() => copy(keyJson, 'Keys')}
                     >
-                      <Copy className="mr-1.5 size-3.5" />
+                      <Copy />
                       Copy JSON
                     </Button>
                   </div>
-                  <div className="flex flex-col divide-y">
+                  <div className="flex flex-col divide-y divide-border">
                     {keyRows.map(([label, value]) => (
-                      <div
-                        key={label}
-                        className="flex items-center gap-2 px-3 py-1.5"
-                      >
-                        <span className="w-9 shrink-0 text-xs font-medium text-muted-foreground">
+                      <div key={label} className="flex items-center gap-2 pl-4">
+                        <span className="w-9 shrink-0 font-mono text-xs font-medium text-subtle">
                           {label}
                         </span>
                         <code
@@ -217,7 +214,7 @@ export function CardWipeDialog({
                         <button
                           type="button"
                           onClick={() => copy(value, label)}
-                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
                           aria-label={`Copy ${label}`}
                         >
                           <Copy className="size-3.5" />
@@ -228,16 +225,12 @@ export function CardWipeDialog({
                 </div>
               ) : (
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   className="w-full shrink-0"
                   onClick={revealKeys}
                   disabled={revealing}
                 >
-                  {revealing ? (
-                    <Spinner size={16} />
-                  ) : (
-                    <Eye className="mr-2 size-4" />
-                  )}
+                  {revealing ? <Spinner size={16} /> : <Eye />}
                   Reveal reset keys (unpairs the card)
                 </Button>
               )}
@@ -251,17 +244,14 @@ export function CardWipeDialog({
               >
                 Cancel
               </Button>
-              <Button variant="theme" onClick={() => setStep('confirm')}>
-                Continue
-                <ArrowRight className="ml-1 size-4" />
-              </Button>
+              <Button onClick={() => setStep('confirm')}>Continue</Button>
             </DialogFooter>
           </>
         ) : (
           <>
             <DialogHeader className="items-center text-center">
-              <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-destructive/10">
-                <ShieldAlert className="size-5 text-destructive" aria-hidden />
+              <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-danger/14 text-danger">
+                <ShieldAlert className="size-5" aria-hidden />
               </div>
               <DialogTitle>Remove this card?</DialogTitle>
               <DialogDescription>
@@ -272,8 +262,8 @@ export function CardWipeDialog({
             </DialogHeader>
 
             <div className="py-4">
-              <div className="rounded-md border bg-muted/40 px-3 py-2 text-center">
-                <span className="text-xs text-muted-foreground">Card UID</span>
+              <div className="lw-inset flex flex-col items-center gap-2 rounded-xl px-4 py-3.5 text-center">
+                <span className="lw-label">Card UID</span>
                 <p className="font-mono text-sm">{uid}</p>
               </div>
             </div>
@@ -284,7 +274,7 @@ export function CardWipeDialog({
                 onClick={() => setStep('reset')}
                 disabled={deleting}
               >
-                <ChevronLeft className="mr-1 size-4" />
+                <ChevronLeft />
                 Back
               </Button>
               <Button
@@ -292,11 +282,7 @@ export function CardWipeDialog({
                 onClick={onConfirmDelete}
                 disabled={deleting}
               >
-                {deleting ? (
-                  <Spinner size={16} />
-                ) : (
-                  <Trash2 className="mr-1 size-4" />
-                )}
+                {deleting ? <Spinner size={16} /> : <Trash2 />}
                 Confirm removal
               </Button>
             </DialogFooter>

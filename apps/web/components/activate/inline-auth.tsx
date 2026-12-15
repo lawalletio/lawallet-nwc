@@ -8,6 +8,7 @@ import { generateSecretKey } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
 import { bytesToHex } from 'nostr-tools/utils'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { PasskeyLoginButton } from '@/components/shared/passkey-login-button'
@@ -54,7 +55,8 @@ export function InlineAuth({
             intro: all.withdrawLink.wallet.intro,
             introNoPasskey: all.withdrawLink.wallet.introNoPasskey,
             activating: all.withdrawLink.wallet.working,
-            createAndActivate: all.withdrawLink.wallet.create
+            createAndActivate: all.withdrawLink.wallet.create,
+            newKeyBody: all.withdrawLink.wallet.newKeyBody
           }
         : dict.inlineAuth
   const [mode, setMode] = useState<Mode>('choose')
@@ -87,37 +89,36 @@ export function InlineAuth({
   if (mode === 'choose') {
     return (
       <div className="w-full space-y-3">
-        <p className="text-center text-sm text-muted-foreground">
+        <p className="text-pretty pb-1 text-center text-[15px] leading-snug text-muted-foreground">
           {passkeySupported ? t.intro : t.introNoPasskey}
         </p>
+        {/* The passkey is the screen's one primary action. Where the browser
+            cannot make one it renders nothing and the Nostr key takes over. */}
         <PasskeyLoginButton
           mode="register"
-          variant="theme"
-          className="h-12 w-full"
+          size="lg"
+          className="w-full"
           label={t.passkey}
           surfaceCancel
           duplicateMessage={t.duplicate}
           onSuccess={onAuthStart}
         />
         <Button
-          variant="secondary"
-          className="h-12 w-full"
+          variant={passkeySupported ? 'secondary' : 'default'}
+          size={passkeySupported ? 'default' : 'lg'}
+          className="w-full"
           onClick={() => setMode('create')}
         >
-          <KeyRound className="size-4" />
+          <KeyRound />
           {t.nostr}
         </Button>
         {onHaveAccount ? (
-          <Button
-            variant="ghost"
-            className="h-10 w-full"
-            onClick={onHaveAccount}
-          >
+          <Button variant="ghost" className="w-full" onClick={onHaveAccount}>
             {t.haveAccount}
           </Button>
         ) : (
           // The card is remembered (pending-activation), so login returns here.
-          <Button asChild variant="ghost" className="h-10 w-full">
+          <Button asChild variant="ghost" className="w-full">
             <Link href="/wallet/login">{t.haveAccount}</Link>
           </Button>
         )}
@@ -126,13 +127,16 @@ export function InlineAuth({
   }
 
   return (
-    <div className="w-full space-y-4">
+    // `data-mode` lets the page make room for this taller panel.
+    <div data-mode="create" className="animate-fade w-full space-y-4">
       <BackButton onClick={() => setMode('choose')} disabled={loading} />
-      <div className="space-y-1">
-        <h2 className="text-base font-semibold text-foreground">
+      <div className="space-y-1.5">
+        <h2 className="text-xl font-bold tracking-tight text-foreground">
           {t.newKeyTitle}
         </h2>
-        <p className="text-xs text-muted-foreground">{t.newKeyBody}</p>
+        <p className="text-pretty text-sm leading-snug text-muted-foreground">
+          {t.newKeyBody}
+        </p>
       </div>
 
       <SecretKeyReveal
@@ -143,10 +147,11 @@ export function InlineAuth({
         confirmLabel={t.confirmLabel}
       />
 
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
 
       <Button
-        className="h-12 w-full"
+        size="lg"
+        className="w-full"
         disabled={!confirmed || loading}
         onClick={() =>
           runLogin(() => login(createNsecSigner(hex), 'nsec', { secret: nsec }))
@@ -168,14 +173,17 @@ function BackButton({
 }) {
   const t = useT()
   return (
-    <button
+    // 34px to the eye, 44px to the finger.
+    <Button
       type="button"
+      variant="ghost"
+      size="sm"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+      className="relative -ml-3 text-muted-foreground after:absolute after:-inset-y-[5px] after:inset-x-0 hover:text-foreground"
     >
-      <ArrowLeft className="size-3.5" />
+      <ArrowLeft />
       {t.common.back}
-    </button>
+    </Button>
   )
 }

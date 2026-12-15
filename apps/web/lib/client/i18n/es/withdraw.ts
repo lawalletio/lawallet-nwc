@@ -15,9 +15,9 @@ export const withdraw: typeof En = {
   celebration: {
     mute: 'Silenciar sonido del premio',
     unmute: 'Activar sonido del premio',
-    eyebrowClaimed: '¡Tesoro reclamado!',
+    eyebrowClaimed: 'Tesoro reclamado',
     eyebrowClaiming: 'Reclamo Lightning',
-    won: '¡Ganaste!',
+    won: 'Ganaste.',
     onItsWay: 'Tu premio va en camino',
     opening: 'Abriendo el tesoro',
     pendingBody:
@@ -25,7 +25,7 @@ export const withdraw: typeof En = {
     calling: amount => `Bajando ${amount} sats a puro rayo.`,
     srLanded: amount => `${amount} sats llegaron a tu billetera.`,
     srOnTheWay: amount => `${amount} sats van en camino.`,
-    collect: '¡A cobrar!',
+    collect: 'Cobrar',
     replay: 'Repetir',
     listening: 'Esperando el pago',
     balance: 'Saldo',

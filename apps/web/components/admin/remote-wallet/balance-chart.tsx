@@ -6,7 +6,8 @@ import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
 import type { NwcTransaction } from '@/lib/client/nwc'
 
 const chartConfig = {
-  balance: { label: 'Balance', color: 'oklch(0.78 0.18 162)' /* emerald */ }
+  // The page's tone: a balance is not a state, so it takes no state colour.
+  balance: { label: 'Balance', color: 'var(--lw-tone)' }
 } satisfies ChartConfig
 
 interface Point {
@@ -69,7 +70,7 @@ export function WalletBalanceChart({
 
   if (data.length < 2) {
     return (
-      <div className="flex h-[220px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+      <div className="flex h-[220px] items-center justify-center rounded-2xl border border-dashed border-input px-6 text-center text-sm text-muted-foreground">
         Not enough history yet to chart balance.
       </div>
     )
@@ -124,11 +125,11 @@ export function WalletBalanceChart({
             if (!active || !payload?.length) return null
             const p = payload[0].payload as Point
             return (
-              <div className="rounded-md border bg-background px-2.5 py-1.5 text-xs shadow-md">
-                <div className="font-medium tabular-nums">
+              <div className="lw-float rounded-lg px-3 py-2 text-xs">
+                <div className="font-semibold tabular-nums">
                   {p.balance.toLocaleString()} sats
                 </div>
-                <div className="text-muted-foreground">
+                <div className="mt-0.5 text-muted-foreground">
                   {new Date(p.t).toLocaleString(undefined, {
                     month: 'short',
                     day: 'numeric',

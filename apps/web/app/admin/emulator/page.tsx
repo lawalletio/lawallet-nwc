@@ -17,15 +17,17 @@ export default function EmulatorPage() {
   if (status === 'loading') {
     return (
       <div className="flex min-h-[40vh] items-center justify-center">
-        <Spinner size={24} />
+        <Spinner size={24} className="text-muted-foreground" />
       </div>
     )
   }
 
   if (role !== Role.ADMIN) {
     return (
-      <div className="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center">
-        <ShieldX className="size-8 text-muted-foreground" />
+      <div className="flex min-h-[40vh] animate-fade flex-col items-center justify-center gap-4 px-6 text-center">
+        <span className="flex size-14 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+          <ShieldX className="size-6" aria-hidden />
+        </span>
         <p className="text-sm text-muted-foreground">
           The card emulator is available to admins only.
         </p>

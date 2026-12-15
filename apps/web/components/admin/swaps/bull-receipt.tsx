@@ -91,17 +91,17 @@ export function BullReceipt({
     !!navigator.canShare?.({ files: [file] })
 
   return (
-    <figure className={cn('space-y-2', className)}>
-      <figcaption className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
-        <span className="inline-flex items-center gap-1.5">
-          <FileText className="size-4 text-muted-foreground" />
+    <figure className={cn('flex flex-col gap-3', className)}>
+      <figcaption className="flex flex-wrap items-center justify-between gap-3 text-sm font-semibold">
+        <span className="inline-flex items-center gap-2">
+          <FileText className="size-4 text-muted-foreground" aria-hidden />
           Transfer receipt (PDF)
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div
             role="radiogroup"
             aria-label="Receipt version"
-            className="inline-flex rounded-md border p-0.5 text-xs"
+            className="inline-flex gap-0.5 rounded-pill bg-white/5 p-[3px] text-[13px] inset-ring inset-ring-white/10"
           >
             {VARIANTS.map(v => (
               <button
@@ -111,9 +111,9 @@ export function BullReceipt({
                 aria-checked={variant === v.id}
                 onClick={() => setVariant(v.id)}
                 className={cn(
-                  'rounded px-2 py-1 transition-colors',
+                  'relative h-7 rounded-pill px-3 font-semibold transition-colors before:absolute before:inset-x-0 before:-inset-y-2',
                   variant === v.id
-                    ? 'bg-accent font-medium text-foreground'
+                    ? 'bg-primary/24 text-foreground inset-ring inset-ring-primary/50'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
@@ -124,7 +124,7 @@ export function BullReceipt({
           {canShare && (
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               onClick={() =>
                 navigator
                   .share({
@@ -134,35 +134,37 @@ export function BullReceipt({
                   .catch(() => {})
               }
             >
-              <Share2 className="size-4" /> Share
+              <Share2 /> Share
             </Button>
           )}
           {ready && (
-            <Button asChild size="sm" variant="outline">
+            <Button asChild size="sm" variant="secondary">
               <a href={ready.url} download={ready.filename}>
-                <Download className="size-4" /> Download
+                <Download /> Download
               </a>
             </Button>
           )}
         </div>
       </figcaption>
       {error ? (
-        <p className="rounded-xl border border-dashed px-4 py-3 text-xs text-muted-foreground">
+        <p className="rounded-xl border border-dashed border-input px-4 py-3 text-xs text-muted-foreground">
           Couldn’t generate the receipt: {error}
         </p>
       ) : !ready ? (
-        <Skeleton className={preview ? 'h-80 w-full' : 'h-9 w-full'} />
+        <Skeleton
+          className={preview ? 'h-80 w-full rounded-2xl' : 'h-9 w-full'}
+        />
       ) : (
         preview && (
           <iframe
             key={ready.url}
             src={`${ready.url}#toolbar=0&navpanes=0&view=FitH`}
             title="Bull Bitcoin transfer receipt"
-            className="h-[28rem] w-full rounded-xl border bg-white animate-in fade-in duration-300"
+            className="h-[28rem] w-full animate-fade rounded-2xl border border-border bg-white"
           />
         )
       )}
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs leading-relaxed text-subtle">
         {variant === 'share'
           ? 'Pesos only — no sats or Lightning details. Safe to send to the recipient.'
           : 'Issued by LaWallet from the Bull Bitcoin order, with its order id for verification.'}

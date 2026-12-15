@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowLeft, Lock, Zap } from 'lucide-react'
 import { useAuth } from '@/components/admin/auth-context'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -17,6 +18,7 @@ import {
   BankAvatar,
   ErrorMark,
   PROVIDER_NAMES,
+  RailBadge,
   StepBar,
   StepState,
   formatArs,
@@ -25,7 +27,6 @@ import {
   formatSwapRate,
   PROVIDER_ETA,
   formatSats,
-  railLabel,
   type BankAccount,
   type Swap,
   type SwapProvider,
@@ -316,6 +317,7 @@ export function SwapWizard({
 
   /* -------------------------------- view ------------------------------- */
   const flowIndex = FLOW.indexOf(step)
+  // A step slides in from the side it comes from: transform and opacity.
   const stepAnim = cn(
     'animate-in fade-in duration-300 ease-out',
     direction === 'forward' ? 'slide-in-from-right-6' : 'slide-in-from-left-6'
@@ -324,19 +326,22 @@ export function SwapWizard({
   return (
     <section
       className={cn(
-        'flex flex-col overflow-hidden bg-card',
-        !bare && 'rounded-2xl border shadow-sm'
+        'flex flex-col overflow-hidden',
+        !bare && 'lw-card rounded-3xl'
       )}
     >
       {flowIndex >= 0 && (
         <header
-          className={cn('space-y-3 border-b px-5 pb-4 pt-5', bare && 'pr-12')}
+          className={cn(
+            'flex flex-col gap-3.5 border-b border-white/7 px-6 pb-5 pt-6',
+            bare && 'pr-14'
+          )}
         >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>
+          <div className="flex items-center justify-between gap-3">
+            <span className="lw-label">
               Step {flowIndex + 1} of {FLOW.length}
             </span>
-            <span>
+            <span className="text-xs font-medium text-muted-foreground">
               {step === 'account'
                 ? 'Recipient'
                 : step === 'amount'
@@ -348,16 +353,18 @@ export function SwapWizard({
         </header>
       )}
 
-      <div className="min-h-[380px] px-5 py-6">
+      <div className="min-h-[380px] px-6 py-6">
         {step === 'account' && (
-          <div key="account" className={cn('space-y-4', stepAnim)}>
-            <div>
-              <h2 className="text-lg font-semibold">Who are you paying?</h2>
+          <div key="account" className={cn('flex flex-col gap-5', stepAnim)}>
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-2xl font-extrabold tracking-tight">
+                Who are you paying?
+              </h2>
               <p className="text-sm text-muted-foreground">
                 Enter their bank alias, CBU or CVU.
               </p>
             </div>
-            <div className="space-y-1.5">
+            <div className="flex flex-col gap-2">
               <Label htmlFor="swap-alias">Alias, CBU or CVU</Label>
               <RecipientInput
                 value={query}
@@ -376,7 +383,11 @@ export function SwapWizard({
                 invalid={dest !== '' && !destValid}
               />
               {dest !== '' && !destValid && (
-                <p className="text-xs text-destructive">
+                <p className="flex items-start gap-1.5 text-xs leading-relaxed text-danger">
+                  <AlertCircle
+                    className="mt-px size-3.5 shrink-0"
+                    aria-hidden
+                  />
                   A CBU/CVU has 22 digits; an alias has 6–20 letters, numbers,
                   dots or hyphens.
                 </p>
@@ -384,9 +395,9 @@ export function SwapWizard({
             </div>
 
             {lookupState === 'loading' && (
-              <div className="flex items-center gap-3 rounded-xl border px-4 py-3">
+              <div className="flex items-center gap-3 rounded-2xl border border-border px-4 py-3.5">
                 <Skeleton className="size-12 rounded-full" />
-                <div className="flex-1 space-y-2">
+                <div className="flex flex-1 flex-col gap-2">
                   <Skeleton className="h-4 w-2/3" />
                   <Skeleton className="h-3 w-1/2" />
                 </div>
@@ -396,13 +407,13 @@ export function SwapWizard({
               <BankAccountCard account={account} />
             )}
             {lookupState === 'missing' && (
-              <p className="flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive animate-in fade-in">
-                <AlertCircle className="size-4 shrink-0" />
-                {lookup?.error ?? 'Account not found'}
-              </p>
+              <Alert variant="destructive" className="animate-fade text-sm">
+                <AlertCircle className="size-4" aria-hidden />
+                <p>{lookup?.error ?? 'Account not found'}</p>
+              </Alert>
             )}
             {!aliasEnabled && (
-              <div className="space-y-1.5">
+              <div className="flex flex-col gap-2">
                 <Label htmlFor="swap-holder">Account holder</Label>
                 <Input
                   id="swap-holder"
@@ -415,26 +426,29 @@ export function SwapWizard({
         )}
 
         {step === 'amount' && (
-          <div key="amount" className={cn('space-y-5', stepAnim)}>
+          <div key="amount" className={cn('flex flex-col gap-6', stepAnim)}>
             {account ? (
               <BankAccountCard account={account} compact />
             ) : (
               <p className="text-sm text-muted-foreground">
-                To <span className="font-medium">{holderName}</span> ·{' '}
-                <span className="font-mono">{destination}</span>
+                To{' '}
+                <span className="font-medium text-foreground">
+                  {holderName}
+                </span>{' '}
+                · <span className="font-mono">{destination}</span>
               </p>
             )}
-            <div>
-              <h2 className="text-lg font-semibold">How many pesos?</h2>
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-2xl font-extrabold tracking-tight">
+                How many pesos?
+              </h2>
               <p className="text-sm text-muted-foreground">
                 The exact {usdt ? 'USDT amount is' : 'sats are'} locked on the
                 next step.
               </p>
             </div>
+            {/* The amount, then its currency: "50000 ARS". */}
             <div className="relative">
-              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-xl text-muted-foreground">
-                $
-              </span>
               <Input
                 autoFocus
                 inputMode="decimal"
@@ -442,22 +456,24 @@ export function SwapWizard({
                 aria-label="Amount in ARS"
                 value={amount}
                 onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
-                className="h-14 pl-9 pr-16 text-center text-2xl font-semibold tabular-nums"
+                className="lw-balance h-[72px] px-16 text-center text-4xl font-semibold"
               />
-              <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
+              <span className="pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground">
                 ARS
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="-mt-2 grid grid-cols-3 gap-2">
               {ROUND_AMOUNTS.map(n => (
                 <button
                   key={n}
                   type="button"
                   onClick={() => setAmount(String(n))}
+                  aria-pressed={amountArs === n}
                   className={cn(
-                    'rounded-lg border px-3 py-2 text-sm tabular-nums transition-colors hover:border-primary/60',
-                    amountArs === n &&
-                      'border-primary bg-primary/10 text-primary'
+                    'h-11 rounded-pill text-sm font-semibold tabular-nums transition-[transform,translate,scale,rotate,background-color,color] active:scale-[0.96] active:duration-80',
+                    amountArs === n
+                      ? 'bg-primary/16 text-tone-light inset-ring inset-ring-primary/55'
+                      : 'bg-white/5 text-muted-foreground inset-ring inset-ring-input hover:bg-white/10 hover:text-foreground'
                   )}
                 >
                   {n.toLocaleString('es-AR')}
@@ -476,11 +492,11 @@ export function SwapWizard({
             )}
 
             {amountArs > 0 && (
-              <div className="space-y-2 animate-in fade-in duration-300">
-                <Label>Provider</Label>
+              <div className="flex animate-fade flex-col gap-2.5">
+                <Label className="mb-0.5">Provider</Label>
                 {!quotes &&
                   [0, 1].map(i => (
-                    <Skeleton key={i} className="h-[58px] w-full rounded-xl" />
+                    <Skeleton key={i} className="h-[68px] w-full rounded-2xl" />
                   ))}
                 {quotes?.length === 0 && (
                   <p className="text-sm text-muted-foreground">
@@ -499,18 +515,17 @@ export function SwapWizard({
                       disabled={why !== null}
                       aria-pressed={active}
                       onClick={() => setPicked(q.provider)}
+                      // The kit's radio card: a lit tile, the tone when picked.
                       className={cn(
-                        'flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all animate-in fade-in slide-in-from-bottom-1 disabled:cursor-not-allowed disabled:opacity-50',
-                        active
-                          ? 'border-primary bg-primary/5 ring-1 ring-primary/40'
-                          : 'hover:border-primary/50'
+                        'group flex min-h-[68px] w-full animate-fade items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition-[transform,translate,scale,rotate,opacity] active:scale-[0.98] active:duration-80 disabled:cursor-not-allowed disabled:active:scale-100',
+                        active ? 'lw-tint' : 'lw-card'
                       )}
                     >
-                      <span>
-                        <span className="block text-sm font-medium">
+                      <span className="flex min-w-0 flex-col gap-1">
+                        <span className="block text-[15px] font-semibold leading-tight group-disabled:text-muted-foreground">
                           {PROVIDER_NAMES[q.provider]}
                         </span>
-                        <span className="block text-xs text-muted-foreground">
+                        <span className="block text-xs tabular-nums text-muted-foreground group-disabled:text-subtle">
                           {why ??
                             [
                               usdtPrice
@@ -530,8 +545,8 @@ export function SwapWizard({
                       {q.sats != null &&
                         !why &&
                         (!usdtPrice || usdtQuote?.usdt) && (
-                          <span className="text-right">
-                            <span className="block text-sm font-semibold tabular-nums">
+                          <span className="flex shrink-0 flex-col gap-1 text-right">
+                            <span className="block text-[15px] font-semibold leading-tight tabular-nums">
                               ≈{' '}
                               {usdtPrice
                                 ? `${usdtQuote!.usdt} USDT`
@@ -551,9 +566,11 @@ export function SwapWizard({
         )}
 
         {step === 'review' && (
-          <div key="review" className={cn('space-y-5', stepAnim)}>
-            <div>
-              <h2 className="text-lg font-semibold">Review & send</h2>
+          <div key="review" className={cn('flex flex-col gap-5', stepAnim)}>
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-2xl font-extrabold tracking-tight">
+                Review & send
+              </h2>
               <p className="text-sm text-muted-foreground">
                 {provider && PROVIDER_NAMES[provider]} converts your{' '}
                 {usdt ? 'USDT' : 'sats'} and wires the pesos
@@ -562,26 +579,33 @@ export function SwapWizard({
             </div>
 
             {!currentOrder && (
-              <div className="space-y-3 rounded-xl border p-4">
+              <div className="lw-inset flex flex-col gap-3 rounded-2xl p-4">
+                {/* The spinner is the one moving thing; the bars stay still. */}
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Spinner size={16} /> Locking the rate with{' '}
                   {provider && PROVIDER_NAMES[provider]}…
                 </p>
-                <Skeleton className="h-4 w-full" />
-                <Skeleton className="h-4 w-4/5" />
-                <Skeleton className="h-4 w-3/5" />
+                <Skeleton className="h-4 w-full animate-none" />
+                <Skeleton className="h-4 w-4/5 animate-none" />
+                <Skeleton className="h-4 w-3/5 animate-none" />
               </div>
             )}
 
             {currentOrder?.error && (
-              <div className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive animate-in fade-in">
-                <p className="flex items-center gap-2">
-                  <AlertCircle className="size-4 shrink-0" />
+              <Alert
+                variant="destructive"
+                className="flex animate-fade flex-col items-start gap-3 p-4 text-sm"
+              >
+                <p className="flex items-start gap-2.5">
+                  <AlertCircle
+                    className="mt-0.5 size-4 shrink-0 text-danger"
+                    aria-hidden
+                  />
                   {currentOrder.error}
                 </p>
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="secondary"
                   onClick={() => {
                     setOrder(null)
                     setOrderAttempt(n => n + 1)
@@ -589,18 +613,18 @@ export function SwapWizard({
                 >
                   Try again
                 </Button>
-              </div>
+              </Alert>
             )}
 
             {swap && (
-              <div className="animate-in fade-in zoom-in-95 duration-300">
-                <div className="rounded-xl border bg-muted/30 p-4">
+              <div className="animate-pop">
+                <div className="lw-inset rounded-2xl p-4">
                   <div className="flex items-center gap-3">
                     {account ? (
                       <BankAvatar account={account} className="size-10" />
                     ) : null}
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">
+                      <p className="truncate text-[15px] font-semibold">
                         {swap.holderName ?? 'Recipient'}
                       </p>
                       <p className="truncate font-mono text-xs text-muted-foreground">
@@ -608,7 +632,7 @@ export function SwapWizard({
                       </p>
                     </div>
                   </div>
-                  <dl className="mt-4 space-y-2 border-t pt-3 text-sm">
+                  <dl className="mt-4 flex flex-col gap-2.5 border-t border-white/7 pt-4 text-sm">
                     <Row
                       label="They receive"
                       value={formatArs(swap.amountArs)}
@@ -625,7 +649,10 @@ export function SwapWizard({
                       label="Provider"
                       value={PROVIDER_NAMES[swap.provider]}
                     />
-                    <Row label="Paid via" value={railLabel(swap.network)} />
+                    <Row
+                      label="Paid via"
+                      value={<RailBadge network={swap.network} />}
+                    />
                     {PROVIDER_ETA[swap.provider] && (
                       <Row
                         label="Estimated arrival"
@@ -635,8 +662,8 @@ export function SwapWizard({
                   </dl>
                 </div>
                 {swap.expiresAt && (
-                  <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Lock className="size-3" /> Rate locked until{' '}
+                  <p className="mt-3 flex items-center gap-1.5 text-xs tabular-nums text-subtle">
+                    <Lock className="size-3" aria-hidden /> Rate locked until{' '}
                     {new Date(swap.expiresAt).toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit'
@@ -655,38 +682,35 @@ export function SwapWizard({
         )}
 
         {step === 'processing' && (
-          <div key="processing" className={cn('space-y-6 py-2', stepAnim)}>
+          <div
+            key="processing"
+            className={cn('flex flex-col gap-6 py-2', stepAnim)}
+          >
             <div className="flex items-center gap-3">
-              <span className="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
-                <Zap className="size-5 animate-pulse" />
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/14 text-tone-light">
+                <Zap className="size-5" aria-hidden />
               </span>
-              <div>
-                <p className="font-semibold">
+              <div className="flex flex-col gap-1">
+                <p className="text-lg font-semibold leading-tight">
                   Sending with {provider && PROVIDER_NAMES[provider]}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[13px] text-muted-foreground">
                   Keep this page open.
                 </p>
               </div>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-2 w-full overflow-hidden rounded-pill bg-white/8">
+              {/* Grows by transform (scaleX), never by width. */}
               <div
-                className="h-full rounded-full bg-primary transition-[width] duration-700 ease-out"
+                className="h-full origin-left rounded-pill bg-primary transition-transform duration-300 ease-out"
                 style={{
-                  width: `${(Math.min(phase + 1, PHASES.length) / PHASES.length) * 100}%`
+                  transform: `scaleX(${Math.min(phase + 1, PHASES.length) / PHASES.length})`
                 }}
               />
             </div>
-            <ol className="space-y-3">
+            <ol className="stagger-in flex flex-col gap-3.5">
               {PHASES.map((label, i) => (
-                <li
-                  key={label}
-                  className="flex items-center gap-3 text-sm animate-in fade-in slide-in-from-left-2"
-                  style={{
-                    animationDelay: `${i * 60}ms`,
-                    animationFillMode: 'both'
-                  }}
-                >
+                <li key={label} className="flex items-center gap-3 text-sm">
                   <StepState
                     state={
                       i < phase ? 'done' : i === phase ? 'active' : 'pending'
@@ -695,10 +719,10 @@ export function SwapWizard({
                   <span
                     className={cn(
                       i === phase
-                        ? 'font-medium'
+                        ? 'font-semibold'
                         : i < phase
                           ? 'text-muted-foreground'
-                          : 'text-muted-foreground/60'
+                          : 'text-subtle'
                     )}
                   >
                     {label}
@@ -718,9 +742,11 @@ export function SwapWizard({
             )}
           >
             <ErrorMark />
-            <h2 className="mt-5 text-lg font-semibold">Payment failed</h2>
-            <p className="mt-2 max-w-sm text-sm text-destructive">{failure}</p>
-            <p className="mt-2 max-w-sm text-xs text-muted-foreground">
+            <h2 className="mt-5 text-2xl font-extrabold tracking-tight">
+              Payment failed.
+            </h2>
+            <p className="mt-3 max-w-sm text-sm text-danger">{failure}</p>
+            <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">
               Lightning payments can&apos;t go through twice, so it&apos;s safe
               to retry. If you&apos;re unsure, check the swap status first.
             </p>
@@ -729,10 +755,10 @@ export function SwapWizard({
       </div>
 
       {step !== 'processing' && (
-        <footer className="flex gap-2 border-t px-5 py-4">
+        <footer className="flex gap-2.5 border-t border-white/7 px-6 py-5">
           {step === 'account' && (
             <Button
-              className="h-11 flex-1"
+              className="flex-1"
               disabled={!accountReady}
               onClick={continueFromAccount}
             >
@@ -743,7 +769,7 @@ export function SwapWizard({
             <>
               <BackButton onClick={() => go('account', 'back')} />
               <Button
-                className="h-11 flex-1"
+                className="flex-1"
                 disabled={!amountReady}
                 onClick={() => go('review')}
               >
@@ -759,7 +785,7 @@ export function SwapWizard({
                 // the tracker, which keeps the QR up until the provider sees
                 // the payment.
                 <Button
-                  className="h-11 flex-1"
+                  className="flex-1"
                   disabled={!swap}
                   onClick={() => swap && onDone(swap.id)}
                 >
@@ -767,11 +793,11 @@ export function SwapWizard({
                 </Button>
               ) : (
                 <Button
-                  className="h-11 flex-1"
+                  className="flex-1"
                   disabled={!swap || !payment.canPay}
                   onClick={send}
                 >
-                  <Zap className="size-4" />
+                  <Zap />
                   {swap ? `Send ${formatSats(swap.amountSats)}` : 'Send'}
                 </Button>
               )}
@@ -781,17 +807,14 @@ export function SwapWizard({
             <>
               {swap && (
                 <Button
-                  variant="outline"
-                  className="h-11 flex-1"
+                  variant="secondary"
+                  className="flex-1"
                   onClick={() => onDone(swap.id)}
                 >
                   Check status
                 </Button>
               )}
-              <Button
-                className="h-11 flex-1"
-                onClick={() => go('review', 'back')}
-              >
+              <Button className="flex-1" onClick={() => go('review', 'back')}>
                 Try again
               </Button>
             </>
@@ -804,8 +827,8 @@ export function SwapWizard({
 
 function BackButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="outline" className="h-11" onClick={onClick}>
-      <ArrowLeft className="size-4" />
+    <Button variant="secondary" onClick={onClick}>
+      <ArrowLeft />
       Back
     </Button>
   )
@@ -817,11 +840,11 @@ function Row({
   strong
 }: {
   label: string
-  value: string
+  value: React.ReactNode
   strong?: boolean
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-4">
+    <div className="flex items-center justify-between gap-4">
       <dt className="text-muted-foreground">{label}</dt>
       <dd
         className={cn(

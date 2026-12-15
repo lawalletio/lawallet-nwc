@@ -45,6 +45,10 @@ export function ProxyPendingBalanceCard({
   const hasPending = pendingCount > 0
   const destination = data?.destination ?? configuredDestination
   const forwardingActive = inFlightCount > 0
+  // One spinner at a time: the refresh control only turns for a refetch, not
+  // while the first load or a forward already shows its own.
+  const refreshing =
+    loading && Boolean(data) && !forwardingActive && !forwardingPending
 
   async function handleForwardPending() {
     try {
@@ -66,23 +70,17 @@ export function ProxyPendingBalanceCard({
   }
 
   return (
-    <section
-      aria-label={t.label}
-      className={cn(
-        'relative overflow-hidden rounded-xl border px-5 py-4',
-        hasPending
-          ? 'border-amber-500/25 bg-linear-to-br from-amber-500/12 via-amber-500/4 to-transparent'
-          : 'border-emerald-500/20 bg-linear-to-br from-emerald-500/8 via-transparent to-transparent'
-      )}
-    >
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <div
+    <section aria-label={t.label} className="lw-card rounded-3xl p-5 sm:p-6">
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 items-start gap-4">
+          {/* The state is the tile's colour and its icon; the amount itself
+              stays white so it reads as a balance, not as an alarm. */}
+          <span
             className={cn(
-              'grid size-11 shrink-0 place-items-center rounded-xl ring-1 ring-inset',
+              'grid size-11 shrink-0 place-items-center rounded-lg',
               hasPending
-                ? 'bg-amber-500/10 text-amber-500 ring-amber-500/20'
-                : 'bg-emerald-500/10 text-emerald-500 ring-emerald-500/20'
+                ? 'bg-warning/14 text-warning'
+                : 'bg-success/14 text-success'
             )}
           >
             {hasPending ? (
@@ -90,52 +88,37 @@ export function ProxyPendingBalanceCard({
             ) : (
               <ShieldCheck className="size-5" aria-hidden />
             )}
-          </div>
+          </span>
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">
-                {t.title}
-              </p>
+            <div className="flex min-h-6 flex-wrap items-center gap-2">
+              <p className="lw-label">{t.title}</p>
               {blockedCount > 0 && (
-                <Badge
-                  variant="destructive"
-                  className="h-5 gap-1 px-1.5 text-[10px]"
-                >
-                  <AlertTriangle className="size-3" />
+                <Badge variant="destructive">
+                  <AlertTriangle className="size-3" aria-hidden />
                   {t.blocked(blockedCount)}
                 </Badge>
               )}
               {inFlightCount > 0 && (
-                <Badge
-                  variant="outline"
-                  className="h-5 border-amber-500/30 bg-amber-500/10 px-1.5 text-[10px] text-amber-500"
-                >
-                  {t.resolving(inFlightCount)}
-                </Badge>
+                <Badge variant="warning">{t.resolving(inFlightCount)}</Badge>
               )}
             </div>
 
             {error ? (
-              <div className="mt-1 inline-flex items-center gap-1.5 text-sm text-destructive">
-                <WifiOff className="size-3.5" />
+              <div className="mt-2 inline-flex items-center gap-1.5 text-sm text-danger">
+                <WifiOff className="size-3.5" aria-hidden />
                 {t.unavailable}
               </div>
             ) : !data && loading ? (
-              <div className="mt-2">
+              <div className="mt-3">
                 <Spinner size={24} className="text-muted-foreground" />
               </div>
             ) : (
               <>
-                <p
-                  className={cn(
-                    'mt-1 text-2xl font-semibold leading-none tabular-nums',
-                    hasPending ? 'text-amber-500' : 'text-emerald-500'
-                  )}
-                >
+                <p className="lw-balance mt-2 text-3xl">
                   {formatMsats(data?.pendingAmountMsats ?? '0')}
                 </p>
-                <p className="mt-1.5 text-xs text-muted-foreground">
+                <p className="mt-1.5 text-[13px] text-muted-foreground">
                   {hasPending ? t.netAcross(pendingCount) : t.allForwarded}
                 </p>
               </>
@@ -143,58 +126,60 @@ export function ProxyPendingBalanceCard({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-border/50 pt-3 sm:justify-end sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
-          <div className="min-w-0 text-left sm:text-right">
-            <p className="truncate font-mono text-xs text-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t lw-hairline pt-4 lg:flex-nowrap lg:justify-end lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <div className="min-w-0 text-left lg:text-right">
+            <p className="truncate font-mono text-[13px] text-foreground">
               {destination ?? t.noDestination}
             </p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
               {data?.oldestPendingAt && hasPending
                 ? t.oldestPending(formatRelativeTime(data.oldestPendingAt))
                 : t.configuredDestination}
             </p>
           </div>
-          {hasPending && (
+          <div className="flex shrink-0 items-center gap-1">
+            {hasPending && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void handleForwardPending()}
+                disabled={loading || forwardingPending || forwardingActive}
+                aria-label={
+                  forwardingActive || forwardingPending
+                    ? t.forwardingAria
+                    : t.forwardAria
+                }
+                title={forwardingActive ? t.inProgressHint : t.forwardHint}
+              >
+                {forwardingActive || forwardingPending ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <Forward />
+                )}
+                {forwardingActive
+                  ? t.forwarding
+                  : forwardingPending
+                    ? t.starting
+                    : t.forwardPending}
+              </Button>
+            )}
             <Button
               type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void handleForwardPending()}
-              disabled={loading || forwardingPending || forwardingActive}
-              aria-label={
-                forwardingActive || forwardingPending
-                  ? t.forwardingAria
-                  : t.forwardAria
-              }
-              title={forwardingActive ? t.inProgressHint : t.forwardHint}
-              className="shrink-0 border-amber-500/30 bg-amber-500/10 text-amber-500 hover:bg-amber-500/15 hover:text-amber-400"
+              variant="ghost"
+              size="icon"
+              onClick={() => void refetch()}
+              disabled={loading}
+              aria-label={t.refresh}
+              title={t.refresh}
+              className="text-muted-foreground hover:text-foreground"
             >
-              {forwardingActive || forwardingPending ? (
+              {refreshing ? (
                 <Loader2 className="animate-spin" />
               ) : (
-                <Forward />
+                <RefreshCw />
               )}
-              {forwardingActive
-                ? t.forwarding
-                : forwardingPending
-                  ? t.starting
-                  : t.forwardPending}
             </Button>
-          )}
-          <button
-            type="button"
-            onClick={() => void refetch()}
-            disabled={loading}
-            aria-label={t.refresh}
-            title={t.refresh}
-            className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
-          >
-            {loading ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <RefreshCw className="size-4" />
-            )}
-          </button>
+          </div>
         </div>
       </div>
     </section>

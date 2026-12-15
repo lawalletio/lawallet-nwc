@@ -1,8 +1,10 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-3878
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
+// One field made of parts. The group is the glass box (`lw-field`: its rim,
+// focus line and halo follow focus-within), so the input inside gives up its
+// own surface; an invalid input lights the whole group.
 const InputGroup = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
@@ -10,7 +12,7 @@ const InputGroup = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      'flex items-center border border-border bg-background rounded-lg shadow-2xs overflow-hidden focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background',
+      'lw-field flex items-center overflow-hidden rounded-xl has-[input[aria-invalid=true]]:shadow-[inset_0_0_0_1.5px_var(--lw-color-danger),0_0_0_4px_color-mix(in_srgb,var(--lw-color-danger)_18%,transparent)] [&_input]:min-w-0 [&_input]:flex-1 [&_input]:rounded-none [&_input]:bg-transparent! [&_input]:shadow-none!',
       className
     )}
     {...props}
@@ -25,7 +27,7 @@ const InputGroupPrefix = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      'flex items-center self-stretch pl-3 text-muted-foreground [&>svg]:size-4',
+      'flex items-center self-stretch pl-4 text-subtle [&>svg]:size-4',
       className
     )}
     {...props}
@@ -40,7 +42,7 @@ const InputGroupSuffix = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      'flex items-center self-stretch pr-3 text-muted-foreground [&>svg]:size-4',
+      'flex items-center self-stretch pr-4 text-subtle [&>svg]:size-4',
       className
     )}
     {...props}
@@ -57,10 +59,10 @@ const InputGroupText = React.forwardRef<HTMLDivElement, InputGroupTextProps>(
     <div
       ref={ref}
       className={cn(
-        'flex items-center self-stretch px-3 text-sm text-muted-foreground bg-muted',
+        'flex shrink-0 items-center self-stretch whitespace-nowrap bg-white/6 px-3.5 text-sm text-muted-foreground',
         position === 'prefix'
-          ? 'border-r border-border'
-          : 'border-l border-border',
+          ? 'border-r border-white/10'
+          : 'border-l border-white/10',
         className
       )}
       {...props}

@@ -27,6 +27,7 @@ import {
   BankAccountCard,
   PROVIDER_ETA,
   PROVIDER_NAMES,
+  RailBadge,
   formatArs,
   formatPayin,
   formatSats,
@@ -46,7 +47,7 @@ export type StepState = 'done' | 'active' | 'pending' | 'failed'
 const PROVIDER_ABOUT: Record<SwapProvider, { blurb: string; site: string }> = {
   wapu: {
     blurb:
-      'Wapu converts the sats to pesos and sends them by instant bank transfer. Minimum ARS 10,000; usually lands in 5–120 min.',
+      'Wapu converts the sats to pesos and sends them by instant bank transfer. Minimum 10,000 ARS; usually lands in 5–120 min.',
     site: 'https://wapu.app'
   },
   bullbitcoin: {
@@ -54,6 +55,16 @@ const PROVIDER_ABOUT: Record<SwapProvider, { blurb: string; site: string }> = {
       'Bull Bitcoin sells the sats for pesos and pays out to a CBU/CVU. Orders use the community’s Bull Bitcoin account.',
     site: 'https://www.bullbitcoin.com'
   }
+}
+
+const STATE_BADGE: Record<
+  StepState,
+  'success' | 'tone' | 'secondary' | 'destructive'
+> = {
+  done: 'success',
+  active: 'tone',
+  pending: 'secondary',
+  failed: 'destructive'
 }
 
 const STATE_LABEL: Record<StepState, string> = {
@@ -119,50 +130,42 @@ export function SwapStepDialog({
 
   return (
     <Dialog open={step !== null} onOpenChange={open => !open && onClose()}>
+      {/* A portal leaves the page's wrapper, so the dialog carries the swap
+          tone itself. The dialog's own grid track is minmax(0,1fr): the long
+          bolt11 / hashes truncate instead of scrolling sideways. */}
       <DialogContent
-        // DialogContent is a grid: without a minmax(0,1fr) track the long
-        // bolt11 / hashes would size the column and scroll sideways.
-        className="max-h-[90dvh] max-w-md grid-cols-[minmax(0,1fr)] gap-0 overflow-y-auto overflow-x-hidden p-0"
+        data-tone="usdt"
+        className="gap-0 overflow-x-hidden p-0 sm:max-w-md"
       >
         {m && step && (
           <>
-            <DialogHeader className="space-y-0 border-b px-5 py-4 text-left">
-              <div className="flex items-center gap-3">
+            <DialogHeader className="space-y-0 border-b border-white/7 py-5 pl-6 pr-14 text-left">
+              <div className="flex items-start gap-3">
                 <span
                   className={cn(
-                    'flex size-10 shrink-0 items-center justify-center rounded-full',
-                    state === 'done' && 'bg-emerald-500/15 text-emerald-500',
-                    state === 'active' && 'bg-primary/15 text-primary',
-                    state === 'pending' && 'bg-muted text-muted-foreground',
-                    state === 'failed' && 'bg-destructive/15 text-destructive'
+                    'flex size-11 shrink-0 items-center justify-center rounded-full',
+                    state === 'done' && 'bg-success/14 text-success',
+                    state === 'active' && 'bg-primary/14 text-tone-light',
+                    state === 'pending' && 'bg-white/8 text-muted-foreground',
+                    state === 'failed' && 'bg-danger/14 text-danger'
                   )}
                 >
-                  <m.icon className="size-5" />
+                  <m.icon className="size-5" aria-hidden />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <DialogTitle className="text-base">{m.title}</DialogTitle>
-                  <DialogDescription className="text-xs">
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <DialogTitle className="text-[17px]">{m.title}</DialogTitle>
+                  <DialogDescription className="text-[13px]">
                     {m.description}
                   </DialogDescription>
+                  <Badge variant={STATE_BADGE[state]} className="mt-1 w-fit">
+                    {STATE_LABEL[state]}
+                  </Badge>
                 </div>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    'mr-6 shrink-0',
-                    state === 'done' &&
-                      'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
-                    state === 'active' && 'border-primary/40 text-primary',
-                    state === 'failed' &&
-                      'border-destructive/40 text-destructive'
-                  )}
-                >
-                  {STATE_LABEL[state]}
-                </Badge>
               </div>
             </DialogHeader>
             <div
               key={step}
-              className="space-y-4 px-5 py-4 animate-in fade-in slide-in-from-bottom-1 duration-200"
+              className="flex animate-fade flex-col gap-4 px-6 py-5"
             >
               {step === 'order' && <OrderBody swap={swap} />}
               {step === 'payment' && <PaymentBody swap={swap} phase={phase} />}
@@ -184,19 +187,21 @@ function OrderBody({ swap }: { swap: Swap }) {
   const about = PROVIDER_ABOUT[swap.provider]
   return (
     <>
-      <div className="rounded-xl border bg-muted/30 p-3 text-sm">
+      <div className="lw-inset rounded-xl px-4 py-3.5 text-sm">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium">{PROVIDER_NAMES[swap.provider]}</span>
+          <span className="font-semibold">{PROVIDER_NAMES[swap.provider]}</span>
           <a
             href={about.site}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            className="relative inline-flex items-center gap-1 text-xs font-medium text-tone-light underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline"
           >
-            Website <ExternalLink className="size-3" />
+            Website <ExternalLink className="size-3" aria-hidden />
           </a>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">{about.blurb}</p>
+        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+          {about.blurb}
+        </p>
       </div>
       <Rows>
         <Row label="Provider order" value={swap.externalId} mono copy />
@@ -220,7 +225,11 @@ function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
       <>
         {payable && <SwapDeposit swap={swap} />}
         <Rows>
-          <Row label="Network" value={railLabel(swap.network)} />
+          <Row
+            label="Network"
+            value={railLabel(swap.network)}
+            node={<RailBadge network={swap.network} />}
+          />
           <Row label="Amount" value={formatPayin(swap)} />
           <Row
             label="Status"
@@ -252,7 +261,7 @@ function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
       {payable && (
         <a
           href={`lightning:${bolt11}`}
-          className="mx-auto block w-fit rounded-xl bg-white p-3"
+          className="mx-auto block w-fit animate-pop rounded-3xl bg-white p-4"
           aria-label="Open invoice in a Lightning wallet"
         >
           <QRCodeSVG value={bolt11.toUpperCase()} size={192} level="M" />
@@ -281,10 +290,10 @@ function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
           <Row label="Payment hash" value={swap.paymentHash} mono copy />
         )}
       </Rows>
-      <div className="space-y-1.5">
-        <p className="text-xs font-medium text-muted-foreground">Invoice</p>
+      <div className="flex flex-col gap-2">
+        <p className="text-[13px] font-medium text-muted-foreground">Invoice</p>
         <div className="flex items-center gap-2">
-          <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2 py-1.5 font-mono text-xs">
+          <code className="min-w-0 flex-1 truncate rounded-xl bg-white/5 px-4 py-3 font-mono text-xs inset-ring inset-ring-input">
             {bolt11}
           </code>
           <CopyButton value={bolt11} label="Invoice" variant="secondary" />
@@ -328,7 +337,7 @@ function DeliveredBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
   const [broken, setBroken] = useState(false)
   if (phase !== 'completed') {
     return (
-      <p className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+      <p className="rounded-2xl border border-dashed border-input px-4 py-8 text-center text-sm text-muted-foreground">
         Not delivered yet.
         {phase === 'transferring' && PROVIDER_ETA[swap.provider]
           ? ` Transfers usually land in ${PROVIDER_ETA[swap.provider]}.`
@@ -344,7 +353,7 @@ function DeliveredBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
         <Row label="To" value={swap.holderName ?? swap.destination} />
       </Rows>
       {swap.receiptUrl ? (
-        <div className="space-y-3">
+        <div className="flex flex-col gap-4">
           {!broken && (
             <a
               href={swap.receiptUrl}
@@ -357,20 +366,20 @@ function DeliveredBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
                 src={swap.receiptUrl}
                 alt="Bank transfer receipt"
                 onError={() => setBroken(true)}
-                className="max-h-[50dvh] w-full rounded-xl border bg-white object-contain"
+                className="max-h-[50dvh] w-full rounded-2xl border border-border bg-white object-contain"
               />
             </a>
           )}
-          <div className="flex gap-2">
+          <div className="flex gap-2.5">
             <Button
               className="flex-1"
               onClick={() => downloadReceipt(swap.receiptUrl!, swap.id)}
             >
-              <Download className="size-4" /> Download receipt
+              <Download /> Download receipt
             </Button>
-            <Button asChild variant="outline">
+            <Button asChild variant="secondary">
               <a href={swap.receiptUrl} target="_blank" rel="noreferrer">
-                <ExternalLink className="size-4" /> Open
+                <ExternalLink /> Open
               </a>
             </Button>
           </div>
@@ -378,7 +387,7 @@ function DeliveredBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
       ) : swap.provider === 'bullbitcoin' ? (
         <BullReceipt swapId={swap.id} />
       ) : (
-        <p className="text-center text-xs text-muted-foreground">
+        <p className="text-center text-xs text-subtle">
           The provider didn’t send a bank receipt for this transfer.
         </p>
       )}
@@ -409,7 +418,7 @@ async function downloadReceipt(url: string, swapId: string) {
 
 function Rows({ children }: { children: React.ReactNode }) {
   return (
-    <dl className="divide-y rounded-xl border text-sm [&>div]:px-3 [&>div]:py-2">
+    <dl className="divide-y divide-white/7 rounded-xl border border-border text-sm [&>div]:min-h-11 [&>div]:px-4 [&>div]:py-1.5">
       {children}
     </dl>
   )
@@ -418,11 +427,14 @@ function Rows({ children }: { children: React.ReactNode }) {
 function Row({
   label,
   value,
+  node,
   mono,
   copy
 }: {
   label: string
   value: string
+  /** Shown instead of the plain `value` (a chip, say); `value` stays the title. */
+  node?: React.ReactNode
   mono?: boolean
   copy?: boolean
 }) {
@@ -432,14 +444,20 @@ function Row({
       <dd className="flex min-w-0 items-center gap-1">
         <span
           className={cn(
-            'truncate text-right font-medium',
+            'truncate text-right font-medium tabular-nums',
             mono && 'font-mono text-xs'
           )}
           title={value}
         >
-          {value}
+          {node ?? value}
         </span>
-        {copy && <CopyButton value={value} label={label} className="size-7" />}
+        {copy && (
+          <CopyButton
+            value={value}
+            label={label}
+            className="-mr-2 text-muted-foreground hover:text-foreground"
+          />
+        )}
       </dd>
     </div>
   )

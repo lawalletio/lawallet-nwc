@@ -1,39 +1,73 @@
 'use client'
 
 import Link from 'next/link'
-import { Sparkles } from 'lucide-react'
+import { ArrowRight, AtSign, KeyRound, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  AUTH_BACKDROP,
+  AuthIntro,
+  AuthScreen,
+  riseDelay
+} from '@/components/wallet/onboarding/auth-screen'
 import { useT } from '@/lib/client/i18n'
+import { cn } from '@/lib/utils'
 
 export function CommunityNoteCard() {
   const t = useT().onboarding.welcome
   return (
-    <div className="flex flex-1 flex-col justify-between py-6">
-      <div className="space-y-8 pt-10">
-        <div className="flex justify-center">
-          <div className="flex size-20 items-center justify-center rounded-2xl bg-nwc-purple/10 text-nwc-purple">
-            <Sparkles className="size-10" />
+    // This route sits outside the `(auth)` layout, so it brings the wallet's
+    // light and its phone-width column itself.
+    <div className={cn(AUTH_BACKDROP, 'flex min-h-dvh flex-1 flex-col')}>
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-6">
+        <AuthScreen
+          actions={
+            <Button asChild size="lg" className="w-full">
+              <Link href="/wallet">
+                {t.enter}
+                <ArrowRight />
+              </Link>
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-8 pt-6">
+            <AuthIntro title={t.title} lead={t.body} />
+
+            <div
+              className="animate-rise flex flex-col gap-3"
+              style={riseDelay(2)}
+            >
+              <p className="lw-label px-2">{t.thingsToKnow}</p>
+              <ul className="lw-card flex flex-col divide-y divide-white/8 rounded-3xl">
+                <Tip icon={<KeyRound />}>{t.tipKey}</Tip>
+                <Tip icon={<AtSign />}>{t.tipAddress}</Tip>
+                <Tip icon={<Zap />}>{t.tipSats}</Tip>
+              </ul>
+            </div>
           </div>
-        </div>
-
-        <div className="space-y-3 text-center">
-          <h1 className="text-2xl font-semibold text-foreground">{t.title}</h1>
-          <p className="text-sm text-muted-foreground">{t.body}</p>
-        </div>
-
-        <div className="rounded-xl border border-border bg-card/50 p-4 text-sm text-muted-foreground space-y-2">
-          <p className="font-medium text-foreground">{t.thingsToKnow}</p>
-          <ul className="list-disc space-y-1 pl-5 text-xs">
-            <li>{t.tipKey}</li>
-            <li>{t.tipAddress}</li>
-            <li>{t.tipSats}</li>
-          </ul>
-        </div>
+        </AuthScreen>
       </div>
-
-      <Button asChild className="w-full h-12">
-        <Link href="/wallet">{t.enter}</Link>
-      </Button>
     </div>
+  )
+}
+
+function Tip({
+  icon,
+  children
+}: {
+  icon: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <li className="flex items-center gap-3 p-4">
+      <span
+        aria-hidden
+        className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/8 text-tone-light [&_svg]:size-5"
+      >
+        {icon}
+      </span>
+      <span className="text-[15px] leading-snug text-foreground">
+        {children}
+      </span>
+    </li>
   )
 }

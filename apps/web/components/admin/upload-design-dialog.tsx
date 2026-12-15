@@ -134,22 +134,22 @@ export function UploadDesignDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[480px]">
         <DialogHeader className="items-center text-center">
-          <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-muted">
-            <ImageIcon className="size-5 text-muted-foreground" aria-hidden />
+          <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+            <ImageIcon className="size-5" aria-hidden />
           </div>
-          <DialogTitle className="text-2xl">Upload design</DialogTitle>
+          <DialogTitle>Upload design</DialogTitle>
           <DialogDescription>
             Upload a custom design to personalize your BoltCard. This design
             will be used for printing and visual identification.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-4 py-2">
+        <div className="flex flex-col gap-5 py-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor="design-name">Name</Label>
             <Input
               id="design-name"
-              placeholder="Design Name"
+              placeholder="Design name"
               value={name}
               onChange={e => setName(e.target.value)}
               disabled={submitting}
@@ -157,7 +157,7 @@ export function UploadDesignDialog({
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label>Card Image</Label>
+            <Label>Card image</Label>
             <div
               onDragOver={e => {
                 e.preventDefault()
@@ -166,39 +166,37 @@ export function UploadDesignDialog({
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
               className={cn(
-                'relative flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border bg-muted/30 px-6 py-10 text-center transition-colors',
-                dragging && 'border-primary bg-primary/10',
+                'relative flex flex-col items-center justify-center gap-4 overflow-hidden rounded-2xl border border-dashed border-input bg-white/5 px-6 py-9 text-center transition-[background-color]',
+                dragging && 'border-tone-light bg-primary/12',
                 submitting && 'pointer-events-none opacity-80'
               )}
             >
               {previewUrl ? (
                 <div className="flex flex-col items-center gap-3">
-                  <div className="relative h-28 w-48 overflow-hidden rounded-md bg-background">
+                  {/* Shown as the card will crop it: card ratio, card corner. */}
+                  <div className="lw-card-art relative w-56 animate-pop overflow-hidden border border-border bg-white/5">
                     <Image
                       src={previewUrl}
                       alt={name || 'Design preview'}
                       fill
                       unoptimized
-                      className="object-contain"
+                      className="object-cover"
                     />
                   </div>
-                  <p className="max-w-[18rem] truncate text-xs text-muted-foreground">
+                  <p className="max-w-[18rem] truncate text-xs text-subtle">
                     {file?.name}
                   </p>
                 </div>
               ) : (
                 <>
-                  <div className="flex size-10 items-center justify-center rounded-md bg-background">
-                    <UploadCloud
-                      className="size-5 text-muted-foreground"
-                      aria-hidden
-                    />
+                  <div className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                    <UploadCloud className="size-5" aria-hidden />
                   </div>
                   <div className="flex flex-col gap-1">
                     <p className="text-sm font-medium">
                       Drag and drop your design to upload
                     </p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-subtle">
                       JPG, PNG or WebP. Max size 2mb.
                     </p>
                   </div>
@@ -219,7 +217,7 @@ export function UploadDesignDialog({
                 onClick={() => fileInputRef.current?.click()}
                 disabled={submitting}
               >
-                <Upload className="mr-2 size-4" />
+                <Upload />
                 {previewUrl ? 'Replace' : 'Upload'}
               </Button>
 
@@ -242,16 +240,17 @@ export function UploadDesignDialog({
             Cancel
           </Button>
           <Button
-            variant="theme"
             onClick={handleSubmit}
             disabled={submitting || !name.trim() || !file}
           >
             {submitting ? (
               <>
-                <Spinner size={16} className="mr-2" />
-                {upload.uploading
-                  ? `Uploading… ${upload.progress}%`
-                  : 'Saving…'}
+                <Spinner size={16} />
+                <span className="tabular-nums">
+                  {upload.uploading
+                    ? `Uploading… ${upload.progress}%`
+                    : 'Saving…'}
+                </span>
               </>
             ) : (
               'Upload'

@@ -11,9 +11,11 @@ import {
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { UsdtNetwork } from '@lawallet-nwc/shared'
+import { Badge } from '@/components/ui/badge'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { Alert } from '@/components/ui/alert'
 
 export type SwapNetwork = 'lightning' | 'bitcoin' | UsdtNetwork
 
@@ -91,12 +93,9 @@ export const ONCHAIN_LABELS_EN: OnchainLabels = {
   viewTx: 'View transaction'
 }
 
-const CHIP =
-  'flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors hover:border-primary/60'
-const CHIP_ON = 'border-primary bg-primary/10 text-primary'
-
 /**
- * Lightning / On-chain / USDT segmented control, with the payjoin switch
+ * Lightning / On-chain / USDT as the kit's network switch: a segmented pill
+ * whose active segment takes the tone and slides. The payjoin switch sits
  * under on-chain (Bull Bitcoin only) and the network chips under USDT (Wapu
  * only). `usdt` shows the USDT option.
  */
@@ -123,13 +122,27 @@ export function NetworkPicker({
       ? [{ id: 'usdt' as const, label: labels.usdt, Icon: CircleDollarSign }]
       : [])
   ]
+  const index = Math.max(
+    0,
+    options.findIndex(o => o.id === rail)
+  )
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-3">
       <p className="text-sm font-medium">{labels.payWith}</p>
       <div
         role="radiogroup"
-        className={cn('grid gap-2', usdt ? 'grid-cols-3' : 'grid-cols-2')}
+        className="relative flex rounded-pill bg-white/6 p-1 inset-ring inset-ring-white/10"
       >
+        {/* The sliding pill: moved by transform only. */}
+        <span
+          aria-hidden
+          className={cn(
+            'lw-fill pointer-events-none absolute inset-y-1 left-1 rounded-pill transition-transform duration-300 ease-pop',
+            usdt ? 'w-[calc((100%-8px)/3)]' : 'w-[calc((100%-8px)/2)]',
+            index === 1 && 'translate-x-full',
+            index === 2 && 'translate-x-[200%]'
+          )}
+        />
         {options.map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -141,9 +154,14 @@ export function NetworkPicker({
                 ? undefined
                 : onNetwork(id === 'usdt' ? 'polygon' : id)
             }
-            className={cn(CHIP, rail === id && CHIP_ON)}
+            className={cn(
+              'relative flex h-11 flex-1 items-center justify-center gap-2 rounded-pill text-sm font-semibold transition-colors',
+              rail === id
+                ? 'text-primary-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
           >
-            <Icon className="size-4" />
+            <Icon className="size-4" aria-hidden />
             {label}
           </button>
         ))}
@@ -152,7 +170,7 @@ export function NetworkPicker({
         <div
           role="radiogroup"
           aria-label={labels.usdtNetwork}
-          className="grid grid-cols-3 gap-2 animate-in fade-in"
+          className="flex animate-fade flex-wrap gap-2"
         >
           {USDT_NETWORKS.map(({ id, label }) => (
             <button
@@ -161,7 +179,12 @@ export function NetworkPicker({
               role="radio"
               aria-checked={network === id}
               onClick={() => onNetwork(id)}
-              className={cn(CHIP, 'py-1.5 text-xs', network === id && CHIP_ON)}
+              className={cn(
+                'relative h-[34px] rounded-pill px-4 text-[13px] font-semibold transition-[transform,translate,scale,rotate,background-color,color] before:absolute before:inset-x-0 before:-inset-y-[5px] active:scale-[0.96] active:duration-80',
+                network === id
+                  ? 'bg-primary/16 text-tone-light inset-ring inset-ring-primary/55'
+                  : 'bg-white/5 text-muted-foreground inset-ring inset-ring-input hover:bg-white/10 hover:text-foreground'
+              )}
             >
               {label}
             </button>
@@ -169,16 +192,16 @@ export function NetworkPicker({
         </div>
       )}
       {network === 'bitcoin' && (
-        <label className="flex items-start gap-3 rounded-lg border px-3 py-2.5 animate-in fade-in">
+        <label className="flex animate-fade cursor-pointer items-start gap-3 rounded-xl border border-border bg-white/4 px-4 py-3.5">
           <Switch
             checked={payjoin}
             onCheckedChange={onPayjoin}
             aria-label={labels.payjoin}
             className="mt-0.5"
           />
-          <span className="space-y-0.5">
+          <span className="flex flex-col gap-1">
             <span className="block text-sm font-medium">{labels.payjoin}</span>
-            <span className="block text-xs text-muted-foreground">
+            <span className="block text-xs leading-relaxed text-muted-foreground">
               {labels.payjoinHint}
             </span>
           </span>
@@ -187,6 +210,9 @@ export function NetworkPicker({
     </div>
   )
 }
+
+/** White tile keeps a QR scannable on Night. */
+const QR_TILE = 'mx-auto block w-fit rounded-3xl bg-white p-4'
 
 /**
  * The on-chain deposit for an order: BIP21 QR (with Bull's `pj=` endpoint
@@ -207,27 +233,22 @@ export function OnchainDeposit({
   const uri = bip21 ?? `bitcoin:${address}?amount=${btc}`
   const payjoin = /[?&]pj=/i.test(uri)
   return (
-    <div className="space-y-3 animate-in fade-in zoom-in-95 duration-300">
+    <div data-tone="btc" className="flex animate-pop flex-col gap-4">
       <p className="text-center text-sm text-muted-foreground">
         {labels.sendExactly}
       </p>
-      {/* White tile keeps it scannable on the dark theme. Not uppercased:
-          a payjoin URI's `pj=` endpoint is case-sensitive. */}
-      <a
-        href={uri}
-        className="mx-auto block w-fit rounded-xl bg-white p-3"
-        aria-label="Open in a Bitcoin wallet"
-      >
+      {/* Not uppercased: a payjoin URI's `pj=` endpoint is case-sensitive. */}
+      <a href={uri} className={QR_TILE} aria-label="Open in a Bitcoin wallet">
         <QRCodeSVG value={uri} size={208} level="M" />
       </a>
       {payjoin && (
-        <p className="flex items-center justify-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-          <ShieldCheck className="size-3.5" /> {labels.payjoinOn}
+        <p className="flex items-center justify-center gap-1.5 text-xs font-medium text-success">
+          <ShieldCheck className="size-3.5" aria-hidden /> {labels.payjoinOn}
         </p>
       )}
       <Field label={labels.amount} value={`${btc} BTC`} copy={btc} />
       <Field label={labels.address} value={address} copy={address} mono />
-      <p className="text-center text-xs text-muted-foreground">
+      <p className="text-center text-xs leading-relaxed text-subtle">
         {labels.scanHint}
       </p>
     </div>
@@ -289,7 +310,7 @@ export function UsdtDeposit({
 }) {
   const amount = String(amountUsdt)
   return (
-    <div className="space-y-3 animate-in fade-in zoom-in-95 duration-300">
+    <div data-tone="usdt" className="flex animate-pop flex-col gap-4">
       <UsdtWatchStatus
         tx={tx}
         expected={amountUsdt}
@@ -299,18 +320,29 @@ export function UsdtDeposit({
       <p className="text-center text-sm text-muted-foreground">
         {labels.sendExactly}
       </p>
-      <div className="mx-auto w-fit rounded-xl bg-white p-3">
+      <div className={QR_TILE}>
         <QRCodeSVG value={address} size={208} level="M" />
       </div>
       <Field
         label={labels.amount}
-        value={`${amount} USDT · ${usdtNetworkLabel(network)}`}
+        value={
+          <span className="flex flex-wrap items-center gap-2">
+            {amount} USDT
+            <Badge variant="tone">{usdtNetworkLabel(network)}</Badge>
+          </span>
+        }
         copy={amount}
       />
       <Field label={labels.address} value={address} copy={address} mono />
-      <p className="text-center text-xs font-medium text-amber-600 dark:text-amber-400">
-        {labels.usdtWarning(usdtNetworkLabel(network))}
-      </p>
+      {/* A static note: the deposit's live status is the one role=status. */}
+      <Alert
+        variant="warning"
+        role="note"
+        className="py-3 text-xs leading-relaxed [&>svg]:top-3.5"
+      >
+        <TriangleAlert className="size-3.5" aria-hidden />
+        <p>{labels.usdtWarning(usdtNetworkLabel(network))}</p>
+      </Alert>
     </div>
   )
 }
@@ -334,12 +366,13 @@ function UsdtWatchStatus({
     return (
       <p
         role="status"
-        className="flex items-center justify-center gap-2 text-xs text-muted-foreground"
+        className="mx-auto flex h-[34px] w-fit items-center gap-2.5 rounded-pill bg-primary/14 px-4 text-xs font-medium text-tone-light inset-ring inset-ring-primary/40"
       >
-        <span className="relative flex size-2">
-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/60" />
-          <span className="relative inline-flex size-2 rounded-full bg-primary" />
-        </span>
+        {/* The one live dot of the screen. */}
+        <span
+          aria-hidden
+          className="size-2 shrink-0 animate-pulse rounded-full bg-tone-light"
+        />
         {labels.usdtWatching(usdtNetworkLabel(network))}
       </p>
     )
@@ -348,24 +381,23 @@ function UsdtWatchStatus({
   const missing = Math.round(expected * 1e6) - Math.round(tx.amountUsdt * 1e6)
   const short = missing > 0
   return (
-    <div
+    <Alert
+      variant={short ? 'warning' : 'success'}
       role="status"
-      className={cn(
-        'space-y-1 rounded-lg border px-3 py-2 text-xs animate-in fade-in duration-300',
-        short
-          ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-          : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-      )}
+      className="flex animate-fade flex-col gap-1.5 py-3 text-xs leading-relaxed"
     >
-      <p className="flex items-center gap-1.5 font-medium">
+      <p className="flex items-center gap-2 text-[13px] font-semibold tabular-nums">
         {short ? (
-          <TriangleAlert className="size-3.5 shrink-0" />
+          <TriangleAlert
+            className="size-3.5 shrink-0 text-warning"
+            aria-hidden
+          />
         ) : (
-          <CircleCheck className="size-3.5 shrink-0" />
+          <CircleCheck className="size-3.5 shrink-0 text-success" aria-hidden />
         )}
         {labels.usdtDetected(String(tx.amountUsdt), tx.confirmations)}
       </p>
-      <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <p className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-muted-foreground">
         <span>
           {short
             ? labels.usdtShort(String(missing / 1e6))
@@ -375,16 +407,17 @@ function UsdtWatchStatus({
           href={tx.explorerUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 underline underline-offset-2"
+          className="relative inline-flex items-center gap-1 font-medium text-tone-light underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline"
         >
           {labels.viewTx}
-          <ExternalLink className="size-3" />
+          <ExternalLink className="size-3" aria-hidden />
         </a>
       </p>
-    </div>
+    </Alert>
   )
 }
 
+/** A value to copy: an amount (tabular) or an address (mono). */
 function Field({
   label,
   value,
@@ -392,18 +425,20 @@ function Field({
   mono
 }: {
   label: string
-  value: string
+  value: React.ReactNode
   copy: string
   mono?: boolean
 }) {
   return (
-    <div className="space-y-1">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+    <div className="flex flex-col gap-2">
+      <p className="text-[13px] font-medium text-muted-foreground">{label}</p>
       <div className="flex items-center gap-2">
         <code
           className={cn(
-            'min-w-0 flex-1 break-all rounded-md bg-background px-2 py-1.5 text-xs',
-            mono ? 'font-mono' : 'font-semibold tabular-nums'
+            'flex min-h-[46px] min-w-0 flex-1 items-center break-all rounded-xl bg-white/5 px-4 py-2.5 inset-ring inset-ring-input',
+            mono
+              ? 'font-mono text-xs leading-relaxed'
+              : 'font-sans text-[15px] font-semibold tabular-nums'
           )}
         >
           {value}

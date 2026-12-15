@@ -1,9 +1,11 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-3680
 import * as React from 'react'
+import { CircleAlert } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import { Label } from '@/components/ui/label'
 
+// The kit's field stack: a 14px label, the control, then a 13px hint or a
+// danger message that arrives with its icon.
 const Field = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
@@ -16,11 +18,7 @@ const FieldLabel = React.forwardRef<
   React.ElementRef<typeof Label>,
   React.ComponentPropsWithoutRef<typeof Label>
 >(({ className, ...props }, ref) => (
-  <Label
-    ref={ref}
-    className={cn('text-sm text-foreground', className)}
-    {...props}
-  />
+  <Label ref={ref} className={className} {...props} />
 ))
 FieldLabel.displayName = 'FieldLabel'
 
@@ -30,7 +28,7 @@ const FieldDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <p
     ref={ref}
-    className={cn('text-sm text-muted-foreground', className)}
+    className={cn('text-[13px] leading-snug text-muted-foreground', className)}
     {...props}
   />
 ))
@@ -39,12 +37,20 @@ FieldDescription.displayName = 'FieldDescription'
 const FieldError = React.forwardRef<
   HTMLParagraphElement,
   React.HTMLAttributes<HTMLParagraphElement>
->(({ className, ...props }, ref) => (
+>(({ className, children, ...props }, ref) => (
   <p
     ref={ref}
-    className={cn('text-sm text-destructive', className)}
+    className={cn(
+      'flex animate-field-in items-start gap-1.5 text-[13px] leading-snug text-danger',
+      className
+    )}
     {...props}
-  />
+  >
+    {children ? (
+      <CircleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
+    ) : null}
+    {children}
+  </p>
 ))
 FieldError.displayName = 'FieldError'
 
@@ -67,7 +73,10 @@ const FieldsetLegend = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <legend
     ref={ref}
-    className={cn('text-base font-medium text-foreground', className)}
+    className={cn(
+      'text-base font-semibold tracking-tight text-foreground',
+      className
+    )}
     {...props}
   />
 ))

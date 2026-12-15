@@ -16,6 +16,11 @@ import {
   Check,
   Nfc,
   Smartphone,
+  Ban,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  ImageOff,
   X as XIcon
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -23,6 +28,7 @@ import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { CreateCardDialog } from '@/components/admin/create-card-dialog'
 import { BulkCardGuideDialog } from '@/components/admin/bulk-card-guide-dialog'
 import { DevRemoveAllCards } from '@/components/admin/dev-remove-all-cards'
+import { EmptyState } from '@/components/admin/empty-state'
 import { UploadDesignDialog } from '@/components/admin/upload-design-dialog'
 import { DesignImage } from '@/components/admin/design-image'
 import { PermissionGuard } from '@/components/admin/permission-guard'
@@ -49,7 +55,6 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Permission, Role } from '@/lib/auth/permissions'
@@ -76,7 +81,6 @@ import {
   formatRelativeTime,
   truncateHex
 } from '@/lib/client/format'
-import { cn } from '@/lib/utils'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 
@@ -275,11 +279,7 @@ export default function CardsPage() {
                   onClick={handleImportVeintiuno}
                   disabled={importingVeintiuno}
                 >
-                  {importingVeintiuno ? (
-                    <Spinner size={16} className="mr-2" />
-                  ) : (
-                    <Download className="mr-2 size-4" />
-                  )}
+                  {importingVeintiuno ? <Spinner size={16} /> : <Download />}
                   Import from veintiuno.lat
                 </Button>
               </PermissionGuard>
@@ -289,7 +289,7 @@ export default function CardsPage() {
             {role === Role.ADMIN && (
               <Button variant="outline" size="sm" asChild>
                 <Link href="/admin/emulator">
-                  <Nfc className="size-4" />
+                  <Nfc />
                   Emulator
                 </Link>
               </Button>
@@ -300,7 +300,7 @@ export default function CardsPage() {
                 size="sm"
                 onClick={() => setBulkGuideOpen(true)}
               >
-                <Smartphone className="size-4" />
+                <Smartphone />
                 Bulk initialize
               </Button>
             </PermissionGuard>
@@ -311,31 +311,63 @@ export default function CardsPage() {
         }
       />
 
-      <div className="px-4 py-6 sm:px-6 flex flex-col gap-6">
-        {/* View toggle — admins only. Off = the caller's own cards; on = the
-            full instance-wide view (all cards + stats + Designs). */}
-        {canReadAll && (
-          <div className="flex items-center justify-end gap-2">
-            <Label
-              htmlFor="show-all-cards"
-              className="text-sm text-muted-foreground"
-            >
-              Show all cards
-            </Label>
-            <Switch
-              id="show-all-cards"
-              checked={viewingAll}
-              onCheckedChange={next => {
-                setShowAll(next)
-                setPage(1)
-              }}
+      <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
+        {/* Search + filter + view toggle. The toggle is admins only: off = the
+            caller's own cards; on = the full instance-wide view (all cards +
+            stats + Designs). */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle" />
+            <Input
+              placeholder="Search cards by title or pubkey..."
+              className="pl-11"
+              value={search}
+              onChange={e => handleSearchChange(e.target.value)}
             />
           </div>
-        )}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {canReadDesigns && (
+              <Select
+                value={designFilter}
+                onValueChange={handleDesignFilterChange}
+              >
+                <SelectTrigger className="w-full sm:w-[200px]">
+                  <SelectValue placeholder="All designs" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All designs</SelectItem>
+                  {designs?.map(design => (
+                    <SelectItem key={design.id} value={design.id}>
+                      {design.description || design.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            {canReadAll && (
+              <div className="lw-glass flex h-[46px] shrink-0 items-center justify-between gap-3 rounded-pill pl-5 pr-3">
+                <Label
+                  htmlFor="show-all-cards"
+                  className="cursor-pointer text-sm font-medium text-foreground"
+                >
+                  Show all cards
+                </Label>
+                <Switch
+                  id="show-all-cards"
+                  checked={viewingAll}
+                  onCheckedChange={next => {
+                    setShowAll(next)
+                    setPage(1)
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Stats — instance-wide aggregates, only in the all-cards view. */}
         {viewingAll && (
-          <div className="grid grid-cols-3 gap-2 sm:gap-4">
+          <div className="grid animate-fade grid-cols-3 gap-2 sm:gap-4">
             <StatCard
               title="Total cards"
               value={counts?.total}
@@ -357,58 +389,29 @@ export default function CardsPage() {
           </div>
         )}
 
-        {/* Search + Filter */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-            <Input
-              placeholder="Search cards by title or pubkey..."
-              className="pl-9"
-              value={search}
-              onChange={e => handleSearchChange(e.target.value)}
-            />
-          </div>
-          {canReadDesigns && (
-            <Select
-              value={designFilter}
-              onValueChange={handleDesignFilterChange}
-            >
-              <SelectTrigger className="w-full sm:w-[200px]">
-                <SelectValue placeholder="All designs" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All designs</SelectItem>
-                {designs?.map(design => (
-                  <SelectItem key={design.id} value={design.id}>
-                    {design.description || design.id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-
         {/* Cards Table */}
         {cardsLoading ? (
           <TableSkeleton rows={5} columns={5} />
         ) : !paginated.length ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <p className="text-sm text-muted-foreground">
-              {search || designFilter !== 'all'
-                ? 'No cards match your filters'
-                : 'No cards found'}
-            </p>
-          </div>
+          <EmptyState icon={<CreditCard className="size-5" />}>
+            {search || designFilter !== 'all'
+              ? 'No cards match your filters'
+              : 'No cards found'}
+          </EmptyState>
         ) : (
           <>
-            <div className="rounded-md border">
+            <div className="lw-card overflow-hidden rounded-3xl">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Card</TableHead>
                     <TableHead>Identity</TableHead>
-                    <TableHead>Last used</TableHead>
-                    <TableHead className="w-[80px]">Master</TableHead>
+                    <TableHead className="hidden sm:table-cell">
+                      Last used
+                    </TableHead>
+                    <TableHead className="hidden w-[80px] sm:table-cell">
+                      Master
+                    </TableHead>
                     <TableHead className="w-[50px]" />
                   </TableRow>
                 </TableHeader>
@@ -426,56 +429,64 @@ export default function CardsPage() {
                                 loading="lazy"
                                 decoding="async"
                                 alt={card.design.description || 'Design'}
-                                className="size-10 rounded object-cover"
+                                className="lw-card-art w-14 shrink-0 border border-border object-cover"
                               />
                             ) : (
-                              <div className="size-10 rounded bg-muted flex items-center justify-center">
-                                <span className="text-xs text-muted-foreground">
-                                  —
-                                </span>
+                              <div className="lw-card-art flex w-14 shrink-0 items-center justify-center border border-border bg-white/5">
+                                <CreditCard
+                                  className="size-4 text-subtle"
+                                  aria-hidden
+                                />
                               </div>
                             )}
-                            <div className="flex flex-col gap-0.5">
+                            <div className="flex min-w-0 flex-col gap-1.5">
                               {/* The detail page reads the admin-scoped
                                   /api/cards/[id]; plain users (own-cards view)
                                   get the id as plain text, no broken link. */}
                               {canReadAll ? (
                                 <Link
                                   href={`/admin/cards/${card.id}`}
-                                  className="text-sm font-medium hover:underline"
+                                  className="truncate font-mono text-sm font-medium underline-offset-4 hover:underline"
                                 >
                                   {truncateHex(card.id)}
                                 </Link>
                               ) : (
-                                <span className="text-sm font-medium">
+                                <span className="truncate font-mono text-sm font-medium">
                                   {truncateHex(card.id)}
                                 </span>
                               )}
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <Badge
                                   variant={
                                     card.blocked
                                       ? 'destructive'
                                       : isPaired
-                                        ? 'default'
+                                        ? 'tone'
                                         : 'secondary'
                                   }
-                                  className="text-xs"
                                 >
+                                  {card.blocked && (
+                                    <Ban className="size-3" aria-hidden />
+                                  )}
                                   {card.blocked
                                     ? 'Blocked'
                                     : isPaired
                                       ? 'Paired'
                                       : 'Unpaired'}
                                 </Badge>
-                                <span className="text-xs text-muted-foreground">
+                                {card.kind === 'MASTER' && (
+                                  <span className="sm:hidden">
+                                    <MasterCardIcon />
+                                  </span>
+                                )}
+                                <span className="text-xs text-subtle">
                                   {formatRelativeTime(card.createdAt)}
                                 </span>
                               </div>
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell className="text-sm font-mono">
+                        <TableCell className="max-w-[9rem] truncate font-mono text-sm sm:max-w-none">
                           {/* Prefer the owner's lightning address (resolved via
                               userId); fall back to the npub only when they
                               haven't claimed an address yet. */}
@@ -485,10 +496,10 @@ export default function CardsPage() {
                               ? truncateNpub(card.lightningAddress.pubkey)
                               : '—'}
                         </TableCell>
-                        <TableCell className="text-sm text-muted-foreground">
+                        <TableCell className="hidden text-sm tabular-nums text-muted-foreground sm:table-cell">
                           {formatRelativeTime(card.updatedAt)}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden sm:table-cell">
                           {/* Read-only marker — the account-recovery card,
                               one per user. Setting it lives in the row menu. */}
                           {card.kind === 'MASTER' && <MasterCardIcon />}
@@ -524,15 +535,18 @@ export default function CardsPage() {
         {/* Designs Section — instance-wide template management, shown only in
             the all-cards view and only to callers with CARD_DESIGNS_READ. */}
         {viewingAll && canReadDesigns && (
-          <div className="mt-4 flex flex-col gap-4">
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-lg font-semibold">Designs</h2>
+          <div className="mt-6 flex animate-fade flex-col gap-5 border-t pt-10 lw-hairline">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+              <div className="flex flex-col gap-2">
+                <span className="lw-label lw-label-slashes">Artwork</span>
+                <h2 className="text-2xl font-extrabold tracking-tight">
+                  Designs
+                </h2>
                 <p className="text-sm text-muted-foreground">
                   Manage your card design templates and artwork
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <PermissionGuard permission={Permission.CARD_DESIGNS_WRITE}>
                   {hasCommunity && (
                     <Button
@@ -541,11 +555,7 @@ export default function CardsPage() {
                       onClick={handleSyncDesigns}
                       disabled={importing}
                     >
-                      {importing ? (
-                        <Spinner size={16} className="mr-2" />
-                      ) : (
-                        <RefreshCw className="mr-2 size-4" />
-                      )}
+                      {importing ? <Spinner size={16} /> : <RefreshCw />}
                       Sync
                     </Button>
                   )}
@@ -557,9 +567,9 @@ export default function CardsPage() {
                       disabled={importingVeintiuno}
                     >
                       {importingVeintiuno ? (
-                        <Spinner size={16} className="mr-2" />
+                        <Spinner size={16} />
                       ) : (
-                        <Download className="mr-2 size-4" />
+                        <Download />
                       )}
                       Import from veintiuno.lat
                     </Button>
@@ -571,20 +581,16 @@ export default function CardsPage() {
                       onClick={handleRemoveVeintiuno}
                       disabled={removingVeintiuno}
                     >
-                      {removingVeintiuno ? (
-                        <Spinner size={16} className="mr-2" />
-                      ) : (
-                        <Trash2 className="mr-2 size-4" />
-                      )}
+                      {removingVeintiuno ? <Spinner size={16} /> : <Trash2 />}
                       Remove imported
                     </Button>
                   )}
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="sm"
                     onClick={() => setUploadDesignOpen(true)}
                   >
-                    <Upload className="mr-2 size-4" />
+                    <Upload />
                     Upload design
                   </Button>
                 </PermissionGuard>
@@ -604,11 +610,11 @@ export default function CardsPage() {
                   <TabsTrigger value="archived">Archived</TabsTrigger>
                 </TabsList>
               </Tabs>
-              <div className="relative sm:w-64">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <div className="relative sm:w-72">
+                <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle" />
                 <Input
                   placeholder="Search designs..."
-                  className="pl-9"
+                  className="pl-11"
                   value={designSearch}
                   onChange={e => {
                     setDesignSearch(e.target.value)
@@ -641,49 +647,48 @@ export default function CardsPage() {
 
               if (designsLoading) {
                 return (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {Array.from({ length: 4 }).map((_, i) => (
-                      <Skeleton key={i} className="h-56 w-full rounded-lg" />
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                    {Array.from({ length: 3 }).map((_, i) => (
+                      <Skeleton key={i} className="h-64 w-full rounded-3xl" />
                     ))}
                   </div>
                 )
               }
               if (filteredDesigns.length === 0) {
                 return (
-                  <div className="flex flex-col items-center justify-center py-12 text-center">
-                    <p className="text-sm text-muted-foreground">
-                      {designSearch.trim()
-                        ? 'No designs match your search'
-                        : designTab === 'archived'
-                          ? 'No archived designs'
-                          : 'No designs found'}
-                    </p>
-                  </div>
+                  <EmptyState icon={<ImageOff className="size-5" />}>
+                    {designSearch.trim()
+                      ? 'No designs match your search'
+                      : designTab === 'archived'
+                        ? 'No archived designs'
+                        : 'No designs found'}
+                  </EmptyState>
                 )
               }
               return (
                 <>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="stagger-in grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                     {pageDesigns.map(design => (
-                      <Card key={design.id} className="overflow-hidden">
+                      <article
+                        key={design.id}
+                        className="lw-card flex flex-col gap-4 rounded-3xl p-4"
+                      >
+                        <Link
+                          href={`/admin/card-designs/${design.id}`}
+                          className="group lw-card-art block"
+                          aria-label={`View cards using ${design.description || 'this design'}`}
+                        >
+                          <DesignImage
+                            src={design.image}
+                            alt={design.description || 'Card design'}
+                            className="transition-transform duration-200 ease-out group-hover:scale-[1.02]"
+                          />
+                        </Link>
                         <DesignCardHeader
                           design={design}
                           onUpdated={refetchDesigns}
                         />
-                        <CardContent className="p-4">
-                          <Link
-                            href={`/admin/card-designs/${design.id}`}
-                            className="group block"
-                            aria-label={`View cards using ${design.description || 'this design'}`}
-                          >
-                            <DesignImage
-                              src={design.image}
-                              alt={design.description || 'Card design'}
-                              className="transition-transform duration-200 group-hover:scale-[1.02]"
-                            />
-                          </Link>
-                        </CardContent>
-                      </Card>
+                      </article>
                     ))}
                   </div>
                   <Pagination
@@ -732,37 +737,40 @@ function Pagination({
   if (totalPages <= 1) return null
   return (
     <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-      <p className="text-sm text-muted-foreground">
+      <p className="text-sm tabular-nums text-muted-foreground">
         Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)}{' '}
         of {total}
       </p>
       <div className="flex items-center gap-1">
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           disabled={page === 1}
           onClick={() => onPage(page - 1)}
         >
+          <ChevronLeft />
           Previous
         </Button>
         {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
           <Button
             key={p}
-            variant={p === page ? 'default' : 'outline'}
-            size="sm"
-            className="w-9"
+            variant="ghost"
+            size="icon-sm"
+            aria-current={p === page ? 'page' : undefined}
+            className="tabular-nums text-muted-foreground aria-[current=page]:bg-primary/16 aria-[current=page]:text-tone-light"
             onClick={() => onPage(p)}
           >
             {p}
           </Button>
         ))}
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           disabled={page === totalPages}
           onClick={() => onPage(page + 1)}
         >
           Next
+          <ChevronRight />
         </Button>
       </div>
     </div>
@@ -770,7 +778,7 @@ function Pagination({
 }
 
 /**
- * Header row for a single design card. Shows the design's name + created
+ * Caption under a single design's artwork. Shows the design's name + created
  * timestamp, an inline "Edit" affordance that swaps to an input on click,
  * and the existing Archive placeholder. Saves via PUT /api/card-designs/:id;
  * Enter commits, Escape cancels, and blur acts as Save so the user can
@@ -843,8 +851,8 @@ function DesignCardHeader({
   }
 
   return (
-    <CardHeader className="flex flex-row items-start justify-between p-4 pb-0">
-      <div className="flex min-w-0 flex-col gap-0.5">
+    <div className="flex items-start justify-between gap-2 px-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
         {editing ? (
           <div className="flex items-center gap-1">
             <Input
@@ -862,57 +870,58 @@ function DesignCardHeader({
               }}
               onBlur={commit}
               disabled={updating}
-              className="h-8 text-sm"
+              className="h-[34px] rounded-md px-3 text-sm"
               maxLength={120}
               placeholder="Design name"
             />
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="size-8"
+              size="icon-sm"
+              className="shrink-0"
               onMouseDown={e => e.preventDefault()}
               onClick={commit}
               disabled={updating}
               aria-label="Save"
             >
-              <Check className="size-4" />
+              <Check />
             </Button>
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="size-8"
+              size="icon-sm"
+              className="shrink-0"
               onMouseDown={e => e.preventDefault()}
               onClick={cancel}
               disabled={updating}
               aria-label="Cancel"
             >
-              <XIcon className="size-4" />
+              <XIcon />
             </Button>
           </div>
         ) : (
-          <CardTitle className="flex items-center gap-1.5 truncate text-sm font-medium">
+          <h3 className="flex min-h-[34px] items-center gap-1 text-base font-semibold tracking-tight text-foreground">
             <span className="truncate">{design.description || 'Untitled'}</span>
             <PermissionGuard permission={Permission.CARD_DESIGNS_WRITE}>
               <button
                 type="button"
                 onClick={() => setEditing(true)}
                 aria-label="Edit design name"
-                className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                className="flex size-[34px] shrink-0 items-center justify-center rounded-full text-subtle transition-colors hover:bg-white/8 hover:text-foreground"
               >
                 <Pencil className="size-3.5" />
               </button>
             </PermissionGuard>
-          </CardTitle>
+          </h3>
         )}
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2 text-xs text-subtle">
           <span>{formatRelativeTime(design.createdAt)}</span>
+          <span aria-hidden>·</span>
           <Link
             href={`/admin/card-designs/${design.id}`}
-            className="text-primary hover:underline"
+            className="font-medium text-tone-light underline-offset-4 hover:underline"
           >
-            View instances →
+            View instances
           </Link>
         </div>
       </div>
@@ -920,22 +929,23 @@ function DesignCardHeader({
         <Button
           variant="ghost"
           size="sm"
+          className="shrink-0 text-muted-foreground"
           disabled={editing || updating}
           onClick={toggleArchive}
         >
           {isArchived ? (
             <>
-              <ArchiveRestore className="mr-2 size-4" />
+              <ArchiveRestore />
               Restore
             </>
           ) : (
             <>
-              <Archive className="mr-2 size-4" />
+              <Archive />
               Archive
             </>
           )}
         </Button>
       </PermissionGuard>
-    </CardHeader>
+    </div>
   )
 }

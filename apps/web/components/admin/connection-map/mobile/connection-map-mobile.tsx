@@ -54,7 +54,6 @@ export function ConnectionMapMobile() {
     () => indexProxyDestinations(addresses, forwardingMap?.actions ?? null),
     [addresses, forwardingMap?.actions]
   )
-  const tabCount = proxyDestinations.length > 0 ? 4 : 3
 
   if (
     loading &&
@@ -72,41 +71,39 @@ export function ConnectionMapMobile() {
   return (
     <div className="flex h-full flex-col">
       <Tabs defaultValue="addresses" className="flex min-h-0 flex-1 flex-col">
-        <div className="px-4 pt-3">
-          <TabsList
-            className="grid w-full"
-            style={{
-              gridTemplateColumns: `repeat(${tabCount}, minmax(0, 1fr))`
-            }}
-          >
-            <TabsTrigger value="addresses">
+        {/* Three tabs share the width; a fourth (Destinations) makes the
+            list scroll sideways instead of squeezing the labels. `pb-px`
+            keeps each trigger's ink bar inside the scroll box. */}
+        <div className="px-4 pt-2">
+          <TabsList className="flex w-full overflow-x-auto pb-px [scrollbar-width:none]">
+            <TabsTrigger value="addresses" className="flex-1">
               Addresses
               {addressList.length > 0 && (
-                <span className="ml-1.5 text-xs text-muted-foreground">
+                <span className="text-xs font-medium tabular-nums text-subtle">
                   {addressList.length}
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="wallets">
+            <TabsTrigger value="wallets" className="flex-1">
               Wallets
               {walletList.length > 0 && (
-                <span className="ml-1.5 text-xs text-muted-foreground">
+                <span className="text-xs font-medium tabular-nums text-subtle">
                   {walletList.length}
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="cards">
+            <TabsTrigger value="cards" className="flex-1">
               Cards
               {cardList.length > 0 && (
-                <span className="ml-1.5 text-xs text-muted-foreground">
+                <span className="text-xs font-medium tabular-nums text-subtle">
                   {cardList.length}
                 </span>
               )}
             </TabsTrigger>
             {proxyDestinations.length > 0 ? (
-              <TabsTrigger value="destinations">
+              <TabsTrigger value="destinations" className="flex-1">
                 Destinations
-                <span className="ml-1.5 text-xs text-muted-foreground">
+                <span className="text-xs font-medium tabular-nums text-subtle">
                   {proxyDestinations.length}
                 </span>
               </TabsTrigger>
@@ -115,8 +112,10 @@ export function ConnectionMapMobile() {
         </div>
 
         {/* Each panel scrolls independently below the fixed tab bar. The
-            bottom padding clears the mobile tab bar + safe area. */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(5rem,calc(env(safe-area-inset-bottom)+5rem))] pt-3">
+            admin shell already keeps the page clear of the mobile tab bar
+            and the safe area, so the list only needs its own breathing
+            room at the end. */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-4">
           <TabsContent value="addresses" className="mt-0">
             <AddressTab
               addresses={addressList}

@@ -2,7 +2,20 @@
 
 import React, { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Search } from 'lucide-react'
+import {
+  Activity,
+  AlertTriangle,
+  AtSign,
+  CreditCard,
+  Info,
+  Plug,
+  Receipt,
+  Search,
+  Server,
+  User,
+  XCircle
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { Input } from '@/components/ui/input'
 import {
@@ -20,8 +33,10 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import {
   Dialog,
   DialogContent,
@@ -36,28 +51,53 @@ import {
   type ActivityLogView
 } from '@/lib/client/hooks/use-activity'
 
-const CATEGORY_COLORS: Record<ActivityCategory, string> = {
-  USER: '#ef4444',
-  ADDRESS: '#22c55e',
-  NWC: '#eab308',
-  INVOICE: '#eab308',
-  CARD: '#ef4444',
-  SERVER: '#ef4444'
+// A category is a kind of thing, not a state: it gets an icon and a name,
+// never a colour. Colour is kept for the level, where it means something.
+const CATEGORY_META: Record<
+  ActivityCategory,
+  { label: string; icon: LucideIcon }
+> = {
+  USER: { label: 'User', icon: User },
+  ADDRESS: { label: 'Address', icon: AtSign },
+  NWC: { label: 'NWC', icon: Plug },
+  INVOICE: { label: 'Invoice', icon: Receipt },
+  CARD: { label: 'Card', icon: CreditCard },
+  SERVER: { label: 'Server', icon: Server }
 }
 
-const CATEGORY_TEXT_CLASSES: Record<ActivityCategory, string> = {
-  USER: 'text-red-500',
-  ADDRESS: 'text-green-500',
-  NWC: 'text-yellow-500',
-  INVOICE: 'text-yellow-500',
-  CARD: 'text-red-500',
-  SERVER: 'text-red-500'
+const LEVEL_META: Record<
+  ActivityLevel,
+  {
+    label: string
+    icon: LucideIcon
+    variant: 'secondary' | 'warning' | 'destructive'
+  }
+> = {
+  INFO: { label: 'Info', icon: Info, variant: 'secondary' },
+  WARN: { label: 'Warn', icon: AlertTriangle, variant: 'warning' },
+  ERROR: { label: 'Error', icon: XCircle, variant: 'destructive' }
 }
 
-const LEVEL_CLASSES: Record<ActivityLevel, string> = {
-  INFO: 'text-muted-foreground',
-  WARN: 'text-yellow-500',
-  ERROR: 'text-red-500'
+const FILTER_TRIGGER = 'lw-field h-[50px] rounded-xl border-0 px-4 sm:w-40'
+
+function CategoryBadge({ category }: { category: ActivityCategory }) {
+  const { label, icon: Icon } = CATEGORY_META[category]
+  return (
+    <Badge variant="outline">
+      <Icon className="size-3 text-muted-foreground" aria-hidden />
+      {label}
+    </Badge>
+  )
+}
+
+function LevelBadge({ level }: { level: ActivityLevel }) {
+  const { label, icon: Icon, variant } = LEVEL_META[level]
+  return (
+    <Badge variant={variant}>
+      <Icon className="size-3" aria-hidden />
+      {label}
+    </Badge>
+  )
 }
 
 const ALL = 'all' as const
@@ -95,26 +135,34 @@ export default function ActivityPage() {
 
   const { data: logs, loading, error, hasMore, loadMore } = useActivity(filters)
 
+  const filtersActive =
+    categoryFilter !== ALL || levelFilter !== ALL || searchInput !== ''
+  function clearFilters() {
+    setCategoryFilter(ALL)
+    setLevelFilter(ALL)
+    setSearchInput('')
+  }
+
   return (
     <div className="flex flex-col">
-      <AdminTopbar title="Activity" />
+      <AdminTopbar
+        title="Activity"
+        subtitle="System activity and event logs."
+      />
 
-      <div className="px-4 py-6 sm:px-6 flex flex-col gap-6">
-        <div>
-          <h2 className="text-lg font-semibold">Logs</h2>
-          <p className="text-sm text-muted-foreground">
-            View system activity and event logs.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+      <div className="flex min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
+        <div className="grid grid-cols-2 gap-3 sm:flex sm:items-center">
+          <div className="relative col-span-2 sm:max-w-sm sm:flex-1">
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle"
+              aria-hidden
+            />
             <Input
               placeholder="Search logs..."
+              aria-label="Search logs"
               value={searchInput}
               onChange={e => setSearchInput(e.target.value)}
-              className="pl-9"
+              className="pl-11"
             />
           </div>
           <Select
@@ -123,7 +171,7 @@ export default function ActivityPage() {
               setCategoryFilter(v as ActivityCategory | typeof ALL)
             }
           >
-            <SelectTrigger className="w-[160px]">
+            <SelectTrigger className={FILTER_TRIGGER} aria-label="Category">
               <SelectValue placeholder="All category" />
             </SelectTrigger>
             <SelectContent>
@@ -140,7 +188,7 @@ export default function ActivityPage() {
             value={levelFilter}
             onValueChange={v => setLevelFilter(v as ActivityLevel | typeof ALL)}
           >
-            <SelectTrigger className="w-[160px]">
+            <SelectTrigger className={FILTER_TRIGGER} aria-label="Level">
               <SelectValue placeholder="All status" />
             </SelectTrigger>
             <SelectContent>
@@ -153,83 +201,122 @@ export default function ActivityPage() {
         </div>
 
         {error && (
-          <div className="text-sm text-red-500">
-            Failed to load activity: {error.message}
-          </div>
+          <Alert variant="destructive">
+            <XCircle className="size-4" aria-hidden />
+            <AlertDescription>
+              Failed to load activity: {error.message}
+            </AlertDescription>
+          </Alert>
         )}
 
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Time</TableHead>
-              <TableHead>Category</TableHead>
-              <TableHead>Level</TableHead>
-              <TableHead>Message</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {logs.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={4}
-                  className="text-center text-muted-foreground py-12"
-                >
-                  {loading ? 'Loading...' : 'No activity logs available'}
-                </TableCell>
+        <div className="lw-card overflow-hidden rounded-3xl">
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="whitespace-nowrap">Time</TableHead>
+                <TableHead className="whitespace-nowrap">Category</TableHead>
+                <TableHead className="whitespace-nowrap">Level</TableHead>
+                <TableHead className="whitespace-nowrap">Message</TableHead>
               </TableRow>
-            ) : (
-              logs.map(log => (
-                <TableRow
-                  key={log.id}
-                  className="border-l-[3px] cursor-pointer hover:bg-muted/40"
-                  style={{ borderLeftColor: CATEGORY_COLORS[log.category] }}
-                  onClick={() => setSelected(log)}
-                >
-                  <TableCell className="whitespace-nowrap text-muted-foreground">
-                    {formatTimestamp(log.timestamp)}
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="outline"
-                      className={CATEGORY_TEXT_CLASSES[log.category]}
-                    >
-                      {log.category}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <span className={LEVEL_CLASSES[log.level]}>
-                      {log.level}
-                    </span>
-                  </TableCell>
-                  <TableCell className="max-w-md truncate">
-                    {log.message}
+            </TableHeader>
+            <TableBody>
+              {logs.length === 0 ? (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={4} className="px-6 py-16 text-center">
+                    {loading ? (
+                      <>
+                        <Spinner size={24} className="mx-auto" />
+                        <span className="sr-only">Loading...</span>
+                      </>
+                    ) : (
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-4">
+                        <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                          <Activity className="size-5" aria-hidden />
+                        </span>
+                        <p className="text-sm text-muted-foreground">
+                          No activity logs available
+                        </p>
+                        {filtersActive && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={clearFilters}
+                          >
+                            Clear filters
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-
-        <div className="flex items-center justify-end">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!hasMore || loading}
-            onClick={() => loadMore()}
-          >
-            {loading
-              ? 'Loading...'
-              : hasMore
-                ? 'Load older'
-                : 'No more entries'}
-          </Button>
+              ) : (
+                logs.map(log => (
+                  <TableRow
+                    key={log.id}
+                    className="cursor-pointer hover:bg-white/5"
+                    onClick={() => setSelected(log)}
+                  >
+                    <TableCell className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
+                      {formatTimestamp(log.timestamp)}
+                    </TableCell>
+                    <TableCell>
+                      <CategoryBadge category={log.category} />
+                    </TableCell>
+                    <TableCell>
+                      <LevelBadge level={log.level} />
+                    </TableCell>
+                    <TableCell className="max-w-md truncate">
+                      {log.message}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
         </div>
+
+        {/* Nothing to page through on an empty log: the button would only
+            repeat the empty state. */}
+        {logs.length > 0 && (
+          <div className="flex items-center justify-center">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!hasMore || loading}
+              onClick={() => loadMore()}
+            >
+              {loading && <Spinner size={16} />}
+              {loading
+                ? 'Loading...'
+                : hasMore
+                  ? 'Load older'
+                  : 'No more entries'}
+            </Button>
+          </div>
+        )}
       </div>
 
       <ActivityDetailsDialog
         log={selected}
         onOpenChange={open => !open && setSelected(null)}
       />
+    </div>
+  )
+}
+
+/** One hairline row of the details list: label left, value right. */
+function DetailRow({
+  label,
+  children
+}: {
+  label: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="grid gap-1 border-b py-3 lw-hairline last:border-b-0 sm:grid-cols-[120px_1fr] sm:gap-4">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0">{children}</dd>
     </div>
   )
 }
@@ -243,81 +330,75 @@ function ActivityDetailsDialog({
 }) {
   return (
     <Dialog open={!!log} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-4 sm:p-6 gap-3 sm:gap-4">
+      <DialogContent className="flex max-h-[90vh] max-w-2xl flex-col gap-4 p-5 sm:p-7">
         {log && (
           <>
             <DialogHeader className="shrink-0">
-              <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">
-                <Badge
-                  variant="outline"
-                  className={CATEGORY_TEXT_CLASSES[log.category]}
-                >
-                  {log.category}
-                </Badge>
-                <span className={LEVEL_CLASSES[log.level]}>{log.level}</span>
-                <span className="font-mono text-xs text-muted-foreground break-all">
+              <DialogTitle className="flex flex-wrap items-center gap-2 pr-8">
+                <CategoryBadge category={log.category} />
+                <LevelBadge level={log.level} />
+                <span className="break-all font-mono text-xs font-normal tracking-normal text-muted-foreground">
                   {log.event}
                 </span>
               </DialogTitle>
-              <DialogDescription className="pt-2 text-foreground text-left">
+              <DialogDescription className="pt-2 text-left text-base text-foreground">
                 {log.message}
               </DialogDescription>
             </DialogHeader>
 
-            <div className="flex-1 overflow-y-auto -mx-4 sm:-mx-6 px-4 sm:px-6 space-y-4">
-              <dl className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-x-4 gap-y-1 sm:gap-y-2 text-sm">
-                <dt className="text-muted-foreground">Time</dt>
-                <dd>{new Date(log.timestamp).toLocaleString()}</dd>
+            <div className="-mx-5 flex-1 space-y-5 overflow-y-auto px-5 sm:-mx-7 sm:px-7">
+              <dl className="text-sm">
+                <DetailRow label="Time">
+                  <span className="tabular-nums">
+                    {new Date(log.timestamp).toLocaleString()}
+                  </span>
+                </DetailRow>
 
                 {log.category === 'INVOICE' &&
                   typeof (log.metadata as { amountSats?: unknown })
                     ?.amountSats === 'number' && (
-                    <>
-                      <dt className="text-muted-foreground">Amount</dt>
-                      <dd>
+                    <DetailRow label="Amount">
+                      <span className="tabular-nums">
                         {(
                           log.metadata as { amountSats: number }
                         ).amountSats.toLocaleString()}{' '}
                         sats
-                      </dd>
-                    </>
+                      </span>
+                    </DetailRow>
                   )}
 
-                <dt className="text-muted-foreground">Log ID</dt>
-                <dd className="font-mono text-xs break-all">{log.id}</dd>
+                <DetailRow label="Log ID">
+                  <span className="break-all font-mono text-xs">{log.id}</span>
+                </DetailRow>
 
                 {log.reqId && (
-                  <>
-                    <dt className="text-muted-foreground">Request ID</dt>
-                    <dd
-                      className="font-mono text-xs break-all"
+                  <DetailRow label="Request ID">
+                    <span
+                      className="break-all font-mono text-xs"
                       title="Matches reqId in Pino logs"
                     >
                       {log.reqId}
-                    </dd>
-                  </>
+                    </span>
+                  </DetailRow>
                 )}
 
                 {log.userId && (
-                  <>
-                    <dt className="text-muted-foreground">User ID</dt>
-                    <dd className="font-mono text-xs break-all">
-                      <Link
-                        href={`/admin/users/${log.userId}`}
-                        className="text-primary underline-offset-2 hover:underline"
-                        onClick={() => onOpenChange(false)}
-                      >
-                        {log.userId}
-                      </Link>
-                    </dd>
-                  </>
+                  <DetailRow label="User ID">
+                    <Link
+                      href={`/admin/users/${log.userId}`}
+                      className="break-all rounded-md font-mono text-xs text-tone-light underline-offset-4 hover:underline"
+                      onClick={() => onOpenChange(false)}
+                    >
+                      {log.userId}
+                    </Link>
+                  </DetailRow>
                 )}
               </dl>
 
               {log.metadata && Object.keys(log.metadata).length > 0 && (
                 <div className="space-y-2">
-                  <div className="text-sm text-muted-foreground">Metadata</div>
-                  <pre className="rounded-md border bg-muted/30 p-3 text-xs font-mono whitespace-pre-wrap break-all">
+                  <div className="lw-label">Metadata</div>
+                  <pre className="whitespace-pre-wrap break-all lw-inset rounded-xl p-4 font-mono text-xs text-muted-foreground">
                     {JSON.stringify(log.metadata, null, 2)}
                   </pre>
                 </div>

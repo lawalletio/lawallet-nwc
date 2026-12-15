@@ -13,13 +13,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { Spinner } from '@/components/ui/spinner'
 import {
   useWithdrawLinkMutations,
   type WithdrawLinkData
@@ -53,21 +55,27 @@ export function WithdrawLinkRowActions({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Link actions">
-            <MoreHorizontal className="size-4" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="relative text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
+            aria-label="Link actions"
+          >
+            <MoreHorizontal />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="w-56">
           <DropdownMenuItem onSelect={onShowQr} disabled={!canShare}>
-            <QrCode className="mr-2 size-4" />
+            <QrCode />
             Show QR & link
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => setConfirm(true)}
             disabled={!canReclaim}
-            className="text-destructive focus:text-destructive"
+            className="text-danger focus:text-danger"
           >
-            <Undo2 className="mr-2 size-4" />
+            <Undo2 />
             {link.status === 'PENDING' ? 'Claim in progress' : 'Reclaim'}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -91,7 +99,9 @@ export function WithdrawLinkRowActions({
                 void handleReclaim()
               }}
               disabled={loading}
+              className={buttonVariants({ variant: 'destructive' })}
             >
+              {loading && <Spinner className="size-4" />}
               Reclaim
             </AlertDialogAction>
           </AlertDialogFooter>

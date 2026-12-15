@@ -19,14 +19,10 @@ import {
   writeClaimStatus
 } from '@/lib/client/nip05-claim-status'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
-import {
-  fetchIdentityClaims,
-  setNip05Claim
-} from '@/lib/client/nostr-publish'
+import { fetchIdentityClaims, setNip05Claim } from '@/lib/client/nostr-publish'
 import { npubInitials } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
 import { hasNip05Claim, nip05ClaimTag } from '@/lib/nostr/identity-claims'
-import { cn } from '@/lib/utils'
 
 type Stage = 'idle' | 'signing' | 'publishing' | 'done'
 
@@ -112,47 +108,33 @@ export function Nip05ClaimDialog() {
   return (
     <Dialog open={open} onOpenChange={next => !next && close()}>
       <DialogContent
-        className="overflow-hidden rounded-3xl border-none p-0 sm:max-w-sm"
+        className="rounded-3xl border-none p-0 sm:max-w-sm sm:rounded-3xl"
         onInteractOutside={e => busy && e.preventDefault()}
         onEscapeKeyDown={e => busy && e.preventDefault()}
       >
         {done && <Confetti />}
 
-        <div className="relative flex flex-col gap-5 p-6 pt-8">
-          {/* Identity card: the address as Nostr apps will show it. */}
+        <div className="relative flex flex-col gap-5 p-6 pt-14">
+          {/* Identity card: the address as Nostr apps will show it. A tinted
+              panel in the tone, no glow and no loop: the only motion is the
+              card settling in and, once claimed, the check landing. */}
           <div
-            className="animate-claim-card-in relative overflow-hidden rounded-2xl bg-linear-to-br from-primary/25 via-card to-card p-4 ring-1 ring-primary/20"
+            className="animate-claim-card-in lw-tint rounded-2xl p-4"
             style={{ animationDelay: '120ms' }}
           >
-            <span
-              aria-hidden
-              className="animate-glare pointer-events-none absolute inset-y-[-40%] left-0 w-1/3 bg-linear-to-r from-transparent via-white/25 to-transparent"
-            />
-            <div className="relative flex items-center gap-3">
-              <div className="relative">
-                <span
-                  aria-hidden
-                  className="animate-activate-glow absolute -inset-1.5 rounded-full bg-primary/40 blur-md"
-                />
-                <Avatar className="relative size-12 ring-2 ring-background">
-                  {profile?.picture && <AvatarImage src={profile.picture} />}
-                  <AvatarFallback>{npubInitials(pubkey)}</AvatarFallback>
-                </Avatar>
-              </div>
+            <div className="flex items-center gap-3">
+              <Avatar className="size-12 inset-ring inset-ring-white/14">
+                {profile?.picture && <AvatarImage src={profile.picture} />}
+                <AvatarFallback>{npubInitials(pubkey)}</AvatarFallback>
+              </Avatar>
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {t.eyebrow}
-                </p>
-                <p className="truncate text-base font-semibold text-foreground">
+                <p className="lw-label">{t.eyebrow}</p>
+                <p className="mt-1.5 truncate text-base font-semibold text-foreground">
                   {local}
                   <span className="text-muted-foreground">@{domain}</span>
                 </p>
               </div>
-              <ClaimBadge
-                done={done}
-                busy={busy}
-                label={done ? t.verified : t.unclaimed}
-              />
+              <ClaimBadge done={done} label={done ? t.verified : t.unclaimed} />
             </div>
           </div>
 
@@ -162,24 +144,28 @@ export function Nip05ClaimDialog() {
               className="animate-field-in space-y-1 text-center"
               aria-live="polite"
             >
-              <DialogTitle className="text-xl">{t.successTitle}</DialogTitle>
+              <DialogTitle className="text-balance text-2xl font-extrabold leading-[1.05] tracking-[-0.03em]">
+                {t.successTitle}
+              </DialogTitle>
               <DialogDescription>{t.successBody(address)}</DialogDescription>
             </div>
           ) : (
             <div key="ask" className="space-y-1.5 text-center">
-              <DialogTitle className="text-xl">{t.title}</DialogTitle>
+              <DialogTitle className="text-balance text-2xl font-extrabold leading-[1.05] tracking-[-0.03em]">
+                {t.title}
+              </DialogTitle>
               <DialogDescription>{t.body(domain)}</DialogDescription>
             </div>
           )}
 
           {!done && (
-            <details className="group rounded-2xl bg-card px-4 py-3 text-sm">
-              <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium text-foreground [&::-webkit-details-marker]:hidden">
-                <ChevronRight className="size-4 text-muted-foreground transition-transform duration-200 group-open:rotate-90" />
+            <details className="lw-inset group rounded-xl px-4 text-sm">
+              <summary className="-mx-4 flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-xl px-4 font-medium text-foreground focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
                 {t.whatGetsPublished}
               </summary>
-              <div className="animate-field-in mt-3 space-y-2">
-                <code className="block overflow-x-auto whitespace-nowrap rounded-xl bg-background px-3 py-2 font-mono text-xs text-foreground">
+              <div className="animate-field-in space-y-2 pb-3.5">
+                <code className="block overflow-x-auto whitespace-nowrap rounded-md bg-black/40 px-3 py-2 font-mono text-xs text-foreground">
                   {JSON.stringify(claim).replace(/,/g, ', ')}
                 </code>
                 <p className="text-xs text-muted-foreground">{t.tagHint}</p>
@@ -189,13 +175,13 @@ export function Nip05ClaimDialog() {
 
           <div className="flex flex-col gap-2">
             {done ? (
-              <Button className="h-12 w-full" onClick={close}>
+              <Button className="w-full" onClick={close}>
                 {t.done}
               </Button>
             ) : (
               <>
                 <Button
-                  className="h-12 w-full"
+                  className="w-full"
                   disabled={busy}
                   onClick={() => void handlePublish()}
                 >
@@ -210,7 +196,7 @@ export function Nip05ClaimDialog() {
                 </Button>
                 <Button
                   variant="ghost"
-                  className="h-11 w-full text-muted-foreground"
+                  className="w-full text-muted-foreground"
                   disabled={busy}
                   onClick={close}
                 >
@@ -225,16 +211,11 @@ export function Nip05ClaimDialog() {
   )
 }
 
-/** Dashed "pending" ring that turns into a popping check once published. */
-function ClaimBadge({
-  done,
-  busy,
-  label
-}: {
-  done: boolean
-  busy: boolean
-  label: string
-}) {
+/**
+ * Dashed "pending" ring that turns into a popping check once published. It
+ * stays still while signing: the button's spinner is the one loop.
+ */
+function ClaimBadge({ done, label }: { done: boolean; label: string }) {
   return (
     <div
       className="relative grid size-10 shrink-0 place-items-center"
@@ -243,31 +224,22 @@ function ClaimBadge({
     >
       {done ? (
         <>
-          <span className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary" />
-          <span
-            className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary"
-            style={{ animationDelay: '0.5s' }}
-          />
+          {/* One ring, once: the claim is not a loop. */}
+          <span className="animate-ring-once absolute inset-0 rounded-full border-2 border-tone-light opacity-0" />
           <BadgeCheck className="animate-success-pop size-8 fill-primary text-primary-foreground" />
         </>
       ) : (
-        <span
-          className={cn(
-            'size-8 rounded-full border-2 border-dashed border-primary/50',
-            busy && 'animate-spin [animation-duration:2.5s]'
-          )}
-        />
+        <span className="size-8 rounded-full border-2 border-dashed border-tone-light/60" />
       )}
     </div>
   )
 }
 
+// The tone, its light step and white: one colour of light, no rainbow.
 const CONFETTI_COLORS = [
-  'var(--primary)',
-  '#f7931a',
-  '#a855f7',
-  '#22c55e',
-  '#facc15'
+  'var(--lw-tone)',
+  'var(--lw-tone-light)',
+  'var(--lw-color-white)'
 ]
 
 function Confetti() {

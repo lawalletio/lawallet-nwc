@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
-import { GitBranch } from 'lucide-react'
+import { GitBranch, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { CreateRemoteWalletDialog } from '@/components/admin/create-remote-wallet-dialog'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
 import { useRemoteWalletForwardingMutations } from '@/lib/client/hooks/use-remote-wallet-forwarding'
 import type { RemoteWalletData } from '@/lib/client/hooks/use-remote-wallets'
@@ -32,6 +33,7 @@ export function CreateProxyWalletDialog({
   const t = useT()
   const tp = t.addresses.createProxy
   const [open, setOpen] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
   const [walletId, setWalletId] = useState('')
   const [destination, setDestination] = useState('')
   const [fee, setFee] = useState('0.50')
@@ -72,14 +74,13 @@ export function CreateProxyWalletDialog({
           <DialogTitle>{tp.title}</DialogTitle>
           <DialogDescription>{tp.description}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="space-y-2">
             <Label htmlFor="proxy-wallet-source">{tp.sourceWallet}</Label>
-            <select
+            <NativeSelect
               id="proxy-wallet-source"
               value={walletId}
               onChange={event => setWalletId(event.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
             >
               <option value="">{tp.selectWallet}</option>
               {selectable.map(wallet => (
@@ -87,10 +88,25 @@ export function CreateProxyWalletDialog({
                   {wallet.name}
                 </option>
               ))}
-            </select>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            </NativeSelect>
+            <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
               {tp.needNew}
+              {/* Own quiet trigger: the dialog's default one is a primary
+                  fill, and "Enable proxy" already owns it here. */}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="relative after:absolute after:inset-x-0 after:-inset-y-[5px]"
+                onClick={() => setAddOpen(true)}
+              >
+                <Plus />
+                {t.home.connectWallet}
+              </Button>
               <CreateRemoteWalletDialog
+                open={addOpen}
+                onOpenChange={setAddOpen}
+                showTrigger={false}
                 onCreated={async wallet => {
                   setWalletId(wallet.id)
                   await onChanged()

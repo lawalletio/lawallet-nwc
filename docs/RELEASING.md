@@ -84,9 +84,11 @@ also what the admin What's New dialog shows above the notes. Create it in the
 same PR as the changelog:
 
 1. Write `docs/changelogs/assets/v<next>.json`: a three-word `headline` (the
-   last word is the green accent), a one-line `tagline`, and exactly six
-   `cards` (`dot`: `green` | `yellow` | `red`, a short mono `title`, one line
-   of `text`). Copy the previous release's file as a starting point.
+   last word takes the Lightning accent), a one-line `tagline`, and exactly six
+   `cards` (`dot`: `green` | `yellow` | `red`, a short `title`, one line of
+   `text`). The dot names are kept for old files but no longer colours: they
+   map to three strengths of the one Lightning tone (full, light, white), per
+   the brand kit. Copy the previous release's file as a starting point.
 2. Render it: `pnpm release:image <next>` writes `v<next>.png` next to the JSON.
    The look lives in `scripts/release-image/template.html`.
 3. Put it under the title of `v<next>.md`, with a raw `main` URL so it renders

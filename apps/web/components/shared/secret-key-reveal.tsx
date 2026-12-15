@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Check, Copy, Eye, EyeOff } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -50,29 +50,28 @@ export function SecretKeyReveal({
 
   return (
     <div className="space-y-3">
-      <div className="relative rounded-xl border border-border bg-card px-4 py-3">
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              'flex-1 break-all text-xs font-mono text-foreground',
-              !revealed && 'blur-xs select-none'
-            )}
-          >
-            {nsec}
-          </span>
-          <button
-            type="button"
-            onClick={() => setRevealed(v => !v)}
-            aria-label={revealed ? t.auth.hideKey : t.auth.revealKey}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            {revealed ? (
-              <EyeOff className="size-4" />
-            ) : (
-              <Eye className="size-4" />
-            )}
-          </button>
-        </div>
+      {/* The key: mono on glass, blurred until asked for. */}
+      <div className="lw-inset flex items-center gap-1 rounded-xl py-1.5 pl-4 pr-1.5">
+        <span
+          className={cn(
+            'min-w-0 flex-1 break-all py-1.5 font-mono text-[13px] leading-relaxed text-foreground',
+            !revealed && 'select-none blur-xs'
+          )}
+        >
+          {nsec}
+        </span>
+        <button
+          type="button"
+          onClick={() => setRevealed(v => !v)}
+          aria-label={revealed ? t.auth.hideKey : t.auth.revealKey}
+          className="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground active:bg-white/14"
+        >
+          {revealed ? (
+            <EyeOff className="size-5" />
+          ) : (
+            <Eye className="size-5" />
+          )}
+        </button>
       </div>
 
       <Button
@@ -82,21 +81,26 @@ export function SecretKeyReveal({
         className="w-full"
         disabled={disabled}
       >
-        {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+        {copied ? <Check className="animate-pop text-success" /> : <Copy />}
         {copied ? t.common.copied : t.auth.copyKey}
       </Button>
 
+      {/* The acknowledgment is the warning: amber light, an icon and the
+          words, so the colour never carries it alone. */}
       {onConfirmedChange && (
-        <label className="flex items-start gap-3 rounded-xl border border-border bg-card/50 p-4 text-sm text-foreground">
+        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-warning/40 bg-linear-135 from-warning/20 to-warning/4 to-70% p-4 text-sm text-foreground has-disabled:cursor-not-allowed">
           <Checkbox
             checked={confirmed}
             onCheckedChange={v => onConfirmedChange(v === true)}
             disabled={disabled}
-            className="mt-0.5"
           />
-          <span className="leading-snug">
+          <span className="min-w-0 flex-1 leading-snug">
             {confirmLabel ?? t.auth.savedKeyConfirm}
           </span>
+          <TriangleAlert
+            aria-hidden
+            className="mt-0.5 size-4 shrink-0 text-warning"
+          />
         </label>
       )}
     </div>

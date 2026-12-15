@@ -3,7 +3,15 @@
 import { useRef, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { Camera, ExternalLink, Globe, ImageUp, Mail, Send } from 'lucide-react'
+import {
+  Camera,
+  ExternalLink,
+  Globe,
+  ImageUp,
+  Mail,
+  MessagesSquare,
+  Send
+} from 'lucide-react'
 import { toast } from 'sonner'
 import type { ChangeEvent, ComponentType, SVGProps } from 'react'
 
@@ -70,7 +78,6 @@ import { Permission } from '@/lib/auth/permissions'
 import { useSettings, useUpdateSettings } from '@/lib/client/hooks/use-settings'
 import { useBrandLogotypes } from '@/lib/client/hooks/use-brand'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
-import { cn } from '@/lib/utils'
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024 // 2MB
 const ACCEPTED_TYPES = [
@@ -246,11 +253,11 @@ export default function CommunityAboutPage() {
         }
       />
 
-      <div className="flex flex-col gap-6 px-4 pb-8 sm:px-6">
-        <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex flex-col gap-6 px-4 pb-8 pt-4 sm:px-6 sm:pt-6">
+        <div className="lw-card animate-fade overflow-hidden rounded-3xl">
           {/* Hero — cover image behind the logotype, falling back to the
               existing brand gradient until admins upload one. */}
-          <div className="relative flex h-40 w-full items-center justify-center overflow-hidden bg-linear-to-br from-primary/20 via-primary/5 to-muted p-6 sm:h-48">
+          <div className="relative flex h-40 w-full items-center justify-center overflow-hidden bg-[radial-gradient(120%_140%_at_0_0,rgb(var(--lw-tone-rgb)/0.5),transparent_60%),radial-gradient(90%_120%_at_100%_100%,rgb(var(--lw-tone-rgb)/0.2),transparent_65%)] p-6 sm:h-48">
             {cover && (
               <>
                 <Image
@@ -264,7 +271,7 @@ export default function CommunityAboutPage() {
                 <div className="absolute inset-0 bg-background/35" />
               </>
             )}
-            <div className="relative h-16 w-full max-w-[360px] sm:h-20">
+            <div className="relative h-12 w-full max-w-[240px] sm:h-20 sm:max-w-[360px]">
               <Image
                 src={logotype}
                 alt={communityName ?? 'Community logotype'}
@@ -285,11 +292,11 @@ export default function CommunityAboutPage() {
                 />
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="outline"
                   size="sm"
                   disabled={coverUpload.uploading}
                   onClick={() => coverInputRef.current?.click()}
-                  className="absolute right-3 top-3 border border-border/60 bg-background/80 text-xs shadow-xs backdrop-blur-sm"
+                  className="absolute right-4 top-4 bg-black/60 tabular-nums hover:bg-black/75"
                 >
                   {coverUpload.uploading ? (
                     <Spinner size={16} />
@@ -311,8 +318,8 @@ export default function CommunityAboutPage() {
           {/* Body — isotypo overlaps the hero/body boundary, matching
               the /admin/users/[userId] profile composition so the two
               "about" surfaces feel like siblings. */}
-          <div className="relative px-4 pb-6 pt-0 sm:px-6">
-            <div className="absolute -top-8 left-4 size-16 overflow-hidden rounded-full bg-background ring-4 ring-card sm:-top-10 sm:left-6 sm:size-20">
+          <div className="relative px-5 pb-6 pt-0 sm:px-7 sm:pb-7">
+            <div className="absolute -top-8 left-5 size-16 overflow-hidden rounded-full bg-background ring-4 ring-card sm:-top-10 sm:left-7 sm:size-20">
               <Image
                 src={avatar}
                 alt={communityName ? `${communityName} isotypo` : 'Isotypo'}
@@ -321,7 +328,7 @@ export default function CommunityAboutPage() {
                 className="object-contain p-2"
               />
               {avatarUpload.uploading && (
-                <div className="absolute inset-0 flex items-center justify-center bg-background/65">
+                <div className="absolute inset-0 flex items-center justify-center bg-black/65">
                   <Spinner size={16} />
                 </div>
               )}
@@ -340,20 +347,23 @@ export default function CommunityAboutPage() {
                     title="Change avatar"
                     disabled={avatarUpload.uploading}
                     onClick={() => avatarInputRef.current?.click()}
-                    className="absolute inset-x-0 bottom-0 flex h-7 items-center justify-center bg-background/80 text-foreground transition-colors hover:bg-background disabled:cursor-not-allowed disabled:opacity-60"
+                    className="group absolute inset-0 flex items-end rounded-full focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    <Camera className="size-3.5" />
+                    {/* The whole mark is the target; the strip is the cue. */}
+                    <span className="flex h-7 w-full items-center justify-center bg-black/70 text-foreground transition-colors group-hover:bg-black/90">
+                      <Camera className="size-3.5" aria-hidden />
+                    </span>
                   </button>
                 </>
               )}
             </div>
 
             <div className="pt-10 sm:pt-12">
-              <h2 className="text-xl font-semibold sm:text-2xl">
+              <h2 className="text-2xl font-extrabold leading-tight tracking-tight sm:text-[28px]">
                 {communityName || (loading ? '—' : 'Unnamed community')}
               </h2>
               {domain && (
-                <p className="mt-1 font-mono text-sm text-muted-foreground">
+                <p className="mt-1.5 font-mono text-sm text-tone-light">
                   @{domain}
                 </p>
               )}
@@ -362,20 +372,25 @@ export default function CommunityAboutPage() {
         </div>
 
         <div className="flex flex-col gap-3">
-          <h3 className="text-lg font-semibold">Get in touch</h3>
+          <h3 className="lw-label lw-label-slashes px-1">Get in touch</h3>
           {links.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No contact links configured. Add them under{' '}
-              <Link
-                href="/admin/settings"
-                className="underline underline-offset-4"
-              >
-                Settings → Branding
-              </Link>
-              .
-            </p>
+            <div className="lw-card flex flex-col items-center gap-4 rounded-3xl px-6 py-12 text-center">
+              <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                <MessagesSquare className="size-5" aria-hidden />
+              </span>
+              <p className="max-w-sm text-sm text-muted-foreground">
+                No contact links configured. Add them under{' '}
+                <Link
+                  href="/admin/settings"
+                  className="rounded-md text-tone-light underline-offset-4 hover:underline"
+                >
+                  Settings → Branding
+                </Link>
+                .
+              </p>
+            </div>
           ) : (
-            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <ul className="lw-card stagger-in grid grid-cols-1 gap-1 rounded-3xl p-2 sm:grid-cols-2">
               {links.map(({ key, label, icon: Icon, raw, href }) => (
                 <li key={key}>
                   <a
@@ -386,21 +401,23 @@ export default function CommunityAboutPage() {
                         : '_blank'
                     }
                     rel="noopener noreferrer"
-                    className={cn(
-                      'flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5',
-                      'hover:bg-accent/40 transition-colors'
-                    )}
+                    className="group flex min-h-14 items-center gap-3 rounded-2xl px-3 py-2 transition-colors hover:bg-white/8 focus-visible:-outline-offset-2 active:bg-white/12"
                   >
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                    <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-white/8 text-foreground">
                       <Icon className="size-4" />
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <span className="text-sm font-medium">{label}</span>
-                      <span className="truncate text-xs text-muted-foreground">
+                      <span className="text-[15px] font-medium leading-tight">
+                        {label}
+                      </span>
+                      <span className="truncate text-[13px] text-muted-foreground">
                         {raw}
                       </span>
                     </span>
-                    <ExternalLink className="ml-auto size-4 shrink-0 text-muted-foreground" />
+                    <ExternalLink
+                      className="ml-auto size-4 shrink-0 text-subtle transition-colors group-hover:text-foreground"
+                      aria-hidden
+                    />
                   </a>
                 </li>
               ))}

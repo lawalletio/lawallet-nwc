@@ -48,8 +48,8 @@ export function ImpersonateUserButton({
       title="Impersonate user (dev)"
       className={cn(
         showLabel
-          ? 'inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 text-sm font-medium text-amber-600 transition-colors hover:bg-amber-500/20 hover:text-amber-500 disabled:opacity-50 dark:text-amber-400'
-          : 'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-amber-400/15 hover:text-amber-500 disabled:opacity-50',
+          ? 'inline-flex h-[34px] shrink-0 items-center justify-center gap-2 rounded-pill border border-warning/40 bg-warning/14 px-4 text-[13px] font-semibold text-warning transition-[background-color,transform,translate,scale,rotate] hover:bg-warning/20 active:scale-[0.96] active:duration-80 disabled:opacity-36'
+          : 'flex size-[34px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-warning/14 hover:text-warning disabled:opacity-36',
         className
       )}
     >

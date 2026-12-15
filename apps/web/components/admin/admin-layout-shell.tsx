@@ -8,6 +8,7 @@ import dynamic from 'next/dynamic'
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { useAuth } from '@/components/admin/auth-context'
 import { AdminSidebar } from '@/components/admin/admin-sidebar'
 import { MobileTabBar } from '@/components/admin/mobile-tab-bar'
@@ -122,28 +123,34 @@ function DatabaseUnavailableBanner({
   onRetry: () => void
 }) {
   return (
-    <div
-      role="alert"
-      className="flex items-start gap-3 border-b border-destructive/40 bg-destructive/10 px-4 py-3"
+    <Alert
+      variant="destructive"
+      className="mx-4 mt-4 flex w-auto animate-fade items-start gap-3 p-3.5 sm:mx-6 lg:mx-8"
     >
-      <Database className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-danger/15 text-danger">
+        <Database className="size-4" />
+      </span>
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 text-sm font-semibold">
-          <AlertTriangle className="size-4 text-destructive" />
+          <AlertTriangle className="size-4 text-danger" />
           Database unavailable
         </p>
-        <p className="wrap-break-word text-xs text-muted-foreground">
+        <p className="wrap-break-word mt-0.5 text-[13px] text-muted-foreground">
           {error.message}. Changes may not save until the connection is
           restored.
         </p>
       </div>
-      <Button variant="outline" size="sm" onClick={onRetry} disabled={checking}>
-        <RefreshCw
-          className={`mr-2 size-4 ${checking ? 'animate-spin' : ''}`}
-        />
+      <Button
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        onClick={onRetry}
+        disabled={checking}
+      >
+        <RefreshCw className={checking ? 'animate-spin' : ''} />
         Retry
       </Button>
-    </div>
+    </Alert>
   )
 }
 
@@ -167,25 +174,31 @@ export function AdminLayoutShell({ children }: { children: React.ReactNode }) {
   // Loading state - full page skeleton
   if (status === 'loading') {
     return (
-      <div className="flex min-h-dvh bg-background">
+      // One pulse for the whole frame: a single loading state, a single
+      // infinite animation.
+      <div className="flex min-h-dvh animate-pulse bg-background" aria-hidden>
         {/* Sidebar skeleton */}
-        <div className="hidden lg:flex w-64 flex-col border-r border-border p-4 gap-4">
-          <Skeleton className="h-8 w-32" />
-          <div className="flex flex-col gap-2 mt-4">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className="h-8 w-full" />
+        <div className="lw-hairline hidden w-64 flex-col gap-6 border-r px-3 py-6 lg:flex">
+          <Skeleton className="ml-3 h-7 w-28 animate-none" />
+          <div className="flex flex-col gap-1">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton
+                key={i}
+                className="h-8 w-full animate-none rounded-lg"
+              />
             ))}
           </div>
         </div>
         {/* Main content skeleton */}
-        <div className="flex-1 flex flex-col">
-          <Skeleton className="h-[60px] w-full" />
-          <div className="p-6 flex flex-col gap-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-28 w-full rounded-lg" />
-              ))}
-            </div>
+        <div className="flex flex-1 flex-col gap-6 p-4 sm:p-6 lg:p-8">
+          <Skeleton className="h-44 w-full animate-none rounded-3xl" />
+          <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton
+                key={i}
+                className="h-28 w-full animate-none rounded-3xl last:max-lg:col-span-2 sm:h-36"
+              />
+            ))}
           </div>
         </div>
       </div>
@@ -196,7 +209,7 @@ export function AdminLayoutShell({ children }: { children: React.ReactNode }) {
   // consistent across landing and admin entry points.
   if (status === 'unauthenticated') {
     return (
-      <div className="min-h-dvh bg-background">
+      <div className="lw-backdrop-soft min-h-dvh">
         <LoginModal open onOpenChange={handleLoginOpenChange} />
       </div>
     )
@@ -213,8 +226,8 @@ export function AdminLayoutShell({ children }: { children: React.ReactNode }) {
           past the viewport on narrow screens. Without it, a table's
           internal overflow:auto has nothing to clip against and the
           whole admin shell scrolls horizontally. */}
-      <SidebarInset className="min-w-0">
-        <main className="flex min-w-0 flex-1 flex-col pb-16 lg:pb-0">
+      <SidebarInset className="lw-backdrop-soft min-w-0">
+        <main className="flex min-w-0 flex-1 flex-col pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-0">
           {/* A banner, not a replacement page: unmounting the children
               would throw away whatever form the admin was filling in. */}
           {database.error && (

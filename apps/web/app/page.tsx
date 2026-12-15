@@ -71,7 +71,10 @@ export default function HomePage() {
   }
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    // `shrink-0`: <body> is a fixed-height flex column that scrolls, so a
+    // shrinkable <main> would stay one viewport tall and the sticky navbar
+    // would scroll away with it.
+    <main className="lw-backdrop min-h-screen shrink-0 text-foreground">
       <LandingNavbar setupNeeded={setupNeeded} onLoginClick={openLogin} />
       <HeroSection
         onClaim={openClaim}
@@ -110,12 +113,10 @@ export default function HomePage() {
       )}
 
       {redirecting && (
-        <div className="fixed inset-0 z-60 flex flex-col items-center justify-center gap-4 bg-background/95 backdrop-blur-xs">
+        <div className="fixed inset-0 z-60 flex flex-col items-center justify-center gap-4 bg-background/95 backdrop-blur-xs animate-fade">
           <Spinner size={32} />
           <p className="text-sm text-muted-foreground">
-            {homePath === '/wallet'
-              ? 'Opening wallet…'
-              : 'Accessing Dashboard…'}
+            {homePath === '/wallet' ? 'Opening wallet…' : 'Opening dashboard…'}
           </p>
         </div>
       )}

@@ -174,7 +174,7 @@ describe('RemoteWalletForwardingPanel', () => {
     })
     render(<RemoteWalletForwardingPanel walletId="wallet-1" />)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Force Forward' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Force forward' }))
 
     expect(forceForward).toHaveBeenCalledOnce()
     await waitFor(() => {

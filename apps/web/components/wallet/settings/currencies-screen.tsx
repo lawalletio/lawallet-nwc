@@ -2,16 +2,18 @@
 
 import React, { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import {
-  ChevronLeft,
-  GripVertical,
-  Lock,
-  Minus,
-  Plus,
-  Search
-} from 'lucide-react'
+import { GripVertical, Lock, Minus, Plus, Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
+import {
+  IconDisc,
+  RowText,
+  SettingsGroup,
+  SettingsHeader,
+  SettingsHint,
+  SettingsSection,
+  settingsRowClass
+} from '@/components/wallet/settings/settings-ui'
 import {
   CURRENCY_CATALOG,
   currenciesActions,
@@ -191,30 +193,16 @@ export function CurrenciesScreen() {
   )
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
-      <header className="sticky top-0 z-20 grid h-14 grid-cols-3 items-center bg-background/80 px-3 backdrop-blur-xl">
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="flex h-9 w-fit items-center gap-1.5 rounded-full bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-        >
-          <ChevronLeft className="size-4" />
-          {t.common.back}
-        </button>
-        <h1 className="text-center text-base font-semibold text-foreground">
-          {l.title}
-        </h1>
-        <span aria-hidden />
-      </header>
+    <div className="flex flex-1 flex-col pb-36">
+      <SettingsHeader title={l.title} onBack={() => router.back()} />
 
-      <main className="flex flex-1 flex-col gap-6 px-4 pt-4">
-        <Section title={l.activeAssets}>
-          <div className="flex flex-col rounded-2xl bg-card">
-            {active.map((currency, idx) => (
+      <main className="stagger-in flex flex-1 flex-col gap-7 px-4 pt-4">
+        <SettingsSection title={l.activeAssets}>
+          <SettingsGroup>
+            {active.map(currency => (
               <ActiveRow
                 key={currency.code}
                 currency={currency}
-                divider={idx < active.length - 1}
                 onRemove={() => currenciesActions.remove(currency.code)}
                 labels={l}
                 isDragging={draggedCode === currency.code}
@@ -224,43 +212,39 @@ export function CurrenciesScreen() {
                 onGripPointerUp={endDrag}
               />
             ))}
+          </SettingsGroup>
+          <SettingsHint>{l.hint}</SettingsHint>
+        </SettingsSection>
+
+        <SettingsSection title={l.available}>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-4 top-1/2 z-10 size-4 -translate-y-1/2 text-subtle" />
+            <Input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder={l.searchPlaceholder}
+              className="pl-11"
+              autoCorrect="off"
+              spellCheck={false}
+            />
           </div>
-          <p className="px-2 text-center text-xs leading-relaxed text-muted-foreground">
-            {l.hint}
-          </p>
-        </Section>
-
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder={l.searchPlaceholder}
-            className="h-11 rounded-xl bg-card pl-10"
-            autoCorrect="off"
-            spellCheck={false}
-          />
-        </div>
-
-        <Section title={l.available}>
           {filteredAvailable.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border bg-card/40 px-4 py-8 text-center text-sm text-muted-foreground">
+            <div className="lw-card rounded-3xl px-4 py-10 text-center text-sm text-muted-foreground">
               {l.noMatch}
             </div>
           ) : (
-            <div className="flex flex-col rounded-2xl bg-card">
-              {filteredAvailable.map((currency, idx) => (
+            <SettingsGroup>
+              {filteredAvailable.map(currency => (
                 <AvailableRow
                   key={currency.code}
                   currency={currency}
-                  divider={idx < filteredAvailable.length - 1}
                   labels={l}
                   onAdd={() => currenciesActions.add(currency.code)}
                 />
               ))}
-            </div>
+            </SettingsGroup>
           )}
-        </Section>
+        </SettingsSection>
       </main>
 
       <NavTabbar />
@@ -277,24 +261,23 @@ export function CurrenciesScreen() {
   )
 }
 
-function Section({
-  title,
-  children
-}: {
-  title: string
-  children: React.ReactNode
-}) {
+/** A row's two-line label: the currency's name over its code. */
+function CurrencyLabel({ currency }: { currency: Currency }) {
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-sm font-medium text-muted-foreground">{title}</h2>
-      {children}
-    </section>
+    <RowText
+      title={currency.name}
+      hint={<span className="font-mono text-xs">{currency.code}</span>}
+    />
   )
 }
 
+/** The 44px slot at the start of a row, holding a 28px mark. */
+const LEAD_SLOT =
+  'flex size-11 shrink-0 items-center justify-center rounded-full -ml-2'
+const LEAD_MARK = 'flex size-7 items-center justify-center rounded-full'
+
 function ActiveRow({
   currency,
-  divider,
   labels,
   onRemove,
   isDragging,
@@ -304,7 +287,6 @@ function ActiveRow({
   onGripPointerUp
 }: {
   currency: Currency
-  divider: boolean
   labels: Labels
   onRemove: () => void
   isDragging: boolean
@@ -316,53 +298,50 @@ function ActiveRow({
   return (
     <div
       data-currency-code={currency.code}
-      style={{
-        transform: `translateY(${translateY}px)`,
-        // Skip the easing while the row IS the one being dragged — the
-        // overlay handles its visible motion and the placeholder snaps
-        // back into place after the gesture without a wobble.
-        transition: isDragging ? 'none' : 'transform 200ms ease'
-      }}
+      style={{ transform: `translateY(${translateY}px)` }}
       className={cn(
-        'flex h-16 items-center gap-3 px-3',
-        divider && 'border-b border-border/40',
-        isDragging && 'opacity-0'
+        settingsRowClass,
+        'gap-2',
+        // No easing on the row being dragged: the overlay carries its motion
+        // and the placeholder snaps back after the gesture without a wobble.
+        isDragging
+          ? 'opacity-0 transition-none'
+          : 'transition-transform duration-200 ease-out'
       )}
     >
       {currency.locked ? (
-        <span
-          aria-label={labels.alwaysActive}
-          className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-        >
-          <Lock className="size-4" />
+        <span aria-label={labels.alwaysActive} className={LEAD_SLOT}>
+          <span className={cn(LEAD_MARK, 'bg-white/8 text-subtle')}>
+            <Lock className="size-3.5" />
+          </span>
         </span>
       ) : (
         <button
           type="button"
           onClick={onRemove}
           aria-label={labels.remove(currency.name)}
-          className="flex size-9 shrink-0 items-center justify-center rounded-md bg-destructive/90 text-destructive-foreground transition-colors hover:bg-destructive"
+          className={cn(
+            LEAD_SLOT,
+            'group transition-transform active:scale-90 active:duration-80'
+          )}
         >
-          <Minus className="size-4" />
+          <span
+            className={cn(
+              LEAD_MARK,
+              'bg-danger/14 text-danger transition-colors group-hover:bg-danger/25'
+            )}
+          >
+            <Minus className="size-4" />
+          </span>
         </button>
       )}
 
       <CurrencyAvatar code={currency.code} />
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">
-          {currency.name}
-        </span>
-        <span className="text-xs text-muted-foreground">{currency.code}</span>
-      </div>
+      <CurrencyLabel currency={currency} />
 
       {currency.locked ? (
-        <span
-          aria-hidden
-          className="flex size-9 shrink-0 items-center justify-center text-muted-foreground/40"
-        >
-          <GripVertical className="size-4" />
-        </span>
+        // The locked row cannot move, so it shows no grip: only its slot.
+        <span aria-hidden className="-mr-2 size-11 shrink-0" />
       ) : (
         <span
           role="button"
@@ -371,9 +350,9 @@ function ActiveRow({
           onPointerMove={onGripPointerMove}
           onPointerUp={onGripPointerUp}
           onPointerCancel={onGripPointerUp}
-          className="flex size-9 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-md text-muted-foreground hover:text-foreground active:cursor-grabbing active:bg-accent/60"
+          className="-mr-2 flex size-11 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-full text-subtle transition-colors hover:text-foreground active:cursor-grabbing active:bg-white/8"
         >
-          <GripVertical className="size-4" />
+          <GripVertical className="size-5" />
         </span>
       )}
     </div>
@@ -382,39 +361,36 @@ function ActiveRow({
 
 function AvailableRow({
   currency,
-  divider,
   labels,
   onAdd
 }: {
   currency: Currency
-  divider: boolean
   labels: Labels
   onAdd: () => void
 }) {
   return (
-    <div
-      className={cn(
-        'flex h-16 items-center gap-3 px-3',
-        divider && 'border-b border-border/40'
-      )}
-    >
+    <div className={cn(settingsRowClass, 'gap-2')}>
       <button
         type="button"
         onClick={onAdd}
         aria-label={labels.add(currency.name)}
-        className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-foreground transition-colors hover:bg-accent"
+        className={cn(
+          LEAD_SLOT,
+          'group transition-transform active:scale-90 active:duration-80'
+        )}
       >
-        <Plus className="size-4" />
+        <span
+          className={cn(
+            LEAD_MARK,
+            'bg-primary/16 text-tone-light transition-colors group-hover:bg-primary/30'
+          )}
+        >
+          <Plus className="size-4" />
+        </span>
       </button>
 
       <CurrencyAvatar code={currency.code} />
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">
-          {currency.name}
-        </span>
-        <span className="text-xs text-muted-foreground">{currency.code}</span>
-      </div>
+      <CurrencyLabel currency={currency} />
     </div>
   )
 }
@@ -452,28 +428,29 @@ function DraggedPreview({
       }}
       className="pointer-events-none z-50"
     >
-      <div className="flex size-full items-center gap-3 rounded-2xl border border-border bg-card px-3 shadow-2xl ring-1 ring-foreground/5">
-        {def.locked ? (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-            <Lock className="size-4" />
-          </span>
-        ) : (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-destructive/90 text-destructive-foreground">
-            <Minus className="size-4" />
-          </span>
+      <div
+        className={cn(
+          settingsRowClass,
+          'lw-float size-full scale-[1.02] gap-2 rounded-2xl'
         )}
+      >
+        <span className={LEAD_SLOT}>
+          {def.locked ? (
+            <span className={cn(LEAD_MARK, 'bg-white/8 text-subtle')}>
+              <Lock className="size-3.5" />
+            </span>
+          ) : (
+            <span className={cn(LEAD_MARK, 'bg-danger/14 text-danger')}>
+              <Minus className="size-4" />
+            </span>
+          )}
+        </span>
 
         <CurrencyAvatar code={def.code} />
+        <CurrencyLabel currency={def} />
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium text-foreground">
-            {def.name}
-          </span>
-          <span className="text-xs text-muted-foreground">{def.code}</span>
-        </div>
-
-        <span className="flex size-9 shrink-0 items-center justify-center text-foreground">
-          <GripVertical className="size-4" />
+        <span className="-mr-2 flex size-11 shrink-0 items-center justify-center text-foreground">
+          <GripVertical className="size-5" />
         </span>
       </div>
     </div>
@@ -481,15 +458,13 @@ function DraggedPreview({
 }
 
 function CurrencyAvatar({ code }: { code: string }) {
-  // Plain ticker chip in lieu of per-currency artwork. Keeps the row
-  // visually balanced with the Figma's placeholder square slot without
-  // shipping a binary asset for every currency we support.
+  // Plain ticker disc in lieu of per-currency artwork: no binary asset to
+  // ship for every currency we support.
   return (
-    <span
-      aria-hidden
-      className="flex size-9 shrink-0 items-center justify-center rounded-md bg-background text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-    >
-      {code.slice(0, 3)}
-    </span>
+    <IconDisc tone="neutral" className="mr-1">
+      <span className="font-mono text-[11px] font-medium">
+        {code.slice(0, 3)}
+      </span>
+    </IconDisc>
   )
 }

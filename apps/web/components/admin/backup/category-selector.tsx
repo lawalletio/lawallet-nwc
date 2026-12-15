@@ -18,32 +18,34 @@ export function CategorySelector({
   disabled?: boolean
 }) {
   return (
-    <div className="space-y-3">
-      {BACKUP_CATEGORIES.map((category, index) => {
+    <div className="stagger-in flex flex-col gap-2.5">
+      {BACKUP_CATEGORIES.map(category => {
         const checked = selected.has(category.key)
         return (
           <label
             key={category.key}
             htmlFor={`cat-${category.key}`}
             className={cn(
-              'flex cursor-pointer items-start gap-3 rounded-lg border p-4 transition-colors animate-in fade-in slide-in-from-bottom-2 duration-300 motion-reduce:animate-none',
-              checked ? 'border-primary/50 bg-primary/5' : 'hover:bg-muted/50',
-              disabled && 'cursor-not-allowed opacity-60'
+              'flex cursor-pointer select-none items-start gap-3.5 rounded-xl p-4 transition-[scale,background-color]',
+              checked
+                ? 'lw-tint'
+                : 'bg-white/5 inset-ring inset-ring-white/8 hover:bg-white/8',
+              disabled
+                ? 'cursor-not-allowed opacity-40'
+                : 'active:scale-[0.985] active:duration-80'
             )}
-            style={{ animationDelay: `${index * 40}ms` }}
           >
             <Checkbox
               id={`cat-${category.key}`}
               checked={checked}
               disabled={disabled}
               onCheckedChange={value => onToggle(category.key, value === true)}
-              className="mt-0.5"
             />
-            <div className="space-y-0.5">
-              <p className="text-sm font-medium leading-none">
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-[15px] font-semibold leading-snug">
                 {category.label}
               </p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[13px] leading-snug text-muted-foreground">
                 {category.description}
               </p>
             </div>

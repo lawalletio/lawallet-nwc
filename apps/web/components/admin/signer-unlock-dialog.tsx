@@ -49,10 +49,10 @@ export function SignerUnlockDialog({
         if (!next) onCancel()
       }}
     >
-      <DialogContent className="sm:max-w-[420px]">
+      <DialogContent>
         <DialogHeader className="items-center text-center">
-          <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-muted">
-            <KeyRound className="size-5 text-muted-foreground" aria-hidden />
+          <div className="mb-2 flex size-12 items-center justify-center rounded-full bg-primary/16 text-tone-light">
+            <KeyRound className="size-5" aria-hidden />
           </div>
           <DialogTitle>Unlock signer</DialogTitle>
           <DialogDescription>

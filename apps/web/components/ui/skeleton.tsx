@@ -1,13 +1,17 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-5368
 import { cn } from '@/lib/utils'
 
+// The app's one loading placeholder: a white 7% bone that breathes. A group
+// of bones pulses as one: put `animate-pulse` on the wrapper and
+// `animate-none` on each Skeleton inside it, so a viewport runs one loop.
 function Skeleton({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('animate-pulse rounded-md bg-muted', className)}
+      // A stable hook for tests and parents: the look may change, this won't.
+      data-slot="skeleton"
+      className={cn('animate-pulse rounded-md bg-white/7', className)}
       {...props}
     />
   )

@@ -2,7 +2,7 @@
 
 import { ArrowLeftRight, ChevronRight, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { TableSkeleton } from '@/components/admin/skeletons/table-skeleton'
 import {
   Table,
   TableBody,
@@ -57,37 +57,32 @@ export function SwapsTable({
   const rows = data?.items ?? []
 
   if (loading && !data) {
-    return (
-      <div className="space-y-2 rounded-xl border p-4">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full" />
-        ))}
-      </div>
-    )
+    return <TableSkeleton rows={5} columns={6} />
   }
 
   if (data && data.total === 0) {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center animate-in fade-in">
-        <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <ArrowLeftRight className="size-5" />
+      <div className="flex animate-fade flex-col items-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
+        <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+          <ArrowLeftRight className="size-6" aria-hidden />
         </span>
-        <p className="font-medium">No swaps yet</p>
+        <p className="text-2xl font-extrabold tracking-tight">No swaps yet.</p>
         <p className="max-w-sm text-sm text-muted-foreground">
           Send pesos to any Argentine bank account, paid from your Lightning
           wallet.
         </p>
-        <Button className="mt-2" onClick={onNew}>
-          <Plus className="size-4" /> New swap
+        {/* Glass: the page's one primary is "New swap" in the top bar. */}
+        <Button variant="secondary" className="mt-2" onClick={onNew}>
+          <Plus /> New swap
         </Button>
       </div>
     )
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       {/* Desktop: table. */}
-      <div className="hidden overflow-hidden rounded-xl border md:block">
+      <div className="lw-card hidden overflow-hidden rounded-2xl md:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -109,35 +104,35 @@ export function SwapsTable({
                   onClick={() => onOpen(swap.id)}
                   className="cursor-pointer"
                 >
-                  <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+                  <TableCell className="whitespace-nowrap text-muted-foreground">
                     <span title={formatDateTime(swap.createdAt)}>
                       {formatRelativeTime(swap.createdAt)}
                     </span>
                   </TableCell>
                   <TableCell>
                     <div className="max-w-[220px]">
-                      <p className="truncate text-sm font-medium">
+                      <p className="truncate font-medium">
                         {swap.holderName ?? 'Recipient'}
                       </p>
-                      <p className="truncate font-mono text-xs text-muted-foreground">
+                      <p className="mt-0.5 truncate font-mono text-xs text-subtle">
                         {swap.destination}
                       </p>
                     </div>
                   </TableCell>
-                  <TableCell className="text-sm">
+                  <TableCell className="text-muted-foreground">
                     {PROVIDER_NAMES[swap.provider]}
                   </TableCell>
-                  <TableCell className="text-right text-sm font-semibold tabular-nums">
+                  <TableCell className="whitespace-nowrap text-right font-semibold">
                     {formatArs(swap.amountArs)}
                   </TableCell>
-                  <TableCell className="text-right text-sm tabular-nums text-muted-foreground">
+                  <TableCell className="whitespace-nowrap text-right text-muted-foreground">
                     {formatPayin(swap)}
                   </TableCell>
                   <TableCell>
                     <LiveStatus phase={phase} />
                   </TableCell>
                   <TableCell>
-                    <ChevronRight className="size-4 text-muted-foreground" />
+                    <ChevronRight className="size-4 text-subtle" aria-hidden />
                   </TableCell>
                 </TableRow>
               )
@@ -147,25 +142,25 @@ export function SwapsTable({
       </div>
 
       {/* Mobile: cards. */}
-      <ul className="stagger-in divide-y overflow-hidden rounded-xl border md:hidden">
+      <ul className="lw-card stagger-in divide-y divide-white/7 overflow-hidden rounded-2xl md:hidden">
         {rows.map(swap => (
           <li key={swap.id}>
             <button
               type="button"
               onClick={() => onOpen(swap.id)}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/50"
+              className="flex min-h-16 w-full items-center gap-3 px-4 py-3.5 text-left -outline-offset-2 transition-colors hover:bg-white/6 active:bg-white/10"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">
+                <p className="truncate text-[15px] font-medium">
                   {swap.holderName ?? swap.destination}
                 </p>
-                <p className="truncate text-xs text-muted-foreground">
+                <p className="mt-0.5 truncate text-xs text-muted-foreground">
                   {PROVIDER_NAMES[swap.provider]} ·{' '}
                   {formatRelativeTime(swap.createdAt)}
                 </p>
               </div>
-              <div className="flex flex-col items-end gap-1">
-                <span className="text-sm font-semibold tabular-nums">
+              <div className="flex shrink-0 flex-col items-end gap-1.5">
+                <span className="text-[15px] font-semibold tabular-nums">
                   {formatArs(swap.amountArs)}
                 </span>
                 <LiveStatus phase={swapPhase(swap)} />
@@ -186,26 +181,22 @@ export function SwapsTable({
   )
 }
 
-/** Status badge; in-flight swaps get a pulsing "live" dot. */
+/**
+ * Status badge; in-flight swaps get a "live" dot. The dot holds still: a list
+ * can carry several in-flight rows, and a page moves one thing at a time.
+ */
 function LiveStatus({ phase }: { phase: SwapPhase }) {
   const moving = phase === 'transferring' || phase === 'awaiting'
   return (
     <span className="inline-flex items-center gap-2">
       {moving && (
-        <span className="relative flex size-2" aria-hidden>
-          <span
-            className={cn(
-              'absolute inline-flex size-full animate-ping rounded-full opacity-60',
-              phase === 'transferring' ? 'bg-amber-500' : 'bg-muted-foreground'
-            )}
-          />
-          <span
-            className={cn(
-              'relative inline-flex size-2 rounded-full',
-              phase === 'transferring' ? 'bg-amber-500' : 'bg-muted-foreground'
-            )}
-          />
-        </span>
+        <span
+          aria-hidden
+          className={cn(
+            'size-2 shrink-0 rounded-full',
+            phase === 'transferring' ? 'bg-tone-light' : 'bg-white/50'
+          )}
+        />
       )}
       <PhaseBadge phase={phase} />
     </span>

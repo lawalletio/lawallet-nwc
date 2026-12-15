@@ -18,12 +18,14 @@ export const withdrawLink: typeof En = {
     introNoPasskey:
       'Este navegador no puede crear una passkey. Seguí con una clave Nostr o abrí esta página en Safari o Chrome.',
     working: 'Ingresando…',
-    create: 'Crear billetera y reclamar',
+    create: 'Crear y reclamar',
     receiveInto: 'Recibir en',
     primary: 'Principal',
     noWallet: 'Te creamos una billetera al reclamar.',
     claim: (sats: string) => `Reclamar ${sats} sats`,
-    loadingWallets: 'Cargando tus billeteras…'
+    loadingWallets: 'Cargando tus billeteras…',
+    newKeyBody:
+      'Guárdala en un lugar seguro. Es la única forma de volver a tu billetera y a estos sats.'
   },
   paste: {
     label: 'Lightning address o factura',
@@ -60,12 +62,12 @@ export const withdrawLink: typeof En = {
   claiming: 'Enviando tus sats…',
   pending: {
     title: 'El pago está en camino',
-    body: 'Lightning está enrutando tus sats. La página se actualiza sola; podés cerrarla, el pago sigue.'
+    body: 'Lightning está enrutando tus sats. La página se actualiza sola, y podés cerrarla: el pago sigue.'
   },
   paid: {
-    title: '¡Sats recibidos!',
+    title: 'Sats recibidos.',
     body: (sats: string) => `${sats} sats van camino a tu billetera.`,
-    openWallet: 'Abrir mi billetera'
+    openWallet: 'Abrir billetera'
   },
   claimed: {
     title: 'Ya fue reclamado',
@@ -94,8 +96,8 @@ export const withdrawLink: typeof En = {
     DESTINATION_FAILED:
       'No pudimos obtener una factura de esa dirección. Revisala y reintentá.',
     UNAVAILABLE:
-      'Este link no se puede pagar ahora. No se envió nada; reintentá más tarde.',
+      'Este link no se puede pagar ahora. No se envió nada. Reintentá más tarde.',
     RATE_LIMITED: 'Demasiados intentos. Esperá un minuto y reintentá.',
-    generic: 'Algo salió mal. No se envió nada; reintentá.'
+    generic: 'Algo salió mal. No se envió nada. Reintentá.'
   }
 }

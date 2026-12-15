@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-3392
 'use client'
 
 import * as React from 'react'
@@ -23,13 +22,16 @@ const DrawerPortal = DrawerPrimitive.Portal
 
 const DrawerClose = DrawerPrimitive.Close
 
+// vaul drives the motion (the sheet follows the finger, the scrim fades with
+// it); this file only dresses it: the kit's scrim, the `lw-dialog` surface,
+// 30px top corners and the 40x5 grab handle.
 const DrawerOverlay = React.forwardRef<
   React.ElementRef<typeof DrawerPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <DrawerPrimitive.Overlay
     ref={ref}
-    className={cn('fixed inset-0 z-50 bg-black/80', className)}
+    className={cn('fixed inset-0 z-50 lw-scrim', className)}
     {...props}
   />
 ))
@@ -44,12 +46,15 @@ const DrawerContent = React.forwardRef<
     <DrawerPrimitive.Content
       ref={ref}
       className={cn(
-        'fixed inset-x-0 bottom-0 z-50 mt-24 flex h-auto flex-col rounded-t-[10px] border bg-background',
+        'fixed inset-x-0 bottom-0 z-50 mx-auto mt-24 flex h-auto w-full max-w-[460px] flex-col rounded-t-4xl text-foreground lw-dialog',
         className
       )}
       {...props}
     >
-      <div className="mx-auto mt-4 h-2 w-[100px] rounded-full bg-muted" />
+      <div
+        aria-hidden
+        className="mx-auto mt-4 h-[5px] w-10 shrink-0 rounded-xs bg-white/22"
+      />
       {children}
     </DrawerPrimitive.Content>
   </DrawerPortal>
@@ -61,7 +66,10 @@ const DrawerHeader = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn('grid gap-1.5 p-4 text-center sm:text-left', className)}
+    className={cn(
+      'grid gap-2 px-[26px] pb-4 pt-[18px] text-center sm:text-left',
+      className
+    )}
     {...props}
   />
 )
@@ -72,7 +80,10 @@ const DrawerFooter = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn('mt-auto flex flex-col gap-2 p-4', className)}
+    className={cn(
+      'mt-auto flex flex-col gap-2.5 px-[26px] pb-[max(26px,env(safe-area-inset-bottom))] pt-4',
+      className
+    )}
     {...props}
   />
 )
@@ -85,7 +96,7 @@ const DrawerTitle = React.forwardRef<
   <DrawerPrimitive.Title
     ref={ref}
     className={cn(
-      'text-lg font-semibold leading-none tracking-tight',
+      'text-[19px] font-semibold leading-tight tracking-tight',
       className
     )}
     {...props}
@@ -99,7 +110,10 @@ const DrawerDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DrawerPrimitive.Description
     ref={ref}
-    className={cn('text-sm text-muted-foreground', className)}
+    className={cn(
+      'text-[14.5px] leading-normal text-muted-foreground',
+      className
+    )}
     {...props}
   />
 ))

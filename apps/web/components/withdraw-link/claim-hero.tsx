@@ -1,6 +1,7 @@
 'use client'
 
-import { Clock, Zap } from 'lucide-react'
+import { Clock } from 'lucide-react'
+import { amountSizeClass } from '@/components/wallet/shared/amount-display'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/client/i18n'
 
@@ -15,7 +16,12 @@ function formatRemaining(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
 }
 
-/** Amount, the sender's note and (while claimable) a live countdown. */
+/**
+ * The page's hero, the one centred block: an eyebrow, the amount as the
+ * largest thing on screen, the sender's note and (while claimable) a live
+ * countdown that turns to the warning colour, clock and words kept, in its
+ * last five minutes.
+ */
 export function ClaimHero({
   amountSats,
   description,
@@ -30,28 +36,33 @@ export function ClaimHero({
 }) {
   const t = useT().withdrawLink
   const urgent = remainingMs !== null && remainingMs < 5 * 60_000
+  const amount = amountSats.toLocaleString()
 
   return (
     <div
       className={cn(
-        'flex flex-col items-center gap-3 text-center transition-opacity duration-500',
+        'flex flex-col items-center text-center transition-opacity duration-300',
         dimmed && 'opacity-60'
       )}
     >
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-        <Zap className="size-3.5 fill-current" aria-hidden />
-        {t.eyebrow}
-      </span>
+      <p className="lw-label lw-label-slashes">{t.eyebrow}</p>
 
-      <p className="flex items-baseline gap-2 tabular-nums">
-        <span className="text-6xl font-semibold leading-none tracking-tight text-foreground">
-          {amountSats.toLocaleString()}
+      <p className="mt-5 flex max-w-full items-baseline justify-center gap-2">
+        <span
+          className={cn(
+            'lw-balance whitespace-nowrap text-foreground',
+            amountSizeClass(amount)
+          )}
+        >
+          {amount}
         </span>
-        <span className="text-xl text-muted-foreground">{t.sats}</span>
+        <span className="shrink-0 text-xl font-medium text-muted-foreground">
+          {t.sats}
+        </span>
       </p>
 
       {description && (
-        <p className="max-w-xs text-balance text-sm text-muted-foreground">
+        <p className="mt-3 max-w-xs text-balance text-[15px] leading-snug text-muted-foreground">
           “{description}”
         </p>
       )}
@@ -59,8 +70,8 @@ export function ClaimHero({
       {remainingMs !== null && (
         <p
           className={cn(
-            'inline-flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground transition-colors',
-            urgent && 'text-amber-500'
+            'mt-4 inline-flex items-center gap-1.5 text-[13px] tabular-nums',
+            urgent ? 'text-warning' : 'text-subtle'
           )}
           role="timer"
           aria-live="off"

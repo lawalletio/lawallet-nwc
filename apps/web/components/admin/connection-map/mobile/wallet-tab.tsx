@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { cn } from '@/lib/utils'
 import { truncateHex } from '@/lib/client/format'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import type { WalletAddress } from '@/lib/client/hooks/use-wallet-addresses'
@@ -39,7 +40,7 @@ export function WalletTab({ wallets, addresses, cards, onOpenDetail }: Props) {
   }
 
   return (
-    <ul className="flex flex-col gap-3">
+    <ul className="stagger-in flex flex-col gap-2.5">
       {wallets.map(w => {
         // Same binding logic as WalletDetailBody / buildGraph.
         const boundLas = addresses.filter(a => {
@@ -53,62 +54,66 @@ export function WalletTab({ wallets, addresses, cards, onOpenDetail }: Props) {
             <button
               type="button"
               onClick={() => onOpenDetail(w.id)}
-              className="flex w-full flex-col gap-3 rounded-lg border border-border bg-card px-3 py-3 text-left transition-colors hover:bg-muted/40"
+              className="lw-card flex w-full flex-col gap-4 rounded-2xl p-4 text-left transition-transform active:scale-[0.985] active:duration-80"
             >
               {/* Identity + balance */}
-              <div className="flex items-center gap-2">
-                <Wallet className="size-4 shrink-0 text-amber-400" />
-                <span className="flex min-w-0 flex-1 items-center gap-1 text-sm font-medium">
-                  <span className="truncate">{w.name}</span>
-                  {w.isDefault && (
-                    <Star
-                      className="size-3 shrink-0 fill-amber-400 text-amber-400"
-                      aria-label="Primary"
-                    />
+              <div className="flex w-full items-center gap-3">
+                <span
+                  className={cn(
+                    'grid size-[38px] shrink-0 place-items-center rounded-full bg-white/8',
+                    w.status === 'DISABLED' && 'text-subtle',
+                    w.status === 'REVOKED' && 'bg-danger/14 text-danger'
                   )}
+                >
+                  <Wallet className="size-4" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex items-center gap-1 text-[15px] font-semibold leading-tight">
+                    <span className="truncate">{w.name}</span>
+                    {w.isDefault && (
+                      <Star
+                        className="size-3 shrink-0 fill-tone-light text-tone-light"
+                        aria-label="Primary"
+                      />
+                    )}
+                  </span>
+                  <span className="lw-label mt-1.5 truncate text-[10px] text-subtle">
+                    {w.type} · {w.status.toLowerCase()}
+                  </span>
                 </span>
                 <WalletLiveBalance walletId={isLive ? w.id : null} size="sm" />
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <Badge variant="outline" className="text-[10px] font-normal">
-                  {w.type}
-                </Badge>
-                <Badge variant="outline" className="text-[10px] font-normal">
-                  {w.status}
-                </Badge>
-              </div>
-
               {/* Bound entities */}
               {boundLas.length === 0 && boundCards.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
+                <p className="border-t pt-3 text-[13px] text-subtle lw-hairline">
                   Nothing bound yet.
                 </p>
               ) : (
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap gap-1.5 border-t pt-3 lw-hairline">
                   {boundLas.map(a => (
-                    <span
+                    <Badge
                       key={`la:${a.username}`}
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                      variant="secondary"
+                      className="max-w-full font-medium"
                     >
-                      <AtSign className="size-3 shrink-0 text-emerald-400" />
-                      <span className="truncate text-foreground">
-                        {a.username}
-                      </span>
-                    </span>
+                      <AtSign className="size-3 shrink-0 text-lw-lightning-light" />
+                      <span className="truncate">{a.username}</span>
+                    </Badge>
                   ))}
                   {boundCards.map(c => (
-                    <span
+                    <Badge
                       key={`card:${c.id}`}
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                      variant="secondary"
+                      className="max-w-full font-medium"
                     >
-                      <CreditCard className="size-3 shrink-0 text-sky-400" />
-                      <span className="truncate text-foreground">
+                      <CreditCard className="size-3 shrink-0" />
+                      <span className="truncate">
                         {c.title ??
                           c.lightningAddress?.username ??
                           truncateHex(c.id)}
                       </span>
-                    </span>
+                    </Badge>
                   ))}
                 </div>
               )}
@@ -143,20 +148,25 @@ function EmptyWalletsState() {
 
   if (!lncurlEnabled) {
     return (
-      <p className="px-1 py-8 text-center text-sm text-muted-foreground">
-        No remote wallets yet.
-      </p>
+      <div className="flex flex-col items-center gap-3 px-1 py-12 text-center">
+        <span className="grid size-11 place-items-center rounded-full bg-white/8 text-muted-foreground">
+          <Wallet className="size-5" />
+        </span>
+        <p className="text-sm text-muted-foreground">No remote wallets yet.</p>
+      </div>
     )
   }
 
   return (
-    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border bg-card/40 px-4 py-8 text-center">
-      <Wallet className="size-6 text-muted-foreground" />
-      <p className="text-sm text-muted-foreground">
+    <div className="flex flex-col items-center gap-4 rounded-2xl border border-dashed border-input bg-white/3 px-5 py-9 text-center">
+      <span className="grid size-11 place-items-center rounded-full bg-white/8 text-muted-foreground">
+        <Wallet className="size-5" />
+      </span>
+      <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
         No wallet yet. Spin up a free disposable LNCurl wallet to start
         receiving.
       </p>
-      <Button className="gap-2" onClick={handleCreate} disabled={loading}>
+      <Button onClick={handleCreate} disabled={loading}>
         {loading ? <Spinner className="size-4" /> : <Plus className="size-4" />}
         Create LNCurl wallet
       </Button>

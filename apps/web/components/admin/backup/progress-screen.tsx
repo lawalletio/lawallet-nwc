@@ -1,6 +1,7 @@
 'use client'
 
 import { type ReactNode, useEffect, useState } from 'react'
+import { FileArchive } from 'lucide-react'
 import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 
@@ -31,9 +32,20 @@ export function ProgressScreen({
   }, [statuses.length])
 
   return (
-    <div className="flex flex-col items-center gap-6 py-16 text-center animate-in fade-in duration-300">
-      <div className="text-primary">{icon ?? <Spinner size={24} />}</div>
-      <h2 className="text-lg font-semibold">{title}</h2>
+    <div className="flex animate-fade flex-col items-center gap-6 py-16 text-center">
+      {/* One loop per screen: the spinner while a real bar fills, a still
+          mark while the indeterminate bar is the thing that moves. */}
+      <div className="grid size-16 place-items-center rounded-full bg-primary/16 text-tone-light">
+        {icon ??
+          (mode === 'determinate' ? (
+            <Spinner size={24} />
+          ) : (
+            <FileArchive aria-hidden className="size-6" />
+          ))}
+      </div>
+      <h2 className="text-2xl font-extrabold leading-tight tracking-[-0.03em]">
+        {title}
+      </h2>
 
       {mode === 'determinate' ? (
         <Progress
@@ -43,20 +55,17 @@ export function ProgressScreen({
         />
       ) : (
         <>
-          <div className="relative h-1 w-64 overflow-hidden rounded-full bg-muted motion-reduce:hidden">
-            <div className="absolute inset-y-0 w-1/3 rounded-full bg-linear-to-r from-transparent via-primary to-transparent animate-progress-indeterminate" />
+          <div className="relative h-2 w-64 overflow-hidden rounded-pill bg-white/10 motion-reduce:hidden">
+            <div className="absolute inset-y-0 w-1/3 animate-progress-indeterminate rounded-pill bg-linear-to-r from-transparent via-primary to-transparent" />
           </div>
-          <div className="hidden motion-reduce:block">
+          <div className="hidden text-tone-light motion-reduce:block">
             <Spinner size={16} />
           </div>
         </>
       )}
 
       <p aria-live="polite" className="h-5 text-sm text-muted-foreground">
-        <span
-          key={index}
-          className="inline-block animate-in fade-in duration-300"
-        >
+        <span key={index} className="inline-block animate-fade">
           {statuses[index]}
         </span>
       </p>

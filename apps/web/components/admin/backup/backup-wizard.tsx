@@ -1,9 +1,10 @@
 'use client'
 
 import { useState } from 'react'
-import { CheckCircle2, Download, Lock, ShieldAlert } from 'lucide-react'
+import { AlertCircle, Check, Download, Lock, ShieldAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -84,30 +85,40 @@ export function BackupWizard({ onClose }: { onClose: () => void }) {
       {step === 'select' && (
         <div
           key="select"
-          className="space-y-6 animate-in fade-in slide-in-from-right-6 duration-300 motion-reduce:animate-none"
+          className="animate-in space-y-7 duration-300 ease-out fade-in slide-in-from-right-6"
         >
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold">Create a backup</h1>
-            <p className="text-sm text-muted-foreground">
+          <div className="space-y-2">
+            <p className="lw-label lw-label-slashes">Backup</p>
+            <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.03em]">
+              Create a backup.
+            </h1>
+            <p className="max-w-prose text-[15px] leading-relaxed text-muted-foreground">
               Choose what to include. Everything is exported with its
               relationships intact.
             </p>
           </div>
 
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-700 dark:text-amber-300">
-            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+          <Alert
+            variant="warning"
+            role="status"
+            className="text-sm leading-relaxed"
+          >
+            <ShieldAlert aria-hidden className="size-4" />
             <p>
               This archive contains sensitive secrets (wallet connections, card
               keys, tokens). Store it securely — or encrypt it below.
             </p>
-          </div>
+          </Alert>
 
           <CategorySelector selected={selected} onToggle={toggle} />
 
-          <div className="space-y-3 rounded-lg border p-4">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="encrypt" className="flex items-center gap-2">
-                <Lock className="size-4" />
+          <div className="lw-inset space-y-4 rounded-xl p-4">
+            <div className="flex items-center justify-between gap-4">
+              <Label
+                htmlFor="encrypt"
+                className="flex items-center gap-2.5 text-[15px] font-semibold"
+              >
+                <Lock aria-hidden className="size-4 text-tone-light" />
                 Encrypt with a password
               </Label>
               <Switch
@@ -117,9 +128,12 @@ export function BackupWizard({ onClose }: { onClose: () => void }) {
               />
             </div>
             {encrypt && (
-              <div className="grid gap-3 animate-in fade-in slide-in-from-top-2 duration-200 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="pw" className="text-xs">
+              <div className="grid animate-field-in gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label
+                    htmlFor="pw"
+                    className="text-[13px] text-muted-foreground"
+                  >
                     Password
                   </Label>
                   <Input
@@ -130,8 +144,11 @@ export function BackupWizard({ onClose }: { onClose: () => void }) {
                     placeholder="At least 8 characters"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pw2" className="text-xs">
+                <div className="space-y-2">
+                  <Label
+                    htmlFor="pw2"
+                    className="text-[13px] text-muted-foreground"
+                  >
                     Confirm
                   </Label>
                   <Input
@@ -143,12 +160,14 @@ export function BackupWizard({ onClose }: { onClose: () => void }) {
                   />
                 </div>
                 {password.length > 0 && password.length < MIN_PASSWORD && (
-                  <p className="text-xs text-destructive sm:col-span-2">
+                  <p className="flex items-center gap-1.5 text-[13px] text-danger sm:col-span-2">
+                    <AlertCircle aria-hidden className="size-3.5 shrink-0" />
                     Password must be at least {MIN_PASSWORD} characters.
                   </p>
                 )}
                 {confirmPassword.length > 0 && password !== confirmPassword && (
-                  <p className="text-xs text-destructive sm:col-span-2">
+                  <p className="flex items-center gap-1.5 text-[13px] text-danger sm:col-span-2">
+                    <AlertCircle aria-hidden className="size-3.5 shrink-0" />
                     Passwords don’t match.
                   </p>
                 )}
@@ -156,12 +175,12 @@ export function BackupWizard({ onClose }: { onClose: () => void }) {
             )}
           </div>
 
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={onClose}>
+          <div className="flex justify-end gap-2.5">
+            <Button variant="secondary" onClick={onClose}>
               Cancel
             </Button>
             <Button onClick={handleGenerate} disabled={!canGenerate}>
-              <Download className="mr-2 size-4" />
+              <Download />
               Create backup
             </Button>
           </div>
@@ -185,22 +204,28 @@ export function BackupWizard({ onClose }: { onClose: () => void }) {
       {step === 'done' && exported && (
         <div
           key="done"
-          className="flex flex-col items-center gap-5 py-10 text-center animate-in fade-in slide-in-from-bottom-4 duration-500"
+          className="flex animate-fade-in flex-col items-center gap-6 py-10 text-center"
         >
-          <CheckCircle2 className="size-14 text-emerald-500 animate-in zoom-in-50 duration-500 motion-reduce:animate-none" />
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold">Backup ready</h1>
-            <p className="text-sm text-muted-foreground">
+          <span className="grid size-16 animate-pop place-items-center rounded-full bg-success/14 text-success">
+            <Check aria-hidden className="size-8" strokeWidth={2.5} />
+          </span>
+          <div className="space-y-2">
+            <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.03em]">
+              Backup ready.
+            </h1>
+            <p className="text-[15px] leading-relaxed text-muted-foreground">
               Your download should have started. Keep this file somewhere safe.
             </p>
-            <p className="text-xs text-muted-foreground">{exported.filename}</p>
+            <p className="break-all font-mono text-xs text-subtle">
+              {exported.filename}
+            </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-center gap-2.5">
             <Button
-              variant="outline"
+              variant="secondary"
               onClick={() => downloadBlob(exported.blob, exported.filename)}
             >
-              <Download className="mr-2 size-4" />
+              <Download />
               Download again
             </Button>
             <Button onClick={onClose}>Done</Button>

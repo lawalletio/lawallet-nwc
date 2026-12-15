@@ -49,36 +49,34 @@ export function ConflictRow({
   onChange: (strategy: BackupResolutionStrategy) => void
 }) {
   return (
-    <div className="space-y-2.5 rounded-md border p-3">
-      <p className="text-sm">{conflict.message}</p>
+    <div className="lw-inset space-y-3.5 rounded-xl p-4">
+      <p className="text-sm leading-relaxed text-foreground">
+        {conflict.message}
+      </p>
       <RadioGroup
         value={value}
         onValueChange={next => onChange(next as BackupResolutionStrategy)}
-        className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-4"
+        className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:gap-x-5"
       >
         {conflict.allowedStrategies.map(strategy => (
-          <div key={strategy} className="flex items-start gap-2">
+          <div key={strategy} className="flex items-start gap-2.5">
             <RadioGroupItem
               value={strategy}
               id={`${conflict.id}-${strategy}`}
-              className="mt-0.5"
             />
             <Label
               htmlFor={`${conflict.id}-${strategy}`}
-              className="flex cursor-pointer flex-col gap-0.5 text-sm font-normal"
+              className="flex cursor-pointer flex-col gap-1 pt-0.5 text-sm font-normal leading-snug"
             >
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-2 font-medium">
                 {STRATEGY_LABEL[strategy]}
                 {strategy === conflict.suggestedStrategy && (
-                  <Badge
-                    variant="outline"
-                    className="px-1.5 py-0 text-[10px] leading-4"
-                  >
+                  <Badge variant="tone" className="h-5 px-2 text-[11px]">
                     Recommended
                   </Badge>
                 )}
               </span>
-              <span className="text-xs text-muted-foreground">
+              <span className="text-[13px] text-muted-foreground">
                 {strategyHintFor(conflict, strategy)}
               </span>
             </Label>

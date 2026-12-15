@@ -63,9 +63,9 @@ export function AccountTransferredDialog() {
       }}
     >
       <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <div className="mx-auto grid size-12 place-items-center rounded-full bg-destructive/10">
-            <ShieldAlert className="size-6 text-destructive" />
+        <DialogHeader className="text-center">
+          <div className="mx-auto mb-2 grid size-14 place-items-center rounded-full bg-danger/14 text-danger">
+            <ShieldAlert className="size-7" aria-hidden />
           </div>
           <DialogTitle className="text-center">{t.title}</DialogTitle>
           <DialogDescription className="text-center">
@@ -73,11 +73,9 @@ export function AccountTransferredDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-2xl bg-card p-4 text-sm">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t.moved}
-          </p>
-          <ul className="mt-2 space-y-1">
+        <div className="lw-inset rounded-2xl p-4 text-sm">
+          <p className="lw-label">{t.moved}</p>
+          <ul className="mt-3 space-y-1.5">
             {notice.lightningAddresses.map(address => (
               <li
                 key={address}
@@ -92,10 +90,13 @@ export function AccountTransferredDialog() {
           </ul>
         </div>
 
-        <p className="text-xs text-muted-foreground">{t.notYou}</p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {t.notYou}
+        </p>
 
         <Button
-          className="h-12 w-full"
+          size="lg"
+          className="w-full"
           disabled={loading}
           onClick={() => void handleDismiss()}
         >

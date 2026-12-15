@@ -6,6 +6,7 @@ import {
   isApiReachable,
   subscribeApiReachability
 } from '@/lib/client/api-reachability'
+import { Badge } from '@/components/ui/badge'
 import { useT } from '@/lib/client/i18n'
 
 /**
@@ -24,11 +25,11 @@ export function OfflineBadge() {
   return (
     <div role="status" aria-live="polite">
       {!reachable && (
-        <div className="flex justify-center pt-2">
-          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-500">
+        <div className="flex animate-drop justify-center pt-2">
+          <Badge variant="warning">
             <WifiOff className="size-3" aria-hidden />
             {t.shared.offlineMode}
-          </span>
+          </Badge>
         </div>
       )}
     </div>

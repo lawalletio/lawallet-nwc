@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-6065
 'use client'
 
 import * as React from 'react'
@@ -22,7 +21,14 @@ const ToggleGroup = React.forwardRef<
 >(({ className, variant, size, children, ...props }, ref) => (
   <ToggleGroupPrimitive.Root
     ref={ref}
-    className={cn('flex items-center justify-center gap-1', className)}
+    className={cn(
+      'flex items-center justify-center',
+      // Separate rimmed tiles, or one glass tray holding the segments.
+      variant === 'outline'
+        ? 'gap-2'
+        : 'gap-0.5 rounded-lg bg-white/5 p-[3px] inset-ring inset-ring-white/10',
+      className
+    )}
     {...props}
   >
     <ToggleGroupContext.Provider value={{ variant, size }}>

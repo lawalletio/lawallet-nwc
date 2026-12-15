@@ -6,9 +6,9 @@ import type { WalletPaymentCue } from '@/lib/client/hooks/use-wallet-payment-not
 import { playPaymentCueSound } from '@/lib/client/payment-sound'
 
 /**
- * Layout-level payment cue. Positioned absolutely over the wallet chrome so
- * it does not take flow space on home, receive, or any other `/wallet`
- * screen the NWC provider wraps.
+ * Layout-level payment cue. Drops in over the screen's header, like a toast,
+ * positioned absolutely so it does not take flow space on home, receive, or
+ * any other `/wallet` screen the NWC provider wraps.
  */
 export function WalletPaymentNoticeOverlay({
   cue
@@ -23,7 +23,7 @@ export function WalletPaymentNoticeOverlay({
   if (!cue) return null
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-16 z-30 flex justify-center px-4">
+    <div className="pointer-events-none absolute inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-30 flex justify-center px-4">
       <PaymentNotice
         key={cue.id}
         cue={cue}

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Puzzle, QrCode, Wallet } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useAuth } from '@/components/admin/auth-context'
+import { Badge } from '@/components/ui/badge'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -149,22 +150,20 @@ export function WalletPicker({
     insufficient
   } = payment
   return (
-    <div className="space-y-1.5">
+    <div className="flex flex-col gap-2">
       <Label>Pay from</Label>
       {walletsLoading && !wallets ? (
-        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-[50px] w-full rounded-xl" />
       ) : (
         <Select value={method ?? undefined} onValueChange={setMethod}>
-          <SelectTrigger className="h-11">
+          <SelectTrigger>
             <SelectValue placeholder="Choose how to pay" />
           </SelectTrigger>
           <SelectContent>
             {payable.length > 0 && (
               <>
                 <SelectGroup>
-                  <SelectLabel className="text-xs font-medium text-muted-foreground">
-                    Remote wallets
-                  </SelectLabel>
+                  <SelectLabel>Remote wallets</SelectLabel>
                   {payable.map(w => (
                     <SelectItem
                       key={w.id}
@@ -172,13 +171,12 @@ export function WalletPicker({
                       className="[&>span:last-child]:flex-1"
                     >
                       <span className="flex items-center gap-2">
-                        <Wallet className="size-4 text-muted-foreground" />
+                        <Wallet
+                          className="size-4 text-muted-foreground"
+                          aria-hidden
+                        />
                         {w.name}
-                        {w.isDefault && (
-                          <span className="rounded bg-primary/10 px-1.5 text-[10px] font-medium uppercase text-primary">
-                            Primary
-                          </span>
-                        )}
+                        {w.isDefault && <Badge variant="tone">Primary</Badge>}
                         <WalletBalance id={w.id} />
                       </span>
                     </SelectItem>
@@ -188,20 +186,24 @@ export function WalletPicker({
               </>
             )}
             <SelectGroup>
-              <SelectLabel className="text-xs font-medium text-muted-foreground">
-                Pay from this device
-              </SelectLabel>
+              <SelectLabel>Pay from this device</SelectLabel>
               {hasWebLn && (
                 <SelectItem value={WEBLN}>
                   <span className="flex items-center gap-2">
-                    <Puzzle className="size-4 text-muted-foreground" />
+                    <Puzzle
+                      className="size-4 text-muted-foreground"
+                      aria-hidden
+                    />
                     Browser extension
                   </span>
                 </SelectItem>
               )}
               <SelectItem value={INVOICE}>
                 <span className="flex items-center gap-2">
-                  <QrCode className="size-4 text-muted-foreground" />
+                  <QrCode
+                    className="size-4 text-muted-foreground"
+                    aria-hidden
+                  />
                   Show invoice
                 </span>
               </SelectItem>
@@ -212,8 +214,8 @@ export function WalletPicker({
       {selectedWallet && (
         <p
           className={cn(
-            'text-xs',
-            insufficient ? 'text-destructive' : 'text-muted-foreground'
+            'text-xs tabular-nums',
+            insufficient ? 'text-danger' : 'text-subtle'
           )}
         >
           {balance?.balanceSats != null && balance.reachable !== false
@@ -226,7 +228,7 @@ export function WalletPicker({
           No NWC wallet connected.{' '}
           <Link
             href="/admin/remote-wallets"
-            className="text-primary underline underline-offset-2"
+            className="font-medium text-tone-light underline-offset-4 hover:underline"
           >
             Connect one
           </Link>
@@ -244,7 +246,7 @@ export function WalletPicker({
 function WalletBalance({ id }: { id: string }) {
   const { data } = useRemoteWalletBalance(id)
   return (
-    <span className="ml-auto hidden pl-4 text-xs tabular-nums text-muted-foreground in-[[role=option]]:inline">
+    <span className="ml-auto hidden pl-4 text-xs font-normal tabular-nums text-muted-foreground in-[[role=option]]:inline">
       {data == null
         ? '…'
         : data.reachable === false
@@ -257,23 +259,23 @@ function WalletBalance({ id }: { id: string }) {
 /** The order invoice as a QR, for paying from any Lightning wallet. */
 function InvoiceQr({ bolt11 }: { bolt11: string }) {
   return (
-    <div className="space-y-3 pt-2 animate-in fade-in zoom-in-95 duration-300">
+    <div className="flex animate-pop flex-col gap-4 pt-3">
       {/* White tile keeps it scannable on the dark theme; uppercase packs
           bolt11 into denser modules. */}
       <a
         href={`lightning:${bolt11}`}
-        className="mx-auto block w-fit rounded-xl bg-white p-3"
+        className="mx-auto block w-fit rounded-3xl bg-white p-4"
         aria-label="Open invoice in a Lightning wallet"
       >
         <QRCodeSVG value={bolt11.toUpperCase()} size={208} level="M" />
       </a>
       <div className="flex items-center gap-2">
-        <code className="flex-1 truncate rounded-md bg-background px-2 py-1.5 font-mono text-xs">
+        <code className="min-w-0 flex-1 truncate rounded-xl bg-white/5 px-4 py-3 font-mono text-xs inset-ring inset-ring-input">
           {bolt11}
         </code>
         <CopyButton value={bolt11} label="Invoice" variant="secondary" />
       </div>
-      <p className="text-center text-xs text-muted-foreground">
+      <p className="text-center text-xs leading-relaxed text-subtle">
         Scan with any Lightning wallet. This page updates once the provider sees
         the payment.
       </p>

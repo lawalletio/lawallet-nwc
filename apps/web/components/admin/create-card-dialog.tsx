@@ -2,9 +2,8 @@
 
 import React, { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Plus, Nfc } from 'lucide-react'
+import { CircleAlert, Plus, Nfc } from 'lucide-react'
 import { toast } from 'sonner'
-import { cn } from '@/lib/utils'
 import {
   Dialog,
   DialogContent,
@@ -119,20 +118,20 @@ export function CreateCardDialog({ onSuccess }: CreateCardDialogProps) {
     >
       <DialogTrigger asChild>
         <Button size="sm">
-          <Plus className="mr-2 size-4" />
-          Add Card
+          <Plus />
+          Add card
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>Create New Card</DialogTitle>
+            <DialogTitle>Create new card</DialogTitle>
             <DialogDescription>
               Add a new BoltCard to the system.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-4 py-4">
+          <div className="flex flex-col gap-5 py-5">
             <div className="space-y-2">
               <Label htmlFor="card-id">Card ID</Label>
               <div className="flex items-center gap-2">
@@ -153,30 +152,33 @@ export function CreateCardDialog({ onSuccess }: CreateCardDialogProps) {
                   spellCheck={false}
                   disabled={loading}
                   aria-invalid={cardIdInvalid || undefined}
-                  className={cn(
-                    cardIdInvalid &&
-                      'border-destructive focus-visible:ring-destructive'
-                  )}
+                  className="font-mono"
                 />
+                {/* 50px to sit flush with the field beside it. */}
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="icon"
+                  className="size-[50px] shrink-0"
                   onClick={handleNfcClick}
                   disabled={loading}
                   aria-label="Scan NFC card"
                   title="Scan NFC card"
                 >
-                  <Nfc className="size-4" />
+                  <Nfc />
                 </Button>
               </div>
               {cardIdInvalid ? (
-                <p className="text-xs text-destructive">
+                <p className="flex animate-field-in items-start gap-1.5 text-xs text-danger">
+                  <CircleAlert
+                    className="mt-px size-3.5 shrink-0"
+                    aria-hidden
+                  />
                   Enter a 4- or 7-byte hex UID (e.g. 04:AB:CD:EF:12:34:56 or
                   04ABCDEF123456).
                 </p>
               ) : (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-subtle">
                   The NFC card UID in hex format — colons optional.
                 </p>
               )}
@@ -204,7 +206,7 @@ export function CreateCardDialog({ onSuccess }: CreateCardDialogProps) {
                 <DesignImage
                   src={selectedDesign.image}
                   alt={selectedDesign.description || 'Card design'}
-                  className="mt-3"
+                  className="mx-auto mt-4 w-full max-w-[280px] animate-fade"
                 />
               )}
             </div>
@@ -225,11 +227,11 @@ export function CreateCardDialog({ onSuccess }: CreateCardDialogProps) {
             >
               {loading ? (
                 <>
-                  <Spinner size={16} className="mr-2" />
+                  <Spinner size={16} />
                   Creating...
                 </>
               ) : (
-                'Create Card'
+                'Create card'
               )}
             </Button>
           </DialogFooter>

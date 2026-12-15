@@ -2,6 +2,7 @@ import type { scan as En } from '../en/scan'
 
 export const scan: typeof En = {
   title: 'Escanear',
+  tagline: 'Escanea. Paga lo que sea.',
   foreignCard: (cardHost, here) =>
     `Esta tarjeta pertenece a ${cardHost}, no a ${here}. Ábrela allí para activarla.`,
   differentCommunity: 'Otra comunidad',

@@ -15,10 +15,9 @@ const RECOVERY_DELAY_MS = 9_000
 const RECOVERY_COOLDOWN_MS = 30_000
 
 /**
- * Full-screen branded loading state shown while the wallet hydrates. Replaces
- * the bare spinner with the community isotype, an indeterminate progress bar,
- * and the app version — so a cold launch reads as "the app is starting" rather
- * than a generic wait.
+ * Full-screen branded loading state shown while the wallet hydrates: the
+ * community isotype on Night over an indeterminate progress bar — so a cold
+ * launch reads as "the app is starting" rather than a generic wait.
  */
 export function WalletLoadingScreen() {
   const t = useT()
@@ -56,15 +55,17 @@ export function WalletLoadingScreen() {
     return () => window.clearTimeout(timer)
   }, [])
 
+  // Night, the isotype, one quiet loop. The version sits at the foot for a
+  // support report from a launch that never finishes.
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-background px-8">
-      <div className="relative flex size-20 items-center justify-center overflow-hidden rounded-3xl bg-card">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center gap-8 bg-background px-8">
+      <div className="relative size-16 animate-fade">
         <Image
           src={isotypo}
           alt=""
           fill
-          sizes="80px"
-          className="object-contain p-3"
+          sizes="64px"
+          className="object-contain"
           unoptimized
           priority
         />
@@ -73,12 +74,14 @@ export function WalletLoadingScreen() {
       <div
         role="progressbar"
         aria-label={t.common.loading}
-        className="h-1 w-40 overflow-hidden rounded-full bg-card"
+        className="h-[3px] w-24 overflow-hidden rounded-pill bg-white/10"
       >
-        <div className="h-full w-1/3 rounded-full bg-(--theme-300) animate-progress-indeterminate" />
+        <div className="h-full w-1/3 animate-progress-indeterminate rounded-pill bg-primary" />
       </div>
 
-      <p className="text-xs text-muted-foreground">v{APP_VERSION}</p>
+      <p className="absolute inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom))] text-center font-mono text-xs text-subtle">
+        v{APP_VERSION}
+      </p>
     </div>
   )
 }

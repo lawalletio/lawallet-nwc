@@ -7,16 +7,16 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
-  Copy,
-  Zap
+  Copy
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
+import { BrandSymbol } from '@/components/ui/brand-symbol'
 import { cn } from '@/lib/utils'
 
 /**
  * Centered Lightning Address display: a pill that copies the address on click
- * (the trailing icon flips to a check / red alert for 3s), with the username as
+ * (the trailing icon flips to a check / alert for 3s), with the username as
  * the predominant part and the `@`/domain de-emphasized in their own colors.
  *
  * Shared between the admin dashboard (`/admin`) and the per-address edit page
@@ -62,7 +62,7 @@ export function LightningAddressHero({
   const domainPart = atIndex >= 0 ? displayAddress.slice(atIndex + 1) : ''
 
   // Reflect the copy outcome in the trailing icon for 3s: check on success,
-  // a red alert on failure.
+  // an alert on failure.
   function markCopyResult(result: 'copied' | 'error') {
     setCopyState(result)
     if (copiedTimer.current) clearTimeout(copiedTimer.current)
@@ -115,36 +115,35 @@ export function LightningAddressHero({
   }
 
   return (
-    <div className="flex w-full flex-col items-center gap-2 text-center">
-      {label && (
-        <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-          {label}
-        </p>
-      )}
+    <div className="flex w-full flex-col items-center gap-3 text-center">
+      {label && <p className="lw-label">{label}</p>}
       <button
         type="button"
         onClick={handleClick}
         aria-label="Copy your Lightning Address"
-        className="group inline-flex max-w-full items-center gap-2.5 rounded-full border border-border bg-card px-5 py-2.5 text-foreground shadow-xs transition-colors hover:border-ring hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="lw-glass group inline-flex h-14 max-w-full items-center gap-3 rounded-pill px-5 text-foreground transition-[transform,translate,scale,rotate,background-color] hover:bg-white/10 active:scale-[0.96] active:duration-80"
       >
-        <Zap className="size-4 shrink-0 text-yellow-500" />
+        <BrandSymbol
+          name="lightning"
+          className="size-4 text-lw-lightning-light"
+        />
         <span className="truncate text-lg tracking-tight sm:text-xl">
           <span className="font-semibold text-foreground">{namePart}</span>
           {domainPart && (
             <>
-              <span className="font-semibold text-yellow-500">@</span>
-              <span className="font-medium text-(--theme-400)">
+              <span className="font-semibold text-tone-light">@</span>
+              <span className="font-medium text-muted-foreground">
                 {domainPart}
               </span>
             </>
           )}
         </span>
-        {/* Copy → Check (success) / red alert (failure), cross-faded in place
+        {/* Copy → Check (success) / alert (failure), cross-faded in place
             so the pill width stays stable. */}
         <span className="relative size-4 shrink-0">
           <Copy
             className={cn(
-              'absolute inset-0 size-4 text-muted-foreground transition-all duration-200 group-hover:text-foreground',
+              'absolute inset-0 size-4 text-muted-foreground transition-[transform,translate,scale,rotate,opacity,color] duration-200 group-hover:text-foreground',
               copyState === 'idle'
                 ? 'scale-100 opacity-100'
                 : 'scale-75 opacity-0'
@@ -152,7 +151,7 @@ export function LightningAddressHero({
           />
           <Check
             className={cn(
-              'absolute inset-0 size-4 text-green-500 transition-all duration-200',
+              'absolute inset-0 size-4 text-success transition-[transform,translate,scale,rotate,opacity] duration-200',
               copyState === 'copied'
                 ? 'scale-100 opacity-100'
                 : 'scale-75 opacity-0'
@@ -160,7 +159,7 @@ export function LightningAddressHero({
           />
           <AlertCircle
             className={cn(
-              'absolute inset-0 size-4 text-red-500 transition-all duration-200',
+              'absolute inset-0 size-4 text-danger transition-[transform,translate,scale,rotate,opacity] duration-200',
               copyState === 'error'
                 ? 'scale-100 opacity-100'
                 : 'scale-75 opacity-0'
@@ -175,7 +174,7 @@ export function LightningAddressHero({
       {configureHref && (
         <div
           className={cn(
-            'grid w-full justify-items-center transition-all duration-300 ease-out',
+            '-mt-1 grid w-full justify-items-center transition-[grid-template-rows,opacity] duration-200 ease-out',
             showConfigure
               ? 'grid-rows-[1fr] opacity-100'
               : 'grid-rows-[0fr] opacity-0'
@@ -187,24 +186,21 @@ export function LightningAddressHero({
               tabIndex={showConfigure ? 0 : -1}
               aria-hidden={!showConfigure}
               className={cn(
-                'inline-flex items-center gap-1 pt-1 text-xs font-medium text-muted-foreground underline-offset-4 transition-transform duration-300 ease-out hover:text-foreground hover:underline',
+                'inline-flex h-8 items-center gap-1 px-2 text-[13px] font-semibold text-tone-light underline-offset-4 transition-transform duration-200 ease-out hover:underline',
                 showConfigure ? 'translate-y-0' : '-translate-y-1'
               )}
             >
               Configure
-              <ArrowRight className="size-3" />
+              <ArrowRight className="size-3.5" />
             </Link>
           </div>
         </div>
       )}
 
       {needsDomainSetup && (
-        <Badge
-          variant="secondary"
-          className="border border-yellow-500/20 bg-yellow-500/10 text-xs text-yellow-600 hover:bg-yellow-500/15 dark:text-yellow-500"
-        >
-          <AlertTriangle className="mr-1 size-3" />
-          Needs Domain setup
+        <Badge variant="warning">
+          <AlertTriangle className="size-3" />
+          Needs domain setup
         </Badge>
       )}
     </div>

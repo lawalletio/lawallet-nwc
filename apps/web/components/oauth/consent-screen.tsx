@@ -5,7 +5,8 @@ import { useSearchParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import {
   AlertTriangle,
-  CircleCheck,
+  Ban,
+  Check,
   Globe,
   LogIn,
   RefreshCw
@@ -58,7 +59,8 @@ const SWITCH_ACCOUNT_CONFIRM =
 
 const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
 
-const HEADING = 'text-center text-xl font-semibold text-foreground'
+const HEADING =
+  'text-balance text-center text-[26px] font-extrabold leading-[1.1] tracking-tight text-foreground'
 
 /**
  * Sites of the MCP hosts we know, matched on the name a local or native-app
@@ -191,12 +193,14 @@ function ConsentCard({
   details?: AuthorizeRequestDetails
 }) {
   return (
-    <main className="flex flex-1 flex-col px-4 py-8">
+    // Night with one soft light from above: the page is about LaWallet
+    // itself, so it takes the community's tone.
+    <main className="lw-backdrop-soft flex flex-1 flex-col px-4 py-8">
       {/* my-auto centres the card without clipping it on short screens */}
       <Card
         className={cn(
-          'mx-auto my-auto flex w-full max-w-md flex-col gap-5 bg-card p-6 transition-[max-width]',
-          wide && 'lg:max-w-4xl lg:p-8'
+          'animate-pop mx-auto my-auto flex w-full max-w-md flex-col gap-6 p-6 sm:p-7',
+          wide && 'lg:max-w-4xl lg:p-9'
         )}
       >
         {details ? (
@@ -213,7 +217,7 @@ function ConsentCard({
 }
 
 const ICON_TILE =
-  'flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border bg-background shadow-sm'
+  'flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/8 inset-ring inset-ring-white/14'
 
 /** This instance's mark and the connecting app's icon, linked by dots. */
 function ConnectionHeader({ details }: { details: AuthorizeRequestDetails }) {
@@ -228,10 +232,7 @@ function ConnectionHeader({ details }: { details: AuthorizeRequestDetails }) {
       </span>
       <span className="flex gap-1">
         {[0, 1, 2].map(i => (
-          <span
-            key={i}
-            className="size-1.5 rounded-full bg-muted-foreground/40"
-          />
+          <span key={i} className="size-1.5 rounded-full bg-white/30" />
         ))}
       </span>
       <ClientIcon details={details} />
@@ -265,7 +266,10 @@ function ClientIcon({ details }: { details: AuthorizeRequestDetails }) {
 
 function Loading() {
   return (
-    <div role="status" className="flex flex-col items-center gap-3 py-8">
+    <div
+      role="status"
+      className="flex flex-col items-center gap-3 py-8 text-tone-light"
+    >
       <Spinner size={24} />
       <p className="text-sm text-muted-foreground">Checking the request…</p>
     </div>
@@ -281,18 +285,18 @@ function InvalidRequest({
 }) {
   return (
     <>
-      <h1 className={HEADING}>Can&apos;t connect this app</h1>
+      <h1 className={HEADING}>Can&apos;t connect this app.</h1>
       <Alert variant="destructive">
         <AlertTriangle className="size-4" />
         <AlertTitle>This request is not valid</AlertTitle>
         <AlertDescription>
           <p className="wrap-break-word">{description}</p>
           {error && (
-            <p className="mt-1 font-mono text-xs opacity-80">{error}</p>
+            <p className="mt-1.5 font-mono text-xs text-subtle">{error}</p>
           )}
         </AlertDescription>
       </Alert>
-      <p className="text-center text-sm text-muted-foreground">
+      <p className="text-pretty text-center text-sm leading-snug text-muted-foreground">
         Nothing was authorized. Close this page and start the connection again
         from the app.
       </p>
@@ -311,11 +315,11 @@ function SignedOut({
     <>
       <h1 className={HEADING}>Connect an app</h1>
       <AppIdentity details={details} />
-      <p className="text-sm text-muted-foreground">
+      <p className="text-pretty text-[15px] leading-snug text-muted-foreground">
         Sign in to see what this app is asking for. Nothing is shared until you
         approve.
       </p>
-      <Button type="button" className="w-full" onClick={onSignIn}>
+      <Button type="button" size="lg" className="w-full" onClick={onSignIn}>
         <LogIn />
         Sign in to continue
       </Button>
@@ -330,16 +334,17 @@ function SignedOut({
 function AppIdentity({ details }: { details: AuthorizeRequestDetails }) {
   const host = details.redirectHost || details.redirectUri
   return (
-    <div className="flex items-start gap-3 rounded-lg border bg-background p-3">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-        <Globe className="size-5" />
+    <div className="lw-inset flex items-start gap-3 rounded-2xl p-4">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/8 text-tone-light">
+        <Globe aria-hidden className="size-5" />
       </span>
-      <div className="min-w-0 space-y-1">
-        <p className="text-xs text-muted-foreground">Request from</p>
-        <p className="break-all text-base font-semibold text-foreground">
+      <div className="min-w-0 space-y-2">
+        <p className="lw-label text-[11px]">Request from</p>
+        {/* Mono: an address is data, and this is the line to judge by. */}
+        <p className="break-all font-mono text-[17px] font-medium leading-tight text-foreground">
           {host}
         </p>
-        <p className="wrap-break-word text-xs text-muted-foreground">
+        <p className="wrap-break-word text-[13px] leading-snug text-muted-foreground">
           {LOOPBACK_HOST.test(host) && 'Runs on this computer. '}
           Calls itself{' '}
           {/* bdi: a client-chosen name must not reorder the text around it */}
@@ -366,23 +371,22 @@ function AccountRow({
   const name = profile?.displayName || profile?.name
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border bg-background p-3">
+    // Stacked on a phone so the name keeps the row's width.
+    <div className="lw-inset flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex min-w-0 items-center gap-3">
-        <Avatar className="size-9">
+        <Avatar className="size-10">
           {profile?.picture && <AvatarImage src={profile.picture} alt="" />}
           <AvatarFallback className="text-xs">
             {npubInitials(pubkey)}
           </AvatarFallback>
         </Avatar>
         <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">Signed in as</p>
-          <p className="truncate text-sm font-medium text-foreground">
+          <p className="text-[13px] text-muted-foreground">Signed in as</p>
+          <p className="truncate text-[15px] font-semibold text-foreground">
             {name || npub}
           </p>
           {name && (
-            <p className="truncate font-mono text-xs text-muted-foreground">
-              {npub}
-            </p>
+            <p className="truncate font-mono text-xs text-subtle">{npub}</p>
           )}
         </div>
       </div>
@@ -390,7 +394,7 @@ function AccountRow({
         type="button"
         variant="outline"
         size="sm"
-        className="shrink-0"
+        className="relative ml-[52px] shrink-0 self-start after:absolute after:-inset-[5px] sm:ml-0 sm:self-auto"
         onClick={onSwitch}
         disabled={disabled}
       >
@@ -501,13 +505,28 @@ function ConsentForm({
     return (
       <div
         role="status"
-        className="flex flex-col items-center gap-3 py-6 text-center"
+        className="flex flex-col items-center py-6 text-center"
       >
-        <CircleCheck className="size-8 text-muted-foreground" />
-        <p className="text-base font-medium text-foreground">
+        {/* The outcome as a mark and a word: green with a check when access
+            was given, quiet glass when it was refused. */}
+        <span
+          className={cn(
+            'animate-pop grid size-16 place-items-center rounded-full inset-ring',
+            done === 'approved'
+              ? 'bg-success/14 text-success inset-ring-success/40'
+              : 'bg-white/8 text-muted-foreground inset-ring-white/14'
+          )}
+        >
+          {done === 'approved' ? (
+            <Check aria-hidden strokeWidth={2.5} className="size-7" />
+          ) : (
+            <Ban aria-hidden className="size-7" />
+          )}
+        </span>
+        <p className="mt-5 text-[22px] font-extrabold leading-tight tracking-tight text-foreground">
           {done === 'approved' ? 'Access approved' : 'Request denied'}
         </p>
-        <p className="text-sm text-muted-foreground">
+        <p className="mt-2 max-w-xs text-pretty text-[15px] leading-snug text-muted-foreground">
           Returning you to the app. If nothing happens, you can close this page.
         </p>
       </div>
@@ -526,11 +545,11 @@ function ConsentForm({
 
       {/* One column on phones and tablets; side by side where there is room:
           who is asking and as whom | what it may do and with which wallets. */}
-      <div className="grid gap-5 lg:grid-cols-2 lg:gap-8">
-        <div className="flex min-w-0 flex-col gap-5">
+      <div className="grid gap-6 lg:grid-cols-2 lg:gap-9">
+        <div className="flex min-w-0 flex-col gap-3">
           <AppIdentity details={details} />
           <AccountRow onSwitch={onSwitchAccount} disabled={busy} />
-          <p className="text-xs text-muted-foreground">
+          <p className="text-pretty px-1 pt-1 text-[13px] leading-snug text-muted-foreground">
             The app will act on this LaWallet instance as you
             {role && role !== Role.USER
               ? `, with your ${role.toLowerCase()} permissions`
@@ -539,7 +558,7 @@ function ConsentForm({
           </p>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-6">
           <ScopeOptions
             legend="It will be able to"
             scopes={visible}
@@ -573,7 +592,7 @@ function ConsentForm({
                   size="sm"
                   onClick={() => void walletList.refetch()}
                 >
-                  <RefreshCw className="size-3.5" />
+                  <RefreshCw />
                   Retry
                 </Button>
               </AlertDescription>
@@ -600,16 +619,19 @@ function ConsentForm({
         </Alert>
       )}
 
-      <div className="flex flex-col gap-2 lg:ml-auto lg:w-1/2 lg:pl-4">
+      {/* One primary (Approve) beside a glass Deny, the same weight of
+          target so refusing is never the harder tap. */}
+      <div className="flex flex-col gap-3 lg:ml-auto lg:w-1/2 lg:pl-[18px]">
         {chosen.length === 0 && (
-          <p className="text-center text-xs text-muted-foreground">
+          <p className="text-center text-[13px] text-muted-foreground">
             Select at least one option to approve.
           </p>
         )}
         <div className="grid grid-cols-2 gap-3">
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
+            size="lg"
             onClick={() => void decide(false)}
             disabled={busy}
           >
@@ -618,6 +640,7 @@ function ConsentForm({
           </Button>
           <Button
             type="button"
+            size="lg"
             onClick={() => void decide(true)}
             disabled={busy || !canApprove}
           >

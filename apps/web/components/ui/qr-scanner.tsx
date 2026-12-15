@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { BrowserMultiFormatReader } from '@zxing/library'
 import { Button } from './button'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './dialog'
-import { Camera, X, AlertCircle } from 'lucide-react'
+import { AlertCircle, Camera, Loader2, ScanQrCode, X } from 'lucide-react'
 
 interface QRScannerProps {
   onScan: (result: string) => void
@@ -139,20 +139,16 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
           {children}
         </div>
       ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={handleOpen}
-          className="flex items-center gap-2"
-        >
-          <Camera className="h-4 w-4" />
+        <Button type="button" variant="outline" size="sm" onClick={handleOpen}>
+          <ScanQrCode />
           Scan QR
         </Button>
       )}
 
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="max-w-none w-screen h-screen p-0 m-0 bg-black">
+        {/* Full-bleed camera: no card, no rim. The dialog's own close button
+            is hidden because the header below carries one. */}
+        <DialogContent className="m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden rounded-none border-0 bg-black! bg-none! p-0 shadow-none! [&>button]:hidden">
           {/* Radix requires a DialogTitle+DialogDescription to be associated
               with every DialogContent; otherwise screen readers can't
               announce the dialog and Radix logs a runtime warning. The
@@ -163,47 +159,43 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
           </DialogDescription>
 
           {/* Header */}
-          <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between p-4 bg-black/50">
-            <DialogTitle className="text-white text-lg font-semibold">
-              Scan QR Code
+          <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between bg-linear-to-b from-black/70 to-transparent px-4 pb-8 pt-[calc(1rem+env(safe-area-inset-top))]">
+            <DialogTitle className="text-lg font-semibold tracking-tight text-foreground">
+              Scan QR code
             </DialogTitle>
             <Button
-              variant="ghost"
-              size="sm"
+              variant="secondary"
+              size="icon"
               onClick={handleClose}
-              className="h-8 w-8 p-0 text-white hover:bg-white/20"
+              aria-label="Close"
             >
-              <X className="h-5 w-5" />
+              <X />
             </Button>
           </div>
 
           {/* Video container */}
-          <div className="relative w-full h-full">
+          <div className="relative h-full w-full overflow-hidden">
             <video
               ref={videoRef}
-              className="w-full h-full object-cover"
+              className="h-full w-full object-cover"
               playsInline
               muted
               autoPlay
             />
 
-            {/* Scanning overlay */}
+            {/* Viewfinder: a clear window in a black 62% scrim (the window's
+                own spread shadow is the scrim, not a glow), with corner
+                brackets in the light step of the tone. */}
             {isScanning && (
-              <div className="absolute inset-0">
-                {/* Dark overlay with transparent center */}
-                <div className="absolute inset-0 bg-black/50">
-                  <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-full">
-                    <div className="w-64 h-64 border-2 border-white rounded-lg relative">
-                      {/* Corner indicators */}
-                      <div className="absolute top-0 left-0 w-6 h-6 border-t-4 border-l-4 border-primary rounded-tl-lg"></div>
-                      <div className="absolute top-0 right-0 w-6 h-6 border-t-4 border-r-4 border-primary rounded-tr-lg"></div>
-                      <div className="absolute bottom-0 left-0 w-6 h-6 border-b-4 border-l-4 border-primary rounded-bl-lg"></div>
-                      <div className="absolute bottom-0 right-0 w-6 h-6 border-b-4 border-r-4 border-primary rounded-br-lg"></div>
+              <div className="pointer-events-none absolute inset-0 animate-fade">
+                <div className="absolute left-1/2 top-1/2 size-[min(72vw,18rem)] -translate-x-1/2 -translate-y-[58%] rounded-3xl shadow-[0_0_0_100vmax_rgb(0_0_0/0.62)]">
+                  <div className="absolute -left-px -top-px size-10 rounded-tl-3xl border-l-[3px] border-t-[3px] border-tone-light" />
+                  <div className="absolute -right-px -top-px size-10 rounded-tr-3xl border-r-[3px] border-t-[3px] border-tone-light" />
+                  <div className="absolute -bottom-px -left-px size-10 rounded-bl-3xl border-b-[3px] border-l-[3px] border-tone-light" />
+                  <div className="absolute -bottom-px -right-px size-10 rounded-br-3xl border-b-[3px] border-r-[3px] border-tone-light" />
 
-                      {/* Scanning line animation */}
-                      <div className="absolute inset-x-0 top-0 h-0.5 bg-primary animate-pulse"></div>
-                    </div>
-                  </div>
+                  {/* The one thing that moves while scanning */}
+                  <div className="absolute inset-x-8 top-1/2 h-0.5 animate-pulse rounded-pill bg-tone-light" />
                 </div>
               </div>
             )}
@@ -211,12 +203,13 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
             {/* Loading state */}
             {(isInitializing || (!isScanning && !error)) && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/70">
-                <div className="text-white text-center">
-                  <Camera className="h-16 w-16 mx-auto mb-4 animate-pulse" />
-                  <p className="text-lg">
-                    {isInitializing
-                      ? 'Initializing camera...'
-                      : 'Starting camera...'}
+                <div className="flex flex-col items-center gap-4 text-center">
+                  <span className="grid size-16 place-items-center rounded-full bg-white/8 text-tone-light">
+                    <Camera className="size-7" />
+                  </span>
+                  <p className="flex items-center gap-2 text-base text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin text-tone-light" />
+                    {isInitializing ? 'Preparing camera…' : 'Starting camera…'}
                   </p>
                 </div>
               </div>
@@ -224,16 +217,22 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
 
             {/* Error state */}
             {error && (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/70">
-                <div className="text-white text-center max-w-sm mx-4">
-                  <AlertCircle className="h-16 w-16 mx-auto mb-4 text-destructive" />
-                  <p className="text-lg mb-4">Camera Error</p>
-                  <p className="text-sm mb-6 text-gray-300">{error}</p>
-                  <div className="flex gap-3">
+              <div className="absolute inset-0 flex items-center justify-center bg-black/70 px-6">
+                <div className="flex w-full max-w-sm animate-pop flex-col items-center text-center">
+                  <span className="mb-5 grid size-16 place-items-center rounded-full bg-danger/14 text-danger">
+                    <AlertCircle className="size-7" />
+                  </span>
+                  <p className="mb-2 text-xl font-semibold tracking-tight text-foreground">
+                    Couldn’t start the camera.
+                  </p>
+                  <p className="mb-7 text-[15px] leading-normal text-muted-foreground">
+                    {error}
+                  </p>
+                  <div className="flex w-full gap-3">
                     <Button
-                      variant="outline"
+                      variant="secondary"
                       onClick={handleClose}
-                      className="flex-1 bg-white/10 border-white/20 text-white hover:bg-white/20"
+                      className="flex-1"
                     >
                       Cancel
                     </Button>
@@ -242,7 +241,7 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
                       className="flex-1"
                       disabled={isInitializing}
                     >
-                      Try Again
+                      Try again
                     </Button>
                   </div>
                 </div>
@@ -252,9 +251,9 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
 
           {/* Bottom instructions */}
           {isScanning && (
-            <div className="absolute bottom-0 left-0 right-0 p-6 bg-black/50">
-              <p className="text-white text-center text-sm">
-                Position the QR code within the frame to scan
+            <div className="absolute inset-x-0 bottom-0 flex justify-center px-6 pb-[calc(2rem+env(safe-area-inset-bottom))]">
+              <p className="rounded-pill bg-black/62 px-4 py-2.5 text-center text-sm font-medium text-foreground">
+                Hold the QR code inside the frame.
               </p>
             </div>
           )}

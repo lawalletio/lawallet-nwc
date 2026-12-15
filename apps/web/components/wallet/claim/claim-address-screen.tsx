@@ -2,10 +2,16 @@
 
 import { useCallback, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, Copy, RefreshCw, Wallet } from 'lucide-react'
+import {
+  AlertCircle,
+  Check,
+  Clock,
+  Copy,
+  RefreshCw,
+  Wallet
+} from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { ScreenHeader } from '@/components/wallet/shared/screen-header'
@@ -18,6 +24,7 @@ import {
   subscribeActivationBonus
 } from '@/lib/client/activation-bonus-notice'
 import { useT } from '@/lib/client/i18n'
+import { cn } from '@/lib/utils'
 
 /**
  * Full-screen, mobile-first "claim a lightning address" flow for the wallet.
@@ -80,6 +87,17 @@ export function ClaimAddressScreen({
   const showHeader =
     flow.step !== 'success' && !(fromActivate && flow.step === 'username')
 
+  // One state at a time under the field, each with its icon and its word.
+  const usernameState = flow.formatError
+    ? 'error'
+    : flow.checking
+      ? 'checking'
+      : flow.available === false
+        ? 'error'
+        : flow.available === true
+          ? 'valid'
+          : 'idle'
+
   return (
     <div className="flex flex-1 flex-col">
       {showHeader && (
@@ -93,14 +111,12 @@ export function ClaimAddressScreen({
       {flow.step === 'username' && (
         <form
           onSubmit={flow.handleSubmit}
-          className="flex flex-1 flex-col justify-between px-6 pb-6 pt-2"
+          className="flex flex-1 flex-col justify-between gap-8 px-4 pb-6 pt-2"
         >
-          <div className="space-y-6 pt-4">
-            <div className="space-y-2">
-              <h1 className="text-2xl font-semibold text-foreground">
-                {tc.heading}
-              </h1>
-              <p className="text-sm leading-relaxed text-muted-foreground">
+          <div className="flex flex-col gap-8 pt-6">
+            <div className="flex flex-col gap-3">
+              <h1 className="lw-headline text-foreground">{tc.heading}</h1>
+              <p className="text-base leading-relaxed text-muted-foreground">
                 {fromActivate
                   ? freeBonus
                     ? tc.introActivateFree
@@ -108,45 +124,83 @@ export function ClaimAddressScreen({
                   : tc.intro}
               </p>
               {cardBonus != null && (
-                <p className="text-sm text-muted-foreground">
+                <p className="flex items-center gap-2 text-sm font-medium text-success">
+                  <Check className="size-4 shrink-0" aria-hidden />
                   {tc.cardBonus(cardBonus.toLocaleString('en-US'))}
                 </p>
               )}
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="username">{tc.username}</Label>
-              <div className="flex items-center rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
-                <Input
+            <div className="flex flex-col gap-2">
+              <Label
+                htmlFor="username"
+                className="text-[13px] font-medium text-muted-foreground"
+              >
+                {tc.username}
+              </Label>
+              {/* One field for the whole address: the username is typed, the
+              domain is given. The rim reports the state while typing. */}
+              <div
+                className={cn(
+                  'lw-field flex h-14 items-center gap-1 rounded-xl px-4',
+                  usernameState === 'valid' &&
+                    'inset-ring-[1.5px]! inset-ring-success/60',
+                  usernameState === 'error' &&
+                    'inset-ring-[1.5px]! ring-4! inset-ring-danger ring-danger/18'
+                )}
+              >
+                <input
                   id="username"
                   autoFocus
                   value={flow.username}
                   onChange={e => flow.setUsername(e.target.value.toLowerCase())}
                   placeholder="satoshi"
                   maxLength={16}
-                  className="flex-1 border-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-invalid={usernameState === 'error' || undefined}
+                  aria-describedby="username-status"
+                  className="h-full min-w-0 flex-1 bg-transparent text-lg font-medium text-foreground outline-none placeholder:font-normal placeholder:text-subtle"
                 />
-                <span className="px-3 text-sm text-muted-foreground">
+                <span className="shrink-0 truncate text-base text-muted-foreground">
                   @{flow.domain}
                 </span>
+                {usernameState === 'valid' && (
+                  <Check
+                    className="ml-1.5 size-5 shrink-0 animate-pop text-success"
+                    aria-hidden
+                  />
+                )}
+                {usernameState === 'error' && (
+                  <AlertCircle
+                    className="ml-1.5 size-5 shrink-0 animate-pop text-danger"
+                    aria-hidden
+                  />
+                )}
               </div>
-              <p className="min-h-4 text-xs">
+              <p
+                id="username-status"
+                className="flex min-h-5 items-center gap-1.5 text-[13px]"
+              >
                 {flow.formatError ? (
-                  <span className="text-destructive">{flow.formatError}</span>
+                  <span className="text-danger">{flow.formatError}</span>
                 ) : flow.checking ? (
-                  <span className="text-muted-foreground">
-                    {tc.checkingAvailability}
-                  </span>
+                  <>
+                    <Spinner size={12} className="text-muted-foreground" />
+                    <span className="text-muted-foreground">
+                      {tc.checkingAvailability}
+                    </span>
+                  </>
                 ) : flow.available === false ? (
-                  <span className="text-destructive">{tc.taken}</span>
+                  <span className="text-danger">{tc.taken}</span>
                 ) : flow.available === true ? (
-                  <span className="text-green-600 dark:text-green-500">
+                  <span className="font-medium text-success">
                     {tc.available}
                   </span>
                 ) : (
-                  <span className="text-muted-foreground">
-                    {tc.usernameHint}
-                  </span>
+                  <span className="text-subtle">{tc.usernameHint}</span>
                 )}
               </p>
             </div>
@@ -154,41 +208,44 @@ export function ClaimAddressScreen({
 
           <Button
             type="submit"
-            variant="theme"
-            className="h-12 w-full"
+            size="lg"
+            className="w-full"
             disabled={flow.submitDisabled}
           >
-            {flow.submitting && <Spinner size={16} className="mr-2" />}
+            {flow.submitting && <Spinner size={16} className="text-current" />}
             {flow.submitting ? tc.claiming : tc.claimAddress}
           </Button>
         </form>
       )}
 
       {flow.step === 'payment' && !flow.invoice && (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-6 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pb-6 text-center">
           {flow.mintError ? (
             <>
-              <div className="space-y-1">
-                <h1 className="text-xl font-semibold text-foreground">
+              <span className="flex size-16 items-center justify-center rounded-full bg-danger/14 text-danger">
+                <AlertCircle className="size-7" aria-hidden />
+              </span>
+              <div className="flex flex-col gap-2">
+                <h1 className="text-2xl font-bold tracking-tight text-foreground">
                   {tc.paymentFailedTitle}
                 </h1>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-[15px] leading-relaxed text-muted-foreground">
                   {tc.paymentFailedBody(`${flow.username}@${flow.domain}`)}
                 </p>
               </div>
-              <p className="text-sm text-muted-foreground">{flow.mintError}</p>
+              <p className="text-sm text-subtle">{flow.mintError}</p>
               <Button
-                variant="theme"
-                className="h-12 w-full"
+                size="lg"
+                className="w-full"
                 onClick={() => flow.mintInvoiceAndShowQr()}
               >
-                <RefreshCw className="mr-1.5 size-3.5" />
+                <RefreshCw />
                 {tc.tryAgain}
               </Button>
             </>
           ) : (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Spinner size={16} />
+            <div className="flex items-center gap-2.5 text-[15px] text-muted-foreground">
+              <Spinner size={16} className="text-muted-foreground" />
               {tc.generatingInvoice}
             </div>
           )}
@@ -196,12 +253,12 @@ export function ClaimAddressScreen({
       )}
 
       {flow.step === 'payment' && flow.invoice && (
-        <div className="flex flex-1 flex-col gap-5 px-6 pb-6 pt-2">
-          <div className="space-y-1 text-center">
-            <h1 className="text-xl font-semibold text-foreground">
+        <div className="flex flex-1 flex-col gap-6 px-4 pb-6 pt-4">
+          <div className="flex flex-col gap-2 text-center">
+            <h1 className="lw-balance text-[40px] text-foreground">
               {tc.payAmount(flow.invoice.amountSats)}
             </h1>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-[15px] text-muted-foreground">
               {tc.toClaim}{' '}
               <span className="font-medium text-foreground">
                 {flow.username}@{flow.domain}
@@ -210,22 +267,22 @@ export function ClaimAddressScreen({
           </div>
 
           {flow.paymentStatus === 'expired' ? (
-            <div className="flex flex-col items-center gap-3 py-2 text-center">
-              <p className="text-sm text-muted-foreground">
+            <div className="flex flex-1 flex-col items-center justify-center gap-6 text-center">
+              <span className="flex size-16 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                <Clock className="size-7" aria-hidden />
+              </span>
+              <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
                 {tc.invoiceExpired}
               </p>
-              <Button
-                variant="theme"
-                onClick={() => flow.mintInvoiceAndShowQr()}
-              >
-                <RefreshCw className="mr-1.5 size-3.5" />
+              <Button onClick={() => flow.mintInvoiceAndShowQr()}>
+                <RefreshCw />
                 {tc.newInvoice}
               </Button>
             </div>
           ) : (
             <>
               <div className="flex justify-center">
-                <div className="rounded-xl bg-white p-4 shadow-xs">
+                <div className="animate-pop rounded-3xl bg-white p-4">
                   <QRCodeSVG
                     value={flow.invoice.bolt11}
                     size={224}
@@ -235,11 +292,46 @@ export function ClaimAddressScreen({
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2">
+              <div className="flex min-h-11 flex-col items-center justify-center gap-1">
+                {flow.paymentStatus === 'waiting' && (
+                  <>
+                    <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                      {/* One spinner at a time: a manual check takes it over. */}
+                      {!flow.manualChecking && (
+                        <Spinner size={12} className="text-muted-foreground" />
+                      )}
+                      {tc.waitingPayment}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-tone-light"
+                      onClick={flow.handleManualCheck}
+                      disabled={flow.manualChecking}
+                    >
+                      {flow.manualChecking ? (
+                        <Spinner size={12} className="text-current" />
+                      ) : (
+                        <RefreshCw />
+                      )}
+                      {flow.manualChecking ? tc.checking : tc.checkNow}
+                    </Button>
+                  </>
+                )}
+                {flow.paymentStatus === 'detected' && (
+                  <div className="flex animate-pop items-center justify-center gap-2 text-sm font-medium text-success">
+                    <Check className="size-4" aria-hidden />
+                    {tc.detected}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-auto flex flex-col gap-3">
                 {flow.hasWebLn && (
                   <Button
                     type="button"
-                    variant="theme"
+                    size="lg"
                     className="w-full"
                     onClick={flow.handleWebLnPay}
                     disabled={
@@ -247,9 +339,9 @@ export function ClaimAddressScreen({
                     }
                   >
                     {flow.payingWithWallet ? (
-                      <Spinner size={16} className="mr-2" />
+                      <Spinner size={16} className="text-current" />
                     ) : (
-                      <Wallet className="mr-2 size-4" />
+                      <Wallet />
                     )}
                     {flow.payingWithWallet
                       ? tc.confirmInWallet
@@ -258,44 +350,13 @@ export function ClaimAddressScreen({
                 )}
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   className="w-full"
                   onClick={flow.handleCopy}
                 >
-                  <Copy className="mr-2 size-4" />
+                  {flow.copied ? <Check className="text-success" /> : <Copy />}
                   {flow.copied ? tc.copied : tc.copyInvoice}
                 </Button>
-              </div>
-
-              <div className="flex min-h-5 flex-col items-center gap-2">
-                {flow.paymentStatus === 'waiting' && (
-                  <>
-                    <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-                      <Spinner size={12} />
-                      {tc.waitingPayment}
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={flow.handleManualCheck}
-                      disabled={flow.manualChecking}
-                    >
-                      {flow.manualChecking ? (
-                        <Spinner size={12} className="mr-1.5" />
-                      ) : (
-                        <RefreshCw className="mr-1.5 size-3.5" />
-                      )}
-                      {flow.manualChecking ? tc.checking : tc.checkNow}
-                    </Button>
-                  </>
-                )}
-                {flow.paymentStatus === 'detected' && (
-                  <div className="flex items-center justify-center gap-2 text-xs text-green-500">
-                    <Check className="size-3.5" />
-                    {tc.detected}
-                  </div>
-                )}
               </div>
             </>
           )}
@@ -303,18 +364,18 @@ export function ClaimAddressScreen({
       )}
 
       {flow.step === 'success' && flow.claimedAddress && (
-        <div className="flex flex-1 flex-col items-center justify-between px-6 pb-6 pt-10 text-center">
-          <div className="flex w-full flex-col items-center gap-6">
-            <div className="space-y-2">
-              <h1 className="text-2xl font-semibold text-foreground">
-                {tc.claimedTitle}
-              </h1>
-              <p className="text-sm text-muted-foreground">{tc.claimedBody}</p>
+        <div className="flex flex-1 animate-fade-in flex-col items-center justify-between gap-8 px-4 pb-6 pt-12 text-center">
+          <div className="flex w-full flex-col items-center gap-8">
+            <div className="flex flex-col gap-3">
+              <h1 className="lw-headline text-foreground">{tc.claimedTitle}</h1>
+              <p className="text-base leading-relaxed text-muted-foreground">
+                {tc.claimedBody}
+              </p>
             </div>
             <SuccessHeroCard address={flow.claimedAddress} />
           </div>
 
-          <Button onClick={goToWallet} variant="theme" className="h-12 w-full">
+          <Button onClick={goToWallet} size="lg" className="w-full">
             {tc.goToWallet}
           </Button>
         </div>

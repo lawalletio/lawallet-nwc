@@ -1,19 +1,19 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Fingerprint, KeyRound } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  Fingerprint,
+  Info,
+  KeyRound,
+  ShieldAlert
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -63,6 +63,30 @@ const STEP_NUMBER: Record<Exclude<Step, 'done'>, number> = {
   preview: 2,
   resolve: 3,
   review: 4
+}
+
+// The kit's radio card: glass at rest, the tone as a tint once it is picked.
+const CHOICE_CLASS =
+  'cursor-pointer rounded-xl bg-white/5 font-normal inset-ring inset-ring-border transition-colors hover:bg-white/8 has-[[data-state=checked]]:bg-primary/12 has-[[data-state=checked]]:inset-ring has-[[data-state=checked]]:inset-ring-primary/55'
+
+/** A quiet stepper: four bars, the walked ones lit in the tone. */
+function StepBar({ current }: { current: number }) {
+  return (
+    <div className="flex flex-col gap-2.5 pr-8">
+      <p className="lw-label text-subtle">Step {current} of 4</p>
+      <div className="flex gap-1.5" aria-hidden>
+        {[1, 2, 3, 4].map(n => (
+          <span
+            key={n}
+            className={cn(
+              'h-1 flex-1 rounded-pill transition-colors duration-300',
+              n <= current ? 'bg-primary' : 'bg-white/10'
+            )}
+          />
+        ))}
+      </div>
+    </div>
+  )
 }
 
 interface MergeDialogProps {
@@ -360,11 +384,7 @@ export function MergeDialog({
             : 'sm:max-w-md'
         )}
       >
-        {step !== 'done' && (
-          <p className="text-xs font-medium text-muted-foreground">
-            Step {STEP_NUMBER[step]} of 4
-          </p>
-        )}
+        {step !== 'done' && <StepBar current={STEP_NUMBER[step]} />}
 
         {step === 'prove' && (
           <>
@@ -379,6 +399,7 @@ export function MergeDialog({
 
             {hint && (
               <Alert>
+                <Info className="size-4" aria-hidden />
                 <AlertDescription>{hint}</AlertDescription>
               </Alert>
             )}
@@ -386,11 +407,11 @@ export function MergeDialog({
             <Tabs defaultValue={initialTab} className="w-full">
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="nostr">
-                  <KeyRound className="mr-1.5 size-3.5" />
+                  <KeyRound className="size-4" aria-hidden />
                   Nostr key
                 </TabsTrigger>
                 <TabsTrigger value="passkey">
-                  <Fingerprint className="mr-1.5 size-3.5" />
+                  <Fingerprint className="size-4" aria-hidden />
                   Passkey
                 </TabsTrigger>
               </TabsList>
@@ -415,21 +436,25 @@ export function MergeDialog({
                   </p>
                   <Button
                     type="button"
-                    className="h-11 w-full"
+                    className="w-full"
                     onClick={() => void handlePasskeyProve()}
                     disabled={proving || !passkeySupported}
                   >
                     {proving ? (
                       <Spinner size={16} />
                     ) : (
-                      <Fingerprint className="size-4" />
+                      <Fingerprint aria-hidden />
                     )}
                     {proving
                       ? 'Waiting for your device…'
                       : 'Prove with passkey'}
                   </Button>
                   {!passkeySupported && (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="flex items-center gap-1.5 text-[13px] text-warning">
+                      <AlertTriangle
+                        className="size-3.5 shrink-0"
+                        aria-hidden
+                      />
                       Passkeys are not supported in this browser.
                     </p>
                   )}
@@ -450,7 +475,7 @@ export function MergeDialog({
             </DialogHeader>
 
             <div className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <MergeSideCard title="This account" side={preview.survivor} />
                 <MergeSideCard
                   title="Incoming account"
@@ -465,12 +490,14 @@ export function MergeDialog({
                     preview.blocked && !loseKey ? 'destructive' : 'default'
                   }
                 >
+                  <AlertTriangle className="size-4" aria-hidden />
                   <AlertDescription>{collision.detail}</AlertDescription>
                 </Alert>
               ))}
 
               {preview.blocked && (
                 <Alert variant="destructive">
+                  <ShieldAlert className="size-4" aria-hidden />
                   <AlertTitle>
                     {loseKey ? 'The key will be lost' : 'Merge blocked'}
                   </AlertTitle>
@@ -483,7 +510,7 @@ export function MergeDialog({
                     <Button
                       type="button"
                       size="sm"
-                      variant={loseKey ? 'outline' : 'destructive'}
+                      variant={loseKey ? 'secondary' : 'destructive'}
                       onClick={() => setLoseKey(v => !v)}
                     >
                       {loseKey ? 'Keep the key (cancel)' : 'Lose the key'}
@@ -496,7 +523,7 @@ export function MergeDialog({
             <DialogFooter className="gap-2">
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 onClick={() => {
                   setStep('prove')
                   setTicket(null)
@@ -538,7 +565,7 @@ export function MergeDialog({
                   aria-label="Main public identity"
                   value={mainPubkey}
                   onValueChange={setMainPubkey}
-                  className="gap-1.5"
+                  className="gap-2"
                 >
                   {[
                     ...preview.survivor.identities,
@@ -570,8 +597,8 @@ export function MergeDialog({
                   description="The two identities publish different profiles — pick per field."
                 >
                   {conflicts.pictureConflict && (
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-medium text-muted-foreground">
+                    <div className="space-y-2">
+                      <p className="text-[13px] font-medium text-muted-foreground">
                         Avatar
                       </p>
                       <RadioGroup
@@ -604,8 +631,8 @@ export function MergeDialog({
                   )}
 
                   {conflicts.nameConflict && (
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-medium text-muted-foreground">
+                    <div className="space-y-2">
+                      <p className="text-[13px] font-medium text-muted-foreground">
                         Display name
                       </p>
                       <RadioGroup
@@ -617,7 +644,7 @@ export function MergeDialog({
                             displayName: v as ProfileSide
                           }))
                         }
-                        className="gap-1.5"
+                        className="gap-2"
                       >
                         <RadioRow
                           id="name-survivor"
@@ -639,6 +666,7 @@ export function MergeDialog({
 
               {conflicts.relaysShown && (
                 <Alert>
+                  <Info className="size-4" aria-hidden />
                   <AlertDescription>
                     Relay lists will be merged — {conflicts.relayUnionCount}{' '}
                     {conflicts.relayUnionCount === 1 ? 'relay' : 'relays'} after
@@ -651,7 +679,7 @@ export function MergeDialog({
             <DialogFooter className="gap-2">
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 onClick={() => setStep('preview')}
               >
                 Back
@@ -677,7 +705,7 @@ export function MergeDialog({
             </DialogHeader>
 
             <div className="space-y-4">
-              <div className="flex flex-col rounded-md border px-3">
+              <div className="lw-inset rounded-2xl flex flex-col px-4">
                 <ReviewRow
                   label="Main identity"
                   value={
@@ -727,7 +755,7 @@ export function MergeDialog({
                 )}
               </div>
 
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm leading-relaxed text-muted-foreground">
                 Moving from the other account:{' '}
                 {countLabel(
                   preview.absorbed.identities.length,
@@ -752,6 +780,7 @@ export function MergeDialog({
               </p>
 
               <Alert variant="destructive">
+                <AlertTriangle className="size-4" aria-hidden />
                 <AlertDescription>
                   This permanently merges the other account into this one and
                   deletes it. This cannot be undone.
@@ -764,7 +793,7 @@ export function MergeDialog({
             <DialogFooter className="gap-2">
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 onClick={() => setStep('resolve')}
                 disabled={committing}
               >
@@ -785,15 +814,17 @@ export function MergeDialog({
 
         {step === 'done' && result && (
           <>
-            <DialogHeader className="items-center text-center">
-              <CheckCircle2 className="mb-2 size-10 text-primary" />
+            <DialogHeader className="items-center text-center sm:text-center">
+              <span className="mb-3 flex size-14 animate-pop items-center justify-center rounded-full bg-success/14 text-success">
+                <Check className="size-7" strokeWidth={2.5} aria-hidden />
+              </span>
               <DialogTitle>Accounts merged</DialogTitle>
               <DialogDescription>
                 Everything from the other account now belongs to this one.
               </DialogDescription>
             </DialogHeader>
 
-            <ul className="mx-auto space-y-1 text-sm text-muted-foreground">
+            <ul className="lw-inset stagger-in flex flex-col rounded-2xl px-4 text-sm tabular-nums text-muted-foreground [&>li]:border-b [&>li]:py-2.5 [&>li]:lw-hairline [&>li:last-child]:border-b-0">
               <li>
                 {countLabel(result.movedIdentities, 'identity', 'identities')}{' '}
                 moved
@@ -859,8 +890,8 @@ function ResolveSection({
   return (
     <div className="space-y-3">
       <div>
-        <h3 className="text-sm font-semibold">{title}</h3>
-        <p className="text-xs text-muted-foreground">{description}</p>
+        <h3 className="lw-label lw-label-slashes">{title}</h3>
+        <p className="mt-2 text-[13px] text-muted-foreground">{description}</p>
       </div>
       {children}
     </div>
@@ -882,13 +913,20 @@ function RadioRow({
   return (
     <Label
       htmlFor={id}
-      className="flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2.5 font-normal transition-colors hover:bg-accent/40"
+      className={cn(
+        'flex min-h-14 items-center gap-3 px-3.5 py-2.5',
+        CHOICE_CLASS
+      )}
     >
       <RadioGroupItem value={value} id={id} />
       <span className="min-w-0">
-        <span className="block truncate text-sm">{label}</span>
+        <span className="block truncate text-[15px] text-foreground">
+          {label}
+        </span>
         {hint && (
-          <span className="block text-xs text-muted-foreground">{hint}</span>
+          <span className="mt-0.5 block text-[13px] text-muted-foreground">
+            {hint}
+          </span>
         )}
       </span>
     </Label>
@@ -912,13 +950,13 @@ function AvatarChoice({
   return (
     <Label
       htmlFor={id}
-      className="flex cursor-pointer flex-col items-center gap-2 rounded-md border p-3 font-normal transition-colors hover:bg-accent/40"
+      className={cn('flex flex-col items-center gap-3 p-4', CHOICE_CLASS)}
     >
-      <Avatar className="size-12">
+      <Avatar className="size-14">
         {picture ? <AvatarImage src={picture} alt="" /> : null}
         <AvatarFallback>{npubInitials(fallbackPubkey)}</AvatarFallback>
       </Avatar>
-      <span className="flex items-center gap-2 text-xs">
+      <span className="flex items-center gap-2 text-[13px] text-foreground">
         <RadioGroupItem value={value} id={id} />
         {caption}
       </span>
@@ -935,7 +973,7 @@ function ReviewRow({
   value: React.ReactNode
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-border/40 py-2.5 text-sm last:border-b-0">
+    <div className="flex items-center justify-between gap-4 border-b py-3 text-sm lw-hairline last:border-b-0">
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <span className="min-w-0 text-right font-medium">{value}</span>
     </div>
@@ -945,19 +983,19 @@ function ReviewRow({
 /** One side of the merge preview: identity chips + a compact resource tally. */
 function MergeSideCard({ title, side }: { title: string; side: MergeSide }) {
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">{title}</CardTitle>
-        <CardDescription className="font-mono text-xs">
+    <div className="lw-inset rounded-2xl flex flex-col gap-4 p-4">
+      <div className="flex flex-col gap-2">
+        <span className="lw-label">{title}</span>
+        <span className="truncate font-mono text-sm text-foreground">
           {truncateNpub(side.primaryPubkey)}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
+        </span>
+      </div>
+      <div className="space-y-3 border-t pt-4 text-[13px] lw-hairline">
         <div>
-          <p className="text-xs font-medium text-muted-foreground">
+          <p className="font-medium tabular-nums text-muted-foreground">
             {countLabel(side.identities.length, 'identity', 'identities')}
           </p>
-          <div className="mt-1.5 flex flex-wrap gap-1">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             {side.identities.map(identity => (
               <Badge
                 key={identity.pubkey}
@@ -970,7 +1008,7 @@ function MergeSideCard({ title, side }: { title: string; side: MergeSide }) {
           </div>
         </div>
 
-        <ul className="space-y-1 text-muted-foreground">
+        <ul className="space-y-1.5 tabular-nums text-muted-foreground">
           {side.lightningAddresses.length > 0 && (
             <li className="wrap-break-word">
               Addresses: {side.lightningAddresses.join(', ')}
@@ -994,14 +1032,15 @@ function MergeSideCard({ title, side }: { title: string; side: MergeSide }) {
 
         {side.hasManagedKey && (
           <div className="flex flex-wrap gap-1">
-            <Badge variant="secondary">
+            <Badge variant={side.managedKeyExported ? 'secondary' : 'warning'}>
+              <KeyRound className="size-3" aria-hidden />
               {side.managedKeyExported
                 ? 'Custodied key (exported)'
                 : 'Custodied key'}
             </Badge>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   )
 }

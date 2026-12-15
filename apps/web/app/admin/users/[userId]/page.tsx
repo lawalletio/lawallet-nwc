@@ -7,10 +7,12 @@ import {
   ArrowLeft,
   Camera,
   Copy,
+  AtSign,
   Forward,
   MoreHorizontal,
   Pencil,
   Radio,
+  ShieldCheck,
   Star
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -65,11 +67,16 @@ import { cn } from '@/lib/utils'
 
 const ROLE_OPTIONS: Role[] = [Role.ADMIN, Role.OPERATOR, Role.VIEWER, Role.USER]
 
-const ROLE_VARIANT: Record<Role, 'default' | 'secondary' | 'outline'> = {
-  ADMIN: 'default',
+const ROLE_VARIANT: Record<Role, 'tone' | 'secondary' | 'outline'> = {
+  ADMIN: 'tone',
   OPERATOR: 'secondary',
   VIEWER: 'secondary',
   USER: 'outline'
+}
+
+/** `ADMIN` → `Admin`: sentence case everywhere outside mono labels. */
+function roleLabel(role: Role) {
+  return role.charAt(0) + role.slice(1).toLowerCase()
 }
 
 const MODE_LABEL: Record<WalletAddress['mode'], string> = {
@@ -131,7 +138,7 @@ export default function UserDetailPage({
     if (!user || next === user.role) return
     try {
       await updateUserRole(user.id, next)
-      toast.success(`Role updated to ${next}`)
+      toast.success(`Role updated to ${roleLabel(next)}`)
       await refetch()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to update role')
@@ -218,22 +225,21 @@ export default function UserDetailPage({
           </div>
         ) : (
           <>
-            <div className="overflow-hidden rounded-lg border bg-card">
-              {/* Cover / banner. Uses the kind-0 banner if present;
-                  otherwise a subtle gradient fallback so the layout doesn't
-                  collapse for users who haven't set one. */}
-              <div
-                className="relative h-32 w-full bg-linear-to-br from-primary/30 via-primary/10 to-muted sm:h-48"
-                style={
-                  profile?.banner
-                    ? {
-                        backgroundImage: `url("${profile.banner}")`,
-                        backgroundSize: 'cover',
-                        backgroundPosition: 'center'
-                      }
-                    : undefined
-                }
-              >
+            <div className="lw-card animate-fade overflow-hidden rounded-3xl">
+              {/* Cover / banner. The tone's light is always there; the kind-0
+                  banner paints over it, so a banner that fails to load (or a
+                  user who never set one) still gets a lit cover. */}
+              <div className="relative h-32 w-full bg-[radial-gradient(120%_140%_at_0_0,rgb(var(--lw-tone-rgb)/0.5),transparent_60%),radial-gradient(90%_120%_at_100%_100%,rgb(var(--lw-tone-rgb)/0.2),transparent_65%)] sm:h-44">
+                {profile?.banner && (
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      backgroundImage: `url("${profile.banner}")`,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center'
+                    }}
+                  />
+                )}
                 {/* When viewing your own profile, the cover is a shortcut into
                     the editor (same Blossom upload flow as the dialog). */}
                 {isSelf && (
@@ -241,9 +247,9 @@ export default function UserDetailPage({
                     type="button"
                     onClick={() => setEditingProfile(true)}
                     aria-label="Change cover image"
-                    className="group absolute inset-0 flex items-center justify-center focus-visible:outline-hidden"
+                    className="group absolute inset-0 flex items-center justify-center rounded-t-3xl focus-visible:-outline-offset-4"
                   >
-                    <span className="flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium text-white opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+                    <span className="flex h-[34px] items-center gap-2 rounded-pill bg-black/60 px-4 text-[13px] font-semibold text-foreground opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
                       <Camera className="size-4" />
                       Change cover
                     </span>
@@ -251,7 +257,7 @@ export default function UserDetailPage({
                 )}
               </div>
 
-              <div className="relative px-4 pb-4 pt-0 sm:px-6 sm:pb-6">
+              <div className="relative px-5 pb-5 pt-0 sm:px-7 sm:pb-7">
                 {/* Avatar overlaps the cover/body boundary. The ring creates
                     a clean cutout against the card bg, matching the common
                     social-media treatment. */}
@@ -260,7 +266,7 @@ export default function UserDetailPage({
                     type="button"
                     onClick={() => setEditingProfile(true)}
                     aria-label="Change avatar"
-                    className="group absolute -top-10 left-4 size-20 rounded-full ring-4 ring-card focus-visible:outline-hidden sm:-top-12 sm:left-6 sm:size-24"
+                    className="group absolute -top-10 left-5 size-20 rounded-full ring-4 ring-card sm:-top-12 sm:left-7 sm:size-24"
                   >
                     <Avatar className="size-full">
                       {profile?.picture && (
@@ -270,8 +276,8 @@ export default function UserDetailPage({
                         {fallback}
                       </AvatarFallback>
                     </Avatar>
-                    <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 opacity-0 transition-all duration-200 group-hover:bg-black/50 group-hover:opacity-100 group-focus-visible:bg-black/50 group-focus-visible:opacity-100">
-                      <Camera className="size-5 text-white" />
+                    <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/55 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+                      <Camera className="size-5 text-foreground" aria-hidden />
                     </span>
                     {verifiedNip05 && (
                       <span className="pointer-events-none absolute -bottom-1 -right-1 grid place-items-center rounded-full bg-card p-0.5">
@@ -283,7 +289,7 @@ export default function UserDetailPage({
                     )}
                   </button>
                 ) : (
-                  <Avatar className="absolute -top-10 left-4 size-20 shrink-0 ring-4 ring-card sm:-top-12 sm:left-6 sm:size-24">
+                  <Avatar className="absolute -top-10 left-5 size-20 shrink-0 ring-4 ring-card sm:-top-12 sm:left-7 sm:size-24">
                     {profile?.picture && (
                       <AvatarImage src={profile.picture} alt={displayName} />
                     )}
@@ -298,7 +304,7 @@ export default function UserDetailPage({
                     The relay badge sits below the button; it's tappable when
                     viewing your own profile (opens the relay editor) and a
                     read-only count for everyone else. */}
-                <div className="flex min-h-10 flex-col items-end gap-2 pt-3 sm:pt-4">
+                <div className="flex min-h-12 flex-col items-end gap-2 pt-4">
                   {isSelf && (
                     <Button
                       variant="outline"
@@ -313,22 +319,22 @@ export default function UserDetailPage({
                     <ImpersonateUserButton pubkey={user.pubkey} showLabel />
                   )}
                   {isSelf ? (
-                    <button
+                    <Button
                       type="button"
+                      variant="secondary"
+                      size="sm"
                       onClick={() => setEditingRelays(true)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-input bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground transition hover:bg-accent hover:text-accent-foreground"
                       aria-label="Edit Nostr relays"
                     >
-                      <Radio className="size-3" aria-hidden />
-                      {user.relays.length}{' '}
-                      {user.relays.length === 1 ? 'relay' : 'relays'}
-                      <Pencil className="size-3 opacity-60" aria-hidden />
-                    </button>
+                      <Radio aria-hidden />
+                      <span className="tabular-nums">
+                        {user.relays.length}{' '}
+                        {user.relays.length === 1 ? 'relay' : 'relays'}
+                      </span>
+                      <Pencil className="text-subtle" aria-hidden />
+                    </Button>
                   ) : (
-                    <Badge
-                      variant="secondary"
-                      className="items-center gap-1.5 text-xs font-medium"
-                    >
+                    <Badge variant="secondary">
                       <Radio className="size-3" aria-hidden />
                       {user.relays.length}{' '}
                       {user.relays.length === 1 ? 'relay' : 'relays'}
@@ -336,9 +342,9 @@ export default function UserDetailPage({
                   )}
                 </div>
 
-                <div className="mt-1 flex min-w-0 flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-xl font-semibold sm:text-2xl">
+                <div className="mt-2 flex min-w-0 flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="truncate text-2xl font-extrabold leading-tight tracking-tight sm:text-[28px]">
                       {displayName}
                     </h2>
                     {canManageRoles ? (
@@ -349,9 +355,9 @@ export default function UserDetailPage({
                       >
                         <SelectTrigger
                           aria-label="Change role"
-                          className="h-7 w-auto gap-1.5 rounded-full border-input bg-secondary px-2.5 py-0 text-xs font-semibold"
+                          className="lw-glass h-[34px] w-auto gap-1.5 rounded-pill border-0 px-4 py-0 text-[13px] font-semibold"
                         >
-                          <SelectValue>{user.role}</SelectValue>
+                          <SelectValue>{roleLabel(user.role)}</SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {ROLE_OPTIONS.map(role => {
@@ -363,23 +369,23 @@ export default function UserDetailPage({
                                 value={role}
                                 disabled={disabled}
                               >
-                                {role}
+                                {roleLabel(role)}
                               </SelectItem>
                             )
                           })}
                         </SelectContent>
                       </Select>
                     ) : (
-                      <Badge
-                        variant={ROLE_VARIANT[user.role]}
-                        className="text-xs"
-                      >
-                        {user.role}
+                      <Badge variant={ROLE_VARIANT[user.role]}>
+                        {user.role === Role.ADMIN && (
+                          <ShieldCheck className="size-3" aria-hidden />
+                        )}
+                        {roleLabel(user.role)}
                       </Badge>
                     )}
                   </div>
                   {profile?.nip05 && (
-                    <span className="truncate text-sm text-muted-foreground">
+                    <span className="truncate text-sm text-tone-light">
                       {profile.nip05}
                     </span>
                   )}
@@ -392,27 +398,27 @@ export default function UserDetailPage({
                     </span>
                     <Button
                       variant="ghost"
-                      size="icon"
-                      className="size-6 text-muted-foreground hover:text-foreground"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-foreground"
                       onClick={handleCopyPubkey}
                       aria-label="Copy npub"
                     >
-                      <Copy className="size-3" />
+                      <Copy className="size-3.5" />
                     </Button>
                   </div>
                   {profile?.about && (
-                    <p className="mt-2 whitespace-pre-wrap text-sm text-foreground">
+                    <p className="mt-2 max-w-prose whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
                       {profile.about}
                     </p>
                   )}
-                  <span className="mt-2 text-xs text-muted-foreground">
+                  <span className="mt-2 text-xs text-subtle">
                     Joined {formatRelativeTime(user.createdAt)}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 sm:gap-4">
+            <div className="grid grid-cols-3 gap-3 sm:gap-4">
               <StatCard
                 title="Lightning addresses"
                 titleMobile="Addresses"
@@ -421,43 +427,56 @@ export default function UserDetailPage({
               />
               <StatCard
                 title="Transactions"
+                titleMobile="Invoices"
                 value={user.transactions.total}
                 description={`${user.transactions.paid} paid`}
               />
               <StatCard
                 title="Paid volume"
+                titleMobile="Volume"
                 value={user.transactions.paidSats.toLocaleString()}
-                prefix="⚡"
+                unit="sats"
                 description="Sats received in paid invoices."
               />
             </div>
 
-            <div className="flex flex-col gap-3">
-              <h3 className="text-lg font-semibold">Lightning addresses</h3>
-              <div className="rounded-lg border bg-card">
+            <div className="flex min-w-0 flex-col gap-3">
+              <h3 className="lw-label lw-label-slashes px-1">
+                Lightning addresses
+              </h3>
+              <div className="lw-card overflow-hidden rounded-3xl">
                 <Table>
                   <TableHeader>
-                    <TableRow>
-                      <TableHead>Address</TableHead>
-                      <TableHead>Mode</TableHead>
-                      <TableHead className="hidden sm:table-cell">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="whitespace-nowrap">
+                        Address
+                      </TableHead>
+                      <TableHead className="whitespace-nowrap">Mode</TableHead>
+                      <TableHead className="whitespace-nowrap hidden sm:table-cell">
                         Created
                       </TableHead>
                       {canManageAddresses && (
-                        <TableHead className="w-12 text-right">
-                          Actions
+                        <TableHead className="w-12">
+                          <span className="sr-only">Actions</span>
                         </TableHead>
                       )}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {user.addresses.length === 0 ? (
-                      <TableRow>
+                      <TableRow className="hover:bg-transparent">
                         <TableCell
                           colSpan={canManageAddresses ? 4 : 3}
-                          className="py-8 text-center text-sm text-muted-foreground"
+                          className="px-6 py-12 text-center"
                         >
-                          This user has no lightning addresses.
+                          <div className="mx-auto flex max-w-sm flex-col items-center gap-4">
+                            <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                              <AtSign className="size-5" aria-hidden />
+                            </span>
+                            <p className="text-sm text-muted-foreground">
+                              This user has no Lightning addresses.
+                            </p>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ) : (
@@ -476,7 +495,7 @@ export default function UserDetailPage({
                                 {canManageAddresses ? (
                                   <Link
                                     href={`/admin/addresses/${encodeURIComponent(addr.username)}`}
-                                    className="font-medium hover:underline underline-offset-4"
+                                    className="rounded-md font-medium underline-offset-4 hover:underline"
                                   >
                                     {addr.username}
                                     <span className="hidden text-muted-foreground sm:inline">
@@ -493,8 +512,8 @@ export default function UserDetailPage({
                                 )}
                                 <Button
                                   variant="ghost"
-                                  size="icon"
-                                  className="size-7 text-muted-foreground hover:text-foreground"
+                                  size="icon-sm"
+                                  className="text-muted-foreground hover:text-foreground"
                                   onClick={() =>
                                     handleCopyAddress(addr.username)
                                   }
@@ -503,12 +522,9 @@ export default function UserDetailPage({
                                   <Copy className="size-3.5" />
                                 </Button>
                                 {isPrimary && (
-                                  <Badge
-                                    variant="secondary"
-                                    className="items-center gap-1 text-xs"
-                                  >
+                                  <Badge variant="tone">
                                     <Star
-                                      className="size-3 fill-yellow-500 text-yellow-500"
+                                      className="size-3 fill-current"
                                       aria-hidden
                                     />
                                     Primary
@@ -523,7 +539,7 @@ export default function UserDetailPage({
                                 <Badge
                                   variant="outline"
                                   title={addr.redirect}
-                                  className="inline-flex max-w-[160px] items-center gap-1 font-mono text-xs font-normal"
+                                  className="max-w-[160px] font-mono font-normal"
                                 >
                                   <Forward
                                     className="size-3 shrink-0"
@@ -538,12 +554,11 @@ export default function UserDetailPage({
                               ) : (
                                 <Badge
                                   variant={
-                                    addr.mode === 'IDLE' ? 'outline' : 'default'
+                                    addr.mode === 'IDLE' ? 'outline' : 'tone'
                                   }
                                   className={cn(
-                                    'text-xs',
                                     addr.mode === 'IDLE' &&
-                                      'italic text-muted-foreground'
+                                      'text-muted-foreground'
                                   )}
                                 >
                                   {MODE_LABEL[addr.mode]}
@@ -557,7 +572,11 @@ export default function UserDetailPage({
                               <TableCell className="text-right">
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
-                                    <Button variant="ghost" size="icon">
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      aria-label={`Actions for ${addr.username}@${domain}`}
+                                    >
                                       <MoreHorizontal className="size-4" />
                                     </Button>
                                   </DropdownMenuTrigger>

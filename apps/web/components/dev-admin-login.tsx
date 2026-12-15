@@ -39,7 +39,7 @@ export function DevAdminLogin() {
       type="button"
       onClick={loginAsAdmin}
       disabled={loading}
-      className="rounded bg-black/80 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-amber-300 transition-colors hover:bg-black disabled:opacity-50"
+      className="relative rounded-pill bg-lw-night/85 px-2.5 py-0.5 text-[11px] font-semibold text-warning transition-colors before:absolute before:inset-x-0 before:-inset-y-2.5 hover:bg-lw-night disabled:opacity-50"
     >
       {loading ? 'Logging in…' : 'Login as admin'}
     </button>

@@ -25,8 +25,8 @@ import { truncateNpub, npubInitials, toNpub } from '@/lib/client/format'
 import { Role } from '@/lib/auth/permissions'
 import { useAuth } from '@/components/admin/auth-context'
 
-const ROLE_VARIANT: Record<Role, 'default' | 'secondary' | 'outline'> = {
-  ADMIN: 'default',
+const ROLE_VARIANT: Record<Role, 'tone' | 'secondary' | 'outline'> = {
+  ADMIN: 'tone',
   OPERATOR: 'secondary',
   VIEWER: 'secondary',
   USER: 'outline'
@@ -111,19 +111,20 @@ export function UserSelector({
         <PopoverTrigger asChild>
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             role="combobox"
             aria-expanded={open}
             disabled={isDisabled}
+            // A field, not a button: the picker sits in forms next to inputs.
             className={cn(
-              'h-auto min-h-10 w-full justify-start font-normal',
-              selected ? 'pr-14' : 'pr-9'
+              'lw-field h-auto min-h-[50px] w-full justify-start rounded-xl px-3 py-2 font-normal active:scale-100',
+              selected ? 'pr-20' : 'pr-10'
             )}
           >
             {selected ? (
               <UserRowContent option={selected} />
             ) : (
-              <span className="text-muted-foreground">
+              <span className="px-1 text-base text-subtle">
                 {usersLoading && !usersProp ? 'Loading users…' : placeholder}
               </span>
             )}
@@ -164,7 +165,7 @@ export function UserSelector({
                     <UserRowContent option={option} />
                     <Check
                       className={cn(
-                        'ml-auto size-4 shrink-0',
+                        'ml-auto size-4 shrink-0 text-tone-light',
                         option.id === value ? 'opacity-100' : 'opacity-0'
                       )}
                     />
@@ -183,7 +184,7 @@ export function UserSelector({
         events so it can intercept its own click without nesting a <button>
         inside the trigger <button>.
       */}
-      <div className="pointer-events-none absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
+      <div className="pointer-events-none absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
         {selected && !isDisabled && (
           <button
             type="button"
@@ -192,12 +193,12 @@ export function UserSelector({
               e.stopPropagation()
               onValueChange('')
             }}
-            className="pointer-events-auto rounded-sm p-0.5 text-muted-foreground opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+            className="pointer-events-auto flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
           >
             <X className="size-4" />
           </button>
         )}
-        <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
+        <ChevronsUpDown className="size-4 shrink-0 text-subtle" />
       </div>
     </div>
   )
@@ -207,15 +208,15 @@ export function UserSelector({
 function UserRowContent({ option }: { option: UserOption }) {
   const label = option.name || truncateNpub(option.pubkey)
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <Avatar className="size-6 shrink-0">
+    <div className="flex min-w-0 items-center gap-2.5">
+      <Avatar className="size-8 shrink-0">
         {option.avatarUrl && <AvatarImage src={option.avatarUrl} alt={label} />}
         <AvatarFallback className="text-[10px]">
           {npubInitials(option.pubkey)}
         </AvatarFallback>
       </Avatar>
       <div className="flex min-w-0 flex-col items-start">
-        <span className="truncate text-sm font-medium leading-tight">
+        <span className="truncate text-sm font-semibold leading-tight text-foreground">
           {label}
           {option.isSelf && (
             <span className="ml-1 font-normal text-muted-foreground">
@@ -223,14 +224,14 @@ function UserRowContent({ option }: { option: UserOption }) {
             </span>
           )}
         </span>
-        <span className="truncate font-mono text-[10px] leading-tight text-muted-foreground">
+        <span className="mt-0.5 truncate font-mono text-[11px] leading-tight text-muted-foreground">
           {option.address ? `${option.address} · ` : ''}
           {truncateNpub(option.pubkey)}
         </span>
       </div>
       <Badge
         variant={ROLE_VARIANT[option.role]}
-        className="ml-1 shrink-0 text-[10px]"
+        className="ml-1 h-5 shrink-0 px-2 font-mono text-[10px] tracking-[0.08em]"
       >
         {option.role}
       </Badge>

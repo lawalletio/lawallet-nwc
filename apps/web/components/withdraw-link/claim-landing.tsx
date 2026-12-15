@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AutoHeight } from '@/components/ui/auto-height'
 import { useAuth } from '@/components/admin/auth-context'
+import { AUTH_BACKDROP } from '@/components/wallet/onboarding/auth-screen'
 import { ApiClientError } from '@/lib/client/api-client'
+import { cn } from '@/lib/utils'
 import type { WithdrawLinkPublicDto } from '@/lib/withdraw-links/status'
 import { ClaimHero } from './claim-hero'
 import { ClaimMethods, type ClaimStatus } from './claim-methods'
@@ -122,20 +124,21 @@ export function ClaimLanding({ token }: { token: string }) {
         : (status as 'ACTIVE' | 'PENDING' | 'EXPIRED' | 'REVOKED')
 
   return (
-    <main className="relative flex min-h-dvh items-center justify-center overflow-clip px-5 py-10">
-      {/* soft themed glow behind the card */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute left-1/2 top-1/3 size-[36rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/10 blur-3xl"
-      />
+    // The activation page's frame: full-bleed Night under the community's
+    // tone as light (painted once on a fixed layer, so this host paints no
+    // background of its own), and a phone-width column.
+    <main
+      className={cn(
+        AUTH_BACKDROP,
+        'flex min-h-dvh flex-col items-center justify-center px-5 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-[max(2.5rem,env(safe-area-inset-top))]'
+      )}
+    >
       {view === 'paid' && <ClaimConfetti />}
 
-      <div className="relative w-full max-w-sm">
+      <div className="w-full max-w-md">
         <AutoHeight>
-          <div
-            key={view}
-            className="flex flex-col gap-8 animate-in fade-in-0 slide-in-from-bottom-4 duration-500 motion-reduce:animate-none"
-          >
+          {/* Keyed by view, so each state makes its own entrance. */}
+          <div key={view} className="flex flex-col">
             {view === 'loading' && <HeroSkeleton />}
             {view === 'notFound' && <ClaimTerminal kind="notFound" />}
             {view === 'failed' && (
@@ -151,7 +154,8 @@ export function ClaimLanding({ token }: { token: string }) {
             {link && view === 'EXPIRED' && <ClaimTerminal kind="expired" />}
             {link && view === 'REVOKED' && <ClaimTerminal kind="revoked" />}
             {link && (view === 'ACTIVE' || view === 'PENDING') && (
-              <>
+              // Two beats: the hero, then what to do with it.
+              <div className="stagger-rise flex flex-col gap-10">
                 <ClaimHero
                   amountSats={link.amountSats}
                   description={link.description}
@@ -169,7 +173,7 @@ export function ClaimLanding({ token }: { token: string }) {
                 ) : (
                   <ClaimPending />
                 )}
-              </>
+              </div>
             )}
           </div>
         </AutoHeight>
@@ -178,14 +182,15 @@ export function ClaimLanding({ token }: { token: string }) {
   )
 }
 
+/** The hero and the methods' shapes, so content lands where the shimmer was. */
 function HeroSkeleton() {
   return (
-    <div className="flex flex-col items-center gap-4" aria-busy>
-      <Skeleton className="h-6 w-40 rounded-full" />
-      <Skeleton className="h-14 w-48" />
-      <Skeleton className="h-4 w-28" />
-      <Skeleton className="mt-6 h-12 w-full" />
-      <Skeleton className="h-40 w-full" />
+    <div className="animate-fade flex flex-col items-center" aria-busy>
+      <Skeleton className="h-3 w-44 rounded-pill" />
+      <Skeleton className="mt-5 h-16 w-40 rounded-2xl" />
+      <Skeleton className="mt-4 h-3.5 w-28 rounded-pill" />
+      <Skeleton className="mt-10 h-11 w-full rounded-xl" />
+      <Skeleton className="mt-5 h-44 w-full rounded-3xl" />
     </div>
   )
 }

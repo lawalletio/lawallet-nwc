@@ -73,11 +73,11 @@ describe('RecoverMergeDialog', () => {
     })
 
     const yours = side('Your account')
-    expect(yours.getByText('No lightning address')).toBeInTheDocument()
+    expect(yours.getByText('No Lightning address')).toBeInTheDocument()
     expect(yours.getByText('0 cards · 0 wallets')).toBeInTheDocument()
 
     const incoming = side("From the card's account")
-    expect(incoming.queryByText('No lightning address')).toBeNull()
+    expect(incoming.queryByText('No Lightning address')).toBeNull()
   })
 
   it('calls onConfirm from "Merge & recover"', async () => {

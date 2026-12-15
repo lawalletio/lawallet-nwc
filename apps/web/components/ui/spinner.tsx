@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-5621
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { Loader2 } from 'lucide-react'
@@ -13,12 +12,15 @@ const spinnerVariants = cva('animate-spin', {
       24: 'size-6',
       32: 'size-8'
     },
+    // currentColor by default, so a spinner takes the colour of the label it
+    // replaces (the on-tone white of a primary button, a muted caption…).
+    // The named colours are the brand's state colours and the page's tone.
     color: {
-      default: 'text-foreground',
-      red: 'text-red-500',
-      green: 'text-green-500',
-      blue: 'text-blue-500',
-      yellow: 'text-yellow-500'
+      default: '',
+      red: 'text-danger',
+      green: 'text-success',
+      blue: 'text-tone-light',
+      yellow: 'text-warning'
     }
   },
   defaultVariants: {

@@ -104,7 +104,7 @@ describe('AdminAddressesPage filler rows', () => {
 
     await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
 
-    expect(screen.getByText('No lightning addresses exist yet.')).toBeTruthy()
+    expect(screen.getByText('No Lightning addresses exist yet.')).toBeTruthy()
     expect(headerColumnCount(container)).toBe(5)
     expect(fillerColSpan(container)).toBe('5')
   })

@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { QrCode } from 'lucide-react'
+import { ScanQrCode } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { QRScanner } from '@/components/ui/qr-scanner'
@@ -71,14 +71,16 @@ export const InputWithQrScanner = React.forwardRef<
         onScan={text => (onScan ? onScan(text) : onChange(text.trim()))}
         onError={onScanError}
       >
+        {/* 50px so the glass disc sits level with the field beside it. */}
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           size="icon"
           aria-label={scanLabel}
           disabled={disabled}
+          className="size-[50px] shrink-0"
         >
-          <QrCode className="size-4" />
+          <ScanQrCode />
         </Button>
       </QRScanner>
     </div>

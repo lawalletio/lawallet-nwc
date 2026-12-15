@@ -50,9 +50,9 @@ export function DevRemoveAllCards({ onRemoved }: { onRemoved?: () => void }) {
         <Button
           variant="outline"
           size="sm"
-          className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          className="text-danger hover:bg-danger/10"
         >
-          <Trash2 className="size-4" />
+          <Trash2 />
           Remove all cards
         </Button>
       </AlertDialogTrigger>
@@ -60,8 +60,10 @@ export function DevRemoveAllCards({ onRemoved }: { onRemoved?: () => void }) {
         <AlertDialogHeader>
           <AlertDialogTitle>Remove all cards?</AlertDialogTitle>
           <AlertDialogDescription>
-            Dev-only. Permanently deletes <strong>every</strong> card and its
-            NTAG424 keys (activation tokens cascade). This cannot be undone.
+            Dev-only. Permanently deletes{' '}
+            <strong className="font-semibold text-foreground">every</strong>{' '}
+            card and its NTAG424 keys (activation tokens cascade). This cannot
+            be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -69,7 +71,7 @@ export function DevRemoveAllCards({ onRemoved }: { onRemoved?: () => void }) {
           {/* A plain button (not AlertDialogAction) so the dialog stays open
               while the request is in flight. */}
           <Button variant="destructive" onClick={removeAll} disabled={loading}>
-            {loading ? <Spinner size={16} /> : <Trash2 className="size-4" />}
+            {loading ? <Spinner size={16} /> : <Trash2 />}
             Remove all
           </Button>
         </AlertDialogFooter>

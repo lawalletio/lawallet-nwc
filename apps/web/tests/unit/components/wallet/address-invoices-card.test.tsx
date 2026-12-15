@@ -27,7 +27,11 @@ vi.mock('@/lib/client/hooks/use-api', () => ({
 // (e.g. carol@example.org), and the pending fetch would be cancelled by
 // happy-dom's teardown, throwing an unhandled ECANCELED that fails the run.
 vi.mock('@/lib/client/hooks/use-lightning-address-avatar', () => ({
-  useLightningAddressAvatar: () => ({ avatarUrl: null, name: null, loading: false })
+  useLightningAddressAvatar: () => ({
+    avatarUrl: null,
+    name: null,
+    loading: false
+  })
 }))
 vi.mock('sonner', () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError }
@@ -181,7 +185,7 @@ describe('AddressInvoicesCard', () => {
       screen.getByRole('button', { name: 'Retry forwarding' })
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Change address' }))
-    fireEvent.change(screen.getByLabelText('New Lightning Address'), {
+    fireEvent.change(screen.getByLabelText('New Lightning address'), {
       target: { value: 'carol@example.org' }
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save destination' }))

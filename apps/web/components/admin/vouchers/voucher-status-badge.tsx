@@ -7,12 +7,12 @@ const LABELS: Record<
   VoucherStatus,
   {
     label: string
-    variant: 'default' | 'secondary' | 'outline' | 'destructive'
+    variant: 'tone' | 'secondary' | 'outline' | 'destructive'
   }
 > = {
   // "Available" rather than "Minted": the protocol word describes what the
   // service did, the user cares whether they can spend it.
-  MINTED: { label: 'Available', variant: 'default' },
+  MINTED: { label: 'Available', variant: 'tone' },
   TRANSFER_PENDING: { label: 'Sending…', variant: 'outline' },
   // "Sent", not "Transferred": the user's mental model is a thing they gave
   // away, not a state machine transition.

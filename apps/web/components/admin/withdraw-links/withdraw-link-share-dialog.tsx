@@ -1,6 +1,6 @@
 'use client'
 
-import { ExternalLink, ShieldAlert } from 'lucide-react'
+import { ExternalLink, ShieldAlert, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import {
@@ -50,23 +50,27 @@ export function WithdrawLinkShareDialog({
         </DialogHeader>
 
         {error ? (
-          <p className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-            Couldn’t load this link: {error.message}
-          </p>
+          <div className="lw-tint lw-tint-danger flex animate-fade items-start gap-3 rounded-xl px-4 py-3.5 text-sm">
+            <TriangleAlert
+              className="mt-0.5 size-4 shrink-0 text-danger"
+              aria-hidden
+            />
+            <p>Couldn’t load this link: {error.message}</p>
+          </div>
         ) : !link ? (
           <div className="flex flex-col items-center gap-4 py-2">
-            <Skeleton className="size-[272px] rounded-2xl" />
-            <Skeleton className="h-9 w-full" />
+            <Skeleton className="size-[272px] rounded-3xl" />
+            <Skeleton className="h-[46px] w-full rounded-pill" />
           </div>
         ) : (
           <div
             key={link.id}
-            className="flex min-w-0 flex-col gap-5 animate-in fade-in-0 zoom-in-95 duration-300"
+            className="flex min-w-0 animate-fade flex-col gap-5"
           >
             <div className="flex items-baseline justify-between gap-3">
-              <p className="text-3xl font-semibold tabular-nums">
+              <p className="lw-balance text-4xl">
                 {link.amountSats.toLocaleString()}
-                <span className="ml-1.5 text-base font-normal text-muted-foreground">
+                <span className="ml-1.5 text-base font-normal tracking-normal text-muted-foreground">
                   sats
                 </span>
               </p>
@@ -75,23 +79,26 @@ export function WithdrawLinkShareDialog({
 
             <QrDisplay value={link.shareUrl} size={240} />
 
-            <div className="flex flex-col gap-2 text-sm">
+            <div className="flex flex-col gap-2">
               <UrlRow label="Claim page" value={link.landingUrl} />
               <UrlRow label="LNURL" value={link.lnurl} />
             </div>
 
-            <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-              <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-400" />
-              <p>
+            <div className="lw-tint lw-tint-warning flex items-start gap-3 rounded-xl px-4 py-3.5 text-sm leading-relaxed">
+              <ShieldAlert
+                className="mt-0.5 size-4 shrink-0 text-warning"
+                aria-hidden
+              />
+              <p className="text-muted-foreground">
                 Whoever has this link or QR can claim the sats — share it only
                 with the person it’s meant for. Expires{' '}
                 {new Date(link.expiresAt).toLocaleString()}.
               </p>
             </div>
 
-            <Button asChild variant="outline" className="gap-2">
+            <Button asChild variant="outline">
               <a href={link.landingUrl} target="_blank" rel="noreferrer">
-                <ExternalLink className="size-4" />
+                <ExternalLink />
                 Open claim page
               </a>
             </Button>
@@ -104,11 +111,11 @@ export function WithdrawLinkShareDialog({
 
 function UrlRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2">
-      <span className="w-20 shrink-0 text-xs text-muted-foreground">
-        {label}
-      </span>
-      <code className="min-w-0 flex-1 truncate font-mono text-xs">{value}</code>
+    <div className="lw-inset flex min-w-0 items-center gap-3 rounded-xl py-1.5 pl-4 pr-1.5">
+      <span className="w-20 shrink-0 text-xs text-subtle">{label}</span>
+      <code className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+        {value}
+      </code>
       <CopyButton value={value} label={label} />
     </div>
   )

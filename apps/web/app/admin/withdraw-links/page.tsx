@@ -1,8 +1,9 @@
 'use client'
 
 import React, { useMemo, useState } from 'react'
-import { Gift } from 'lucide-react'
+import { Gift, TriangleAlert } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { TableSkeleton } from '@/components/admin/skeletons/table-skeleton'
 import { CreateWithdrawLinkDialog } from '@/components/admin/withdraw-links/create-withdraw-link-dialog'
 import { WithdrawLinkRowActions } from '@/components/admin/withdraw-links/withdraw-link-row-actions'
@@ -32,7 +33,7 @@ import {
  * Per-user like Remote Wallets: every role sees only their own links.
  */
 export default function WithdrawLinksPage() {
-  const { data: links, loading, error } = useWithdrawLinks()
+  const { data: links, loading, error, refetch } = useWithdrawLinks()
   const [share, setShare] = useState<{
     id: string
     initial: WithdrawLinkDetail | null
@@ -40,26 +41,33 @@ export default function WithdrawLinksPage() {
 
   return (
     <div className="flex flex-col">
-      <AdminTopbar title="Withdraw Links" />
+      <AdminTopbar title="Withdraw links" />
 
       <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">Your withdraw links</h2>
-            <p className="text-sm text-muted-foreground">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex flex-col gap-2">
+            <span className="lw-label lw-label-slashes">Payouts</span>
+            <h2 className="text-3xl font-extrabold tracking-tight">
+              Your withdraw links
+            </h2>
+            <p className="max-w-xl text-sm text-muted-foreground">
               Fixed-amount, single-use links anyone can claim into their own
               wallet. Paid from your wallet only when claimed.
             </p>
           </div>
-          <CreateWithdrawLinkDialog
-            onCreated={link => setShare({ id: link.id, initial: link })}
-          />
+          <div className="shrink-0">
+            <CreateWithdrawLinkDialog
+              onCreated={link => setShare({ id: link.id, initial: link })}
+            />
+          </div>
         </div>
 
         {error ? (
-          <div className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
-            Couldn’t load your links: {error.message}
-          </div>
+          <EndpointError
+            error={error}
+            label="Couldn’t load your links"
+            onRetry={refetch}
+          />
         ) : loading && !links ? (
           <TableSkeleton rows={3} columns={5} />
         ) : !links || links.length === 0 ? (
@@ -84,12 +92,14 @@ export default function WithdrawLinksPage() {
 
 function EmptyState() {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-md border border-dashed py-16 text-center animate-in fade-in-0 duration-500">
-      <div className="rounded-full bg-muted p-3">
-        <Gift className="size-6 text-muted-foreground" />
-      </div>
-      <div>
-        <p className="font-medium">No withdraw links yet</p>
+    <div className="flex animate-fade flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
+      <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+        <Gift className="size-6" aria-hidden />
+      </span>
+      <div className="flex flex-col gap-2">
+        <p className="text-2xl font-extrabold tracking-tight">
+          No withdraw links yet.
+        </p>
         <p className="mx-auto max-w-sm text-sm text-muted-foreground">
           Gift sats, pay a bounty or hand out a printed voucher: create a link,
           share its QR, and whoever opens it claims the sats once.
@@ -116,15 +126,15 @@ function LinksTable({
   )
 
   return (
-    <div className="rounded-md border">
+    <div className="lw-card overflow-hidden rounded-3xl">
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="text-right">Amount</TableHead>
-            <TableHead>Note</TableHead>
+            <TableHead className="sm:text-right">Amount</TableHead>
+            <TableHead className="hidden sm:table-cell">Note</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead>Paid from</TableHead>
-            <TableHead>Expires</TableHead>
+            <TableHead className="hidden md:table-cell">Paid from</TableHead>
+            <TableHead className="hidden sm:table-cell">Expires</TableHead>
             <TableHead className="w-0 text-right">
               <span className="sr-only">Actions</span>
             </TableHead>
@@ -132,39 +142,58 @@ function LinksTable({
         </TableHeader>
         <TableBody>
           {pagination.items.map(link => (
-            <TableRow key={link.id} className="animate-in fade-in-0">
-              <TableCell className="text-right font-medium tabular-nums">
-                {link.amountSats.toLocaleString()} sats
+            <TableRow key={link.id}>
+              <TableCell className="sm:text-right">
+                <span className="whitespace-nowrap font-semibold">
+                  {link.amountSats.toLocaleString()}{' '}
+                  <span className="font-normal text-muted-foreground">
+                    sats
+                  </span>
+                </span>
+                {/* On a phone the note rides under the amount. */}
+                {link.description && (
+                  <span className="block max-w-[9rem] truncate text-xs text-subtle sm:hidden">
+                    {link.description}
+                  </span>
+                )}
               </TableCell>
-              <TableCell className="max-w-48 truncate text-muted-foreground">
-                {link.description ?? '—'}
+              <TableCell className="hidden max-w-48 truncate text-muted-foreground sm:table-cell">
+                {link.description ?? <span className="text-subtle">—</span>}
               </TableCell>
               <TableCell>
-                <div className="flex flex-col gap-0.5">
+                <div className="flex flex-col items-start gap-1">
                   <WithdrawLinkStatusBadge status={link.status} />
                   {link.status === 'ACTIVE' && link.lastError && (
                     <span
-                      className="text-[11px] text-amber-500"
+                      className="flex items-start gap-1 text-xs text-warning"
                       title="The last claim attempt failed; the link is still claimable."
                     >
+                      <TriangleAlert
+                        className="mt-px size-3 shrink-0"
+                        aria-hidden
+                      />
                       Last try:{' '}
                       {link.lastError.replaceAll('_', ' ').toLowerCase()}
                     </span>
                   )}
+                  {/* …and the expiry under the status. */}
+                  {link.status !== 'REVOKED' && (
+                    <span className="text-xs text-subtle sm:hidden">
+                      {link.status === 'ACTIVE' || link.status === 'PENDING'
+                        ? `Expires ${expiryLabel(link)}`
+                        : expiryLabel(link)}
+                    </span>
+                  )}
                 </div>
               </TableCell>
-              <TableCell className="text-muted-foreground">
+              <TableCell className="hidden whitespace-nowrap text-muted-foreground md:table-cell">
                 {walletNames.get(link.walletId) ?? 'Removed wallet'}
               </TableCell>
               <TableCell
-                className="text-muted-foreground"
+                className="hidden whitespace-nowrap text-muted-foreground sm:table-cell"
                 title={new Date(link.expiresAt).toLocaleString()}
               >
-                {link.status === 'PAID' && link.paidAt
-                  ? `Claimed ${fromNow(link.paidAt)}`
-                  : link.status === 'REVOKED'
-                    ? '—'
-                    : fromNow(link.expiresAt)}
+                {expiryLabel(link)}
               </TableCell>
               <TableCell className="text-right">
                 <WithdrawLinkRowActions
@@ -186,6 +215,14 @@ function LinksTable({
       />
     </div>
   )
+}
+
+function expiryLabel(link: WithdrawLinkData): string {
+  return link.status === 'PAID' && link.paidAt
+    ? `Claimed ${fromNow(link.paidAt)}`
+    : link.status === 'REVOKED'
+      ? '—'
+      : fromNow(link.expiresAt)
 }
 
 const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })

@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import Link from 'next/link'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/lib/client/i18n'
 
@@ -31,18 +31,22 @@ export function RouteError({
   return (
     <div
       role="alert"
-      className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-16 text-center"
+      className="flex flex-1 animate-fade-in flex-col items-center justify-center px-6 py-16 text-center"
     >
-      <div className="flex size-12 items-center justify-center rounded-full bg-muted">
-        <AlertTriangle className="size-6 text-muted-foreground" />
+      {/* Danger never stands alone: the disc carries the icon. */}
+      <div className="flex size-16 items-center justify-center rounded-full bg-danger/14 text-danger ring-1 ring-inset ring-danger/40">
+        <AlertTriangle className="size-7" />
       </div>
-      <div className="flex flex-col gap-1">
-        <h2 className="text-lg font-semibold">{t.auth.errorTitle}</h2>
-        <p className="text-sm text-muted-foreground">{t.auth.errorBody}</p>
-      </div>
-      <div className="flex gap-2">
-        <Button onClick={() => retry()}>{t.auth.errorRetry}</Button>
-        <Button asChild variant="outline">
+      <h2 className="lw-headline mt-6 text-[28px]!">{t.auth.errorTitle}</h2>
+      <p className="mt-3 max-w-xs text-base text-muted-foreground">
+        {t.auth.errorBody}
+      </p>
+      <div className="mt-8 flex w-full max-w-xs flex-col gap-2">
+        <Button size="lg" onClick={() => retry()}>
+          <RotateCw />
+          {t.auth.errorRetry}
+        </Button>
+        <Button asChild variant="ghost">
           <Link href={homeHref}>{t.auth.goHome}</Link>
         </Button>
       </div>

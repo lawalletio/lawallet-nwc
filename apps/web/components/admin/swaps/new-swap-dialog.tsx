@@ -32,7 +32,10 @@ export function NewSwapDialog({
         if (!busy) onOpenChange(next)
       }}
     >
+      {/* A portal leaves the page's wrapper, so the dialog carries the swap
+          tone itself. */}
       <DialogContent
+        data-tone="usdt"
         onInteractOutside={e => e.preventDefault()}
         onEscapeKeyDown={e => {
           // Escape in an open recipient dropdown only closes the dropdown.
@@ -41,7 +44,7 @@ export function NewSwapDialog({
           if (busy || openCombobox) e.preventDefault()
         }}
         className={cn(
-          'max-h-[100dvh] max-w-xl gap-0 overflow-y-auto p-0',
+          'max-w-xl gap-0 p-0',
           busy && '[&>button:last-child]:hidden'
         )}
       >

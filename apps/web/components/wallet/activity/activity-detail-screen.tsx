@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Send } from 'lucide-react'
+import { SearchX, Send } from 'lucide-react'
 import { useApi } from '@/lib/client/hooks/use-api'
 import { resolveUserNwc } from '@/lib/client/wallet-nwc'
 import {
@@ -173,7 +173,7 @@ export function ActivityDetailScreen({
 
   if (loading && !tx) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-clip">
         <ScreenHeader onBack={goBack} />
         <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Spinner size={16} />
@@ -185,10 +185,16 @@ export function ActivityDetailScreen({
 
   if (notFound || !tx) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-clip">
         <ScreenHeader onBack={goBack} />
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-          <p className="text-sm text-muted-foreground">
+        <div className="animate-fade flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+          <span
+            aria-hidden
+            className="flex size-14 items-center justify-center rounded-full bg-white/8 text-foreground"
+          >
+            <SearchX className="size-6" />
+          </span>
+          <p className="text-[15px] text-muted-foreground">
             {t.activity.detail.notFound}
           </p>
           <Button type="button" variant="secondary" onClick={goBack}>
@@ -241,7 +247,7 @@ export function ActivityDetailScreen({
               type="button"
               onClick={() => payAgain(recipientAddress)}
               aria-label={d.sendAgain(recipientAddress)}
-              className="-my-1 inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-background/60 py-1 pl-1 pr-2.5 text-left transition-colors hover:border-[var(--theme-300)] hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="-my-1.5 inline-flex max-w-full items-center gap-2 rounded-pill bg-white/8 py-1 pl-1 pr-3 text-left inset-ring inset-ring-white/12 transition-[background-color,transform,translate,scale,rotate] hover:bg-white/14 active:scale-[0.96] active:duration-80"
             >
               <Avatar className="size-6">
                 {recipientAvatar && (
@@ -251,12 +257,12 @@ export function ActivityDetailScreen({
                     className="object-cover"
                   />
                 )}
-                <AvatarFallback className="text-[10px] uppercase">
+                <AvatarFallback className="text-[10px]">
                   {recipientAddress.slice(0, 2)}
                 </AvatarFallback>
               </Avatar>
               <span className="min-w-0 truncate">{recipientAddress}</span>
-              <Send className="size-3.5 shrink-0 text-muted-foreground" />
+              <Send className="size-3.5 shrink-0 text-tone-light" />
             </button>
           ) : undefined
         },
@@ -307,7 +313,7 @@ export function ActivityDetailScreen({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-clip">
       <ScreenHeader onBack={goBack} />
       <PaymentReceiptLayout
         footer={<PaymentReceiptActions onShare={share} onDone={goBack} />}

@@ -67,8 +67,8 @@ describe('email templates', () => {
     })
     expect(out.html).not.toContain('url(x)')
     expect(out.html).not.toContain('logo.svg')
-    // Falls back to the default (green) preset's accent.
-    expect(out.html).toContain('#22c55e')
+    // Falls back to the default preset's accent: Lightning, the kit's tone.
+    expect(out.html).toContain('#4c8dff')
   })
 
   it('paints the button with the brand preset gradient', () => {
@@ -79,6 +79,30 @@ describe('email templates', () => {
       { link: 'https://x.test' }
     )
     expect(out.html).toContain('#3b82f6')
+  })
+
+  it('wears the brand kit: Night, the card rim and the isotype colours', () => {
+    const out = renderEmail('login', 'en', brand, { link: 'https://x.test' })
+    expect(out.html).toContain('bgcolor="#0A0A0A"')
+    expect(out.html).toContain('border-radius:28px;border:1px solid #242424')
+    expect(out.html).not.toContain('box-shadow')
+    // The mark's three dots, in the isotype's order.
+    const dots = [...out.html.matchAll(/border-radius:3px;background:(#\w+)/g)]
+    expect(dots.map(m => m[1])).toEqual(['#4C8DFF', '#009393', '#F7931A'])
+    // Voice: no exclamation marks, no emoji.
+    expect(out.html).not.toMatch(/!(?!important|doctype)/i)
+    expect(out.html).not.toContain('&#9889;')
+  })
+
+  it('ends the headline in one full stop, never two', () => {
+    const plain = renderEmail('login', 'en', { ...brand, community: 'Acme' })
+    expect(plain.text.split('\n')[0]).toMatch(/Acme\.$/)
+    const dotted = renderEmail('login', 'en', {
+      ...brand,
+      community: 'Bitcoin Inc.'
+    })
+    expect(dotted.text.split('\n')[0]).toMatch(/Bitcoin Inc\.$/)
+    expect(dotted.html).toContain('Bitcoin Inc.</span></h1>')
   })
 })
 

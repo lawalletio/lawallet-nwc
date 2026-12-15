@@ -189,7 +189,7 @@ export function ImageCropDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 overflow-auto rounded-md bg-muted/30 p-2">
+        <div className="flex-1 overflow-auto rounded-2xl border border-border bg-black/30 p-2">
           {image && (
             <ReactCrop
               crop={crop}
@@ -212,12 +212,12 @@ export function ImageCropDialog({
         </div>
 
         {image && (
-          <div className="flex items-center gap-3 rounded-md border bg-muted/20 p-3">
-            <span className="text-xs text-muted-foreground">Preview</span>
+          <div className="lw-inset flex items-center gap-4 rounded-xl px-4 py-3">
+            <span className="lw-label">Preview</span>
             <canvas
               ref={previewCanvasRef}
               className={cn(
-                'border bg-background shadow-xs transition-all duration-300',
+                'border border-input bg-background transition-[transform,translate,scale,rotate,opacity] duration-200 ease-out',
                 kind === 'avatar' ? 'rounded-full' : 'rounded-md',
                 previewReady ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
               )}
@@ -226,7 +226,7 @@ export function ImageCropDialog({
                 height: kind === 'avatar' ? 56 : 40
               }}
             />
-            <span className="ml-auto text-xs text-muted-foreground">
+            <span className="ml-auto font-mono text-xs tabular-nums text-subtle">
               {outputWidth}×{outputHeight}
             </span>
           </div>

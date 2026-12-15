@@ -13,17 +13,6 @@ import {
   Undo2,
   UserX
 } from 'lucide-react'
-import {
-  Bar,
-  BarChart,
-  Cell,
-  LabelList,
-  Label as ChartLabel,
-  Pie,
-  PieChart,
-  XAxis,
-  YAxis
-} from 'recharts'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { useAuth } from '@/components/admin/auth-context'
@@ -42,12 +31,6 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card'
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig
-} from '@/components/ui/chart'
 import { DataTablePagination } from '@/components/admin/data-table-pagination'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -72,37 +55,6 @@ import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 
 const REFRESH_MS = 10_000
 
-/**
- * Categorical slots (validated reference palette), assigned by option order
- * so a colour follows its option across every chart. Dark mode uses the same
- * hues stepped for the dark surface. Custom answers share a neutral grey.
- */
-const LIGHT = [
-  '#2a78d6',
-  '#eb6834',
-  '#1baf7a',
-  '#eda100',
-  '#e87ba4',
-  '#008300',
-  '#6250d6',
-  '#e34948'
-]
-const DARK = [
-  '#3987e5',
-  '#d95926',
-  '#199e70',
-  '#c98500',
-  '#d55181',
-  '#0ca30c',
-  '#9085e9',
-  '#e66767'
-]
-const PALETTE_CSS = `
-.poll-viz{${LIGHT.map((c, i) => `--opt-${i}:${c};`).join('')}--opt-custom:#8a8a85}
-.dark .poll-viz{${DARK.map((c, i) => `--opt-${i}:${c};`).join('')}--opt-custom:#7a7a75}
-`
-
-const CUSTOM = 'custom'
 const CUSTOM_PREFIX = 'custom:'
 
 export default function PollDashboardPage({
@@ -144,15 +96,6 @@ export default function PollDashboardPage({
   const p = poll.data
   const r = results.data
 
-  const colorOf = useMemo(() => {
-    const index = new Map(p?.options.map((o, i) => [o.id, i]) ?? [])
-    return (choice: string) => {
-      const i = index.get(choice)
-      return i === undefined
-        ? 'var(--opt-custom)'
-        : `var(--opt-${i % LIGHT.length})`
-    }
-  }, [p])
   const labelOf = useMemo(
     () => new Map(p?.options.map(o => [o.id, o.label]) ?? []),
     [p]
@@ -213,14 +156,13 @@ export default function PollDashboardPage({
       : undefined
 
   return (
-    <div className="poll-viz flex flex-col">
-      <style>{PALETTE_CSS}</style>
+    <div className="flex flex-col">
       <AdminTopbar
         title={p?.title ?? 'Poll'}
         subtitle={p?.description}
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
+            <Button variant="ghost" size="sm" asChild>
               <Link href="/admin/tools/polls">
                 <ArrowLeft className="size-4" /> Polls
               </Link>
@@ -228,7 +170,7 @@ export default function PollDashboardPage({
             {p && (
               <>
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => setEditOpen(true)}
                 >
@@ -236,7 +178,7 @@ export default function PollDashboardPage({
                 </Button>
                 {p.status === 'OPEN' ? (
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="sm"
                     onClick={() => setStatus('CLOSED')}
                   >
@@ -255,25 +197,28 @@ export default function PollDashboardPage({
       />
 
       <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        <div className="flex min-h-6 flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground">
           {p ? (
             <>
               <PollStatusBadge status={p.status} />
-              <code>/api/polls/{p.slug}</code>
+              <code className="font-mono text-xs text-tone-light">
+                /api/polls/{p.slug}
+              </code>
               <span>
                 {POLL_TYPE_LABEL[p.type]}
                 {!isText &&
                   ` · ${p.options.length} options${p.allowCustom ? ' + custom' : ''}`}
               </span>
               {!p.updatable && (
-                <span className="inline-flex items-center gap-1">
-                  <Lock className="size-3" /> one-time
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock aria-hidden className="size-3.5" /> One-time
                 </span>
               )}
-              <span className="ml-auto inline-flex items-center gap-1.5">
+              {/* The page's one loop: the dot of a view that refreshes. */}
+              <span className="inline-flex items-center gap-2 sm:ml-auto">
                 <span className="relative flex size-2">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500/60" />
-                  <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+                  <span className="absolute inline-flex size-full animate-ring-expand rounded-full bg-success" />
+                  <span className="relative inline-flex size-2 rounded-full bg-success" />
                 </span>
                 Live · refreshes every 10 s
               </span>
@@ -283,7 +228,7 @@ export default function PollDashboardPage({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <StatCard
             title="Responses"
             value={r?.total}
@@ -336,10 +281,8 @@ export default function PollDashboardPage({
               'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
           )}
         >
-          {!isText && <FirstChoiceCard results={r} colorOf={colorOf} />}
-          {p?.type === 'RANKING' && (
-            <ScoresCard results={r} colorOf={colorOf} />
-          )}
+          {!isText && <FirstChoiceCard results={r} />}
+          {p?.type === 'RANKING' && <ScoresCard results={r} />}
         </div>
 
         {(p?.allowCustom || isText) && (
@@ -348,7 +291,6 @@ export default function PollDashboardPage({
 
         <VotersCard
           results={r}
-          colorOf={colorOf}
           labelOf={labelOf}
           onToggleDismiss={toggleDismiss}
           freeText={isText}
@@ -367,108 +309,94 @@ export default function PollDashboardPage({
 
 function EmptyChart({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-[240px] items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+    <div className="flex h-40 items-center justify-center rounded-2xl border border-dashed border-white/20 text-sm text-muted-foreground">
       {children}
     </div>
   )
 }
 
-function FirstChoiceCard({
-  results,
-  colorOf
+/**
+ * One result bar: the page's tone on a white 10% track. The fill is full
+ * width and slides by transform, so a live refresh glides to the new value
+ * without touching layout. The leader is lit; the rest step back.
+ */
+function ResultBar({ ratio, lead }: { ratio: number; lead?: boolean }) {
+  const shown = Math.min(1, Math.max(0, ratio))
+  return (
+    <div
+      aria-hidden
+      className="h-2 w-full overflow-hidden rounded-pill bg-white/10"
+    >
+      <div
+        className={cn(
+          'h-full w-full rounded-pill bg-[linear-gradient(90deg,color-mix(in_srgb,var(--lw-tone)_65%,black),var(--lw-tone)_60%,var(--lw-tone-light))] transition-[transform,translate,scale,rotate,opacity] duration-300 ease-out',
+          !lead && 'opacity-55'
+        )}
+        style={{ transform: `translateX(-${(1 - shown) * 100}%)` }}
+      />
+    </div>
+  )
+}
+
+function ResultsHeader({
+  eyebrow,
+  title,
+  children
 }: {
-  results: PollResults | null
-  colorOf: (choice: string) => string
+  eyebrow: string
+  title: string
+  children: React.ReactNode
 }) {
+  return (
+    <CardHeader className="gap-2 space-y-0 p-6 sm:p-7">
+      <p className="lw-label lw-label-slashes">{eyebrow}</p>
+      <CardTitle className="text-xl">{title}</CardTitle>
+      <CardDescription className="max-w-prose text-sm font-normal leading-relaxed tracking-normal">
+        {children}
+      </CardDescription>
+    </CardHeader>
+  )
+}
+
+function FirstChoiceCard({ results }: { results: PollResults | null }) {
   const slices = results?.firstChoice.filter(s => s.count > 0) ?? []
-  const config = Object.fromEntries(
-    (results?.firstChoice ?? []).map(s => [
-      s.choice,
-      { label: s.label, color: colorOf(s.choice) }
-    ])
-  ) satisfies ChartConfig
+  const top = Math.max(0, ...slices.map(s => s.count))
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">First choice</CardTitle>
-        <CardDescription className="text-sm font-normal tracking-normal">
-          What each voter put at the top.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+      <ResultsHeader eyebrow="Votes" title="First choice">
+        What each voter put at the top.
+      </ResultsHeader>
+      <CardContent className="px-6 pb-6 sm:px-7 sm:pb-7">
         {!results ? (
-          <Skeleton className="h-[240px]" />
+          <Skeleton className="h-40 animate-none" />
         ) : slices.length === 0 ? (
           <EmptyChart>No votes yet.</EmptyChart>
         ) : (
-          <div className="flex flex-col items-center gap-4 sm:flex-row lg:flex-col xl:flex-row">
-            <ChartContainer
-              config={config}
-              className="aspect-square h-[220px] shrink-0"
-            >
-              <PieChart>
-                <ChartTooltip
-                  content={<ChartTooltipContent nameKey="choice" hideLabel />}
-                />
-                <Pie
-                  data={slices}
-                  dataKey="count"
-                  nameKey="choice"
-                  innerRadius={62}
-                  isAnimationActive={false}
-                  outerRadius={100}
-                  stroke="var(--background)"
-                  strokeWidth={2}
-                >
-                  {slices.map(s => (
-                    <Cell key={s.choice} fill={colorOf(s.choice)} />
-                  ))}
-                  <ChartLabel
-                    content={({ viewBox }) => {
-                      if (!viewBox || !('cx' in viewBox)) return null
-                      return (
-                        <text
-                          x={viewBox.cx}
-                          y={viewBox.cy}
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                        >
-                          <tspan
-                            x={viewBox.cx}
-                            y={(viewBox.cy ?? 0) - 6}
-                            className="fill-foreground text-2xl font-semibold"
-                          >
-                            {results.total}
-                          </tspan>
-                          <tspan
-                            x={viewBox.cx}
-                            y={(viewBox.cy ?? 0) + 16}
-                            className="fill-muted-foreground text-xs"
-                          >
-                            votes
-                          </tspan>
-                        </text>
-                      )
-                    }}
-                  />
-                </Pie>
-              </PieChart>
-            </ChartContainer>
-            <ul className="flex w-full flex-col gap-2 text-sm">
+          <div className="flex flex-col gap-6">
+            <p className="flex items-baseline gap-2">
+              <span className="lw-balance text-5xl">{results.total}</span>
+              <span className="text-sm text-muted-foreground">votes</span>
+            </p>
+            <ul className="flex flex-col gap-4 text-sm">
               {results.firstChoice.map(s => (
-                <li key={s.choice} className="flex items-center gap-2">
-                  <span
-                    className="size-2.5 shrink-0 rounded-sm"
-                    style={{ backgroundColor: colorOf(s.choice) }}
+                <li key={s.choice} className="flex flex-col gap-2">
+                  <div className="flex items-baseline gap-3">
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {s.label}
+                    </span>
+                    <span className="tabular-nums text-muted-foreground">
+                      {s.count}
+                    </span>
+                    <span className="w-11 text-right font-semibold tabular-nums">
+                      {Math.round((s.count / Math.max(results.total, 1)) * 100)}
+                      %
+                    </span>
+                  </div>
+                  <ResultBar
+                    ratio={s.count / Math.max(results.total, 1)}
+                    lead={s.count === top}
                   />
-                  <span className="min-w-0 flex-1 truncate">{s.label}</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {s.count}
-                  </span>
-                  <span className="w-10 text-right tabular-nums font-medium">
-                    {Math.round((s.count / Math.max(results.total, 1)) * 100)}%
-                  </span>
                 </li>
               ))}
             </ul>
@@ -479,126 +407,53 @@ function FirstChoiceCard({
   )
 }
 
-function ScoresCard({
-  results,
-  colorOf
-}: {
-  results: PollResults | null
-  colorOf: (choice: string) => string
-}) {
-  const config = { points: { label: 'Points' } } satisfies ChartConfig
+function ScoresCard({ results }: { results: PollResults | null }) {
+  const top = Math.max(1, ...(results?.scores.map(s => s.points) ?? []))
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Ranking score</CardTitle>
-        <CardDescription className="text-sm font-normal tracking-normal">
-          Borda count — with n entries, first place earns n points, last earns
-          1; skipped options earn 0. Avg position (1 is best) counts only the
-          responses that ranked it.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+      <ResultsHeader eyebrow="Borda count" title="Ranking score">
+        Borda count — with n entries, first place earns n points, last earns 1;
+        skipped options earn 0. Avg position (1 is best) counts only the
+        responses that ranked it.
+      </ResultsHeader>
+      <CardContent className="px-6 pb-6 sm:px-7 sm:pb-7">
         {!results ? (
-          <Skeleton className="h-[240px]" />
+          <Skeleton className="h-40 animate-none" />
         ) : results.total === 0 ? (
           <EmptyChart>No rankings yet.</EmptyChart>
         ) : (
-          <ChartContainer
-            config={config}
-            className="aspect-auto w-full"
-            style={{ height: Math.max(200, results.scores.length * 48) }}
-          >
-            <BarChart
-              data={results.scores}
-              layout="vertical"
-              margin={{ left: 0, right: 96, top: 4, bottom: 4 }}
-              barCategoryGap={8}
-            >
-              <XAxis type="number" hide />
-              <YAxis
-                type="category"
-                dataKey="label"
-                tickLine={false}
-                axisLine={false}
-                width={136}
-                tick={({ x, y, payload, index }) => {
-                  const skipped = results.scores[index]?.skipped ?? 0
-                  return (
-                    <text x={x} y={y} textAnchor="end" fontSize={12}>
-                      <tspan
-                        x={x}
-                        dy={skipped ? -2 : 4}
-                        className="fill-foreground"
-                      >
-                        {payload.value}
-                      </tspan>
-                      {skipped > 0 && (
-                        <tspan
-                          x={x}
-                          dy={14}
-                          fontSize={11}
-                          className="fill-muted-foreground"
-                        >
-                          skipped by {skipped}
-                        </tspan>
+          <ol className="flex flex-col gap-4 text-sm">
+            {results.scores.map((s, index) => (
+              <li key={s.choice} className="flex items-start gap-3.5">
+                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/8 text-xs font-semibold tabular-nums">
+                  {index + 1}
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex items-baseline gap-3">
+                    <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                      <span className="truncate font-medium">{s.label}</span>
+                      {s.skipped > 0 && (
+                        <span className="text-xs text-subtle">
+                          skipped by {s.skipped}
+                        </span>
                       )}
-                    </text>
-                  )
-                }}
-              />
-              <ChartTooltip
-                cursor={{ fill: 'var(--muted)', opacity: 0.3 }}
-                content={
-                  <ChartTooltipContent
-                    hideIndicator
-                    formatter={(value, _name, item) => (
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-medium">
-                          {String(value)} points
-                        </span>
-                        <span className="text-muted-foreground">
-                          avg position #{item.payload.avgPosition ?? '—'}
-                        </span>
-                        {item.payload.skipped > 0 && (
-                          <span className="text-muted-foreground">
-                            skipped by {item.payload.skipped}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  />
-                }
-              />
-              <Bar
-                dataKey="points"
-                radius={[0, 4, 4, 0]}
-                // Update animations stall (bars + labels vanish) when results
-                // change; same recharts issue as the donut above.
-                isAnimationActive={false}
-              >
-                {results.scores.map(s => (
-                  <Cell key={s.choice} fill={colorOf(s.choice)} />
-                ))}
-                <LabelList
-                  dataKey="points"
-                  position="right"
-                  className="fill-foreground"
-                  fontSize={12}
-                  formatter={(value: unknown) => String(value)}
-                />
-                <LabelList
-                  dataKey="avgPosition"
-                  position="right"
-                  offset={32}
-                  className="fill-muted-foreground"
-                  fontSize={11}
-                  formatter={(value: unknown) =>
-                    value == null ? '' : `avg #${value}`
-                  }
-                />
-              </Bar>
-            </BarChart>
-          </ChartContainer>
+                    </span>
+                    <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                      avg #{s.avgPosition ?? '—'}
+                    </span>
+                    <span className="w-16 whitespace-nowrap text-right font-semibold tabular-nums">
+                      {s.points}
+                      <span className="font-normal text-muted-foreground">
+                        {' '}
+                        pts
+                      </span>
+                    </span>
+                  </div>
+                  <ResultBar ratio={s.points / top} lead={index === 0} />
+                </div>
+              </li>
+            ))}
+          </ol>
         )}
       </CardContent>
     </Card>
@@ -632,19 +487,19 @@ function CustomCard({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <MessageSquareText className="size-4" />{' '}
+      <CardHeader className="gap-2 space-y-0 p-6 sm:p-7">
+        <CardTitle className="flex items-center gap-2.5 text-xl">
+          <MessageSquareText aria-hidden className="size-5 text-tone-light" />{' '}
           {freeText ? 'Answers' : 'Custom answers'}
         </CardTitle>
-        <CardDescription className="text-sm font-normal tracking-normal">
+        <CardDescription className="max-w-prose text-sm font-normal leading-relaxed tracking-normal">
           Grouped case-insensitively. Click an answer to rename it — rename it
           to another answer to merge the two.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-6 pb-6 sm:px-7 sm:pb-7">
         {!results ? (
-          <Skeleton className="h-16" />
+          <Skeleton className="h-16 animate-none" />
         ) : results.custom.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {freeText
@@ -655,7 +510,7 @@ function CustomCard({
           <ul className={cn('grid gap-2', !freeText && 'sm:grid-cols-2')}>
             {results.custom.map(c =>
               editing === c.label ? (
-                <li key={c.label} className="flex flex-col gap-1">
+                <li key={c.label} className="flex flex-col gap-1.5">
                   <Input
                     autoFocus
                     onFocus={e => e.currentTarget.select()}
@@ -664,7 +519,6 @@ function CustomCard({
                     disabled={saving}
                     aria-label={`Rename “${c.label}”`}
                     list="poll-custom-answers"
-                    className="h-[38px]"
                     onChange={e => setDraft(e.target.value)}
                     onBlur={() => void commit()}
                     onKeyDown={e => {
@@ -672,7 +526,7 @@ function CustomCard({
                       if (e.key === 'Escape') setEditing(null)
                     }}
                   />
-                  <span className="px-1 text-xs text-muted-foreground">
+                  <span className="px-1 text-xs text-subtle">
                     Enter to save · Esc to cancel
                   </span>
                 </li>
@@ -681,15 +535,17 @@ function CustomCard({
                   <button
                     type="button"
                     title="Rename or merge"
-                    className="relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-md border px-3 py-2 text-left text-sm transition-colors hover:border-foreground/30"
+                    className="group relative flex min-h-[50px] w-full items-center justify-between gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-left text-sm inset-ring inset-ring-input transition-[scale,background-color] -outline-offset-2 hover:bg-white/5 active:scale-[0.985] active:duration-80"
                     onClick={() => {
                       setDraft(c.label)
                       setEditing(c.label)
                     }}
                   >
+                    {/* Share of the most common answer, as light in the tone. */}
                     <span
-                      className="absolute inset-y-0 left-0 bg-muted"
-                      style={{ width: `${(c.count / max) * 100}%` }}
+                      aria-hidden
+                      className="absolute inset-0 origin-left bg-primary/14 transition-transform duration-300 ease-out"
+                      style={{ transform: `scaleX(${c.count / max})` }}
                     />
                     <span className="relative flex min-w-0 flex-col">
                       <span
@@ -701,13 +557,16 @@ function CustomCard({
                       </span>
                       {c.merged && (
                         <span className="truncate text-xs text-muted-foreground">
-                          merged: {c.merged.join(', ')}
+                          Merged: {c.merged.join(', ')}
                         </span>
                       )}
                     </span>
-                    <span className="relative flex items-center gap-2">
-                      <Pencil className="size-3 text-muted-foreground" />
-                      <span className="tabular-nums font-medium">
+                    <span className="relative flex items-center gap-2.5">
+                      <Pencil
+                        aria-hidden
+                        className="size-3.5 text-subtle transition-colors group-hover:text-foreground"
+                      />
+                      <span className="font-semibold tabular-nums">
                         {c.count}
                       </span>
                     </span>
@@ -733,13 +592,11 @@ const VOTERS_PAGE_SIZE = 20
 
 function VotersCard({
   results,
-  colorOf,
   labelOf,
   onToggleDismiss,
   freeText
 }: {
   results: PollResults | null
-  colorOf: (choice: string) => string
   labelOf: Map<string, string>
   onToggleDismiss: (voter: Voter) => Promise<void>
   freeText?: boolean
@@ -764,19 +621,19 @@ function VotersCard({
   }
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Voters</CardTitle>
-        <CardDescription className="text-sm font-normal tracking-normal">
+      <CardHeader className="gap-2 space-y-0 p-6 sm:p-7">
+        <CardTitle className="text-xl">Voters</CardTitle>
+        <CardDescription className="min-h-5 text-sm font-normal tracking-normal">
           {results
             ? `${results.total} counted${results.dismissed ? `, ${results.dismissed} dismissed` : ''} — newest first${results.dismissed ? ', dismissed last' : ''}.`
             : ' '}
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 px-0 sm:px-6">
+      <CardContent className="flex flex-col gap-4 px-0 pb-6 sm:px-7 sm:pb-7">
         {!results ? (
-          <Skeleton className="mx-4 h-24 sm:mx-0" />
+          <Skeleton className="mx-6 h-24 animate-none sm:mx-0" />
         ) : results.voters.length === 0 ? (
-          <p className="px-4 text-sm text-muted-foreground sm:px-0">
+          <p className="px-6 text-sm text-muted-foreground sm:px-0">
             No responses yet.
           </p>
         ) : (
@@ -798,26 +655,26 @@ function VotersCard({
                     <div className="flex items-start gap-1">
                       <Link
                         href={`/admin/users/${v.userId}`}
-                        className="flex min-w-0 flex-col hover:underline"
+                        className="flex min-w-0 flex-col underline-offset-4 hover:underline"
                       >
                         <span className="truncate font-medium">
                           {v.lightningAddress ?? truncateNpub(v.npub)}
                         </span>
                         {v.lightningAddress && (
-                          <span className="truncate font-mono text-xs text-muted-foreground">
+                          <span className="truncate font-mono text-xs text-subtle">
                             {truncateNpub(v.npub)}
                           </span>
                         )}
                         {v.dismissed && (
-                          <span className="text-xs font-medium text-muted-foreground">
+                          <span className="text-xs font-medium text-subtle">
                             Dismissed · not counted in any poll
                           </span>
                         )}
                       </Link>
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="size-7 shrink-0"
+                        size="icon-sm"
+                        className="relative shrink-0 after:absolute after:-inset-[5px]"
                         disabled={busy === v.userId}
                         aria-label={
                           v.dismissed ? 'Restore voter' : 'Dismiss voter'
@@ -842,7 +699,7 @@ function VotersCard({
                       <p
                         className={cn(
                           'min-w-[240px] max-w-prose whitespace-pre-wrap break-words text-sm',
-                          v.dismissed && 'line-through opacity-50'
+                          v.dismissed && 'text-subtle line-through'
                         )}
                       >
                         {v.choices[0]?.slice(CUSTOM_PREFIX.length)}
@@ -851,7 +708,7 @@ function VotersCard({
                       <ol
                         className={cn(
                           'flex min-w-[240px] flex-wrap gap-1.5',
-                          v.dismissed && 'line-through opacity-50'
+                          v.dismissed && 'text-subtle line-through'
                         )}
                       >
                         {v.choices.map((choice, index) => {
@@ -859,15 +716,17 @@ function VotersCard({
                           return (
                             <li
                               key={choice}
-                              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border bg-background py-0.5 pl-0.5 pr-2 text-xs"
+                              className="inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-pill bg-white/8 pl-1 pr-2.5 text-xs font-medium inset-ring inset-ring-white/12"
                             >
+                              {/* The first pick carries the tone; the order
+                                  is the number, never the colour alone. */}
                               <span
-                                className="flex size-4 items-center justify-center rounded-full text-[10px] font-semibold text-white"
-                                style={{
-                                  backgroundColor: colorOf(
-                                    custom ? CUSTOM : choice
-                                  )
-                                }}
+                                className={cn(
+                                  'grid size-4 place-items-center rounded-full text-[10px] font-semibold tabular-nums',
+                                  index === 0
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'bg-white/14'
+                                )}
                               >
                                 {index + 1}
                               </span>

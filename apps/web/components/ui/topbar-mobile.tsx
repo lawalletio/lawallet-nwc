@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3057-11598
 'use client'
 
 import * as React from 'react'
@@ -7,6 +6,11 @@ import { ChevronLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { BrandLogotype } from '@/components/ui/brand-logotype'
+
+// A quiet bar on Night with a white 6% hairline. No blur: it scrolls with
+// the page.
+const BAR =
+  'flex h-14 items-center justify-between border-b border-white/6 bg-background px-4'
 
 interface TopbarMobileProps extends React.HTMLAttributes<HTMLDivElement> {
   type?: 'page' | 'subpage'
@@ -33,20 +37,14 @@ const TopbarMobile = React.forwardRef<HTMLDivElement, TopbarMobileProps>(
   ) => {
     if (type === 'subpage') {
       return (
-        <div
-          ref={ref}
-          className={cn(
-            'flex items-center justify-between px-4 py-2 h-[60px] bg-sidebar',
-            className
-          )}
-          {...props}
-        >
-          <div className="flex items-center shrink-0">
+        <div ref={ref} className={cn(BAR, className)} {...props}>
+          <div className="flex shrink-0 items-center">
+            {/* 34px pill; the `after` box makes it a 44px touch target. */}
             <Button
               variant="secondary"
               size="sm"
               onClick={onBack}
-              className="gap-1"
+              className="relative gap-1 pl-2.5 after:absolute after:-inset-x-1 after:-inset-y-[5px]"
             >
               <ChevronLeft className="size-4" />
               <span>Back</span>
@@ -58,7 +56,7 @@ const TopbarMobile = React.forwardRef<HTMLDivElement, TopbarMobileProps>(
               viewport so long lightning addresses shrink instead of
               overflowing; `truncate` is the last-resort safety net. */}
           <span
-            className="min-w-0 flex-1 truncate pl-3 text-right font-semibold text-foreground text-[clamp(0.75rem,3.2vw,1rem)]"
+            className="min-w-0 flex-1 truncate pl-3 text-right text-[clamp(0.75rem,3.2vw,1rem)] font-semibold tracking-tight text-foreground"
             title={title}
           >
             {title}
@@ -72,14 +70,7 @@ const TopbarMobile = React.forwardRef<HTMLDivElement, TopbarMobileProps>(
     }
 
     return (
-      <div
-        ref={ref}
-        className={cn(
-          'flex items-center justify-between px-4 py-2 h-[60px] bg-sidebar',
-          className
-        )}
-        {...props}
-      >
+      <div ref={ref} className={cn(BAR, className)} {...props}>
         <div className="flex items-center">
           {avatar ? (
             <img
@@ -88,7 +79,7 @@ const TopbarMobile = React.forwardRef<HTMLDivElement, TopbarMobileProps>(
               className="size-9 rounded-full object-cover"
             />
           ) : (
-            <div className="size-9 rounded-full bg-muted" />
+            <div className="size-9 rounded-full bg-white/8" />
           )}
         </div>
 

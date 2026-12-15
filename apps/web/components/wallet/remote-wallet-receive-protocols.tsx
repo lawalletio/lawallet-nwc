@@ -28,7 +28,7 @@ export function RemoteWalletReceiveProtocols({
       aria-label={p.label}
       // `p-2` matches `gap-2`: the space around the chips equals the space
       // between them.
-      className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-card/70 p-2"
+      className="lw-inset flex w-fit max-w-full flex-wrap items-center gap-2 rounded-2xl p-2"
     >
       <ProtocolChip
         protocolKey="lud21"

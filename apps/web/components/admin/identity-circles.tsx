@@ -13,14 +13,14 @@ import { useNostrProfile } from '@/lib/client/nostr-profile'
 import { useBrandLogotypes } from '@/lib/client/hooks/use-brand'
 import { cn } from '@/lib/utils'
 
-// Press feedback: a springy zoom-out on tap that bounces back on release.
+// Hover lifts the disc a touch on the pop curve; press is the kit's 96% in 80ms.
 const PRESS_CLASSES =
-  'transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] active:scale-90 motion-reduce:transition-none motion-reduce:active:scale-100'
+  'transition-transform ease-pop hover:scale-105 active:scale-[0.96] active:duration-80'
 
 /** Centered loading veil shown over a circle while its page is navigating in. */
 function NavigatingVeil() {
   return (
-    <span className="absolute inset-0 z-10 flex items-center justify-center rounded-full bg-background/60 backdrop-blur-xs animate-in fade-in-0 duration-150">
+    <span className="absolute inset-0 z-10 flex animate-fade items-center justify-center rounded-full bg-black/60">
       <Spinner size={24} />
     </span>
   )
@@ -92,14 +92,7 @@ export function IdentityCircles({
   const connectorSizeClass = CONNECTOR_SIZE_CLASSES[size]
 
   const avatar = (
-    <Avatar
-      className={cn(
-        sizeClass,
-        'ring-2 ring-border',
-        pubkey &&
-          'transition-transform hover:scale-105 hover:ring-ring focus-visible:outline-hidden focus-visible:ring-ring'
-      )}
-    >
+    <Avatar className={cn(sizeClass, 'ring-1 ring-white/14')}>
       {profile?.picture && (
         <AvatarImage src={profile.picture} alt={displayName} />
       )}
@@ -119,10 +112,7 @@ export function IdentityCircles({
           href={`/admin/users/${pubkey}`}
           aria-label="View my profile"
           onClick={() => setNavigatingTo('profile')}
-          className={cn(
-            'relative rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-            PRESS_CLASSES
-          )}
+          className={cn('relative rounded-full', PRESS_CLASSES)}
         >
           {avatar}
           {verifiedNip05 && (
@@ -142,7 +132,7 @@ export function IdentityCircles({
       <div
         className={cn(
           connectorSizeClass,
-          'flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground ring-2 ring-border'
+          'flex shrink-0 items-center justify-center rounded-full bg-white/8 text-tone-light ring-1 ring-white/14'
         )}
         aria-hidden
       >
@@ -155,8 +145,7 @@ export function IdentityCircles({
         onClick={() => setNavigatingTo('community')}
         className={cn(
           sizeClass,
-          'relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-card ring-2 ring-border',
-          'hover:scale-105 hover:ring-ring focus-visible:outline-hidden focus-visible:ring-ring',
+          'relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-background ring-1 ring-white/14',
           PRESS_CLASSES
         )}
       >
@@ -165,7 +154,7 @@ export function IdentityCircles({
           alt="Community isotypo"
           fill
           sizes="96px"
-          className="object-contain p-2"
+          className="object-contain p-2.5"
         />
         {navigatingTo === 'community' && <NavigatingVeil />}
       </Link>

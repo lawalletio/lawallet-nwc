@@ -113,7 +113,7 @@ const platformItems: NavItem[] = [
   // Withdraw links are per-user too: each user funds them from their own
   // wallets, so there is no permission gate.
   {
-    title: 'Withdraw Links',
+    title: 'Withdraw links',
     href: '/admin/withdraw-links',
     icon: Gift
   },
@@ -125,11 +125,11 @@ const platformItems: NavItem[] = [
     href: '/admin/addresses',
     icon: AtSign
   },
-  // Remote Wallets is the connection abstraction Cards + Addresses bind
+  // Remote wallets is the connection abstraction Cards + Addresses bind
   // through. Same per-user scoping as Addresses — every authenticated user
   // sees their own wallets, no permission gate.
   {
-    title: 'Remote Wallets',
+    title: 'Remote wallets',
     href: '/admin/remote-wallets',
     icon: Wallet
   },
@@ -166,7 +166,7 @@ const systemItems: NavItem[] = [
     permission: Permission.SETTINGS_READ
   },
   {
-    title: 'NWC Listener',
+    title: 'NWC listener',
     href: '/admin/listener',
     icon: RadioTower,
     permission: Permission.SETTINGS_READ
@@ -193,9 +193,20 @@ const settingsSubItems = [
   { title: 'Infrastructure', tab: 'infrastructure' },
   { title: 'Branding', tab: 'branding' },
   { title: 'Wallet', tab: 'wallet' },
-  { title: 'NWC Services', tab: 'nwc-services' },
-  { title: 'Backup & Restore', tab: 'backup' }
+  { title: 'NWC services', tab: 'nwc-services' },
+  { title: 'Backup & restore', tab: 'backup' }
 ]
+
+// Nav rows: 40px in the mobile sheet (the primitive lifts them to 44), 32px on
+// the desktop panel so the whole nav fits a laptop screen; tile radius. Active
+// is a white 8% fill with the icon in the tone's light step; hover is white 5%.
+// No transition-* here: the primitive's transition-[color,background-color,
+// scale] is what eases the press.
+const NAV_ITEM =
+  'h-10 md:h-8 gap-3 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-white/5 hover:text-foreground active:bg-white/8 data-[active=true]:bg-white/8 data-[active=true]:font-semibold data-[active=true]:text-foreground data-[state=open]:hover:bg-white/5 [&>svg]:size-[18px] data-[active=true]:[&>svg:first-child]:text-tone-light'
+const NAV_SUB_ITEM =
+  'h-9 md:h-8 rounded-md px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-white/5 hover:text-foreground data-[active=true]:bg-white/8 data-[active=true]:text-foreground'
+const NAV_GROUP_LABEL = 'lw-label h-8 px-3 text-[11px] text-subtle'
 
 /** Default tab the settings page lands on when no `?tab=` is present. */
 const DEFAULT_SETTINGS_TAB = 'infrastructure'
@@ -215,7 +226,14 @@ type VersionCheck = {
  * Reading the query reactively here is what keeps the highlight in sync when
  * the user switches tabs — `usePathname` alone never changes on `?tab=` edits.
  */
-function SettingsNav({ disabled = false }: { disabled?: boolean }) {
+function SettingsNav({
+  disabled = false,
+  revealKey
+}: {
+  disabled?: boolean
+  /** Changes when rows above load in (settings, plugins), moving the group. */
+  revealKey?: string
+}) {
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -226,11 +244,8 @@ function SettingsNav({ disabled = false }: { disabled?: boolean }) {
   const activeTab = searchParams.get('tab') || DEFAULT_SETTINGS_TAB
   const [open, setOpen] = React.useState(pathname.startsWith('/admin/settings'))
 
-  const handleOpenChange = React.useCallback((nextOpen: boolean) => {
-    setOpen(nextOpen)
-
-    if (!nextOpen) return
-
+  // Scroll the nav so the open sub-menu is not left below the fold.
+  const revealSubmenu = React.useCallback(() => {
     requestAnimationFrame(() => {
       const submenu = submenuRef.current
       const content = submenu?.closest<HTMLElement>('[data-sidebar="content"]')
@@ -249,15 +264,32 @@ function SettingsNav({ disabled = false }: { disabled?: boolean }) {
     })
   }, [])
 
+  const handleOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      setOpen(nextOpen)
+      if (nextOpen) revealSubmenu()
+    },
+    [revealSubmenu]
+  )
+
+  // Landing on a settings page opens the group: keep the active tab in view,
+  // again whenever rows above it load in and push it down.
+  React.useEffect(() => {
+    if (open) revealSubmenu()
+    // Not on `open`: user opens go through handleOpenChange.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealKey])
+
   function closeMobile() {
     if (isMobile) setOpenMobile(false)
   }
 
   return (
     <Collapsible open={open} onOpenChange={handleOpenChange} asChild>
-      <SidebarMenuItem>
+      <SidebarMenuItem className="group/collapsible">
         <CollapsibleTrigger asChild>
           <SidebarMenuButton
+            className={NAV_ITEM}
             isActive={pathname.startsWith('/admin/settings')}
             disabled={disabled}
             onClick={() => {
@@ -268,17 +300,21 @@ function SettingsNav({ disabled = false }: { disabled?: boolean }) {
               }
             }}
           >
-            <Settings className="size-4" />
+            <Settings />
             <span>Settings</span>
-            <ChevronRight className="ml-auto size-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
+            <ChevronRight className="ml-auto size-4! text-subtle transition-transform! duration-200 ease-out group-data-[state=open]/collapsible:rotate-90" />
           </SidebarMenuButton>
         </CollapsibleTrigger>
         <CollapsibleContent>
-          <SidebarMenuSub ref={submenuRef}>
+          <SidebarMenuSub
+            ref={submenuRef}
+            className="lw-hairline mx-0 ml-[21px] gap-0.5 px-2 py-1"
+          >
             {settingsSubItems.map(sub => (
               <SidebarMenuSubItem key={sub.tab}>
                 {disabled ? (
                   <SidebarMenuSubButton
+                    className={NAV_SUB_ITEM}
                     aria-disabled="true"
                     isActive={onSettings && activeTab === sub.tab}
                   >
@@ -286,6 +322,7 @@ function SettingsNav({ disabled = false }: { disabled?: boolean }) {
                   </SidebarMenuSubButton>
                 ) : (
                   <SidebarMenuSubButton
+                    className={NAV_SUB_ITEM}
                     asChild
                     isActive={onSettings && activeTab === sub.tab}
                   >
@@ -417,7 +454,7 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
       ? [
           {
             id: 'domain',
-            title: 'Setup Domain',
+            title: 'Set up domain',
             description:
               'Verify .well-known routing to enable Lightning Addresses and wallet features.',
             actionLabel: 'Configure now',
@@ -465,44 +502,75 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
     setFooterCardIndex(prev => (prev + 1) % footerCards.length)
   }
 
+  const userIdentity = (
+    <>
+      <Avatar className="size-9 shrink-0">
+        {profile?.picture && (
+          <AvatarImage src={profile.picture} alt={displayName} />
+        )}
+        <AvatarFallback className="text-xs">{avatarFallback}</AvatarFallback>
+      </Avatar>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1 text-sm font-semibold leading-tight">
+          <span className="truncate">{displayName}</span>
+          {verifiedNip05 && (
+            <VerifiedBadge
+              label={`Verified as ${verifiedNip05}`}
+              className="ml-auto"
+            />
+          )}
+        </span>
+        {loginMethodLabel && (
+          <span className="text-xs leading-tight text-muted-foreground">
+            {loginMethodLabel}
+          </span>
+        )}
+      </div>
+    </>
+  )
+
   return (
     <>
-      <Sidebar>
-        <SidebarHeader className="p-4">
+      <Sidebar className="lw-hairline">
+        <SidebarHeader className="px-6 pb-2 pt-6">
           <Link
             href="/admin"
             aria-disabled={disabled}
             tabIndex={disabled ? -1 : undefined}
-            className={`flex items-center gap-2 ${disabled ? 'pointer-events-none opacity-60' : ''}`}
+            className={`flex w-fit items-center rounded-md ${disabled ? 'pointer-events-none opacity-60' : ''}`}
             onClick={closeMobile}
           >
-            <BrandLogotype width={100} height={24} className="h-6 w-auto" />
+            <BrandLogotype width={120} height={28} className="h-7 w-auto" />
           </Link>
         </SidebarHeader>
 
         <SidebarContent>
           {visiblePlatform.length > 0 && (
-            <SidebarGroup>
-              <SidebarGroupLabel>Platform</SidebarGroupLabel>
+            <SidebarGroup className="px-3 py-2">
+              <SidebarGroupLabel className={NAV_GROUP_LABEL}>
+                Platform
+              </SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
                   {visiblePlatform.map(item => (
                     <SidebarMenuItem key={item.href}>
                       {disabled ? (
                         <SidebarMenuButton
+                          className={NAV_ITEM}
                           disabled
                           isActive={isActive(item.href)}
                         >
-                          <item.icon className="size-4" />
+                          <item.icon />
                           <span>{item.title}</span>
                         </SidebarMenuButton>
                       ) : (
                         <SidebarMenuButton
+                          className={NAV_ITEM}
                           asChild
                           isActive={isActive(item.href)}
                         >
                           <Link href={item.href} onClick={closeMobile}>
-                            <item.icon className="size-4" />
+                            <item.icon />
                             <span>{item.title}</span>
                           </Link>
                         </SidebarMenuButton>
@@ -516,28 +584,32 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
 
           {(visibleSystem.length > 0 || showSettings) && (
             <>
-              <SidebarSeparator />
-              <SidebarGroup>
-                <SidebarGroupLabel>System</SidebarGroupLabel>
+              <SidebarSeparator className="mx-6 bg-white/6" />
+              <SidebarGroup className="px-3 py-2">
+                <SidebarGroupLabel className={NAV_GROUP_LABEL}>
+                  System
+                </SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {visibleSystem.map(item => (
                       <SidebarMenuItem key={item.href}>
                         {disabled ? (
                           <SidebarMenuButton
+                            className={NAV_ITEM}
                             disabled
                             isActive={isActive(item.href)}
                           >
-                            <item.icon className="size-4" />
+                            <item.icon />
                             <span>{item.title}</span>
                           </SidebarMenuButton>
                         ) : (
                           <SidebarMenuButton
+                            className={NAV_ITEM}
                             asChild
                             isActive={isActive(item.href)}
                           >
                             <Link href={item.href} onClick={closeMobile}>
-                              <item.icon className="size-4" />
+                              <item.icon />
                               <span>{item.title}</span>
                             </Link>
                           </SidebarMenuButton>
@@ -551,20 +623,22 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                       <SidebarMenuItem>
                         {disabled ? (
                           <SidebarMenuButton
+                            className={NAV_ITEM}
                             disabled
                             isActive={isActive('/admin/emulator')}
                           >
-                            <Nfc className="size-4" />
-                            <span>Card Emulator</span>
+                            <Nfc />
+                            <span>Card emulator</span>
                           </SidebarMenuButton>
                         ) : (
                           <SidebarMenuButton
+                            className={NAV_ITEM}
                             asChild
                             isActive={isActive('/admin/emulator')}
                           >
                             <Link href="/admin/emulator" onClick={closeMobile}>
-                              <Nfc className="size-4" />
-                              <span>Card Emulator</span>
+                              <Nfc />
+                              <span>Card emulator</span>
                             </Link>
                           </SidebarMenuButton>
                         )}
@@ -575,7 +649,10 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
                       // `SettingsNav` reads the active tab from the URL query via
                       // `useSearchParams`, which must sit under a Suspense boundary.
                       <Suspense fallback={null}>
-                        <SettingsNav disabled={disabled} />
+                        <SettingsNav
+                          disabled={disabled}
+                          revealKey={`${visiblePlatform.length}:${visibleSystem.length}`}
+                        />
                       </Suspense>
                     )}
                   </SidebarMenu>
@@ -583,86 +660,99 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
               </SidebarGroup>
             </>
           )}
+          {/* In the scroll, after the nav: a notice never pushes the
+              active page below the fold. mt-auto keeps it at the bottom
+              when the nav is short. */}
+          {activeFooterCard && (
+            <div className="mt-auto px-3 pb-1 pt-4">
+              <Card className="rounded-2xl">
+                <CardContent className="space-y-3 p-4">
+                  <div className="flex items-center gap-2">
+                    <p className="min-w-0 flex-1 text-sm font-semibold">
+                      {activeFooterCard.title}
+                    </p>
+                    {footerCards.length > 1 && (
+                      <div className="-mr-1.5 flex shrink-0 items-center">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-muted-foreground hover:text-foreground"
+                          disabled={disabled}
+                          aria-label="Previous sidebar message"
+                          onClick={showPreviousFooterCard}
+                        >
+                          <ChevronLeft />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-7 text-muted-foreground hover:text-foreground"
+                          disabled={disabled}
+                          aria-label="Next sidebar message"
+                          onClick={showNextFooterCard}
+                        >
+                          <ChevronRight />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="line-clamp-2 text-[13px] leading-snug text-muted-foreground">
+                    {activeFooterCard.description}
+                  </p>
+                  {/* Glass, not the tone fill: the page keeps its one primary. */}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full"
+                    disabled={disabled}
+                    onClick={() => {
+                      if (disabled) return
+                      activeFooterCard.action()
+                    }}
+                  >
+                    {activeFooterCard.actionLabel}
+                    {activeFooterCard.external && <ExternalLink />}
+                  </Button>
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </SidebarContent>
 
-        <SidebarFooter className="gap-3 px-4 pt-4 pb-3">
-          <div className="flex items-center justify-between gap-2">
+        <SidebarFooter className="gap-3 px-3 pb-3 pt-2">
+          <div className="lw-glass flex items-center gap-1 rounded-2xl p-1.5">
             {pubkey ? (
               <Link
                 href={`/admin/users/${pubkey}`}
-                className={`flex flex-1 min-w-0 items-center gap-2 rounded-md -m-1 p-1 transition-colors ${
+                className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl p-1 transition-colors ${
                   disabled
                     ? 'pointer-events-none opacity-60'
-                    : 'hover:bg-sidebar-accent'
+                    : 'hover:bg-white/8'
                 }`}
                 aria-disabled={disabled}
                 tabIndex={disabled ? -1 : undefined}
                 aria-label="View my profile"
                 onClick={() => setOpenMobile(false)}
               >
-                <Avatar className="size-8 shrink-0">
-                  {profile?.picture && (
-                    <AvatarImage src={profile.picture} alt={displayName} />
-                  )}
-                  <AvatarFallback className="text-xs">
-                    {avatarFallback}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
-                    <span className="truncate">{displayName}</span>
-                    {verifiedNip05 && (
-                      <VerifiedBadge
-                        label={`Verified as ${verifiedNip05}`}
-                        className="ml-auto"
-                      />
-                    )}
-                  </span>
-                  {loginMethodLabel && (
-                    <span className="text-xs text-muted-foreground">
-                      {loginMethodLabel}
-                    </span>
-                  )}
-                </div>
+                {userIdentity}
               </Link>
             ) : (
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <Avatar className="size-8 shrink-0">
-                  {profile?.picture && (
-                    <AvatarImage src={profile.picture} alt={displayName} />
-                  )}
-                  <AvatarFallback className="text-xs">
-                    {avatarFallback}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="flex min-w-0 items-center gap-1 text-sm font-medium">
-                    <span className="truncate">{displayName}</span>
-                    {verifiedNip05 && (
-                      <VerifiedBadge
-                        label={`Verified as ${verifiedNip05}`}
-                        className="ml-auto"
-                      />
-                    )}
-                  </span>
-                  {loginMethodLabel && (
-                    <span className="text-xs text-muted-foreground">
-                      {loginMethodLabel}
-                    </span>
-                  )}
-                </div>
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 p-1">
+                {userIdentity}
               </div>
             )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className="size-9 shrink-0 rounded-full text-muted-foreground transition-[background-color,color,box-shadow,transform,opacity] duration-150 ease-out hover:scale-105 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:opacity-100 hover:shadow-xs active:scale-95 data-[state=open]:scale-95 data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground data-[state=open]:shadow-inner"
+                  size="icon-sm"
+                  className="relative shrink-0 text-muted-foreground after:absolute after:-inset-1.5 hover:text-foreground data-[state=open]:bg-white/14 data-[state=open]:text-foreground"
                   disabled={disabled}
                   aria-label="Open account menu"
                 >
-                  <MoreVertical className="size-4" />
+                  <MoreVertical />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" side="top">
@@ -691,63 +781,9 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
             </DropdownMenu>
           </div>
 
-          {activeFooterCard && (
-            <Card className="bg-sidebar-accent border-sidebar-border">
-              <CardContent className="space-y-2 p-4">
-                <div className="flex items-start gap-2">
-                  <p className="min-w-0 flex-1 text-sm font-semibold">
-                    {activeFooterCard.title}
-                  </p>
-                  <div className="-mr-1 -mt-1 flex shrink-0 items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 rounded-full text-muted-foreground transition-[background-color,color,transform] hover:scale-105 hover:bg-background/60 hover:text-foreground active:scale-95 disabled:opacity-35"
-                      disabled={disabled || footerCards.length <= 1}
-                      aria-label="Previous sidebar message"
-                      onClick={showPreviousFooterCard}
-                    >
-                      <ChevronLeft className="size-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 rounded-full text-muted-foreground transition-[background-color,color,transform] hover:scale-105 hover:bg-background/60 hover:text-foreground active:scale-95 disabled:opacity-35"
-                      disabled={disabled || footerCards.length <= 1}
-                      aria-label="Next sidebar message"
-                      onClick={showNextFooterCard}
-                    >
-                      <ChevronRight className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
-                <p className="text-xs text-muted-foreground line-clamp-2">
-                  {activeFooterCard.description}
-                </p>
-                <Button
-                  variant="theme"
-                  size="sm"
-                  className="w-full"
-                  disabled={disabled}
-                  onClick={() => {
-                    if (disabled) return
-                    activeFooterCard.action()
-                  }}
-                >
-                  {activeFooterCard.actionLabel}
-                  {activeFooterCard.external && (
-                    <ExternalLink className="ml-1 size-3" />
-                  )}
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-
           <button
             type="button"
-            className="mx-auto flex h-3 items-center justify-center rounded text-center text-[10px] font-medium leading-none text-sidebar-foreground/45 underline-offset-2 transition-colors hover:text-sidebar-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            className="mx-auto flex h-7 items-center justify-center rounded-pill px-3 font-mono text-[11px] leading-none text-subtle underline-offset-4 transition-colors hover:text-foreground hover:underline"
             aria-label={`LaWallet version ${APP_VERSION}, view release notes`}
             onClick={() => {
               closeMobile()

@@ -16,12 +16,14 @@ export const withdrawLink = {
     introNoPasskey:
       'This browser cannot create a passkey. Continue with a Nostr key, or open this page in Safari or Chrome.',
     working: 'Signing in…',
-    create: 'Create wallet & claim',
+    create: 'Create & claim',
     receiveInto: 'Receive into',
     primary: 'Primary',
     noWallet: 'We’ll set up a wallet for you when you claim.',
     claim: (sats: string) => `Claim ${sats} sats`,
-    loadingWallets: 'Loading your wallets…'
+    loadingWallets: 'Loading your wallets…',
+    newKeyBody:
+      'Save it somewhere safe. It is the only way back into your wallet and these sats.'
   },
   paste: {
     label: 'Lightning address or invoice',
@@ -42,7 +44,7 @@ export const withdrawLink = {
     scanning: 'Hold the tag to the back of your phone…',
     cancel: 'Cancel',
     cardPays:
-      'That card pays out — it can’t receive. Tap a tag with your Lightning address.',
+      'That card pays out and can’t receive. Tap a tag with your Lightning address.',
     nothing: 'No Lightning address or invoice on that tag.',
     denied:
       'NFC permission is blocked. Allow it in your browser settings or paste an address instead.',
@@ -58,12 +60,12 @@ export const withdrawLink = {
   claiming: 'Sending your sats…',
   pending: {
     title: 'Payment on its way',
-    body: 'Lightning is routing your sats. This page updates by itself — it’s safe to close it, the payment keeps going.'
+    body: 'Lightning is routing your sats. This page updates by itself, and you can close it: the payment keeps going.'
   },
   paid: {
-    title: 'Sats received!',
+    title: 'Sats received.',
     body: (sats: string) => `${sats} sats are on their way to your wallet.`,
-    openWallet: 'Open my wallet'
+    openWallet: 'Open wallet'
   },
   claimed: {
     title: 'Already claimed',
@@ -92,8 +94,8 @@ export const withdrawLink = {
     DESTINATION_FAILED:
       'We couldn’t get an invoice from that address. Check it and try again.',
     UNAVAILABLE:
-      'This link can’t be paid right now. Nothing was sent — try again later.',
+      'This link can’t be paid right now. Nothing was sent. Try again later.',
     RATE_LIMITED: 'Too many attempts. Wait a minute and try again.',
-    generic: 'Something went wrong. Nothing was sent — try again.'
+    generic: 'Something went wrong. Nothing was sent. Try again.'
   }
 }

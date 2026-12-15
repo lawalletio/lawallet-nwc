@@ -1,8 +1,9 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3194-5154
 import * as React from 'react'
+import { TriangleAlert } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 
 interface TopbarAlert {
   title: string
@@ -19,13 +20,10 @@ interface TopbarTab {
   badge?: number
 }
 
-/** Live-count badge rendered inside a topbar tab (green = live/connected). */
+/** Live-count badge rendered inside a topbar tab (success = live/connected). */
 function TabBadge({ count }: { count: number }) {
   return (
-    <Badge
-      variant="outline"
-      className="border-transparent bg-green-500/15 px-1.5 py-0 text-xs font-semibold tabular-nums text-green-600"
-    >
+    <Badge variant="success" className="h-5 px-1.5 font-mono tabular-nums">
       {count}
     </Badge>
   )
@@ -58,60 +56,89 @@ const Topbar = React.forwardRef<HTMLDivElement, TopbarProps>(
       ...props
     },
     ref
-  ) => (
-    <div ref={ref} className={cn('w-full', className)} {...props}>
-      {alert && (
-        <div className="bg-destructive text-destructive-foreground px-4 sm:px-6 py-2 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-sm">
-            <span className="font-semibold">{alert.title}</span>
-            <span>{alert.message}</span>
+  ) => {
+    const tabList = tabs ?? []
+    const hasTabs = tabList.length > 0
+    return (
+      <div ref={ref} className={cn('w-full', className)} {...props}>
+        {alert && (
+          <div className="flex items-center justify-between gap-4 border-b border-danger/40 bg-linear-135 from-danger/20 to-danger/4 to-70% px-4 py-2.5 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5 text-sm">
+              <TriangleAlert
+                className="size-4 shrink-0 text-danger"
+                aria-hidden
+              />
+              <span className="shrink-0 font-semibold">{alert.title}</span>
+              <span className="truncate text-muted-foreground">
+                {alert.message}
+              </span>
+            </div>
+            {alert.action && alert.onAction && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="shrink-0"
+                onClick={alert.onAction}
+              >
+                {alert.action}
+              </Button>
+            )}
           </div>
-          {alert.action && alert.onAction && (
-            <button
-              onClick={alert.onAction}
-              className="text-sm font-medium underline underline-offset-4 hover:opacity-80"
-            >
-              {alert.action}
-            </button>
-          )}
-        </div>
-      )}
+        )}
 
-      <div className="flex items-center justify-between px-4 sm:px-6 py-2 min-h-[60px] border-b border-border">
-        <div className="flex flex-col">
-          {title && (
-            <span className="text-base font-semibold text-foreground">
-              {title}
-            </span>
+        {/* A quiet bar on the canvas: no fill, no blur (it scrolls with the
+          page), a white 6% hairline below. With tabs, their row carries it. */}
+        <div
+          className={cn(
+            'flex min-h-16 items-center justify-between gap-4 px-4 py-3 sm:px-6',
+            !hasTabs && 'border-b border-white/6'
           )}
-          {subtitle && (
-            <span className="text-sm text-muted-foreground">{subtitle}</span>
+        >
+          <div className="flex min-w-0 flex-col gap-0.5">
+            {title && (
+              <span className="truncate text-base font-semibold leading-tight tracking-tight text-foreground">
+                {title}
+              </span>
+            )}
+            {subtitle && (
+              <span className="text-sm leading-snug text-muted-foreground">
+                {subtitle}
+              </span>
+            )}
+          </div>
+          {actions && (
+            <div className="flex shrink-0 items-center gap-2">{actions}</div>
           )}
         </div>
-        {actions && <div className="flex items-center gap-2">{actions}</div>}
+
+        {hasTabs && (
+          <div className="flex items-end gap-1 overflow-x-auto border-b border-white/6 px-0.5 sm:px-2.5">
+            {tabList.map(tab => (
+              <button
+                key={tab.label}
+                onClick={tab.onClick}
+                aria-current={tab.active ? 'true' : undefined}
+                className={cn(
+                  // The kit's tabs: the active one is white over a 2px line in
+                  // the tone, which grows in on its transform.
+                  'relative inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md px-3.5 text-sm font-semibold transition-colors -outline-offset-2 hover:bg-white/5 hover:text-foreground',
+                  'after:absolute after:inset-x-3.5 after:-bottom-px after:h-0.5 after:origin-center after:rounded-pill after:bg-primary after:transition-transform after:duration-200 after:ease-out',
+                  tab.active
+                    ? 'text-foreground after:scale-x-100'
+                    : 'text-muted-foreground after:scale-x-0'
+                )}
+              >
+                {tab.label}
+                {typeof tab.badge === 'number' && (
+                  <TabBadge count={tab.badge} />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
-
-      {tabs && tabs.length > 0 && (
-        <div className="flex items-center justify-center gap-4 px-4 sm:px-6 py-2 bg-accent border-b border-border">
-          {tabs.map(tab => (
-            <button
-              key={tab.label}
-              onClick={tab.onClick}
-              className={cn(
-                'inline-flex items-center gap-1.5 px-4 py-3 text-sm font-semibold rounded-md transition-colors shadow-xs',
-                tab.active
-                  ? 'bg-secondary text-secondary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {tab.label}
-              {typeof tab.badge === 'number' && <TabBadge count={tab.badge} />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
+    )
+  }
 )
 Topbar.displayName = 'Topbar'
 

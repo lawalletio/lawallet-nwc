@@ -80,7 +80,7 @@ export function IntegrationIcon({
   const Icon = BRAND_ICONS[id]
   return (
     <div
-      className={`flex shrink-0 items-center justify-center rounded-lg bg-white ring-1 ring-black/10 ${className ?? 'size-11 p-2'}`}
+      className={`flex shrink-0 items-center justify-center rounded-lg bg-white ${className ?? 'size-12 p-2.5'}`}
     >
       <Icon aria-hidden focusable="false" className="size-full" />
     </div>

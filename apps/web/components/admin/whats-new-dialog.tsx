@@ -1,7 +1,7 @@
 'use client'
 
 import React from 'react'
-import { ExternalLink } from 'lucide-react'
+import { Check, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -51,10 +51,17 @@ function inline(text: string): React.ReactNode[] {
     .map((part, i) => {
       if (i % 2 === 0) return part
       if (part.startsWith('**'))
-        return <strong key={i}>{part.slice(2, -2)}</strong>
+        return (
+          <strong key={i} className="font-semibold text-foreground">
+            {part.slice(2, -2)}
+          </strong>
+        )
       if (part.startsWith('`'))
         return (
-          <code key={i} className="rounded bg-muted px-1 py-0.5 text-xs">
+          <code
+            key={i}
+            className="rounded-sm bg-white/8 px-1.5 py-0.5 font-mono text-[0.85em] text-foreground"
+          >
             {part.slice(1, -1)}
           </code>
         )
@@ -70,7 +77,7 @@ function inline(text: string): React.ReactNode[] {
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="underline underline-offset-2 hover:text-foreground"
+          className="text-tone-light underline-offset-4 hover:underline"
         >
           {label}
         </a>
@@ -80,19 +87,22 @@ function inline(text: string): React.ReactNode[] {
 
 function ReleaseNotes({ release }: { release: Release }) {
   return (
-    <article className="space-y-3">
+    <article className="space-y-4">
       {release.image && (
         <img
           src={release.image.src}
           alt={release.image.alt}
           loading="lazy"
-          className="w-full rounded-lg border"
+          className="w-full rounded-2xl"
         />
       )}
       <div className="space-y-3 text-sm leading-relaxed text-muted-foreground">
         {release.body.split(/\n{2,}/).map((block, i) =>
           block.startsWith('- ') ? (
-            <ul key={i} className="list-disc space-y-1 pl-5">
+            <ul
+              key={i}
+              className="list-disc space-y-1.5 pl-5 marker:text-tone-light"
+            >
               {block.split(/\n(?=- )/).map((item, j) => (
                 <li key={j}>{inline(item.slice(2))}</li>
               ))}
@@ -106,10 +116,10 @@ function ReleaseNotes({ release }: { release: Release }) {
         href={release.url}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline-offset-2 hover:underline"
+        className="inline-flex h-8 items-center gap-1.5 text-[13px] font-semibold text-tone-light underline-offset-4 hover:underline"
       >
         Full release notes
-        <ExternalLink className="size-3" />
+        <ExternalLink className="size-3.5" />
       </a>
     </article>
   )
@@ -169,9 +179,15 @@ export function WhatsNewDialog({
 
   return (
     <Dialog open={open || !!latest} onOpenChange={next => !next && close()}>
-      <DialogContent className="flex max-h-[85dvh] flex-col gap-0 p-0 sm:max-w-xl">
-        <DialogHeader className="border-b p-6 pr-12">
-          <DialogTitle>
+      <DialogContent className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <DialogHeader className="lw-hairline border-b p-[26px] pb-5">
+          <div className="mb-1 flex items-center gap-2">
+            <span className="lw-label lw-label-slashes text-[11px]">
+              {open ? 'Changelog' : 'Updated'}
+            </span>
+            {!open && <Badge variant="tone">v{APP_VERSION}</Badge>}
+          </div>
+          <DialogTitle className="text-2xl font-extrabold leading-tight tracking-[-0.03em]">
             {open ? 'Release notes' : `What’s new in v${APP_VERSION}`}
           </DialogTitle>
           <DialogDescription>
@@ -181,17 +197,25 @@ export function WhatsNewDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-8 overflow-y-auto p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-[26px]">
           {releases.map(release => (
-            <section key={release.version} className="space-y-3">
+            <section
+              key={release.version}
+              className="lw-hairline space-y-4 border-b py-6 last:border-0"
+            >
               {open && (
                 <div className="flex items-center gap-2">
-                  <h3 className="font-semibold">v{release.version}</h3>
+                  <h3>
+                    <Badge variant="tone">v{release.version}</Badge>
+                  </h3>
                   {release.version === APP_VERSION && (
-                    <Badge variant="secondary">Installed</Badge>
+                    <Badge variant="success">
+                      <Check className="size-3" />
+                      Installed
+                    </Badge>
                   )}
                   {release.date && (
-                    <span className="ml-auto text-xs text-muted-foreground">
+                    <span className="ml-auto font-mono text-xs text-subtle">
                       {release.date}
                     </span>
                   )}
@@ -202,12 +226,12 @@ export function WhatsNewDialog({
           ))}
         </div>
 
-        <DialogFooter className="items-center gap-2 border-t p-4 sm:justify-between sm:space-x-0">
+        <DialogFooter className="lw-hairline items-center border-t px-[26px] py-4 sm:justify-between sm:space-x-0">
           {!open && (
             <Button
-              variant="link"
+              variant="ghost"
               size="sm"
-              className="text-muted-foreground"
+              className="text-muted-foreground hover:text-foreground"
               onClick={neverShowAgain}
             >
               Never display this again

@@ -129,18 +129,24 @@ export function ReceiveInvoiceStep() {
   const preview = `${invoice.bolt11.slice(0, 12)}…${invoice.bolt11.slice(-8)}`
 
   return (
-    <div className="flex flex-1 flex-col px-4 pb-6">
-      <div className="flex flex-1 flex-col items-center justify-center gap-6">
-        <div className="flex items-baseline gap-2 tabular-nums">
-          <span className="text-4xl font-semibold text-foreground">
-            {invoice.amountSats.toLocaleString()}
-          </span>
-          <span className="text-base text-muted-foreground">sats</span>
-        </div>
+    <div className="flex flex-1 flex-col px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+      <div className="flex flex-1 animate-fade flex-col items-center justify-center gap-6 py-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="flex items-baseline gap-2">
+            <span className="lw-balance text-5xl text-foreground">
+              {invoice.amountSats.toLocaleString()}
+            </span>
+            <span className="text-lg font-medium text-muted-foreground">
+              sats
+            </span>
+          </div>
 
-        {invoice.description && (
-          <p className="text-sm text-muted-foreground">{invoice.description}</p>
-        )}
+          {invoice.description && (
+            <p className="max-w-xs text-[15px] text-muted-foreground">
+              {invoice.description}
+            </p>
+          )}
+        </div>
 
         {accepted ? (
           <BoltcardAccepted amountSats={invoice.amountSats} />
@@ -153,7 +159,12 @@ export function ReceiveInvoiceStep() {
         )}
 
         {accepted || nfc.phase === 'charging' ? null : (
-          <p className="text-center text-xs text-muted-foreground">
+          <p className="flex items-center justify-center gap-2 text-center text-[13px] text-muted-foreground">
+            {/* Static: the words say it, and the NFC reader owns the loop. */}
+            <span
+              aria-hidden
+              className="size-1.5 shrink-0 rounded-full bg-tone-light"
+            />
             {t.receive.waitingPayment}
           </p>
         )}

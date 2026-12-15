@@ -7,6 +7,7 @@
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
+    "brand:sync": "node scripts/sync-branding.mjs",
     "dev:setup": "node scripts/dev-worktree.mjs setup",
     "start:dev-server": "node scripts/dev-worktree.mjs start",
     "dev:bootstrap": "node scripts/dev-worktree.mjs bootstrap",

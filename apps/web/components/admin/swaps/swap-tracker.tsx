@@ -4,6 +4,7 @@ import { useEffect, useReducer, useState } from 'react'
 import { toast } from 'sonner'
 import {
   ChevronRight,
+  CircleAlert,
   Clock,
   ExternalLink,
   RefreshCw,
@@ -22,7 +23,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
@@ -35,9 +36,9 @@ import {
   PROVIDER_NAMES,
   PendingMark,
   PhaseBadge,
+  RailBadge,
   StepState,
   SuccessMark,
-  formatArs,
   formatSwapRate,
   railLabel,
   PROVIDER_ETA,
@@ -64,12 +65,12 @@ const NUDGE_MS = 20_000
 const DEPOSIT_NUDGE_MS = 10_000
 
 const HEADLINE: Record<SwapPhase, string> = {
-  awaiting: 'Waiting for your payment',
-  expired: 'Order expired',
-  canceled: 'Order canceled',
-  transferring: 'Sats sent — pesos on the way',
-  completed: 'Pesos delivered',
-  failed: 'Transfer failed'
+  awaiting: 'Waiting for your payment.',
+  expired: 'Order expired.',
+  canceled: 'Order canceled.',
+  transferring: 'Sats sent. Pesos on the way.',
+  completed: 'Pesos delivered.',
+  failed: 'Transfer failed.'
 }
 
 const BODY: Record<SwapPhase, string> = {
@@ -150,20 +151,24 @@ export function SwapTracker({
   if (error && !swap) {
     return (
       <Card>
-        <p className="text-sm text-destructive">Swap not found.</p>
-        <Button className="mt-4" onClick={onNew}>
-          New swap
-        </Button>
+        <div className="flex flex-col items-center gap-4 py-8 text-center">
+          <span className="flex size-12 items-center justify-center rounded-full bg-danger/14 text-danger">
+            <CircleAlert className="size-5" aria-hidden />
+          </span>
+          <p className="text-sm text-muted-foreground">Swap not found.</p>
+          <Button onClick={onNew}>New swap</Button>
+        </div>
       </Card>
     )
   }
   if (!swap || !phase) {
     return (
       <Card>
-        <div className="flex flex-col items-center gap-3 py-6">
-          <Skeleton className="size-[76px] rounded-full" />
-          <Skeleton className="h-5 w-48" />
-          <Skeleton className="h-8 w-32" />
+        {/* One pulse on the block: a single loading state. */}
+        <div className="flex animate-pulse flex-col items-center gap-4 py-8">
+          <Skeleton className="size-[76px] animate-none rounded-full" />
+          <Skeleton className="h-6 w-56 animate-none" />
+          <Skeleton className="h-11 w-40 animate-none" />
         </div>
       </Card>
     )
@@ -234,14 +239,14 @@ export function SwapTracker({
       {/* Two columns once the card itself is wide enough (container query —
           the admin sidebar makes viewport breakpoints unreliable). */}
       <div className="@container">
-        <div className="flex flex-col gap-6 @3xl:grid @3xl:grid-cols-2 @3xl:gap-10">
+        <div className="flex flex-col gap-6 @3xl:grid @3xl:grid-cols-2 @3xl:gap-12">
           {/* Narrow: one column in `order`. Wide: status + details left;
               payment, timeline and actions right (the column wrappers stop
               being `contents`). */}
           <div className="contents @3xl:flex @3xl:min-w-0 @3xl:flex-col @3xl:gap-6">
             <div
               key={phase}
-              className="order-1 flex flex-col items-center text-center animate-in fade-in duration-300"
+              className="order-1 flex animate-fade flex-col items-center text-center"
             >
               {phase === 'completed' ? (
                 <SuccessMark />
@@ -252,20 +257,25 @@ export function SwapTracker({
               ) : phase === 'transferring' ? (
                 <PendingMark />
               ) : (
-                <div className="swap-ring-pop flex size-[76px] items-center justify-center rounded-full bg-muted text-muted-foreground">
-                  <Clock className="size-9" />
+                <div className="swap-ring-pop flex size-[76px] items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                  <Clock className="size-9" aria-hidden />
                 </div>
               )}
-              <h2 className="mt-4 text-lg font-semibold">
+              <h2 className="mt-5 text-balance text-2xl font-extrabold tracking-tight">
                 {phase === 'transferring' && isUsdtNetwork(swap.network)
-                  ? 'USDT received — pesos on the way'
+                  ? 'USDT received. Pesos on the way.'
                   : HEADLINE[phase]}
               </h2>
-              <p className="mt-1 text-3xl font-semibold tabular-nums">
-                {formatArs(swap.amountArs)}
+              <p className="mt-3 flex items-baseline gap-2">
+                <span className="lw-balance text-5xl">
+                  {swap.amountArs.toLocaleString('es-AR', {
+                    maximumFractionDigits: 2
+                  })}
+                </span>
+                <span className="text-lg text-muted-foreground">ARS</span>
               </p>
               {account ? (
-                <div className="mt-4 w-full max-w-sm text-left">
+                <div className="mt-6 w-full max-w-sm text-left">
                   <BankAccountCard
                     account={{
                       ...account,
@@ -279,13 +289,13 @@ export function SwapTracker({
                   />
                 </div>
               ) : (
-                <p className="mt-1 text-sm text-muted-foreground">
+                <p className="mt-2 text-sm text-muted-foreground">
                   to {swap.holderName ?? swap.destination}
                 </p>
               )}
               {/* Awaiting: the note sits on the pay panel instead. */}
               {phase !== 'awaiting' && (
-                <p className="mt-3 max-w-sm text-xs text-muted-foreground">
+                <p className="mt-4 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
                   {BODY[phase]}
                   {phase === 'transferring' &&
                     (PROVIDER_ETA[swap.provider]
@@ -295,13 +305,19 @@ export function SwapTracker({
               )}
             </div>
 
-            <dl className="order-4 space-y-2 rounded-xl border bg-muted/30 p-4 text-sm">
+            <dl className="lw-inset order-4 divide-y divide-white/7 rounded-2xl px-4 text-sm">
               <Row label="Status" value={<PhaseBadge phase={phase} />} />
               <Row label="Destination" value={swap.destination} mono />
               <Row label="You paid" value={formatPayin(swap)} />
-              <Row label="Rate (sats/ARS)" value={formatSwapRate(swap)} />
+              <Row
+                label={swap.amountUsdt != null ? 'Rate' : 'Rate (sats/ARS)'}
+                value={formatSwapRate(swap)}
+              />
               <Row label="Provider" value={PROVIDER_NAMES[swap.provider]} />
-              <Row label="Paid via" value={railLabel(swap.network)} />
+              <Row
+                label="Paid via"
+                value={<RailBadge network={swap.network} />}
+              />
               <Row label="Order" value={swap.id} mono />
             </dl>
           </div>
@@ -318,9 +334,7 @@ export function SwapTracker({
                       onClick={checkStatus}
                       disabled={checking}
                     >
-                      <RefreshCw
-                        className={cn('size-4', checking && 'animate-spin')}
-                      />
+                      <RefreshCw className={cn(checking && 'animate-spin')} />
                       {checking ? 'Checking…' : 'Check status'}
                     </Button>
                   )}
@@ -339,46 +353,59 @@ export function SwapTracker({
                 <PayPanel swap={swap} />
               </div>
             )}
-            <ol className="order-3">
+            {/* The stepper: done = success with a check, current = the tone
+                with one quiet live dot, upcoming = an empty rim. */}
+            <ol className="order-3 -mx-2">
               {timeline.map((t, i) => (
-                <li
-                  key={t.label}
-                  className="relative flex gap-3 pb-5 last:pb-0"
-                >
+                <li key={t.label} className="relative flex pb-2 last:pb-0">
                   {i < timeline.length - 1 && (
                     <span
                       aria-hidden
                       className={cn(
-                        'absolute left-3 top-7 -bottom-0 w-px -translate-x-1/2 transition-colors duration-500',
-                        t.state === 'done' ? 'bg-emerald-500' : 'bg-border'
+                        'absolute -bottom-1.5 left-5 top-[38px] w-0.5 -translate-x-1/2 rounded-pill transition-colors duration-300',
+                        t.state === 'done' ? 'bg-success' : 'bg-white/14'
                       )}
                     />
                   )}
                   <button
                     type="button"
                     onClick={() => setOpenStep(t.key)}
-                    className="group flex min-w-0 flex-1 items-start gap-3 rounded-md text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group flex min-h-11 min-w-0 flex-1 items-start gap-3 rounded-xl px-2 py-2.5 text-left -outline-offset-2 transition-colors hover:bg-white/6 active:bg-white/10"
                     aria-haspopup="dialog"
                   >
-                    <StepState state={t.state} />
+                    <StepState
+                      state={t.state}
+                      // A USDT deposit being watched already shows the
+                      // screen's one live dot.
+                      live={
+                        !(
+                          phase === 'awaiting' &&
+                          isUsdtNetwork(swap.network) &&
+                          !!swap.payinAddress
+                        )
+                      }
+                    />
                     <div className="min-w-0 flex-1 pt-0.5">
                       <p
                         className={cn(
-                          'text-sm transition-colors group-hover:text-primary',
+                          'text-[15px] leading-tight',
                           t.state === 'pending'
                             ? 'text-muted-foreground'
-                            : 'font-medium'
+                            : 'font-semibold'
                         )}
                       >
                         {t.label}
                       </p>
                       {t.detail && (
-                        <p className="truncate text-xs text-muted-foreground">
+                        <p className="mt-1 truncate text-xs tabular-nums text-muted-foreground">
                           {t.detail}
                         </p>
                       )}
                     </div>
-                    <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground opacity-0 transition-all group-hover:translate-x-0.5 group-hover:opacity-100 group-focus-visible:opacity-100" />
+                    <ChevronRight
+                      className="mt-1 size-4 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5"
+                      aria-hidden
+                    />
                   </button>
                 </li>
               ))}
@@ -439,10 +466,10 @@ function CancelOrderButton({
         <Button
           variant="ghost"
           size="sm"
-          className="text-destructive hover:text-destructive"
+          className="text-danger hover:bg-danger/12 hover:text-danger"
           disabled={busy}
         >
-          {busy ? <Spinner size={16} /> : <X className="size-4" />}
+          {busy ? <Spinner size={16} /> : <X />}
           Cancel order
         </Button>
       </AlertDialogTrigger>
@@ -459,7 +486,7 @@ function CancelOrderButton({
           <AlertDialogCancel>Keep order</AlertDialogCancel>
           <AlertDialogAction
             onClick={cancel}
-            className="bg-destructive text-white hover:bg-destructive/90"
+            className={buttonVariants({ variant: 'destructive' })}
           >
             Cancel order
           </AlertDialogAction>
@@ -475,11 +502,13 @@ const PAY_STEP = ['', 'Connecting to wallet…', 'Paying…', 'Confirming…']
 function PayPanel({ swap }: { swap: Swap }) {
   if (swap.network !== 'lightning' && swap.payinAddress) {
     return (
-      <div className="space-y-3 rounded-xl border bg-muted/30 p-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-        <p className="text-xs text-muted-foreground">{ONCHAIN_AWAITING}</p>
+      <div className="lw-inset flex animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          {ONCHAIN_AWAITING}
+        </p>
         <SwapDeposit swap={swap} />
         {swap.expiresAt && (
-          <p className="text-center text-xs text-muted-foreground">
+          <p className="text-center text-xs tabular-nums text-subtle">
             Send before {formatDateTime(swap.expiresAt)}
           </p>
         )}
@@ -511,22 +540,30 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
   }
 
   return (
-    <div className="space-y-3 rounded-xl border bg-muted/30 p-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-      <p className="text-xs text-muted-foreground">{BODY.awaiting}</p>
+    <div className="lw-inset flex animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
+        {BODY.awaiting}
+      </p>
       <WalletPicker payment={payment} bolt11={swap.bolt11} />
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && (
+        <p className="flex items-start gap-2 text-xs text-danger">
+          <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+          {error}
+        </p>
+      )}
       {payment.method !== INVOICE && (
         <Button
-          className="h-11 w-full"
+          size="lg"
+          className="w-full"
           disabled={paying || !payment.canPay}
           onClick={pay}
         >
-          {paying ? <Spinner size={16} /> : <Zap className="size-4" />}
+          {paying ? <Spinner size={16} /> : <Zap />}
           {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
         </Button>
       )}
       {swap.expiresAt && (
-        <p className="text-center text-xs text-muted-foreground">
+        <p className="text-center text-xs tabular-nums text-subtle">
           Invoice expires {formatDateTime(swap.expiresAt)}
         </p>
       )}
@@ -536,7 +573,7 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
 
 function Card({ children }: { children: React.ReactNode }) {
   return (
-    <section className="rounded-2xl border bg-card p-5 shadow-sm sm:p-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
+    <section className="lw-card animate-fade rounded-3xl p-5 sm:p-8">
       {children}
     </section>
   )
@@ -552,11 +589,11 @@ function Row({
   mono?: boolean
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex min-h-11 items-center justify-between gap-4 py-2">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
       <dd
         className={cn(
-          'min-w-0 truncate text-right font-medium',
+          'min-w-0 truncate text-right font-medium tabular-nums',
           mono && 'font-mono text-xs'
         )}
       >
@@ -570,16 +607,16 @@ function Row({
 function BankReceipt({ url }: { url: string }) {
   const [broken, setBroken] = useState(false)
   return (
-    <figure className="order-3 space-y-2 animate-in fade-in duration-300">
-      <figcaption className="flex items-center justify-between text-sm font-medium">
+    <figure className="order-3 flex animate-fade flex-col gap-3">
+      <figcaption className="flex items-center justify-between text-sm font-semibold">
         Bank receipt
         <a
           href={url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground"
+          className="relative inline-flex items-center gap-1 text-xs font-medium text-tone-light underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline"
         >
-          Open <ExternalLink className="size-3.5" />
+          Open <ExternalLink className="size-3.5" aria-hidden />
         </a>
       </figcaption>
       {broken ? (
@@ -587,7 +624,7 @@ function BankReceipt({ url }: { url: string }) {
           href={url}
           target="_blank"
           rel="noreferrer"
-          className="block rounded-xl border px-4 py-3 text-sm text-primary underline-offset-2 hover:underline"
+          className="flex min-h-11 items-center rounded-xl border border-border px-4 py-3 text-sm font-medium text-tone-light underline-offset-4 hover:underline"
         >
           View the bank receipt
         </a>
@@ -598,7 +635,7 @@ function BankReceipt({ url }: { url: string }) {
             src={url}
             alt="Bank transfer receipt"
             onError={() => setBroken(true)}
-            className="max-h-[28rem] w-full rounded-xl border bg-white object-contain"
+            className="max-h-[28rem] w-full rounded-2xl border border-border bg-white object-contain"
           />
         </a>
       )}

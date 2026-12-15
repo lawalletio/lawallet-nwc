@@ -1,6 +1,12 @@
 'use client'
 
-import { ShieldAlert } from 'lucide-react'
+import {
+  Eye,
+  PencilLine,
+  Send,
+  ShieldAlert,
+  type LucideIcon
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { CheckboxCard } from '@/components/ui/checkbox-card'
 import { Fieldset, FieldsetLegend } from '@/components/ui/field'
@@ -25,10 +31,18 @@ export const SCOPE_COPY: Record<OAuthScope, { label: string; detail: string }> =
     }
   }
 
+/** One line icon per permission: look, change, send. */
+const SCOPE_ICON: Record<OAuthScope, LucideIcon> = {
+  read: Eye,
+  write: PencilLine,
+  spend: Send
+}
+
 /**
  * The permission checkboxes of a connection (consent screen and Manage).
  * `read` is ticked and locked while `write` or `spend` is chosen, since both
- * imply it; `spend` is flagged Sensitive and highlighted when chosen.
+ * imply it; `spend` moves funds, so it carries a warning badge (icon and
+ * word) and its card turns amber when chosen: never the colour alone.
  */
 export function ScopeOptions({
   legend,
@@ -48,10 +62,11 @@ export function ScopeOptions({
 }) {
   const spend = chosen.includes('spend')
   return (
-    <Fieldset className="gap-2">
-      <FieldsetLegend className="mb-2 text-sm">{legend}</FieldsetLegend>
+    <Fieldset className="gap-2.5">
+      <FieldsetLegend className="mb-3 text-[15px]">{legend}</FieldsetLegend>
       {scopes.map(scope => {
         const locked = scope === 'read' && readLocked
+        const Icon = SCOPE_ICON[scope]
         return (
           <CheckboxCard
             key={scope}
@@ -59,24 +74,31 @@ export function ScopeOptions({
             onCheckedChange={checked => onToggle(scope, checked)}
             disabled={disabled || locked}
             title={
-              <span className="flex flex-wrap items-center gap-2">
-                {SCOPE_COPY[scope].label}
-                {scope === 'spend' && (
-                  <Badge
-                    variant="outline"
-                    className="gap-1 border-destructive/50 text-destructive"
-                  >
-                    <ShieldAlert className="size-3" />
-                    Sensitive
-                  </Badge>
-                )}
+              <span className="flex items-start gap-2">
+                <Icon
+                  aria-hidden
+                  className={cn(
+                    'mt-0.5 size-4 shrink-0',
+                    scope === 'spend' ? 'text-warning' : 'text-tone-light'
+                  )}
+                />
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+                  {SCOPE_COPY[scope].label}
+                  {scope === 'spend' && (
+                    <Badge variant="warning">
+                      <ShieldAlert aria-hidden className="size-3" />
+                      Sensitive
+                    </Badge>
+                  )}
+                </span>
               </span>
             }
             description={locked ? undefined : SCOPE_COPY[scope].detail}
             className={cn(
-              scope === 'spend' &&
-                spend &&
-                'border-destructive/60 bg-destructive/5'
+              // Implied and always on: locked, but still a line to read.
+              locked && !disabled && 'opacity-70',
+              // Chosen, spend's `lw-tint` takes the warning colour.
+              scope === 'spend' && spend && 'lw-tint-warning'
             )}
           />
         )

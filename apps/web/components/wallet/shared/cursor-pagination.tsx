@@ -76,10 +76,12 @@ export function CursorPagination({
   if (page === 1 && !hasNext) return null
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3"
+      className="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 px-5 py-3"
       aria-label={p.label(label)}
     >
-      <span className="text-xs text-muted-foreground">{p.page(page)}</span>
+      <span className="text-[13px] tabular-nums text-muted-foreground">
+        {p.page(page)}
+      </span>
       <div className="flex gap-2">
         <Button
           type="button"

@@ -7,10 +7,12 @@
  *    offline with its last-known state. A network that hasn't answered within
  *    NAVIGATION_TIMEOUT_MS loses to the cached page (a flaky connection must
  *    not hang the launch); its response still refreshes the cache.
- *  - Static assets (Next `/_next/static`, icons, images): cache-first — these
- *    are content-hashed / immutable so a stale hit is always correct. Only
- *    successful responses are stored, and the cache is capped at
- *    STATIC_CACHE_MAX_ENTRIES (oldest first) so it doesn't grow per deploy.
+ *  - Static assets (Next `/_next/static`, icons, images): cache-first. Next's
+ *    chunks are content-hashed, but `/logos/`, `/icons/` and `/brand/` keep
+ *    their URLs when `pnpm brand:sync` rewrites them, so that sync bumps
+ *    CACHE_VERSION itself. Only successful responses are stored, and the cache
+ *    is capped at STATIC_CACHE_MAX_ENTRIES (oldest first) so it doesn't grow
+ *    per deploy.
  *  - APIs: not intercepted. The page owns API caching (`useApi` persists
  *    wallet reads to localStorage and revalidates on every mount), so a
  *    request that fails offline reaches it as a failure and the wallet can
@@ -19,8 +21,9 @@
  *
  * Bump CACHE_VERSION to invalidate old caches on deploy.
  */
+// v5: drops the v2 brand kit's logos and app icons, which kept their URLs.
 // v4: drops any 404 static chunk a v3 worker cached mid-deploy.
-const CACHE_VERSION = 'v4'
+const CACHE_VERSION = 'v5'
 const STATIC_CACHE = `lawallet-static-${CACHE_VERSION}`
 const PAGE_CACHE = `lawallet-pages-${CACHE_VERSION}`
 const OFFLINE_URL = '/wallet'

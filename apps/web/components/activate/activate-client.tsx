@@ -5,15 +5,17 @@ import { useRouter } from 'next/navigation'
 import {
   AlertCircle,
   CheckCircle2,
+  CircleAlert,
   Clock,
   LifeBuoy,
   ShieldX,
   Zap
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
-import { Card3D } from '@/components/activate/card-3d'
+import { CARD_BOX, Card3D } from '@/components/activate/card-3d'
 import { InlineAuth } from '@/components/activate/inline-auth'
 import { ActivationSuccess } from '@/components/activate/activation-success'
 import {
@@ -32,6 +34,7 @@ import {
 import { ApiClientError } from '@/lib/client/api-client'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { useT } from '@/lib/client/i18n'
+import { cn } from '@/lib/utils'
 
 /** `ConflictError.details.reason` from the claim when a merge needs consent. */
 const RECOVERY_MERGE_REQUIRED = 'RECOVERY_MERGE_REQUIRED'
@@ -257,7 +260,7 @@ export function ActivateClient({ tokenId }: { tokenId: string }) {
       {phase === 'loading' && <LoadingView />}
       {phase === 'error' && (
         <StatusView
-          icon={<AlertCircle className="size-7 text-destructive" />}
+          icon={<AlertCircle className="size-7 text-danger" />}
           heading={t.error.title}
           body={previewError ? t.error[previewError] : ''}
           action={
@@ -284,7 +287,9 @@ export function ActivateClient({ tokenId }: { tokenId: string }) {
       {phase === 'ready' &&
         (claimState === 'success' && recovery ? (
           <div className="flex flex-1 items-center justify-center">
-            <Card3D imageUrl={design?.imageUrl} title={title} />
+            {/* Still: a loop under the dialog's blurred scrim would repaint
+                the blur on every frame. */}
+            <Card3D imageUrl={design?.imageUrl} title={title} float={false} />
             <RecoveredDialog
               open
               recovery={recovery}
@@ -301,60 +306,73 @@ export function ActivateClient({ tokenId }: { tokenId: string }) {
             bonusSats={bonusSats}
           />
         ) : (
-          <div className="flex flex-1 flex-col">
-            <header className="pb-2 pt-6 text-center">
-              <p className="text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
-                {copy.eyebrow}
-              </p>
+          <div className="group flex flex-1 flex-col">
+            {/* The hero: the one centred block. The card's name is the
+                eyebrow, the task is the headline. */}
+            <header className="pt-[max(2.5rem,env(safe-area-inset-top))] text-center">
               {title && (
-                <h1 className="mt-1 text-xl font-semibold text-foreground">
+                <p className="lw-label lw-label-slashes animate-rise">
                   {title}
-                </h1>
+                </p>
               )}
+              <h1 className="lw-headline animate-rise mt-3 text-balance [animation-delay:80ms]">
+                {copy.eyebrow}
+              </h1>
             </header>
 
-            {/* Card centered in the space above the fixed action bar. */}
-            <div className="flex flex-1 items-center justify-center pb-44">
-              <Card3D imageUrl={design?.imageUrl} title={title} />
+            {/* Card centered in the space above the fixed action bar. When
+                the bar grows into the new-key form the card steps back and
+                up (transform only), so the form never sits on the artwork. */}
+            <div className="flex flex-1 items-center justify-center pb-56 pt-8 transition-transform duration-300 ease-out group-has-data-[mode=create]:-translate-y-28 group-has-data-[mode=create]:scale-75">
+              {/* Still while the merge dialog's blurred scrim covers it. */}
+              <Card3D
+                imageUrl={design?.imageUrl}
+                title={title}
+                float={!mergeCheck}
+              />
             </div>
 
             {/* Action bar pinned to the bottom of the screen — centered to the
                 wallet column, safe-area aware, and capped so a tall connect
-                form scrolls inside it on small screens. */}
+                form scrolls inside it on small screens. The page's light
+                fades to Night behind it, so the controls sit on the canvas. */}
             <div className="fixed inset-x-0 bottom-0 z-30">
+              {/* A short fade, then solid Night: whatever the bar's height,
+                  its content always sits on the canvas. */}
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-0 bg-linear-to-t from-background via-background to-transparent"
+                className="pointer-events-none absolute inset-x-0 top-0 h-12 bg-linear-to-t from-background to-transparent"
               />
               <div
-                className="relative mx-auto max-h-[85dvh] w-full max-w-md overflow-y-auto px-5 pt-10"
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 bottom-0 top-12 bg-background"
+              />
+              <div
+                className="animate-rise relative mx-auto max-h-[85dvh] w-full max-w-md overflow-y-auto px-5 pt-12 [animation-delay:160ms]"
                 style={{
-                  paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))'
+                  paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom))'
                 }}
               >
                 {claimState === 'claiming' ? (
-                  <div className="flex flex-col items-center gap-2 py-4 text-center">
-                    <Spinner size={24} />
-                    <p className="text-sm text-muted-foreground">
-                      {copy.working}
-                    </p>
+                  <div
+                    role="status"
+                    className="flex h-14 items-center justify-center gap-3 text-base font-medium text-muted-foreground"
+                  >
+                    <Spinner size={24} className="text-tone-light" />
+                    {copy.working}
                   </div>
                 ) : status === 'loading' ? (
-                  <div className="flex justify-center py-4">
+                  <div className="flex h-14 items-center justify-center text-tone-light">
                     <Spinner size={24} />
                   </div>
                 ) : status === 'authenticated' ? (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     <Button
-                      variant="theme"
-                      className="h-14 w-full text-base font-semibold"
+                      size="lg"
+                      className="w-full"
                       onClick={() => (isRecover ? void recover() : claim())}
                     >
-                      {isRecover ? (
-                        <LifeBuoy className="size-5" />
-                      ) : (
-                        <Zap className="size-5" />
-                      )}
+                      {isRecover ? <LifeBuoy /> : <Zap />}
                       {copy.action}
                     </Button>
                     {claimState === 'error' && (
@@ -393,31 +411,11 @@ export function ActivateClient({ tokenId }: { tokenId: string }) {
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-hidden bg-background">
-      {/* Ambient backdrop — driven by the community's configured theme color
-          (--primary, set from settings by ThemeProvider) so the activate flow
-          matches whatever brand the wallet uses, instead of a fixed teal. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 overflow-hidden"
-      >
-        <div
-          className="animate-float absolute -left-24 -top-24 size-72 rounded-full blur-3xl"
-          style={{
-            background:
-              'radial-gradient(circle, hsl(var(--primary) / 0.18), transparent 70%)'
-          }}
-        />
-        <div
-          className="animate-float absolute -bottom-24 -right-16 size-72 rounded-full blur-3xl"
-          style={{
-            background:
-              'radial-gradient(circle, hsl(var(--primary) / 0.12), transparent 70%)',
-            animationDelay: '2s'
-          }}
-        />
-      </div>
-      <div className="relative mx-auto flex w-full max-w-md flex-1 flex-col px-5">
+    // Full-bleed Night under the community's tone as light (`lw-backdrop`,
+    // sized to the phone-width column like the rest of the wallet). The light
+    // is painted once on a fixed layer: nothing here animates behind the card.
+    <div className="lw-backdrop flex min-h-dvh flex-col [--lw-backdrop-w:min(100vw,28rem)] sm:[--lw-tone-pool-x:calc(50%+14rem)]">
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-5">
         {children}
       </div>
     </div>
@@ -426,9 +424,10 @@ function Shell({ children }: { children: React.ReactNode }) {
 
 function LoadingView() {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-6">
-      <div className="h-[189px] w-[300px] animate-pulse rounded-2xl border border-border bg-card" />
-      <Spinner size={24} />
+    <div className="flex flex-1 flex-col items-center justify-center">
+      {/* The card's own box, so the artwork lands where the placeholder
+          was. The explicit radius replaces the Skeleton's own. */}
+      <Skeleton className={cn(CARD_BOX, 'rounded-[5%/7.93%] -rotate-3')} />
     </div>
   )
 }
@@ -445,13 +444,21 @@ function StatusView({
   action?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-      <div className="grid size-14 place-items-center rounded-full bg-card">
+    <div className="flex flex-1 flex-col items-center justify-center pb-10 text-center">
+      <div className="animate-pop grid size-16 place-items-center rounded-full bg-white/8 inset-ring inset-ring-white/12">
         {icon}
       </div>
-      <h1 className="text-xl font-semibold text-foreground">{heading}</h1>
-      <p className="max-w-xs text-sm text-muted-foreground">{body}</p>
-      {action && <div className="pt-2">{action}</div>}
+      <h1 className="animate-rise mt-6 text-balance text-[28px] font-extrabold leading-[1.1] tracking-tight text-foreground [animation-delay:80ms]">
+        {heading}
+      </h1>
+      <p className="animate-rise mt-3 max-w-xs text-pretty text-base text-muted-foreground [animation-delay:160ms]">
+        {body}
+      </p>
+      {action && (
+        <div className="animate-rise pt-8 [animation-delay:240ms]">
+          {action}
+        </div>
+      )}
     </div>
   )
 }
@@ -466,17 +473,17 @@ function UnavailableView({
   const t = useT().activate
   const map = {
     CLAIMED: {
-      icon: <CheckCircle2 className="size-7 text-primary" />,
+      icon: <CheckCircle2 className="size-7 text-tone-light" />,
       heading: t.claimed.title,
       body: t.claimed.body
     },
     EXPIRED: {
-      icon: <Clock className="size-7 text-lw-gold" />,
+      icon: <Clock className="size-7 text-warning" />,
       heading: t.expired.title,
       body: t.expired.body
     },
     REVOKED: {
-      icon: <ShieldX className="size-7 text-destructive" />,
+      icon: <ShieldX className="size-7 text-danger" />,
       heading: t.revoked.title,
       body: t.revoked.body
     },
@@ -490,7 +497,7 @@ function UnavailableView({
       body={map.body}
       action={
         status === 'CLAIMED' ? (
-          <Button variant="secondary" onClick={onWallet}>
+          <Button size="lg" onClick={onWallet}>
             {t.openWallet}
           </Button>
         ) : undefined
@@ -512,8 +519,11 @@ function ClaimError({
   const t = useT().activate
   const alreadyClaimed = !!message && /claim/i.test(message)
   return (
-    <div className="space-y-2 text-center">
-      <p className="text-sm text-destructive">{message ?? fallback}</p>
+    <div className="space-y-3">
+      <p className="animate-field-in flex items-start justify-center gap-1.5 text-sm leading-snug text-danger">
+        <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <span>{message ?? fallback}</span>
+      </p>
       {alreadyClaimed && (
         <Button variant="secondary" className="w-full" onClick={onWallet}>
           {t.openWallet}

@@ -1,9 +1,10 @@
 'use client'
 
 import React from 'react'
-import { Settings2, X } from 'lucide-react'
+import { Settings2, TriangleAlert, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import {
   Dialog,
   DialogContent,
@@ -89,7 +90,7 @@ export function VoucherSettingsDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline">
+        <Button variant="secondary">
           <Settings2 data-icon="inline-start" />
           Deposit settings
         </Button>
@@ -107,17 +108,17 @@ export function VoucherSettingsDialog() {
         {/* Separate from the policy below: a transfer arrives over LNURL with
             no signer at all, so it cannot be matched against an allowlist.
             It is its own decision and its own switch. */}
-        <Label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
+        <Label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-white/5 p-4 transition-[background-color] hover:bg-white/8 has-[[data-state=checked]]:border-tone-light has-[[data-state=checked]]:bg-primary/12">
           <Checkbox
             checked={allowVouchers}
             onCheckedChange={next => setAllowVouchers(next === true)}
             className="mt-0.5"
           />
           <span className="flex flex-col gap-0.5">
-            <span className="font-medium">
+            <span className="font-semibold text-foreground">
               Let people send me vouchers by lightning address
             </span>
-            <span className="text-sm font-normal text-muted-foreground">
+            <span className="text-sm font-normal leading-snug text-muted-foreground">
               Advertises your address as accepting transfers. Senders are
               anonymous, so this stays off while you restrict senders below.
             </span>
@@ -160,23 +161,28 @@ export function VoucherSettingsDialog() {
                 Add
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-subtle">
               npub, hex pubkey, or NIP-05. NIP-05 names are resolved once when
               you save.
             </p>
 
             {senders.length === 0 ? (
-              <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
-                No senders yet — nobody can deposit vouchers to you.
-              </p>
+              <Alert
+                variant="warning"
+                role="status"
+                className="text-sm text-muted-foreground"
+              >
+                <TriangleAlert className="size-4" aria-hidden />
+                <p>No senders yet — nobody can deposit vouchers to you.</p>
+              </Alert>
             ) : (
-              <ul className="flex flex-col gap-1">
+              <ul className="stagger-in flex flex-col gap-1.5">
                 {senders.map(sender => (
                   <li
                     key={sender}
-                    className="flex items-center justify-between gap-2 rounded-md bg-muted px-3 py-1.5"
+                    className="lw-inset flex items-center justify-between gap-2 rounded-xl pl-4"
                   >
-                    <span className="truncate font-mono text-xs">
+                    <span className="truncate font-mono text-xs text-muted-foreground">
                       {abbreviate(sender)}
                     </span>
                     <Button
@@ -240,12 +246,12 @@ function OptionRow({
   return (
     <Label
       htmlFor={`policy-${value}`}
-      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 has-checked:border-primary"
+      className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-white/5 p-4 transition-[background-color] hover:bg-white/8 has-[[data-state=checked]]:border-tone-light has-[[data-state=checked]]:bg-primary/12"
     >
       <RadioGroupItem value={value} id={`policy-${value}`} className="mt-0.5" />
       <span className="flex flex-col gap-0.5">
-        <span className="font-medium">{title}</span>
-        <span className="text-sm font-normal text-muted-foreground">
+        <span className="font-semibold text-foreground">{title}</span>
+        <span className="text-sm font-normal leading-snug text-muted-foreground">
           {hint}
         </span>
       </span>

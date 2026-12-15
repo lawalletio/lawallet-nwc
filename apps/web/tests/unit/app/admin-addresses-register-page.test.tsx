@@ -54,7 +54,7 @@ describe('RegisterAddressPage', () => {
     render(<RegisterAddressPage />)
 
     await waitFor(() => {
-      expect(screen.getByText('Register Address')).toBeTruthy()
+      expect(screen.getByText('Register address')).toBeTruthy()
     })
 
     const hooksErrors = consoleError.mock.calls.filter(call =>
@@ -88,7 +88,7 @@ describe('RegisterAddressPage', () => {
     const { rerender } = render(<RegisterAddressPage />)
 
     await waitFor(() => {
-      expect(screen.getByText('Register Address')).toBeTruthy()
+      expect(screen.getByText('Register address')).toBeTruthy()
     })
 
     rerender(<RegisterAddressPage />)
@@ -114,7 +114,7 @@ describe('RegisterAddressPage', () => {
     const { container } = render(<RegisterAddressPage />)
 
     await waitFor(() => {
-      expect(screen.getByText('Register Address')).toBeTruthy()
+      expect(screen.getByText('Register address')).toBeTruthy()
     })
   })
 })

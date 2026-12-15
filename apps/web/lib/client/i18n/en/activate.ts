@@ -29,7 +29,7 @@ export const activate = {
     body: 'This activation link has been revoked. Ask the issuer for a fresh QR.'
   },
   success: {
-    title: 'Card activated!',
+    title: 'Card activated.',
     /** Follows the bold card title. */
     linkedNamed: ' is now linked to your wallet and ready to tap-to-pay.',
     linked: 'Your card is now linked to your wallet and ready to tap-to-pay.',
@@ -70,7 +70,7 @@ export const activate = {
       body: "You're signed in to an account that already has data. Recovering moves everything from the card's account into it.",
       yours: 'Your account',
       incoming: "From the card's account",
-      noAddress: 'No lightning address',
+      noAddress: 'No Lightning address',
       cards: (n: number) => (n === 1 ? '1 card' : `${n} cards`),
       wallets: (n: number) => (n === 1 ? '1 wallet' : `${n} wallets`),
       keepsPrimary:

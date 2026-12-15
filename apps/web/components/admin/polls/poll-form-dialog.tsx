@@ -195,12 +195,15 @@ export function PollFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{poll ? 'Edit poll' : 'New poll'}</DialogTitle>
           <DialogDescription>
             Users answer from their wallet at{' '}
-            <code className="text-xs">/api/polls/{slug || '…'}</code>.
+            <code className="font-mono text-xs text-tone-light">
+              /api/polls/{slug || '…'}
+            </code>
+            .
           </DialogDescription>
         </DialogHeader>
 
@@ -268,10 +271,10 @@ export function PollFormDialog({
                 <ToggleGroupItem
                   key={value}
                   value={value}
-                  className="flex aspect-[4/3] h-auto w-full min-w-0 flex-col whitespace-normal [&_svg]:size-5 items-center justify-center gap-1.5 rounded-lg px-2 py-3 text-center data-[state=on]:border-foreground/60 data-[state=on]:bg-accent"
+                  className="flex aspect-[4/3] h-auto w-full min-w-0 flex-col items-center justify-center gap-1.5 whitespace-normal rounded-xl px-2 py-3 text-center data-[state=on]:[&_svg]:text-tone-light [&_svg]:size-5"
                 >
-                  <Icon />
-                  <span className="text-sm font-medium">{label}</span>
+                  <Icon aria-hidden />
+                  <span className="text-sm font-semibold">{label}</span>
                   <span className="text-xs font-normal leading-tight text-muted-foreground">
                     {hint}
                   </span>
@@ -285,8 +288,9 @@ export function PollFormDialog({
               <div className="flex items-center justify-between">
                 <Label>Options</Label>
                 {frozen && (
-                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Lock className="size-3" /> Ids locked — poll has responses
+                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Lock aria-hidden className="size-3" /> Ids locked — poll
+                    has responses
                   </span>
                 )}
               </div>
@@ -294,18 +298,18 @@ export function PollFormDialog({
                 {rows.map((row, index) => (
                   <li
                     key={row.key}
-                    className="flex items-center gap-2 rounded-lg border bg-muted/30 p-2"
+                    className="lw-inset flex items-center gap-2.5 rounded-xl p-2.5"
                   >
-                    <span className="w-5 text-center text-xs tabular-nums text-muted-foreground">
+                    <span className="w-5 text-center text-xs font-medium tabular-nums text-subtle">
                       {index + 1}
                     </span>
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                       <Input
                         value={row.label}
                         maxLength={80}
                         placeholder="Label"
                         aria-label={`Option ${index + 1} label`}
-                        className="h-8"
+                        className="h-10 rounded-lg px-3 text-sm"
                         onChange={e =>
                           updateRow(row.key, { label: e.target.value })
                         }
@@ -315,7 +319,7 @@ export function PollFormDialog({
                         placeholder="option-id"
                         aria-label={`Option ${index + 1} id`}
                         disabled={frozen}
-                        className="h-7 font-mono text-xs text-muted-foreground"
+                        className="h-8 rounded-md px-3 font-mono text-xs text-muted-foreground"
                         onChange={e =>
                           updateRow(row.key, {
                             id: slugify(e.target.value),
@@ -324,12 +328,14 @@ export function PollFormDialog({
                         }
                       />
                     </div>
-                    <div className="flex flex-col">
+                    {/* 34px to the eye, 44px to the finger: 10px apart so the
+                        widened hit areas meet without overlapping. */}
+                    <div className="flex flex-col gap-2.5">
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
-                        className="size-7"
+                        size="icon-sm"
+                        className="relative after:absolute after:-inset-[5px]"
                         aria-label="Move up"
                         disabled={index === 0}
                         onClick={() => move(index, -1)}
@@ -339,8 +345,8 @@ export function PollFormDialog({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
-                        className="size-7"
+                        size="icon-sm"
+                        className="relative after:absolute after:-inset-[5px]"
                         aria-label="Move down"
                         disabled={index === rows.length - 1}
                         onClick={() => move(index, 1)}
@@ -351,8 +357,8 @@ export function PollFormDialog({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon"
-                      className="size-8"
+                      size="icon-sm"
+                      className="relative after:absolute after:-inset-[5px]"
                       aria-label="Remove option"
                       disabled={frozen || rows.length <= 2}
                       onClick={() =>
@@ -368,7 +374,7 @@ export function PollFormDialog({
               </ol>
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 className="self-start"
                 disabled={frozen || rows.length >= 20}
@@ -379,14 +385,14 @@ export function PollFormDialog({
             </div>
           )}
 
-          <div className="flex flex-col gap-3 rounded-lg border p-3">
+          <div className="lw-inset flex flex-col divide-y divide-white/7 rounded-xl px-4">
             {!isText && (
-              <div className="flex items-center justify-between gap-4">
-                <span className="flex flex-col">
+              <div className="flex items-center justify-between gap-4 py-3.5">
+                <span className="flex flex-col gap-1.5">
                   <Label htmlFor="poll-allow-custom">
                     Allow a custom answer
                   </Label>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-[13px] leading-snug text-muted-foreground">
                     Users may add one free-text entry (up to 40 characters).
                   </span>
                 </span>
@@ -397,10 +403,10 @@ export function PollFormDialog({
                 />
               </div>
             )}
-            <div className="flex items-center justify-between gap-4">
-              <span className="flex flex-col">
+            <div className="flex items-center justify-between gap-4 py-3.5">
+              <span className="flex flex-col gap-1.5">
                 <Label htmlFor="poll-updatable">Updatable</Label>
-                <span className="text-xs text-muted-foreground">
+                <span className="text-[13px] leading-snug text-muted-foreground">
                   Off = one-time: the answer locks once submitted.
                 </span>
               </span>
@@ -413,7 +419,7 @@ export function PollFormDialog({
           </div>
         </div>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter>
           {poll ? (
             <Button disabled={!valid || loading} onClick={() => save()}>
               Save
@@ -421,7 +427,7 @@ export function PollFormDialog({
           ) : (
             <>
               <Button
-                variant="outline"
+                variant="secondary"
                 disabled={!valid || loading}
                 onClick={() => save('DRAFT')}
               >
