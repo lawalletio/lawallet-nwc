@@ -79,7 +79,7 @@ export function NavTabbar({
           <Link
             href="/wallet/scan"
             aria-label={t.shared.nav.scan}
-            className="lw-fill z-10 -mx-1 flex size-[87px] shrink-0 items-center justify-center rounded-full transition-transform hover:brightness-112 active:scale-[0.96] active:duration-80"
+            className="lw-fill z-10 mx-1.5 flex size-[87px] shrink-0 items-center justify-center rounded-full transition-transform hover:brightness-112 active:scale-[0.96] active:duration-80"
           >
             <ScanQrCode className="size-9" />
           </Link>

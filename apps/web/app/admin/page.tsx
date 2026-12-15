@@ -101,7 +101,7 @@ export default function AdminDashboardPage() {
             />
 
             {me?.lightningAddress && (
-              <section className="lw-tint flex animate-fade flex-col items-center gap-5 rounded-3xl px-4 py-8 sm:py-10">
+              <section className="flex animate-fade flex-col items-center gap-5 py-6 sm:py-8">
                 <IdentityCircles />
                 <LightningAddressHero
                   address={me.lightningAddress}

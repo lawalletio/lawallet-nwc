@@ -370,8 +370,8 @@
     pointer-events: none;
     background: radial-gradient(
       90vw circle at 50% -10%,
-      rgb(var(--lw-tone-rgb) / 0.22),
-      transparent 60%
+      rgb(var(--lw-tone-rgb) / 0.1),
+      transparent 55%
     );
   }
 }
