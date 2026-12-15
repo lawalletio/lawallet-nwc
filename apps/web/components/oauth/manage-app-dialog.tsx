@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -138,8 +139,8 @@ function ManageAppForm({
       </DialogHeader>
 
       {/* Side by side where there is room: what it may do | which wallets. */}
-      <div className={cn('grid gap-4', spend && 'lg:grid-cols-2 lg:gap-8')}>
-        <div className="flex min-w-0 flex-col gap-4">
+      <div className={cn('grid gap-6', spend && 'lg:grid-cols-2 lg:gap-9')}>
+        <div className="flex min-w-0 flex-col gap-6">
           <ScopeOptions
             legend="Permissions"
             scopes={OAUTH_SCOPES}
@@ -163,8 +164,17 @@ function ManageAppForm({
         {spend && (
           <div className="min-w-0" data-wallets-column>
             {walletList.error ? (
-              <p role="alert" className="text-sm text-destructive">
-                Couldn&apos;t load your wallets: {walletList.error.message}
+              <p
+                role="alert"
+                className="flex items-start gap-2 text-sm leading-snug text-foreground"
+              >
+                <CircleAlert
+                  aria-hidden
+                  className="mt-0.5 size-4 shrink-0 text-danger"
+                />
+                <span>
+                  Couldn&apos;t load your wallets: {walletList.error.message}
+                </span>
               </p>
             ) : (
               <WalletAccessPicker
@@ -179,10 +189,10 @@ function ManageAppForm({
         )}
       </div>
 
-      <DialogFooter className="gap-2">
+      <DialogFooter>
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           onClick={onDone}
           disabled={save.loading}
         >

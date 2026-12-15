@@ -4,16 +4,19 @@ import React from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import {
+  ChevronDown,
   ChevronLeft,
   ExternalLink,
   Eye,
   EyeOff,
+  Info,
   RefreshCw,
   ShieldCheck,
   Trash2
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
@@ -90,16 +93,18 @@ export default function VoucherDetailPage() {
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
         <Link
           href="/admin/vouchers"
-          className="hidden w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground lg:inline-flex"
+          className="hidden w-fit items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
         >
           <ChevronLeft className="size-4" />
           All vouchers
         </Link>
 
         {error ? (
-          <div className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
-            Couldn’t load this voucher: {error.message}
-          </div>
+          <EndpointError
+            error={error}
+            label="Couldn’t load this voucher"
+            onRetry={refetch}
+          />
         ) : loading && !voucher ? (
           <DetailSkeleton />
         ) : !voucher ? null : (
@@ -109,9 +114,7 @@ export default function VoucherDetailPage() {
             <BenefitSection voucher={voucher} />
 
             <section className="flex flex-col gap-3">
-              <h2 className="text-sm font-medium text-muted-foreground">
-                Issued by
-              </h2>
+              <h2 className="lw-label lw-label-slashes">Issued by</h2>
               <NpubIdentity pubkey={voucher.merchantPubkey} role="Merchant" />
               <NpubIdentity
                 pubkey={voucher.servicePubkey}
@@ -121,7 +124,7 @@ export default function VoucherDetailPage() {
 
             <Provenance voucher={voucher} />
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2 border-t pt-6 lw-hairline">
               {canSend(voucher) ? (
                 <SendVoucherDialog voucher={voucher} onSent={refetch} />
               ) : null}
@@ -141,7 +144,7 @@ export default function VoucherDetailPage() {
               )}
               <Button
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="text-danger sm:ml-auto"
                 onClick={handleDelete}
                 disabled={deleting}
               >
@@ -161,15 +164,19 @@ function Hero({ voucher }: { voucher: Voucher }) {
   const cap = formatBenefitCap(voucher.metadata?.coupon)
 
   return (
-    <section className="flex flex-col gap-4">
-      <DesignImage src={voucher.imageUrl} alt="" className="rounded-xl" />
-      <div className="flex flex-col gap-2">
+    <section className="flex animate-fade flex-col gap-6 sm:flex-row sm:items-center sm:gap-8">
+      <DesignImage
+        src={voucher.imageUrl}
+        alt=""
+        className="aspect-video w-full shrink-0 rounded-2xl sm:w-80"
+      />
+      <div className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold">{voucher.name}</h1>
+          <h1 className="lw-headline">{voucher.name}</h1>
           <VoucherStatusBadge status={voucher.status} />
         </div>
         {benefit ? (
-          <p className="text-lg font-medium">
+          <p className="text-xl font-semibold tracking-tight">
             {benefit}
             {cap ? (
               <span className="font-normal text-muted-foreground"> {cap}</span>
@@ -187,7 +194,7 @@ function Hero({ voucher }: { voucher: Voucher }) {
             href={voucher.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+            className="inline-flex min-h-11 w-fit items-center gap-1.5 text-sm font-medium text-tone-light underline-offset-4 hover:underline"
           >
             {offerHost(voucher.url)}
             <ExternalLink className="size-3.5" />
@@ -255,49 +262,56 @@ function NonceSection({ voucher }: { voucher: Voucher }) {
 
   if (voucher.status === 'TRANSFERRED') {
     return (
-      <section className="rounded-xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
-        You sent this coupon
-        {voucher.transferredTo ? ` to ${voucher.transferredTo}` : ''}. The code
-        here was swapped for a new one when they took it, so it no longer buys
-        anything.
+      <section className="lw-inset flex items-start gap-3 rounded-2xl p-4 text-sm text-muted-foreground">
+        <Info className="mt-0.5 size-4 shrink-0 text-subtle" aria-hidden />
+        <p>
+          You sent this coupon
+          {voucher.transferredTo ? ` to ${voucher.transferredTo}` : ''}. The
+          code here was swapped for a new one when they took it, so it no longer
+          buys anything.
+        </p>
       </section>
     )
   }
 
   if (isSpent(voucher.status)) {
     return (
-      <section className="rounded-xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
-        This coupon has been {voucher.status.toLowerCase()}, so its code is no
-        longer shown.
+      <section className="lw-inset flex items-start gap-3 rounded-2xl p-4 text-sm text-muted-foreground">
+        <Info className="mt-0.5 size-4 shrink-0 text-subtle" aria-hidden />
+        <p>
+          This coupon has been {voucher.status.toLowerCase()}, so its code is no
+          longer shown.
+        </p>
       </section>
     )
   }
 
   return (
-    <section className="flex flex-col items-center gap-3 rounded-xl border border-border bg-card p-6">
-      <h2 className="text-sm font-medium text-muted-foreground">
-        Show this at the till
-      </h2>
+    <section className="lw-card flex flex-col items-center gap-5 rounded-3xl p-6 sm:p-8">
+      <h2 className="lw-label lw-label-slashes">Show this at the till</h2>
 
       {revealed ? (
         <>
+          {/* QrDisplay brings the kit's white tile and its own arrival. */}
           <QrDisplay value={voucher.nonce} size={220} />
-          <div className="flex items-center gap-2">
-            <code className="rounded bg-muted px-2 py-1 font-mono text-sm">
-              {voucher.nonce}
-            </code>
-            <CopyButton value={voucher.nonce} label="Coupon code" />
+          <div className="flex max-w-full animate-fade items-center gap-1 lw-inset rounded-pill py-1 pl-4 pr-1">
+            <code className="truncate font-mono text-sm">{voucher.nonce}</code>
+            <CopyButton
+              value={voucher.nonce}
+              label="Coupon code"
+              className="size-9 text-muted-foreground"
+            />
           </div>
         </>
       ) : (
-        <div className="flex h-[220px] w-[220px] items-center justify-center rounded-lg bg-muted">
-          <EyeOff className="size-8 text-muted-foreground" />
+        <div className="flex size-[252px] flex-col items-center justify-center gap-3 rounded-3xl border border-dashed border-input bg-white/5 text-subtle">
+          <EyeOff className="size-8" aria-hidden />
+          <span className="text-sm">Code hidden</span>
         </div>
       )}
 
       <Button
-        variant="outline"
-        size="sm"
+        variant="secondary"
         onClick={() => setRevealed(current => !current)}
       >
         {revealed ? (
@@ -307,7 +321,7 @@ function NonceSection({ voucher }: { voucher: Voucher }) {
         )}
         {revealed ? 'Hide code' : 'Show code'}
       </Button>
-      <p className="text-center text-xs text-muted-foreground">
+      <p className="text-center text-xs text-subtle">
         Anyone with this code can redeem the coupon.
       </p>
     </section>
@@ -322,8 +336,8 @@ function BenefitSection({ voucher }: { voucher: Voucher }) {
   const summary = formatBenefit(coupon)
 
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-medium text-muted-foreground">Conditions</h2>
+    <section className="flex flex-col gap-3">
+      <h2 className="lw-label lw-label-slashes">Conditions</h2>
       {/* An unrecognized benefit type still has to be *readable* — the
           protocol's union grows upstream, and hiding what we can't summarize
           would leave the user unable to tell what they hold. */}
@@ -333,7 +347,7 @@ function BenefitSection({ voucher }: { voucher: Voucher }) {
           details are below.
         </p>
       )}
-      <pre className="overflow-x-auto rounded-lg bg-muted p-3 text-xs">
+      <pre className="overflow-x-auto rounded-xl border border-border bg-black/30 p-4 font-mono text-xs leading-relaxed text-muted-foreground">
         {JSON.stringify(voucher.metadata, null, 2)}
       </pre>
     </section>
@@ -342,22 +356,26 @@ function BenefitSection({ voucher }: { voucher: Voucher }) {
 
 function Provenance({ voucher }: { voucher: Voucher }) {
   return (
-    <Collapsible className="rounded-xl border border-border">
-      <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 p-4 text-left text-sm font-medium">
+    <Collapsible className="lw-card rounded-3xl">
+      <CollapsibleTrigger className="group flex min-h-14 w-full items-center justify-between gap-2 rounded-3xl px-5 py-4 text-left text-sm font-semibold">
         <span className="flex items-center gap-2">
           {voucher.voucherEvent ? (
-            <ShieldCheck className="size-4 text-muted-foreground" />
+            <ShieldCheck className="size-4 text-success" aria-hidden />
           ) : null}
           {voucher.voucherEvent
             ? 'Signed by the coupon service'
             : 'Deposit details'}
         </span>
-        <span className="text-xs font-normal text-muted-foreground">
+        <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           Details
+          <ChevronDown
+            className="size-4 transition-transform duration-200 ease-out group-data-[state=open]:rotate-180"
+            aria-hidden
+          />
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-3 border-t border-border p-4">
-        <dl className="grid gap-2 text-sm sm:grid-cols-[10rem_1fr]">
+      <CollapsibleContent className="flex flex-col gap-4 border-t px-5 py-5 lw-hairline data-[state=open]:animate-fade">
+        <dl className="grid gap-x-4 gap-y-3 text-sm sm:grid-cols-[10rem_1fr]">
           <dt className="text-muted-foreground">Deposited by</dt>
           <dd className="font-mono text-xs">
             {truncateNpub(voucher.depositedBy, 12)}
@@ -382,15 +400,15 @@ function Provenance({ voucher }: { voucher: Voucher }) {
 
         {voucher.voucherEvent ? (
           <>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-subtle">
               The signed voucher event (kind 20402), stored as proof of origin.
             </p>
-            <pre className="overflow-x-auto rounded-lg bg-muted p-3 text-xs">
+            <pre className="overflow-x-auto rounded-xl border border-border bg-black/30 p-4 font-mono text-xs leading-relaxed text-muted-foreground">
               {JSON.stringify(voucher.voucherEvent, null, 2)}
             </pre>
           </>
         ) : (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-subtle">
             This voucher arrived without a signed event, so its origin is only
             as trustworthy as the service that deposited it.
           </p>
@@ -403,10 +421,10 @@ function Provenance({ voucher }: { voucher: Voucher }) {
 function DetailSkeleton() {
   return (
     <div className="flex flex-col gap-4">
-      <Skeleton className="aspect-video rounded-xl" />
-      <Skeleton className="h-8 w-1/2" />
+      <Skeleton className="aspect-video w-full rounded-2xl sm:w-80" />
+      <Skeleton className="h-10 w-1/2" />
       <Skeleton className="h-5 w-1/3" />
-      <Skeleton className="h-40 w-full rounded-xl" />
+      <Skeleton className="h-64 w-full rounded-3xl" />
     </div>
   )
 }

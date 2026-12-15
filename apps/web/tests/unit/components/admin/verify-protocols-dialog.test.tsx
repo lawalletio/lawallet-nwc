@@ -104,7 +104,7 @@ describe('VerifyProtocolsDialog', () => {
     )
 
     expect(
-      screen.getByRole('heading', { name: 'Verify Protocols' })
+      screen.getByRole('heading', { name: 'Verify protocols' })
     ).toBeInTheDocument()
 
     await waitFor(() => {

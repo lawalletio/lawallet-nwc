@@ -1,9 +1,10 @@
 'use client'
 
 import React from 'react'
-import { Send } from 'lucide-react'
+import { Send, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import {
   Dialog,
   DialogContent,
@@ -74,7 +75,7 @@ export function SendVoucherDialog({
   return (
     <Dialog open={open} onOpenChange={next => !sending && setOpen(next)}>
       <DialogTrigger asChild>
-        <Button variant="outline">
+        <Button>
           <Send data-icon="inline-start" />
           Send
         </Button>
@@ -93,9 +94,9 @@ export function SendVoucherDialog({
         </DialogHeader>
 
         {confirming ? (
-          <div className="flex flex-col gap-3 text-sm">
-            <p>
-              <span className="font-medium text-foreground">
+          <div className="flex animate-fade flex-col gap-4 text-sm">
+            <p className="text-muted-foreground">
+              <span className="font-semibold text-foreground">
                 {voucher.name}
               </span>{' '}
               goes to{' '}
@@ -107,11 +108,18 @@ export function SendVoucherDialog({
             {/* Not boilerplate: the recipient takes the coupon before they
                 answer, so a dishonest one really can keep it and claim the
                 send failed. Better said here than discovered later. */}
-            <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
-              A voucher is a code, not a balance — sending it is like handing
-              over cash. Once the recipient takes it you cannot get it back,
-              even if they say it failed. Only send to people you trust.
-            </p>
+            <Alert
+              variant="warning"
+              role="status"
+              className="text-muted-foreground"
+            >
+              <TriangleAlert className="size-4" aria-hidden />
+              <p>
+                A voucher is a code, not a balance — sending it is like handing
+                over cash. Once the recipient takes it you cannot get it back,
+                even if they say it failed. Only send to people you trust.
+              </p>
+            </Alert>
           </div>
         ) : (
           <div className="flex flex-col gap-4">

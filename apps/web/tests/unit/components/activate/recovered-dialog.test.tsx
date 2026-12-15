@@ -142,9 +142,11 @@ describe('RecoveredDialog', () => {
     get.mockReturnValue(new Promise(() => {}))
     renderDialog()
 
-    expect(totalBox().querySelector('.animate-pulse')).not.toBeNull()
-    expect(row('Main wallet').querySelector('.animate-pulse')).not.toBeNull()
-    expect(row('Spare').querySelector('.animate-pulse')).not.toBeNull()
+    expect(totalBox().querySelector('[data-slot="skeleton"]')).not.toBeNull()
+    expect(
+      row('Main wallet').querySelector('[data-slot="skeleton"]')
+    ).not.toBeNull()
+    expect(row('Spare').querySelector('[data-slot="skeleton"]')).not.toBeNull()
     expect(screen.queryByText(/sats$/)).toBeNull()
     expect(screen.queryByText('Unavailable')).toBeNull()
   })
@@ -158,7 +160,7 @@ describe('RecoveredDialog', () => {
     ).toBeInTheDocument()
     expect(within(row('Main wallet')).getByText(sats(1500))).toBeInTheDocument()
     expect(totalBox()).toHaveTextContent(`Total balance${sats(1500)}`)
-    expect(totalBox().querySelector('.animate-pulse')).toBeNull()
+    expect(totalBox().querySelector('[data-slot="skeleton"]')).toBeNull()
   })
 
   it('shows the total as "Unavailable" when no balance could be read', async () => {

@@ -30,7 +30,7 @@ export const addresses = {
     needsAttention: 'Forwarding needs attention',
     retryForwarding: 'Retry forwarding',
     changeAddress: 'Change address',
-    newAddress: 'New Lightning Address',
+    newAddress: 'New Lightning address',
     saveDestination: 'Save destination',
     rerouteNote:
       'Only this payment is rerouted. Future payments keep the address’s current destination.',

@@ -21,13 +21,14 @@ function Reporter({ steps }: { steps: ProgressStep[] }) {
   )
 }
 
-// The bar is the fixed top element; its child div carries the width style.
+// The bar is the fixed top element; its child div is a full-width fill
+// scaled from the left (transform only, never width).
 function barWidth(): number {
   const inner = document.querySelector(
     '[aria-hidden] > div'
   ) as HTMLElement | null
-  const w = inner?.style.width ?? '0%'
-  return parseInt(w, 10) || 0
+  const scale = inner?.style.transform.match(/scaleX\(([\d.]+)\)/)?.[1]
+  return scale ? Math.round(parseFloat(scale) * 100) : 0
 }
 
 describe('FirstLoadProgressProvider', () => {

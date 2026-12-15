@@ -1,10 +1,11 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
-import { Search, SearchX } from 'lucide-react'
+import { Search, SearchX, TriangleAlert } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
@@ -68,17 +69,20 @@ export default function IntegrationsPage() {
         title="Integrations"
         subtitle="Third-party services that add features to the wallet."
       />
-      <div className="flex w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-6">
+      <div className="flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         {data && !data.secretsEncrypted && (
-          <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-            NWC_VAULT_SECRET is not set, so API keys are stored unencrypted
-            (still never sent to any client). Set it to encrypt them at rest.
-          </p>
+          <Alert variant="warning" role="status">
+            <TriangleAlert aria-hidden className="size-4" />
+            <AlertDescription>
+              NWC_VAULT_SECRET is not set, so API keys are stored unencrypted
+              (still never sent to any client). Set it to encrypt them at rest.
+            </AlertDescription>
+          </Alert>
         )}
         <div className="relative w-full sm:max-w-sm">
           <Search
             aria-hidden
-            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle"
           />
           <Input
             type="search"
@@ -86,27 +90,29 @@ export default function IntegrationsPage() {
             placeholder="Search integrations…"
             value={query}
             onChange={e => setQuery(e.target.value)}
-            className="pl-9"
+            className="pl-11"
           />
         </div>
         {visible.length > 0 ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="stagger-in grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {visible.map(it => (
               <IntegrationCard key={it.id} integration={it} onSaved={refetch} />
             ))}
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center">
-            <SearchX aria-hidden className="size-8 text-muted-foreground" />
-            <div className="space-y-1">
-              <p className="text-sm font-medium">
+          <div className="flex animate-fade flex-col items-center gap-4 rounded-2xl border border-dashed border-white/20 px-6 py-16 text-center">
+            <span className="grid size-12 place-items-center rounded-full bg-white/8 text-muted-foreground">
+              <SearchX aria-hidden className="size-5" />
+            </span>
+            <div className="space-y-1.5">
+              <p className="text-base font-semibold">
                 No integrations match “{query.trim()}”
               </p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 Try a name, or a kind like “DNS” or “cash-out”.
               </p>
             </div>
-            <Button size="sm" variant="outline" onClick={() => setQuery('')}>
+            <Button size="sm" variant="secondary" onClick={() => setQuery('')}>
               Clear search
             </Button>
           </div>

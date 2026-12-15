@@ -5,67 +5,38 @@ import { Button } from '@/components/ui/button'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 
 /**
- * Dashboard empty state for an account without a lightning address: a glowing
- * card that previews the address they're about to claim, plus one CTA.
+ * Dashboard empty state for an account without a lightning address: a panel
+ * in the page tone that previews the address they're about to claim, plus the
+ * one primary action.
  */
 export function ClaimAddressEmptyState({ onClaim }: { onClaim: () => void }) {
   const { data: settings } = useSettings()
   const domain = settings?.domain?.trim() || 'lawallet.io'
 
   return (
-    <div className="relative isolate mx-auto my-10 w-full max-w-md overflow-hidden rounded-3xl border bg-card px-6 py-12 text-center sm:my-16">
-      {/* Accent glow + faint grid, fading out toward the bottom. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_80%_60%_at_50%_0%,hsl(var(--primary)/0.22),transparent_70%)]"
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 opacity-[0.07] [background-image:linear-gradient(to_right,currentColor_1px,transparent_1px),linear-gradient(to_bottom,currentColor_1px,transparent_1px)] [background-size:28px_28px] [mask-image:radial-gradient(ellipse_at_top,black,transparent_75%)]"
-      />
+    <div className="lw-tint mx-auto my-6 flex w-full max-w-md flex-col items-center gap-6 rounded-3xl px-6 py-10 text-center sm:my-12 sm:py-12">
+      <span className="lw-fill grid size-16 animate-pop place-items-center rounded-full">
+        <AtSign className="size-7" strokeWidth={2.5} />
+      </span>
 
-      <div className="animate-scale-in relative mx-auto mb-8 grid size-20 place-items-center">
-        <span className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary/70" />
-        <span
-          className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary/70"
-          style={{ animationDelay: '0.8s' }}
-        />
-        <span className="grid size-20 place-items-center rounded-full border border-(--theme-300) bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground shadow-[0_0_48px_hsl(var(--primary)/0.5)]">
-          <AtSign className="size-9" strokeWidth={2.5} />
-        </span>
-      </div>
+      <div className="stagger-in flex w-full flex-col items-center gap-6">
+        {/* The address-to-be, as it will read. */}
+        <div className="lw-glass inline-flex h-14 max-w-full items-center rounded-pill px-5 font-mono text-lg sm:text-xl">
+          <span className="text-muted-foreground">you</span>
+          <span
+            aria-hidden
+            className="mx-px h-6 w-0.5 animate-pulse rounded-pill bg-tone-light"
+          />
+          <span className="truncate text-tone-light">@{domain}</span>
+        </div>
 
-      {/* The address-to-be, as it will read. */}
-      <div
-        className="animate-fade-in mx-auto inline-flex max-w-full items-center rounded-2xl border border-border bg-background/80 px-5 py-3 font-mono text-lg shadow-[0_20px_40px_-16px_rgba(0,0,0,0.6)] backdrop-blur sm:text-xl"
-        style={{ animationDelay: '0.15s', animationFillMode: 'both' }}
-      >
-        <span className="text-muted-foreground">you</span>
-        <span
-          aria-hidden
-          className="mx-px h-6 w-0.5 rounded-full bg-primary motion-safe:animate-pulse"
-        />
-        <span className="truncate text-primary">@{domain}</span>
-      </div>
+        <h2 className="text-[28px] font-extrabold leading-[1.05] tracking-[-0.03em]">
+          Claim your Lightning address.
+        </h2>
 
-      <h2
-        className="animate-fade-in mt-8 text-2xl font-extrabold tracking-tight"
-        style={{ animationDelay: '0.3s', animationFillMode: 'both' }}
-      >
-        Claim your Lightning address
-      </h2>
-
-      <div
-        className="animate-fade-in mt-8"
-        style={{ animationDelay: '0.45s', animationFillMode: 'both' }}
-      >
-        <Button
-          variant="theme"
-          className="group h-12 w-full max-w-xs text-base"
-          onClick={onClaim}
-        >
+        <Button size="lg" className="group w-full max-w-xs" onClick={onClaim}>
           Claim now
-          <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+          <ArrowRight className="transition-transform group-hover:translate-x-0.5" />
         </Button>
       </div>
     </div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Mail, MailCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { requestMagicLink } from '@/lib/client/email-login-api'
@@ -77,29 +78,35 @@ export function EmailLoginForm({
     return (
       <div
         className={cn(
-          'flex flex-col items-center gap-4 rounded-2xl border bg-card/50 p-6 text-center',
+          'lw-inset flex flex-col items-center gap-5 rounded-2xl p-6 text-center',
           className
         )}
         role="status"
       >
+        {/* The mark pops and one ring leaves it, once. */}
         <div className="animate-success-pop relative grid size-16 place-items-center">
-          <span className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary" />
-          <span className="grid size-14 place-items-center rounded-full bg-primary/15 text-primary">
+          <span
+            aria-hidden
+            className="animate-ring-once absolute inset-0 rounded-full border-2 border-tone-light opacity-0"
+          />
+          <span className="grid size-16 place-items-center rounded-full bg-primary/16 text-tone-light inset-ring inset-ring-primary/45">
             <MailCheck className="size-7" />
           </span>
         </div>
-        <div className="animate-fade-in space-y-1">
-          <p className="text-base font-semibold text-foreground">
+        <div className="animate-fade-in space-y-1.5">
+          <p className="text-xl font-bold tracking-tight text-foreground">
             {copy.checkInbox}
           </p>
-          <p className="text-sm text-muted-foreground">{copy.sentTo(sentTo)}</p>
+          <p className="text-pretty text-[15px] leading-snug text-muted-foreground">
+            {copy.sentTo(sentTo)}
+          </p>
         </div>
-        {error && <p className="text-xs text-destructive">{error}</p>}
-        <div className="animate-fade-in flex w-full flex-col gap-2">
+        {error && <FieldError>{error}</FieldError>}
+        <div className="animate-fade-in flex w-full flex-col gap-1">
           <Button
             type="button"
             variant="secondary"
-            className="h-11 w-full"
+            className="w-full tabular-nums"
             disabled={cooldown > 0 || sending}
             onClick={() => send(sentTo)}
           >
@@ -113,7 +120,7 @@ export function EmailLoginForm({
           </Button>
           <button
             type="button"
-            className="text-xs text-muted-foreground underline-offset-4 hover:underline"
+            className="min-h-11 rounded-pill px-4 text-[13px] text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
             onClick={() => {
               setSentTo(null)
               setError(null)
@@ -128,7 +135,7 @@ export function EmailLoginForm({
 
   return (
     <form
-      className={cn('flex flex-col gap-2', className)}
+      className={cn('flex flex-col gap-3', className)}
       onSubmit={e => {
         e.preventDefault()
         void send(email)
@@ -139,7 +146,10 @@ export function EmailLoginForm({
         {copy.label}
       </label>
       <div className="relative">
-        <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Mail
+          aria-hidden
+          className="pointer-events-none absolute left-4 top-1/2 size-[18px] -translate-y-1/2 text-subtle"
+        />
         <Input
           id="email-login"
           type="email"
@@ -154,14 +164,14 @@ export function EmailLoginForm({
             if (error) setError(null)
           }}
           aria-invalid={error ? true : undefined}
-          className="h-12 pl-9"
+          className="pl-11"
         />
       </div>
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
       <Button
         type="submit"
-        variant="theme"
-        className="h-12 w-full"
+        size="lg"
+        className="w-full"
         disabled={sending || !email.trim()}
       >
         {sending ? (

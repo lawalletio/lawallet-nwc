@@ -59,30 +59,33 @@ export function CardDetailBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
-          <CreditCard className="size-4 text-sky-400" />
-          Card
+        <DialogTitle className="flex min-w-0 items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/8">
+            <CreditCard className="size-4" />
+          </span>
+          <span className="flex min-w-0 flex-col gap-1.5">
+            <span className="lw-label text-[10px]">Card</span>
+            <span className="truncate">{title}</span>
+          </span>
         </DialogTitle>
       </DialogHeader>
 
-      <div className="space-y-4">
+      <div className="space-y-5">
         {/* Big design preview — falls through to a CreditCard-icon
               placeholder when the design has no uploaded image. */}
         {card.design?.image ? (
           <img
             src={card.design.image}
             alt={card.design.description ?? 'Card design'}
-            className="aspect-8/5 w-full rounded-md border border-border object-cover"
+            className="lw-card-art w-full border border-border object-cover"
           />
         ) : (
-          <div className="flex aspect-8/5 w-full items-center justify-center rounded-md border border-border bg-muted text-muted-foreground">
+          <div className="lw-card-art flex w-full items-center justify-center border border-dashed border-input bg-white/3 text-subtle">
             <CreditCard className="size-8" />
           </div>
         )}
 
-        <div className="text-base font-medium">{title}</div>
-
-        <div className="grid grid-cols-2 gap-4">
+        <div className="lw-inset grid grid-cols-2 gap-x-4 gap-y-5 rounded-2xl p-4">
           <div className="col-span-2">
             <InfoField label="Card ID" value={card.id} mono />
           </div>
@@ -99,7 +102,7 @@ export function CardDetailBody({
                   card.blocked
                     ? 'destructive'
                     : card.lightningAddress
-                      ? 'default'
+                      ? 'tone'
                       : 'secondary'
                 }
               >
@@ -125,7 +128,7 @@ export function CardDetailBody({
                     onClick={() =>
                       onOpenAddress(card.lightningAddress!.username!)
                     }
-                    className="text-left hover:underline"
+                    className="relative text-left text-tone-light underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline"
                   >
                     {card.lightningAddress.username}
                   </button>
@@ -144,7 +147,7 @@ export function CardDetailBody({
                   <button
                     type="button"
                     onClick={() => onOpenWallet(boundWallet.id)}
-                    className="text-left hover:underline"
+                    className="relative text-left text-tone-light underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline"
                   >
                     {boundWallet.name}
                   </button>
@@ -192,8 +195,8 @@ export function CardDetailBody({
       <DialogFooter>
         <Button variant="secondary" asChild>
           <Link href={`/admin/cards/${card.id}`}>
+            <ExternalLink />
             View card
-            <ExternalLink className="ml-1 size-3" />
           </Link>
         </Button>
       </DialogFooter>

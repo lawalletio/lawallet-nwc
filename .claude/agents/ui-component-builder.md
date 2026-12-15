@@ -22,9 +22,12 @@ Conventions:
   `lib/events/event-types.ts`.
 - Provider order is fixed in `app/providers.tsx` — don't add global providers
   without checking it.
-- Icons: lucide-react. Toasts: sonner. Theme tokens are persisted via
-  `/api/settings` and applied platform-wide — use CSS variables, not
-  hard-coded colors.
+- Look and feel: the LaWallet brand kit. Read `apps/web/DESIGN.md` and the
+  "Design system" section of `apps/web/CLAUDE.md` before styling: dark only,
+  one tone per page (`--lw-tone`, the community's colour via `/api/settings`),
+  `lw-*` surface and type utilities, semantic Tailwind names — never a
+  hard-coded colour, radius, duration or easing.
+- Icons: lucide-react (+ `<BrandSymbol>` for the kit's symbols). Toasts: sonner.
 - This app is Tailwind v4 (CSS-first config in `app/globals.css` `@theme`; no `tailwind.config.ts`), same as apps/docs.
 
 After building, verify in the running dev server (the worktree's own port —

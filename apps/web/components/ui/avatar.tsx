@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-584
 'use client'
 
 import * as React from 'react'
@@ -13,8 +12,11 @@ const Avatar = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AvatarPrimitive.Root
     ref={ref}
+    data-slot="avatar"
     className={cn(
-      'relative flex h-10 w-10 shrink-0 overflow-hidden rounded-full',
+      // Stacked (inside `data-slot="avatar-group"`), each circle is cut out
+      // of the next with a 2.5px ring in Night.
+      'relative flex size-10 shrink-0 overflow-hidden rounded-full in-data-[slot=avatar-group]:ring-[2.5px] in-data-[slot=avatar-group]:ring-background',
       className
     )}
     {...props}
@@ -28,7 +30,7 @@ const AvatarImage = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AvatarPrimitive.Image
     ref={ref}
-    className={cn('aspect-square h-full w-full', className)}
+    className={cn('aspect-square size-full object-cover', className)}
     {...props}
   />
 ))
@@ -46,7 +48,7 @@ const AvatarFallback = React.forwardRef<
     <AvatarPrimitive.Fallback
       ref={ref}
       className={cn(
-        'flex h-full w-full items-center justify-center overflow-hidden rounded-full select-none',
+        'flex size-full select-none items-center justify-center overflow-hidden rounded-full bg-white/8',
         className
       )}
       {...props}

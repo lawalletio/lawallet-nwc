@@ -35,18 +35,18 @@ export function ProtocolChip({
     >
       <span
         className={cn(
-          'inline-flex items-center gap-1.5 rounded-full border py-1 pl-1 pr-2.5 text-xs font-medium',
+          'inline-flex h-7 items-center gap-1.5 rounded-pill border pl-1 pr-2.5 text-xs font-semibold',
           state
-            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+            ? 'border-success/40 bg-success/14 text-success'
             : unknown
-              ? 'border-dashed border-border bg-muted/40 text-muted-foreground'
-              : 'border-border bg-muted/40 text-muted-foreground'
+              ? 'border-dashed border-white/25 text-muted-foreground'
+              : 'border-white/12 bg-white/5 text-muted-foreground'
         )}
       >
         <span
           className={cn(
-            'flex size-4 items-center justify-center rounded-full',
-            state ? 'bg-emerald-500/20' : 'bg-muted-foreground/20'
+            'flex size-[18px] items-center justify-center rounded-full',
+            state ? 'bg-success/20' : 'bg-white/10'
           )}
         >
           {state ? (

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ReceiptText, TriangleAlert, Wallet } from 'lucide-react'
 import { useApi } from '@/lib/client/hooks/use-api'
 import { resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useWalletNwcTransactions } from '@/components/wallet/nwc-provider'
@@ -175,11 +176,13 @@ export function ActivityScreen() {
   const groups = useMemo(() => groupByDay(rows, t, locale), [rows, t, locale])
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
+    <div className="flex flex-1 flex-col pb-36">
       <ScreenHeader title={t.activity.title} />
 
-      <main className="flex flex-1 flex-col gap-4 px-4 pt-2">
-        <div className="flex w-fit gap-1 rounded-full bg-card p-1">
+      <main className="flex flex-1 flex-col gap-6 px-4 pt-2">
+        {/* The kit's segmented pill, as CurrencyToggle: the active segment
+            takes the tone. */}
+        <div className="lw-inset flex w-fit gap-1 rounded-pill p-1">
           <Tab active={tab === 'all'} onClick={() => setTab('all')}>
             {t.activity.all}
           </Tab>
@@ -187,7 +190,7 @@ export function ActivityScreen() {
             type="button"
             disabled
             aria-disabled
-            className="cursor-not-allowed rounded-full px-3 py-1 text-xs font-medium text-muted-foreground/50"
+            className={cn(TAB, 'cursor-not-allowed text-subtle')}
           >
             {t.activity.transfers}
           </button>
@@ -209,6 +212,9 @@ export function ActivityScreen() {
   )
 }
 
+const TAB =
+  'flex h-9 items-center rounded-pill px-4 text-[13.5px] font-semibold transition-colors'
+
 function Tab({
   active,
   onClick,
@@ -223,9 +229,9 @@ function Tab({
       type="button"
       onClick={onClick}
       className={cn(
-        'rounded-full px-3 py-1 text-xs font-medium transition-colors',
+        TAB,
         active
-          ? 'bg-background text-foreground shadow-xs'
+          ? 'bg-primary/24 text-foreground inset-ring inset-ring-primary/50'
           : 'text-muted-foreground hover:text-foreground'
       )}
     >
@@ -253,13 +259,7 @@ function Body({
 }) {
   const t = useT()
   if (!nwcString && groups.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-6 text-center">
-        <p className="text-sm text-muted-foreground">
-          {t.activity.connectWallet}
-        </p>
-      </div>
-    )
+    return <Notice icon={<Wallet />}>{t.activity.connectWallet}</Notice>
   }
   if (loadingInitial && groups.length === 0) {
     return (
@@ -271,21 +271,17 @@ function Body({
   }
   if (error && groups.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center px-6 text-center">
-        <p className="text-sm text-destructive">{nwcErrorText(t, error)}</p>
-      </div>
+      <Notice icon={<TriangleAlert />} danger>
+        {nwcErrorText(t, error)}
+      </Notice>
     )
   }
   if (groups.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-6 text-center">
-        <p className="text-sm text-muted-foreground">{t.activity.empty}</p>
-      </div>
-    )
+    return <Notice icon={<ReceiptText />}>{t.activity.empty}</Notice>
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       {groups.map((group, index) => (
         <section
           key={group.label}
@@ -299,24 +295,20 @@ function Body({
               '[contain-intrinsic-size:auto_0_auto_320px] [content-visibility:auto]'
           )}
         >
-          <h2 className="px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            {group.label}
-          </h2>
-          <div className="stagger-in flex flex-col rounded-xl bg-card/40">
+          <h2 className="lw-label px-2">{group.label}</h2>
+          {/* Rows sit on the page's light, as on the wallet home; the row
+              brings its own hover and press surface. */}
+          <div className="stagger-in -mx-1 flex flex-col gap-0.5">
             {group.items.map((tx, i) => (
-              <div
+              <TransactionRow
                 key={tx.paymentHash || `${tx.createdAt}-${i}`}
-                className="border-b border-border/40 last:border-b-0"
-              >
-                <TransactionRow
-                  tx={tx}
-                  href={
-                    tx.paymentHash
-                      ? activityDetailHref(tx.paymentHash)
-                      : undefined
-                  }
-                />
-              </div>
+                tx={tx}
+                href={
+                  tx.paymentHash
+                    ? activityDetailHref(tx.paymentHash)
+                    : undefined
+                }
+              />
             ))}
           </div>
         </section>
@@ -326,15 +318,49 @@ function Body({
         <InfiniteSentinel onIntersect={onLoadMore} loading={loadingMore} />
       )}
       {!hasMore && groups.length > 0 && (
-        <p className="py-4 text-center text-xs text-muted-foreground">
+        <p className="py-4 text-center text-[13px] text-subtle">
           {t.activity.end}
         </p>
       )}
       {error && groups.length > 0 && (
-        <p className="py-2 text-center text-xs text-destructive">
+        <p className="flex items-center justify-center gap-1.5 py-2 text-center text-[13px] text-danger">
+          <TriangleAlert className="size-3.5 shrink-0" />
           {nwcErrorText(t, error)}
         </p>
       )}
+    </div>
+  )
+}
+
+/** A centred state of the list: nothing connected, nothing yet, or an error. */
+function Notice({
+  icon,
+  danger = false,
+  children
+}: {
+  icon: React.ReactNode
+  danger?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div className="animate-fade flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <span
+        aria-hidden
+        className={cn(
+          'flex size-14 items-center justify-center rounded-full [&_svg]:size-6',
+          danger ? 'bg-danger/14 text-danger' : 'bg-white/8 text-foreground'
+        )}
+      >
+        {icon}
+      </span>
+      <p
+        className={cn(
+          'max-w-64 text-[15px] leading-relaxed',
+          danger ? 'text-danger' : 'text-muted-foreground'
+        )}
+      >
+        {children}
+      </p>
     </div>
   )
 }

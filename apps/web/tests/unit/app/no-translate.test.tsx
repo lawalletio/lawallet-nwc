@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-vi.mock('next/font/google', () => ({ Inter: () => ({ className: '' }) }))
+vi.mock('next/font/google', () => ({
+  Geist: () => ({ variable: '' }),
+  Geist_Mono: () => ({ variable: '' })
+}))
 vi.mock('@vercel/speed-insights/next', () => ({ SpeedInsights: () => null }))
 vi.mock('@/app/providers', () => ({ Providers: () => null }))
 vi.mock('@/components/dev-banner', () => ({ DevBanner: () => null }))

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
@@ -29,6 +29,11 @@ import { npubInitials } from '@/lib/client/format'
 import { postAuthPath } from '@/lib/client/pending-activation'
 import { useT } from '@/lib/client/i18n'
 import { cn } from '@/lib/utils'
+import {
+  AUTH_BACKDROP,
+  ErrorLine,
+  riseDelay
+} from '@/components/wallet/onboarding/auth-screen'
 import type { EmailLoginPreviewResponse } from '@/lib/validation/schemas'
 
 type Phase =
@@ -42,20 +47,12 @@ type Phase =
   | { kind: 'linked'; merge: boolean; dest: string }
 
 const REDIRECT_MS = 1600
-/** The three dots of the LaWallet mark (same as the emails' footer). */
-const BRAND_DOTS = ['#55b68c', '#fdc800', '#e95052']
-
-/** Staggered entrance: `fade-in` delayed, held at frame 0 until it starts. */
-function stagger(seconds: number): CSSProperties {
-  return { animationDelay: `${seconds}s`, animationFillMode: 'both' }
-}
-
 /**
  * Magic-link landing. Reads the token from the URL fragment, previews WHO is
  * signing in (avatar + name) without consuming the token, and signs in only
  * on an explicit tap — so mail scanners that open links can't burn it.
- * Styled after lawallet.io and the magic-link email: dark canvas, accent glow,
- * mono eyebrow pill, heavy two-line headline with the accent on line two.
+ * Styled after the brand kit: Night with the tone as light, a mono eyebrow,
+ * a heavy two-line headline with the tone on line two, one primary action.
  */
 export function EmailLanding() {
   const t = useT().auth.emailLanding
@@ -176,11 +173,17 @@ export function EmailLanding() {
   }
 
   return (
-    <div className="relative isolate flex min-h-dvh flex-col overflow-hidden bg-background">
-      <Backdrop />
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 pb-6 pt-8">
-        <header className="animate-fade-in-down flex justify-center">
-          <BrandLogotype width={112} height={26} className="h-6 w-auto" />
+    // Outside the `(auth)` layout, so the screen brings the wallet's light
+    // and its phone-width column itself.
+    <div className={cn(AUTH_BACKDROP, 'flex min-h-dvh flex-1 flex-col')}>
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[env(safe-area-inset-top)]">
+        <header className="animate-fade flex h-[72px] shrink-0 items-center justify-center">
+          <BrandLogotype
+            width={140}
+            height={28}
+            alt={community}
+            className="h-7 w-auto"
+          />
         </header>
 
         {phase.kind === 'loading' && <LoadingState label={t.checking} />}
@@ -222,22 +225,13 @@ export function EmailLanding() {
           />
         )}
 
-        <footer className="mt-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-          <span className="flex gap-1" aria-hidden>
-            {BRAND_DOTS.map(c => (
-              <span
-                key={c}
-                className="size-1.5 rounded-full"
-                style={{ background: c }}
-              />
-            ))}
-          </span>
+        <footer className="mt-6 flex items-center justify-center gap-1.5 text-xs text-subtle">
           {t.poweredBy}
           <a
             href="https://lawallet.io"
             target="_blank"
             rel="noreferrer"
-            className="font-semibold text-foreground/80 hover:text-foreground"
+            className="font-semibold text-muted-foreground transition-colors hover:text-foreground"
           >
             LaWallet
           </a>
@@ -247,19 +241,7 @@ export function EmailLanding() {
   )
 }
 
-/** Static accent glow + the faint "@" of lawallet.io's hero. */
-function Backdrop() {
-  return (
-    <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
-      <div className="absolute inset-x-0 top-0 h-[70vh] bg-[radial-gradient(ellipse_80%_60%_at_50%_0%,hsl(var(--primary)/0.22),transparent_70%)]" />
-      <span className="absolute left-1/2 top-[8%] -translate-x-1/2 select-none text-[26rem] font-black leading-none text-foreground/[0.025]">
-        @
-      </span>
-      <div className="absolute inset-x-0 bottom-0 h-1/3 bg-linear-to-t from-background to-transparent" />
-    </div>
-  )
-}
-
+/** The mono eyebrow over a headline: `// MAGIC LINK`. */
 function Eyebrow({
   children,
   tone = 'accent'
@@ -268,29 +250,29 @@ function Eyebrow({
   tone?: 'accent' | 'muted'
 }) {
   return (
-    <span
+    <p
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] uppercase tracking-[0.12em]',
-        tone === 'accent'
-          ? 'border-primary/40 bg-primary/10 text-primary'
-          : 'border-border bg-muted/40 text-muted-foreground'
+        'lw-label lw-label-slashes animate-rise',
+        tone === 'muted' && 'text-muted-foreground!'
       )}
     >
       {children}
-    </span>
+    </p>
   )
 }
 
+/** Two lines: what is happening in white, who or where in the tone. */
 function Headline({ line1, line2 }: { line1: string; line2?: string | null }) {
   return (
-    <h1 className="text-[2.5rem] font-extrabold leading-[1.05] tracking-tight text-foreground">
-      <span className="animate-fade-in block" style={stagger(0.1)}>
+    // Fixed size: the column is phone-width on every screen.
+    <h1 className="lw-headline text-[2.5rem]! text-foreground">
+      <span className="animate-rise block" style={riseDelay(1)}>
         {line1}
       </span>
       {line2 && (
         <span
-          className="animate-fade-in block break-words text-primary"
-          style={stagger(0.2)}
+          className="animate-rise block break-words text-tone-light"
+          style={riseDelay(2)}
         >
           {line2}
         </span>
@@ -299,46 +281,91 @@ function Headline({ line1, line2 }: { line1: string; line2?: string | null }) {
   )
 }
 
+/** The lead under a headline. */
+function Lead({ children }: { children: React.ReactNode }) {
+  return (
+    <p
+      className="animate-rise text-[17px] leading-relaxed text-muted-foreground"
+      style={riseDelay(3)}
+    >
+      {children}
+    </p>
+  )
+}
+
+/** The mark that opens a state: a 64px disc, in the tone or quiet. */
+function Mark({
+  quiet = false,
+  children
+}: {
+  quiet?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'animate-pop grid size-16 place-items-center rounded-full [&_svg]:size-7',
+        quiet ? 'bg-white/8 text-muted-foreground' : 'lw-tint text-tone-light'
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+/** The line under the main action: an error, or the one-time-link note. */
+function ActionNote({ error, note }: { error: string | null; note: string }) {
+  if (error) {
+    return (
+      <div className="flex justify-center">
+        <ErrorLine>{error}</ErrorLine>
+      </div>
+    )
+  }
+  return (
+    <p className="flex items-center justify-center gap-1.5 text-center text-[13px] text-subtle">
+      <Lock className="size-3.5 shrink-0" />
+      {note}
+    </p>
+  )
+}
+
 function LoadingState({ label }: { label: string }) {
   return (
     <main
-      className="flex flex-1 flex-col items-center justify-center gap-4"
+      className="animate-fade flex flex-1 flex-col items-center justify-center gap-4"
       aria-busy
     >
       <div
         role="progressbar"
         aria-label={label}
-        className="h-1 w-48 overflow-hidden rounded-full bg-card"
+        className="h-1.5 w-48 overflow-hidden rounded-pill bg-white/8"
       >
-        <div className="h-full w-1/3 rounded-full bg-(--theme-300) animate-progress-indeterminate" />
+        <div className="h-full w-1/3 animate-progress-indeterminate rounded-pill bg-primary" />
       </div>
-      <p className="text-sm text-muted-foreground">{label}</p>
+      <p className="text-[15px] text-muted-foreground">{label}</p>
     </main>
   )
 }
 
 function ProfileAvatar({ preview }: { preview: EmailLoginPreviewResponse }) {
+  if (preview.isNew) {
+    return (
+      <Mark>
+        <Sparkles />
+      </Mark>
+    )
+  }
   return (
-    <div className="animate-scale-in relative size-24">
-      <span className="animate-ring-expand absolute inset-0 rounded-full border border-primary/60" />
-      {/* Slow-turning theme ring around the avatar. */}
-      <span className="absolute -inset-1 rounded-full bg-[conic-gradient(from_0deg,var(--theme-200),hsl(var(--primary)),var(--theme-400),var(--theme-200))] motion-safe:animate-[spin_6s_linear_infinite]" />
-      <span className="absolute inset-0 rounded-full bg-background" />
-      {preview.isNew ? (
-        <span className="absolute inset-1 grid place-items-center rounded-full bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground">
-          <Sparkles className="size-9" />
-        </span>
-      ) : (
-        <Avatar className="absolute inset-1 size-auto">
-          {preview.picture && <AvatarImage src={preview.picture} alt="" />}
-          <AvatarFallback className="text-xl font-semibold">
-            {preview.pubkey
-              ? npubInitials(preview.pubkey)
-              : preview.email.slice(0, 2).toUpperCase()}
-          </AvatarFallback>
-        </Avatar>
-      )}
-    </div>
+    <Avatar className="animate-pop size-20 ring-1 ring-white/14">
+      {preview.picture && <AvatarImage src={preview.picture} alt="" />}
+      <AvatarFallback className="text-xl font-semibold">
+        {preview.pubkey
+          ? npubInitials(preview.pubkey)
+          : preview.email.slice(0, 2).toUpperCase()}
+      </AvatarFallback>
+    </Avatar>
   )
 }
 
@@ -376,57 +403,51 @@ function PreviewState({
   return (
     <>
       <main className="flex flex-1 flex-col justify-center gap-6 py-8">
-        <div className="animate-fade-in" style={stagger(0)}>
-          <Eyebrow>
-            <Zap className="size-3" />
-            {t.eyebrow}
-          </Eyebrow>
-        </div>
-
         {/* A returning user without a picture gets no initials placeholder;
             new users keep the welcome badge. */}
         {(preview.isNew || preview.picture) && (
           <ProfileAvatar preview={preview} />
         )}
 
-        <div className="space-y-3">
+        <div className="flex flex-col gap-4">
+          <Eyebrow>{t.eyebrow}</Eyebrow>
           <Headline line1={line1} line2={line2} />
-          <p
-            className="animate-fade-in text-base text-muted-foreground"
-            style={stagger(0.3)}
-          >
-            {preview.isNew ? t.newBody : t.returningBody}
-          </p>
+          <Lead>{preview.isNew ? t.newBody : t.returningBody}</Lead>
         </div>
 
-        <div className="animate-fade-in" style={stagger(0.38)}>
-          <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-border bg-card/70 px-3 py-1.5 font-mono text-xs text-foreground/90 backdrop-blur">
-            <Mail className="size-3.5 shrink-0 text-primary" />
+        <div className="animate-rise" style={riseDelay(4)}>
+          <span className="inline-flex h-9 max-w-full items-center gap-2 rounded-pill bg-white/8 px-3.5 font-mono text-[13px] text-foreground inset-ring inset-ring-white/12">
+            <Mail className="size-3.5 shrink-0 text-tone-light" />
             <span className="truncate">{preview.email}</span>
           </span>
         </div>
 
         {preview.isNew && (
           <ul
-            className="animate-fade-in divide-y divide-border overflow-hidden rounded-2xl border border-border bg-card/60 backdrop-blur"
-            style={stagger(0.46)}
+            className="lw-card animate-rise flex flex-col divide-y divide-white/8 rounded-3xl"
+            style={riseDelay(4)}
           >
             {perks.map(({ icon: Icon, label }) => (
-              <li key={label} className="flex items-center gap-3 px-4 py-3">
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                  <Icon className="size-4" />
+              <li key={label} className="flex items-center gap-3 p-4">
+                <span
+                  aria-hidden
+                  className="grid size-10 shrink-0 place-items-center rounded-full bg-white/8 text-tone-light"
+                >
+                  <Icon className="size-5" />
                 </span>
-                <span className="text-sm text-foreground">{label}</span>
+                <span className="text-[15px] leading-snug text-foreground">
+                  {label}
+                </span>
               </li>
             ))}
           </ul>
         )}
       </main>
 
-      <div className="animate-fade-in space-y-3" style={stagger(0.55)}>
+      <div className="animate-rise flex flex-col gap-3" style={riseDelay(4)}>
         <Button
-          variant="theme"
-          className="group h-12 w-full text-base"
+          size="lg"
+          className="group w-full"
           disabled={signing}
           onClick={onContinue}
         >
@@ -438,20 +459,11 @@ function PreviewState({
           ) : (
             <>
               <span className="truncate">{cta}</span>
-              <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+              <ArrowRight className="transition-transform group-hover:translate-x-0.5" />
             </>
           )}
         </Button>
-        {error ? (
-          <p role="alert" className="text-center text-xs text-destructive">
-            {error}
-          </p>
-        ) : (
-          <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
-            <Lock className="size-3 shrink-0" />
-            {t.oneTime}
-          </p>
-        )}
+        <ActionNote error={error} note={t.oneTime} />
       </div>
     </>
   )
@@ -471,46 +483,28 @@ function SuccessState({
       className="flex flex-1 flex-col items-center justify-center gap-8 text-center"
       role="status"
     >
-      <div className="animate-success-pop relative grid size-28 place-items-center">
-        <span className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary" />
-        <span
-          className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary"
-          style={{ animationDelay: '0.6s' }}
-        />
-        <span
-          className="grid size-24 place-items-center rounded-full border border-(--theme-300) bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground"
-          style={{ boxShadow: '0 0 40px hsl(var(--primary) / 0.55)' }}
-        >
-          <svg viewBox="0 0 52 52" className="size-12" fill="none" aria-hidden>
-            <path
-              d="M14 27 L23 36 L39 18"
-              stroke="currentColor"
-              strokeWidth="4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              style={{
-                strokeDasharray: 48,
-                strokeDashoffset: 48,
-                animation: 'draw-check 0.5s ease-out 0.35s forwards'
-              }}
-            />
-          </svg>
-        </span>
-      </div>
+      {/* Success is the green of a confirmation, with its check. */}
+      <span className="animate-success-pop grid size-24 place-items-center rounded-full bg-success/14 text-success inset-ring inset-ring-success/40">
+        <svg viewBox="0 0 52 52" className="size-12" fill="none" aria-hidden>
+          <path
+            d="M14 27 L23 36 L39 18"
+            stroke="currentColor"
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="animate-[draw-check_300ms_var(--lw-ease-out)_300ms_forwards] [stroke-dasharray:48] [stroke-dashoffset:48]"
+          />
+        </svg>
+      </span>
 
-      <div className="space-y-3">
+      <div className="flex flex-col gap-4">
         <Headline line1={title} line2={highlight} />
-        <p
-          className="animate-fade-in text-sm text-muted-foreground"
-          style={stagger(0.3)}
-        >
-          {subtitle}
-        </p>
+        <Lead>{subtitle}</Lead>
       </div>
 
-      <div className="h-1 w-40 overflow-hidden rounded-full bg-muted">
+      <div className="h-1.5 w-40 overflow-hidden rounded-pill bg-white/8">
         <div
-          className="h-full origin-left rounded-full bg-primary"
+          className="h-full origin-left rounded-pill bg-primary"
           style={{ animation: `grow-x ${REDIRECT_MS}ms linear both` }}
         />
       </div>
@@ -533,29 +527,19 @@ function LinkConfirmState({
   return (
     <>
       <main className="flex flex-1 flex-col justify-center gap-6 py-8">
-        <div className="animate-fade-in">
-          <Eyebrow>
-            <Mail className="size-3" />
-            {t.linkEyebrow}
-          </Eyebrow>
-        </div>
-        <span className="animate-scale-in grid size-20 place-items-center rounded-full border border-(--theme-300) bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground shadow-[0_0_40px_hsl(var(--primary)/0.45)]">
-          <Mail className="size-8" />
-        </span>
-        <div className="space-y-3">
+        <Mark>
+          <Mail />
+        </Mark>
+        <div className="flex flex-col gap-4">
+          <Eyebrow>{t.linkEyebrow}</Eyebrow>
           <Headline line1={t.linkTitle} line2={community} />
-          <p
-            className="animate-fade-in text-base text-muted-foreground"
-            style={stagger(0.3)}
-          >
-            {t.linkBody}
-          </p>
+          <Lead>{t.linkBody}</Lead>
         </div>
       </main>
-      <div className="animate-fade-in space-y-3" style={stagger(0.4)}>
+      <div className="animate-rise flex flex-col gap-3" style={riseDelay(4)}>
         <Button
-          variant="theme"
-          className="group h-12 w-full text-base"
+          size="lg"
+          className="group w-full"
           disabled={linking}
           onClick={onConfirm}
         >
@@ -567,20 +551,11 @@ function LinkConfirmState({
           ) : (
             <>
               {t.linkCta}
-              <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+              <ArrowRight className="transition-transform group-hover:translate-x-0.5" />
             </>
           )}
         </Button>
-        {error ? (
-          <p role="alert" className="text-center text-xs text-destructive">
-            {error}
-          </p>
-        ) : (
-          <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
-            <Lock className="size-3 shrink-0" />
-            {t.oneTime}
-          </p>
-        )}
+        <ActionNote error={error} note={t.oneTime} />
       </div>
     </>
   )
@@ -591,27 +566,20 @@ function InvalidState() {
   return (
     <>
       <main className="flex flex-1 flex-col justify-center gap-6 py-8">
-        <div className="animate-fade-in">
+        <Mark quiet>
+          <Link2Off />
+        </Mark>
+        <div className="flex flex-col gap-4">
           <Eyebrow tone="muted">{t.invalidEyebrow}</Eyebrow>
-        </div>
-        <span className="animate-scale-in grid size-20 place-items-center rounded-full border border-border bg-card text-muted-foreground">
-          <Link2Off className="size-8" />
-        </span>
-        <div className="space-y-3">
           <Headline line1={t.invalidTitle} />
-          <p
-            className="animate-fade-in text-base text-muted-foreground"
-            style={stagger(0.2)}
-          >
-            {t.invalidBody}
-          </p>
+          <Lead>{t.invalidBody}</Lead>
         </div>
       </main>
-      <div className="animate-fade-in" style={stagger(0.3)}>
-        <Button asChild variant="theme" className="h-12 w-full text-base">
+      <div className="animate-rise" style={riseDelay(4)}>
+        <Button asChild size="lg" className="w-full">
           <Link href="/wallet/login">
             {t.requestNew}
-            <ArrowRight className="size-4" />
+            <ArrowRight />
           </Link>
         </Button>
       </div>

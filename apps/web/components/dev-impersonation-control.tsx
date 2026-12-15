@@ -33,13 +33,13 @@ export function DevImpersonationControl() {
 
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className="rounded bg-black/80 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-amber-300">
+      <span className="rounded-pill px-2.5 py-0.5 text-[11px] font-semibold inset-ring inset-ring-black/45">
         Impersonating
       </span>
       <button
         type="button"
         onClick={stop}
-        className="rounded bg-black/80 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wide text-amber-300 transition-colors hover:bg-black"
+        className="relative rounded-pill bg-lw-night/85 px-2.5 py-0.5 text-[11px] font-semibold text-warning transition-colors before:absolute before:inset-x-0 before:-inset-y-2.5 hover:bg-lw-night"
       >
         Stop
       </button>

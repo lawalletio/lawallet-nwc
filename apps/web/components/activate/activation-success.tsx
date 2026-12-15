@@ -7,10 +7,11 @@ import { Confetti, SuccessBadge } from '@/components/shared/success-burst'
 import { useT } from '@/lib/client/i18n'
 
 /**
- * Celebration screen shown after a successful claim: confetti rain, an
- * expanding success ring + drawn checkmark, the activated card, and a CTA into
- * the wallet. Pure CSS animation — pieces are seeded deterministically per
- * index so there's no hydration mismatch.
+ * Celebration screen shown after a successful claim: confetti rain, a success
+ * mark that pops and draws its check, the activated card, and a CTA into the
+ * wallet. A card going live is a payment-like moment, so it earns the long
+ * animation; everything plays once. Pure CSS — pieces are seeded
+ * deterministically per index so there's no hydration mismatch.
  */
 export function ActivationSuccess({
   imageUrl,
@@ -30,15 +31,15 @@ export function ActivationSuccess({
   const t = useT().activate
 
   return (
-    <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden text-center">
+    <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-10 text-center">
       <Confetti />
       <SuccessBadge />
 
-      <h1 className="animate-fade-in text-2xl font-semibold text-foreground">
+      <h1 className="lw-headline animate-rise text-balance [animation-delay:80ms]">
         {t.success.title}
       </h1>
       {(!claimAddress || (bonusSats != null && bonusSats > 0)) && (
-        <p className="animate-fade-in mt-2 max-w-xs text-sm text-muted-foreground">
+        <p className="animate-rise mt-3 max-w-xs text-pretty text-base text-muted-foreground [animation-delay:160ms]">
           {!claimAddress &&
             (title ? (
               <>
@@ -49,7 +50,7 @@ export function ActivationSuccess({
               t.success.linked
             ))}
           {bonusSats != null && bonusSats > 0 && (
-            <span className="mt-2 block font-medium text-foreground">
+            <span className="mt-2 block font-semibold tabular-nums text-foreground">
               {t.success.bonus(bonusSats.toLocaleString('en-US'))}
             </span>
           )}
@@ -57,11 +58,12 @@ export function ActivationSuccess({
       )}
 
       <div className="my-8 scale-90">
-        <Card3D imageUrl={imageUrl} title={title} glow={false} />
+        <Card3D imageUrl={imageUrl} title={title} float={false} />
       </div>
 
       <Button
-        className="h-12 w-full max-w-xs"
+        size="lg"
+        className="animate-rise w-full max-w-xs [animation-delay:240ms]"
         onClick={() => router.push(nextPath)}
       >
         {claimAddress ? t.success.claimAddress : t.openWallet}

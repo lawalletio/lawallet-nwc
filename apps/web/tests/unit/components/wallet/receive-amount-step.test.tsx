@@ -139,7 +139,7 @@ describe('ReceiveAmountStep', () => {
       </>
     )
 
-    expect(document.querySelector('.text-5xl')?.textContent).toBe('0')
+    expect(document.querySelector('.lw-balance')?.textContent).toBe('0')
     expect(screen.getByPlaceholderText('Add a note (optional)')).toHaveValue('')
     expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled()
 
@@ -160,16 +160,14 @@ describe('ReceiveAmountStep', () => {
     expect(screen.getByRole('button', { name: 'sats', pressed: true }))
     expect(screen.getByRole('button', { name: 'BTC', pressed: false }))
     expect(screen.queryByLabelText('Enter 00')).toBeNull()
-    expect(document.querySelector('.text-5xl')?.textContent).toBe('0')
+    expect(document.querySelector('.lw-balance')?.textContent).toBe('0')
 
     await user.click(screen.getByRole('button', { name: 'BTC' }))
     await user.click(screen.getByLabelText('Enter 1'))
 
     expect(screen.getByRole('button', { name: 'BTC', pressed: true }))
     expect(screen.getByLabelText('Enter 00')).toBeInTheDocument()
-    expect(document.querySelector('.tabular-nums .text-5xl')?.textContent).toBe(
-      '1'
-    )
+    expect(document.querySelector('.lw-balance')?.textContent).toBe('1')
 
     await user.click(screen.getByRole('button', { name: 'Continue' }))
 
@@ -214,9 +212,7 @@ describe('ReceiveAmountStep', () => {
 
     await user.click(screen.getByRole('button', { name: 'BTC' }))
     await user.click(screen.getByLabelText('Enter 1'))
-    expect(document.querySelector('.tabular-nums .text-5xl')?.textContent).toBe(
-      '1'
-    )
+    expect(document.querySelector('.lw-balance')?.textContent).toBe('1')
 
     act(() => {
       currenciesActions.remove('BTC')

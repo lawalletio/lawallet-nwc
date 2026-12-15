@@ -2,8 +2,8 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { ShieldAlert } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
@@ -69,7 +69,7 @@ function RegisterAddressInner() {
   if (settingsLoading) {
     return (
       <div className="flex flex-col">
-        <AdminTopbar title="Register Address" />
+        <AdminTopbar title="Register address" />
         <div className="flex items-center justify-center py-24">
           <Spinner size={24} />
         </div>
@@ -80,20 +80,30 @@ function RegisterAddressInner() {
   if (creationRestricted) {
     return (
       <div className="flex flex-col">
-        <AdminTopbar title="Register Address" />
-        <div className="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 py-10">
-          <Alert>
-            <AlertTitle>Address registration is admin-only</AlertTitle>
-            <AlertDescription>
-              This instance only allows admins to create Lightning Addresses.
-            </AlertDescription>
-          </Alert>
-          <Button
-            variant="outline"
-            onClick={() => router.replace('/admin/addresses')}
+        <AdminTopbar title="Register address" />
+        <div className="px-4 py-10 sm:px-6">
+          <div
+            role="alert"
+            className="lw-card mx-auto flex w-full max-w-md animate-fade flex-col items-center gap-4 rounded-3xl p-7 text-center"
           >
-            Back to addresses
-          </Button>
+            <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+              <ShieldAlert className="size-5" aria-hidden />
+            </span>
+            <div className="flex flex-col gap-1.5">
+              <h2 className="text-lg font-semibold tracking-tight">
+                Address registration is admin-only
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                This instance only allows admins to create Lightning Addresses.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              onClick={() => router.replace('/admin/addresses')}
+            >
+              Back to addresses
+            </Button>
+          </div>
         </div>
       </div>
     )
@@ -111,7 +121,7 @@ function RegisterAddressInner() {
 
   return (
     <div className="flex flex-col">
-      <AdminTopbar title="Register Address" />
+      <AdminTopbar title="Register address" />
       <NewAddressDialog
         open={open}
         onOpenChange={handleOpenChange}

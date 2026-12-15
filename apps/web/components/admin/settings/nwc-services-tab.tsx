@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import {
-  CheckCircle2,
   ChevronRight,
   ExternalLink,
   Eye,
@@ -15,8 +14,6 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -30,13 +27,20 @@ import {
 import { useAuth } from '@/components/admin/auth-context'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import {
-  INVALID_CLASSES,
   SaveStatusIcon,
   SettingTextInput,
   useDebouncedCallback,
   useSaveStatus,
   useSettingSaver
 } from '@/components/admin/settings/auto-save-controls'
+import {
+  Field,
+  FieldMessage,
+  Notice,
+  SettingRow,
+  SettingsPage,
+  SettingsSection
+} from '@/components/admin/settings/settings-layout'
 import type { ListenerProbeResponse } from '@lawallet-nwc/shared'
 import { ProxyServiceSection } from './proxy-service-section'
 
@@ -228,263 +232,263 @@ export function NwcServicesTab() {
   }
 
   return (
-    <div className="flex flex-col gap-8 px-4 pt-10 pb-8 w-full max-w-[1024px] mx-auto">
+    <SettingsPage>
       {/* ── NWC Listener ─────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">NWC Listener</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Keeps persistent Nostr relay connections open so incoming payments
-            arrive as webhooks and card withdraws respond faster. Optional —
-            without it, NWC calls fall back to per-request relay connections.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium">Enable listener integration</p>
-              <p className="text-sm text-muted-foreground">
+      <SettingsSection
+        title="NWC listener"
+        description="Keeps persistent Nostr relay connections open so incoming payments arrive as webhooks and card withdraws respond faster. Optional: without it, NWC calls fall back to per-request relay connections."
+      >
+        <SettingRow
+          title="Enable listener integration"
+          description={
+            <>
+              <p>
                 Route NWC traffic through the listener service and accept its
                 payment webhooks.
               </p>
-            </div>
-            <span className="inline-flex items-center gap-2">
-              {enabledSaving && (
-                <Spinner size={16} className="text-muted-foreground" />
+              {needsConfig && (
+                <FieldMessage variant="warning" className="mt-1.5">
+                  Add a listener URL and shared secret below (or set
+                  LISTENER_URL / LISTENER_AUTH_SECRET on this host) to activate
+                  the integration.
+                </FieldMessage>
               )}
-              <Switch
-                checked={listenerEnabled}
-                disabled={enabledSaving}
-                onCheckedChange={handleEnabledToggle}
-              />
-            </span>
-          </div>
-          {needsConfig && (
-            <p className="text-xs text-amber-500">
-              Add a listener URL and shared secret below (or set LISTENER_URL /
-              LISTENER_AUTH_SECRET on this host) to activate the integration.
-            </p>
-          )}
+            </>
+          }
+        >
+          <span className="inline-flex items-center gap-2">
+            {enabledSaving && (
+              <Spinner size={16} className="text-muted-foreground" />
+            )}
+            <Switch
+              checked={listenerEnabled}
+              disabled={enabledSaving}
+              onCheckedChange={handleEnabledToggle}
+            />
+          </span>
+        </SettingRow>
 
-          {envProvisioned ? (
-            <div className="rounded-md border bg-muted/25 p-3 text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">
-                Provisioned via environment.
-              </span>{' '}
-              LISTENER_URL and LISTENER_AUTH_SECRET are set on this host —
-              docker-compose, Umbrel and Start9 bundles do this automatically,
-              so there is nothing to configure. The fields below override the
-              environment if you ever need to point elsewhere.
-            </div>
-          ) : (
-            <div className="rounded-md border bg-muted/25 p-3 text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">
-                Running on Vercel or Netlify?
-              </span>{' '}
-              Serverless hosts can&apos;t run the listener in-process — deploy{' '}
-              <code className="text-xs">apps/listener</code> separately on
-              Railway, Render, Fly.io or any server with Docker, then paste its
-              URL and shared secret here.{' '}
-              <a
-                href={LISTENER_DOCS_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 underline underline-offset-2"
-              >
-                Setup guide
-                <ExternalLink className="size-3" />
-              </a>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <Separator />
+        {envProvisioned ? (
+          <Notice variant="success" title="Provisioned via environment.">
+            LISTENER_URL and LISTENER_AUTH_SECRET are set on this host.
+            docker-compose, Umbrel and Start9 bundles do this automatically, so
+            there is nothing to configure. The fields below override the
+            environment if you ever need to point elsewhere.
+          </Notice>
+        ) : (
+          <Notice variant="tone" title="Running on Vercel or Netlify?">
+            Serverless hosts can&apos;t run the listener in-process. Deploy{' '}
+            <code className={CODE}>apps/listener</code> separately on Railway,
+            Render, Fly.io or any server with Docker, then paste its URL and
+            shared secret here.{' '}
+            <a
+              href={LISTENER_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-tone-light underline-offset-4 hover:underline"
+            >
+              Setup guide
+              <ExternalLink className="size-3" />
+            </a>
+          </Notice>
+        )}
+      </SettingsSection>
 
       {/* ── Connection ───────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Connection</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Where the listener runs and the secret both services share.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="space-y-1">
-            <Label className="flex items-center gap-2">
+      <SettingsSection
+        title="Connection"
+        description="Where the listener runs and the secret both services share."
+      >
+        <Field
+          label={
+            <>
               Listener URL
               {urlFromEnv && !listenerUrl && (
                 <Badge variant="outline">from environment</Badge>
               )}
-            </Label>
-            <SettingTextInput
-              value={listenerUrl}
-              onValueChange={setListenerUrl}
-              save={value => persistListener({ url: value })}
-              invalid={urlInvalid}
-              isInvalidValue={value =>
-                value.trim() !== '' && !isValidListenerUrl(value)
-              }
-              placeholder={
-                settings?.listener_url_effective || 'http://listener:4100'
-              }
-            />
-            {urlInvalid ? (
-              <p className="text-xs text-destructive">
-                Enter a full http(s) URL, e.g. https://listener.example.com
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Base URL this instance uses to reach the listener service.
-              </p>
-            )}
-          </div>
+            </>
+          }
+          htmlFor="listener-url"
+          error={
+            urlInvalid &&
+            'Enter a full http(s) URL, e.g. https://listener.example.com'
+          }
+          hint="Base URL this instance uses to reach the listener service."
+        >
+          <SettingTextInput
+            id="listener-url"
+            value={listenerUrl}
+            onValueChange={setListenerUrl}
+            save={value => persistListener({ url: value })}
+            invalid={urlInvalid}
+            isInvalidValue={value =>
+              value.trim() !== '' && !isValidListenerUrl(value)
+            }
+            placeholder={
+              settings?.listener_url_effective || 'http://listener:4100'
+            }
+          />
+        </Field>
 
-          <div className="space-y-1">
-            <Label className="flex items-center gap-2">
+        <Field
+          label={
+            <>
               Shared secret
               {secretFromEnv && !listenerSecret && (
                 <Badge variant="outline">from environment</Badge>
               )}
-            </Label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <Input
-                  type={secretVisible ? 'text' : 'password'}
-                  value={listenerSecret}
-                  placeholder={
-                    secretFromEnv
-                      ? '(set via environment)'
-                      : secretConfigured
-                        ? '(stored — enter a new value to rotate)'
-                        : 'Min 32 characters'
-                  }
-                  aria-invalid={secretInvalid || undefined}
-                  className={secretInvalid ? `${INVALID_CLASSES} pr-9` : 'pr-9'}
-                  onChange={e => {
-                    setListenerSecret(e.target.value)
-                    secretDirtyRef.current = true
-                    debouncedSecretSave(e.target.value)
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setSecretVisible(v => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  aria-label={secretVisible ? 'Hide secret' : 'Show secret'}
-                >
-                  {secretVisible ? (
-                    <EyeOff className="size-4" />
-                  ) : (
-                    <Eye className="size-4" />
-                  )}
-                </button>
-              </div>
-              <Button
+            </>
+          }
+          htmlFor="listener-secret"
+          error={
+            secretInvalid && `Must be at least ${SECRET_MIN_LENGTH} characters.`
+          }
+          hint="Set the same value as LISTENER_AUTH_SECRET on the listener host. It signs webhooks and guards the listener API."
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-48 flex-1">
+              <Input
+                id="listener-secret"
+                type={secretVisible ? 'text' : 'password'}
+                value={listenerSecret}
+                placeholder={
+                  secretFromEnv
+                    ? '(set via environment)'
+                    : secretConfigured
+                      ? '(stored — enter a new value to rotate)'
+                      : 'Min 32 characters'
+                }
+                aria-invalid={secretInvalid || undefined}
+                className="pr-12"
+                onChange={e => {
+                  setListenerSecret(e.target.value)
+                  secretDirtyRef.current = true
+                  debouncedSecretSave(e.target.value)
+                }}
+              />
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleGenerateSecret}
+                onClick={() => setSecretVisible(v => !v)}
+                className="absolute right-[3px] top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full text-subtle transition-colors hover:text-foreground"
+                aria-label={secretVisible ? 'Hide secret' : 'Show secret'}
               >
-                <WandSparkles className="size-4" />
-                Generate
-              </Button>
-              <SaveStatusIcon status={secretStatus.status} />
+                {secretVisible ? (
+                  <EyeOff className="size-4" />
+                ) : (
+                  <Eye className="size-4" />
+                )}
+              </button>
             </div>
-            {secretInvalid ? (
-              <p className="text-xs text-destructive">
-                Must be at least {SECRET_MIN_LENGTH} characters.
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Set the same value as LISTENER_AUTH_SECRET on the listener host
-                — it signs webhooks and guards the listener API.
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              disabled={
-                !probeUrl ||
-                urlInvalid ||
-                secretInvalid ||
-                probe.status === 'testing'
-              }
-              onClick={handleTestConnection}
+              onClick={handleGenerateSecret}
             >
-              {probe.status === 'testing' ? (
-                <>
-                  <Spinner size={16} />
-                  Testing…
-                </>
-              ) : (
-                <>
-                  <PlugZap className="size-4" />
-                  Test connection
-                </>
-              )}
+              <WandSparkles />
+              Generate
             </Button>
+            <SaveStatusIcon status={secretStatus.status} />
           </div>
+        </Field>
+
+        <div className="flex flex-col gap-3">
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-fit"
+            disabled={
+              !probeUrl ||
+              urlInvalid ||
+              secretInvalid ||
+              probe.status === 'testing'
+            }
+            onClick={handleTestConnection}
+          >
+            {probe.status === 'testing' ? (
+              <>
+                <Spinner size={16} />
+                Testing…
+              </>
+            ) : (
+              <>
+                <PlugZap />
+                Test connection
+              </>
+            )}
+          </Button>
           {probe.status === 'ok' && (
-            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/6 p-3 text-sm">
-              <p className="flex items-center gap-2 font-medium">
-                <CheckCircle2 className="size-4 text-emerald-500" />
-                Listener reachable
-              </p>
-              <p className="mt-1 text-muted-foreground">
+            <Notice
+              variant="success"
+              title="Listener reachable"
+              className="animate-fade"
+            >
+              <p className="tabular-nums">
                 Up {formatUptime(probe.uptimeSeconds)} · {probe.connections} NWC
                 connection{probe.connections === 1 ? '' : 's'} · {probe.relays}{' '}
                 relay{probe.relays === 1 ? '' : 's'} ·{' '}
                 <Link
                   href="/admin/listener"
-                  className="underline underline-offset-2"
+                  className="font-medium text-tone-light underline-offset-4 hover:underline"
                 >
                   Open listener dashboard
                 </Link>
               </p>
-            </div>
+            </Notice>
           )}
           {probe.status === 'error' && (
-            <p className="text-xs text-destructive">{probe.error}</p>
+            <FieldMessage variant="error">{probe.error}</FieldMessage>
           )}
         </div>
-      </div>
-
-      <Separator />
+      </SettingsSection>
 
       <ProxyServiceSection />
 
-      <Separator />
-
       {/* ── Deploying the listener ───────────────────────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Deploying the listener</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            For hosts that can&apos;t run it alongside the web app.
-          </p>
-        </div>
-        <div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setDeployGuideOpen(true)}
-          >
-            How to deploy the listener
-            <ChevronRight className="size-4" />
-          </Button>
-        </div>
-      </div>
+      <SettingsSection
+        title="Deploying the listener"
+        description="For hosts that can't run it alongside the web app."
+      >
+        <Button
+          variant="outline"
+          className="w-fit"
+          onClick={() => setDeployGuideOpen(true)}
+        >
+          How to deploy the listener
+          <ChevronRight />
+        </Button>
+      </SettingsSection>
 
       <DeployGuideDialog
         open={deployGuideOpen}
         onOpenChange={setDeployGuideOpen}
       />
-    </div>
+    </SettingsPage>
+  )
+}
+
+/** Inline code in running text: mono, at full white. */
+const CODE = 'font-mono text-[0.92em] text-foreground'
+
+/** One numbered step of the deploy guide. */
+function GuideStep({
+  number,
+  title,
+  children
+}: {
+  number: number
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="flex gap-3.5">
+      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/16 text-[13px] font-semibold tabular-nums text-tone-light">
+        {number}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-2 pt-0.5">
+        <h4 className="text-[15px] font-semibold leading-snug">{title}</h4>
+        {children}
+      </div>
+    </section>
   )
 }
 
@@ -504,117 +508,103 @@ function DeployGuideDialog({
     typeof window !== 'undefined'
       ? window.location.origin
       : 'https://your-instance'
+  const strong = 'font-medium text-foreground'
+  const list =
+    'list-disc space-y-2 pl-5 leading-relaxed text-muted-foreground marker:text-subtle'
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Deploying the NWC Listener</DialogTitle>
+          <DialogTitle>Deploying the NWC listener</DialogTitle>
           <DialogDescription>
             The listener keeps Nostr relay websockets open, which serverless
-            hosts like Vercel and Netlify can&apos;t do — so it runs as its own
+            hosts like Vercel and Netlify can&apos;t do, so it runs as its own
             small container next to your database. Docker Compose, Umbrel and
             Start9 deployments already include it; everyone else follows the
             three steps below.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-5 text-sm">
-          <section className="flex flex-col gap-2">
-            <h4 className="font-semibold">1. Host the container</h4>
-            <p className="text-muted-foreground">
-              Deploy the <code className="text-xs">apps/listener</code> service
+        <div className="flex flex-col gap-6 text-sm">
+          <GuideStep number={1} title="Host the container">
+            <p className="leading-relaxed text-muted-foreground">
+              Deploy the <code className={CODE}>apps/listener</code> service
               from the LaWallet repository (Dockerfile:{' '}
-              <code className="text-xs">apps/listener/Dockerfile</code>) on any
+              <code className={CODE}>apps/listener/Dockerfile</code>) on any
               always-on runtime:
             </p>
-            <ul className="list-disc pl-5 space-y-1.5 text-muted-foreground">
+            <ul className={list}>
               <li>
-                <span className="font-medium text-foreground">Railway</span> —
-                New Project → Deploy from GitHub repo → set{' '}
-                <em>Dockerfile Path</em> to{' '}
-                <code className="text-xs">apps/listener/Dockerfile</code> →
+                <span className={strong}>Railway</span>: New Project → Deploy
+                from GitHub repo → set <em>Dockerfile Path</em> to{' '}
+                <code className={CODE}>apps/listener/Dockerfile</code> →
                 generate a public domain.
               </li>
               <li>
-                <span className="font-medium text-foreground">Render</span> —
-                Web Service from the repo, environment <em>Docker</em>, same
-                Dockerfile path.
+                <span className={strong}>Render</span>: Web Service from the
+                repo, environment <em>Docker</em>, same Dockerfile path.
               </li>
               <li>
-                <span className="font-medium text-foreground">Fly.io</span> —{' '}
-                <code className="text-xs">
+                <span className={strong}>Fly.io</span>:{' '}
+                <code className={CODE}>
                   fly launch --dockerfile apps/listener/Dockerfile
                 </code>
                 , expose port 4100.
               </li>
               <li>
-                <span className="font-medium text-foreground">
-                  Any VPS with Docker
-                </span>{' '}
-                — build the image and run it behind your reverse proxy with TLS.
+                <span className={strong}>Any VPS with Docker</span>: build the
+                image and run it behind your reverse proxy with TLS.
               </li>
             </ul>
-          </section>
+          </GuideStep>
 
-          <section className="flex flex-col gap-2">
-            <h4 className="font-semibold">2. Configure its environment</h4>
-            <ul className="list-disc pl-5 space-y-1.5 text-muted-foreground">
+          <GuideStep number={2} title="Configure its environment">
+            <ul className={list}>
               <li>
-                <code className="text-xs">DATABASE_URL</code> — the{' '}
-                <span className="font-medium text-foreground">
-                  same Postgres
-                </span>{' '}
-                this web app uses (hosted databases like Neon, Supabase or
-                Railway Postgres work over the public internet).
+                <code className={CODE}>DATABASE_URL</code>: the{' '}
+                <span className={strong}>same Postgres</span> this web app uses
+                (hosted databases like Neon, Supabase or Railway Postgres work
+                over the public internet).
               </li>
               <li>
-                <code className="text-xs">LISTENER_AUTH_SECRET</code> — the
-                shared secret from the Connection section (use{' '}
-                <span className="font-medium text-foreground">Generate</span>,
-                then copy the value over — both sides must match).
+                <code className={CODE}>LISTENER_AUTH_SECRET</code>: the shared
+                secret from the Connection section (use{' '}
+                <span className={strong}>Generate</span>, then copy the value
+                over; both sides must match).
               </li>
               <li>
-                <code className="text-xs">WEB_ORIGIN</code> — this
-                instance&apos;s public URL (
-                <code className="text-xs">{webOrigin}</code>) — payment webhooks
-                are POSTed back here.
+                <code className={CODE}>WEB_ORIGIN</code>: this instance&apos;s
+                public URL (<code className={CODE}>{webOrigin}</code>). Payment
+                webhooks are POSTed back here.
               </li>
               <li>
-                <code className="text-xs">LISTENER_PORT</code> — the port the
+                <code className={CODE}>LISTENER_PORT</code>: the port the
                 listener binds (default 4100).
               </li>
             </ul>
-          </section>
+          </GuideStep>
 
-          <section className="flex flex-col gap-2">
-            <h4 className="font-semibold">3. Connect it here</h4>
-            <p className="text-muted-foreground">
+          <GuideStep number={3} title="Connect it here">
+            <p className="leading-relaxed text-muted-foreground">
               Paste the service&apos;s public URL into{' '}
-              <span className="font-medium text-foreground">Listener URL</span>,
-              make sure the shared secret matches, click{' '}
-              <span className="font-medium text-foreground">
-                Test connection
-              </span>{' '}
-              and flip{' '}
-              <span className="font-medium text-foreground">
-                Enable listener integration
-              </span>
-              . The NWC Listener dashboard then appears in the sidebar.
+              <span className={strong}>Listener URL</span>, make sure the shared
+              secret matches, click{' '}
+              <span className={strong}>Test connection</span> and flip{' '}
+              <span className={strong}>Enable listener integration</span>. The
+              NWC listener dashboard then appears in the sidebar.
             </p>
-          </section>
+          </GuideStep>
         </div>
 
-        <DialogFooter className="sm:justify-between gap-2">
-          <Button variant="outline" size="sm" asChild>
+        <DialogFooter className="gap-2 sm:justify-between">
+          <Button variant="outline" asChild>
             <a href={LISTENER_DOCS_URL} target="_blank" rel="noreferrer">
               Open the full guide
-              <ExternalLink className="size-4" />
+              <ExternalLink />
             </a>
           </Button>
-          <Button size="sm" onClick={() => onOpenChange(false)}>
-            Done
-          </Button>
+          <Button onClick={() => onOpenChange(false)}>Done</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

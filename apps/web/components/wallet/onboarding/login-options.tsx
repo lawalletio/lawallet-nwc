@@ -3,12 +3,15 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { KeyRound } from 'lucide-react'
-import { BrandLogotype } from '@/components/ui/brand-logotype'
 import { PasskeyLoginButton } from '@/components/shared/passkey-login-button'
 import { EmailLoginForm } from '@/components/shared/email-login-form'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
+import {
+  AuthIntro,
+  AuthScreen,
+  riseDelay
+} from '@/components/wallet/onboarding/auth-screen'
 import { postAuthPath } from '@/lib/client/pending-activation'
 import { useT } from '@/lib/client/i18n'
 
@@ -19,67 +22,71 @@ export function LoginOptions() {
   const emailEnabled = settings?.email_login_enabled === 'true'
 
   return (
-    <div className="flex flex-1 flex-col justify-between py-8">
-      <div className="flex flex-col items-center gap-8">
-        <BrandLogotype width={120} height={28} className="h-7 w-auto" />
-
-        <div className="w-full space-y-2 text-center">
-          <h1 className="text-2xl font-semibold text-foreground">{t.title}</h1>
-          <p className="text-sm text-muted-foreground">{t.subtitle}</p>
+    <AuthScreen
+      actions={
+        <div className="flex flex-col items-center gap-1 text-center">
+          <p className="text-sm text-muted-foreground">{t.newHere}</p>
+          <Button asChild variant="ghost" className="w-full text-tone-light">
+            <Link href="/wallet/signup">{t.createAccount}</Link>
+          </Button>
         </div>
+      }
+    >
+      <div className="flex flex-col gap-8 pt-6">
+        <AuthIntro title={t.title} lead={t.subtitle} />
 
-        <div className="w-full space-y-5">
+        <div
+          className="animate-rise flex w-full flex-col gap-5"
+          style={riseDelay(2)}
+        >
           {/* Email first when enabled: one form for new and returning users. */}
           {emailEnabled && (
             <>
               <EmailLoginForm context="wallet" />
-              <div className="relative">
-                <Separator />
-                <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background px-2 text-xs text-muted-foreground">
-                  {t.or}
-                </span>
-              </div>
+              <Or label={t.or} />
             </>
           )}
           {/* Passkey-first: renders nothing on unsupported browsers, leaving
-              the Nostr button as the only option. */}
+              the Nostr button as the only option. It is the screen's main
+              action unless the email form above already is. */}
           <PasskeyLoginButton
             mode="authenticate"
-            variant={emailEnabled ? 'secondary' : 'theme'}
-            className="h-12 w-full"
+            variant={emailEnabled ? 'secondary' : 'default'}
+            className={emailEnabled ? 'w-full' : 'h-14 w-full px-7 text-lg'}
             label={t.passkey}
             showCrossDeviceHint
             surfaceCancel
             onSuccess={() => router.replace(postAuthPath('/wallet'))}
           />
 
-          <div className="relative">
-            <Separator />
-            <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background px-2 text-xs text-muted-foreground">
-              {t.or}
-            </span>
-          </div>
+          <Or label={t.or} />
 
           {/* The key-based methods (private key, bunker, extension) get their
               own screen so this one stays a simple two-option choice. */}
-          <Button asChild variant="secondary" className="h-12 w-full">
+          <Button
+            asChild
+            variant="secondary"
+            size={emailEnabled ? 'default' : 'lg'}
+            className="w-full"
+          >
             <Link href="/wallet/login/nostr">
-              <KeyRound className="size-4" />
+              <KeyRound />
               {t.continueWithNostr}
             </Link>
           </Button>
         </div>
       </div>
+    </AuthScreen>
+  )
+}
 
-      <div className="space-y-3 text-center">
-        <p className="text-sm text-muted-foreground">{t.newHere}</p>
-        <Link
-          href="/wallet/signup"
-          className="inline-flex h-11 w-full items-center justify-center rounded-md bg-secondary px-4 text-sm font-medium text-secondary-foreground transition-colors hover:bg-secondary/80"
-        >
-          {t.createAccount}
-        </Link>
-      </div>
+/** A hairline with a word in its gap, so nothing has to mask the backdrop. */
+function Or({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-3 text-[13px] text-subtle">
+      <span aria-hidden className="h-px flex-1 bg-white/8" />
+      {label}
+      <span aria-hidden className="h-px flex-1 bg-white/8" />
     </div>
   )
 }

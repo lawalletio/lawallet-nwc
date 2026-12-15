@@ -6,7 +6,12 @@ import { Cloud, Fingerprint, KeyRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { ScreenHeader } from '@/components/wallet/shared/screen-header'
+import {
+  AuthIntro,
+  AuthScreen,
+  ErrorLine,
+  riseDelay
+} from '@/components/wallet/onboarding/auth-screen'
 import { useAuth } from '@/components/admin/auth-context'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { createNsecSigner } from '@/lib/client/nostr-signer'
@@ -59,46 +64,36 @@ export function PasskeyCreateFlow() {
   }
 
   return (
-    <div className="flex flex-1 flex-col">
-      <ScreenHeader onBack={() => router.push('/wallet/signup')} />
-      <div className="flex flex-1 flex-col justify-between pb-6 pt-2">
-        <div className="space-y-6 pt-4">
-          <div className="space-y-3">
-            <h1 className="text-2xl font-semibold text-foreground">
-              {t.title}
-            </h1>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {t.subtitle(community)}
-            </p>
-          </div>
-
-          <ul className="space-y-4">
-            <Benefit icon={<Fingerprint className="size-4" />}>
-              {t.benefitBiometric}
-            </Benefit>
-            <Benefit icon={<Cloud className="size-4" />}>
-              {t.benefitSync}
-            </Benefit>
-            <Benefit icon={<KeyRound className="size-4" />}>
-              {t.benefitKey}
-            </Benefit>
-          </ul>
-
-          {error && <p className="text-xs text-destructive">{error}</p>}
-        </div>
-
+    <AuthScreen
+      onBack={() => router.push('/wallet/signup')}
+      actions={
         <Button
           type="button"
-          variant="theme"
-          className="h-12 w-full"
+          size="lg"
+          className="w-full"
           onClick={handleCreate}
           disabled={busy}
         >
-          {busy ? <Spinner size={16} /> : <Fingerprint className="size-4" />}
+          {busy ? <Spinner size={16} /> : <Fingerprint />}
           {busy ? t.waiting : t.submit}
         </Button>
+      }
+    >
+      <div className="flex flex-col gap-8 pt-6">
+        <AuthIntro title={t.title} lead={t.subtitle(community)} />
+
+        <ul
+          className="lw-card animate-rise flex flex-col divide-y divide-white/8 rounded-3xl"
+          style={riseDelay(2)}
+        >
+          <Benefit icon={<Fingerprint />}>{t.benefitBiometric}</Benefit>
+          <Benefit icon={<Cloud />}>{t.benefitSync}</Benefit>
+          <Benefit icon={<KeyRound />}>{t.benefitKey}</Benefit>
+        </ul>
+
+        {error && <ErrorLine>{error}</ErrorLine>}
       </div>
-    </div>
+    </AuthScreen>
   )
 }
 
@@ -110,11 +105,14 @@ function Benefit({
   children: React.ReactNode
 }) {
   return (
-    <li className="flex items-start gap-3">
-      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-card text-foreground">
+    <li className="flex items-start gap-3 p-4">
+      <span
+        aria-hidden
+        className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/8 text-tone-light [&_svg]:size-5"
+      >
         {icon}
       </span>
-      <span className="text-sm leading-snug text-muted-foreground">
+      <span className="pt-0.5 text-[15px] leading-snug text-muted-foreground">
         {children}
       </span>
     </li>

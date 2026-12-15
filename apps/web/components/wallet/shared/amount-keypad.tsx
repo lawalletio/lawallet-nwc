@@ -200,8 +200,8 @@ export function AmountKeypad({
   return (
     <div
       className={cn(
-        'grid grid-cols-3 gap-3 select-none',
-        disabled && 'opacity-50 pointer-events-none',
+        'grid select-none grid-cols-3 gap-2',
+        disabled && 'pointer-events-none opacity-36',
         className
       )}
       role="group"
@@ -221,9 +221,10 @@ export function AmountKeypad({
               event.currentTarget.blur()
             }}
             className={cn(
-              'flex h-14 items-center justify-center rounded-xl bg-card text-2xl font-semibold text-foreground',
-              'transition-colors hover:bg-accent active:scale-[0.98] active:bg-accent',
-              'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
+              // Borderless keys: the digit is the control. Pressing lights
+              // the key and scales it to 96% in 80ms.
+              'flex h-16 items-center justify-center rounded-2xl text-[28px] font-medium tabular-nums text-foreground',
+              'transition-[transform,translate,scale,rotate,background-color] duration-140 ease-ui hover:bg-white/5 active:scale-[0.96] active:bg-white/10 active:duration-80',
               buttonClassName
             )}
             aria-label={
@@ -232,7 +233,7 @@ export function AmountKeypad({
                 : t.shared.keypad.enter(key)
             }
           >
-            {key === 'backspace' ? <Delete className="size-6" /> : key}
+            {key === 'backspace' ? <Delete className="size-7" /> : key}
           </button>
         )
       )}

@@ -35,7 +35,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
   DropdownMenu,
@@ -113,49 +113,60 @@ export default function PollsPage() {
         }
       />
 
-      <div className="flex max-w-4xl flex-col gap-3 px-4 py-6 sm:px-6">
-        {(!allowed || (loading && !data)) &&
-          [0, 1].map(i => <Skeleton key={i} className="h-28 rounded-xl" />)}
+      <div className="flex max-w-4xl flex-col gap-3 px-4 py-6 sm:gap-4 sm:px-6">
+        {/* One sweep for the whole placeholder, not one per row. */}
+        {(!allowed || (loading && !data)) && (
+          <Skeleton className="h-28 rounded-3xl" />
+        )}
 
         {data?.length === 0 && (
-          <Card className="border-dashed">
-            <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
-              <Vote className="size-8 text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">
-                No polls yet. Create one and users answer it from the wallet.
+          <div className="flex animate-fade flex-col items-center gap-4 rounded-3xl border border-dashed border-white/20 px-6 py-16 text-center">
+            <span className="grid size-12 place-items-center rounded-full bg-primary/16 text-tone-light">
+              <Vote aria-hidden className="size-5" />
+            </span>
+            <div className="space-y-1.5">
+              <p className="text-lg font-semibold tracking-tight">
+                No polls yet.
               </p>
-              <Button size="sm" onClick={() => openForm(null)}>
-                <Plus className="size-4" /> New poll
-              </Button>
-            </CardContent>
-          </Card>
+              <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                Create one and users answer it from the wallet.
+              </p>
+            </div>
+            {/* Secondary: the topbar already holds this page's primary. */}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => openForm(null)}
+            >
+              <Plus className="size-4" /> New poll
+            </Button>
+          </div>
         )}
 
         {data?.map(poll => (
-          <Card
-            key={poll.id}
-            className="group transition-colors hover:border-foreground/20"
-          >
-            <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
+          <Card key={poll.id}>
+            <CardContent className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
               <Link
                 href={`/admin/tools/polls/${poll.id}`}
-                className="flex min-w-0 flex-1 flex-col gap-2"
+                className="group flex min-w-0 flex-1 flex-col gap-2.5 rounded-lg"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="truncate text-base font-semibold">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                  <h3 className="truncate text-lg font-semibold leading-snug tracking-tight underline-offset-4 group-hover:underline">
                     {poll.title}
                   </h3>
                   <PollStatusBadge status={poll.status} />
                   {!poll.updatable && (
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      <Lock className="size-3" /> one-time
+                      <Lock aria-hidden className="size-3" /> One-time
                     </span>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  <code>{poll.slug}</code>
-                  <span className="inline-flex items-center gap-1">
-                    <ListOrdered className="size-3" />
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+                  <code className="font-mono text-xs text-subtle">
+                    {poll.slug}
+                  </code>
+                  <span className="inline-flex items-center gap-1.5">
+                    <ListOrdered aria-hidden className="size-3.5" />
                     {POLL_TYPE_LABEL[poll.type]}
                     {poll.type !== 'TEXT' &&
                       ` · ${poll.options.length} options${poll.allowCustom ? ' + custom' : ''}`}
@@ -163,9 +174,9 @@ export default function PollsPage() {
                 </div>
               </Link>
 
-              <div className="flex items-center gap-4 sm:gap-6">
-                <div className="flex flex-col items-end">
-                  <span className="text-2xl font-semibold tabular-nums">
+              <div className="flex items-center gap-3 border-t border-white/7 pt-4 sm:gap-5 sm:border-0 sm:pt-0">
+                <div className="mr-auto flex flex-col gap-1 sm:mr-0 sm:items-end">
+                  <span className="lw-balance text-3xl">
                     {poll.responseCount}
                   </span>
                   <span className="text-xs text-muted-foreground">
@@ -174,7 +185,7 @@ export default function PollsPage() {
                       : 'responses'}
                   </span>
                 </div>
-                <Button variant="outline" size="sm" asChild>
+                <Button variant="secondary" size="sm" asChild>
                   <Link href={`/admin/tools/polls/${poll.id}`}>
                     <BarChart3 className="size-4" /> Results
                   </Link>
@@ -203,7 +214,7 @@ export default function PollsPage() {
                     )}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
-                      className="text-destructive focus:text-destructive"
+                      className="text-danger focus:text-danger"
                       onClick={() => setDeleting(poll)}
                     >
                       <Trash2 className="size-4" /> Delete
@@ -216,7 +227,7 @@ export default function PollsPage() {
         ))}
 
         {allowed && !!data?.length && (
-          <div className="mt-6">
+          <div className="mt-5">
             <TopVotersCard
               pollCount={data.length}
               onChange={() => void refetch()}
@@ -247,7 +258,10 @@ export default function PollsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete}>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className={buttonVariants({ variant: 'destructive' })}
+            >
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

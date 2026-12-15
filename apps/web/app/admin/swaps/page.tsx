@@ -1,5 +1,6 @@
 'use client'
 
+import { PageTone } from '@/components/ui/page-tone'
 import { Suspense } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Plus } from 'lucide-react'
@@ -31,14 +32,16 @@ function SwapsContent() {
   const openNew = () => setQuery({ new: true })
 
   return (
+    // Swaps are the dollar-and-bank corner of the app: Tether's tone.
     <div className="flex flex-col">
+      <PageTone tone="usdt" />
       <AdminTopbar
         title="Swaps"
         subtitle="Lightning → ARS transfers to any Argentine bank account."
         actions={
           enabled && (
             <Button onClick={openNew}>
-              <Plus className="size-4" /> New swap
+              <Plus /> New swap
             </Button>
           )
         }
@@ -46,7 +49,7 @@ function SwapsContent() {
       <div className="px-4 py-6 sm:px-6">
         {loading ? (
           <div className="flex justify-center py-24">
-            <Spinner size={24} />
+            <Spinner size={24} className="text-muted-foreground" />
           </div>
         ) : !enabled ? (
           <SwapsUnavailable />

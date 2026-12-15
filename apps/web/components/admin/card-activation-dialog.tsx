@@ -1,7 +1,15 @@
 'use client'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Copy, ExternalLink, Printer, RefreshCw, Ticket } from 'lucide-react'
+import {
+  Ban,
+  Copy,
+  ExternalLink,
+  Printer,
+  RefreshCw,
+  Ticket,
+  TriangleAlert
+} from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import {
@@ -185,8 +193,8 @@ export function CardActivationDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader className="items-center text-center">
-          <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-muted">
-            <Ticket className="size-5 text-muted-foreground" aria-hidden />
+          <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+            <Ticket className="size-5" aria-hidden />
           </div>
           <DialogTitle>Activate card</DialogTitle>
           <DialogDescription>
@@ -196,29 +204,33 @@ export function CardActivationDialog({
         </DialogHeader>
 
         {state === 'blocked' ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            {errorMsg ??
-              'This card has been blocked and can no longer be activated — delete it instead.'}
-          </p>
+          <div className="flex animate-fade flex-col items-center gap-3 py-6 text-center">
+            <Ban className="size-6 text-muted-foreground" aria-hidden />
+            <p className="text-sm text-muted-foreground">
+              {errorMsg ??
+                'This card has been blocked and can no longer be activated — delete it instead.'}
+            </p>
+          </div>
         ) : state === 'error' ? (
-          <p className="py-6 text-center text-sm text-destructive">
-            {errorMsg}
-          </p>
+          <div className="flex animate-fade flex-col items-center gap-3 py-6 text-center">
+            <TriangleAlert className="size-6 text-danger" aria-hidden />
+            <p className="text-sm text-danger">{errorMsg}</p>
+          </div>
         ) : (
           // `min-w-0` lets this column shrink to the dialog width so the long,
           // unbreakable activation URL truncates instead of forcing overflow.
           <div className="flex w-full min-w-0 flex-col items-center gap-4 py-2">
-            <div ref={qrRef} className="rounded-lg bg-white p-3">
+            <div ref={qrRef} className="rounded-3xl bg-white p-4">
               {state === 'ready' && url ? (
-                <QRCodeSVG value={url} size={208} />
+                <QRCodeSVG value={url} size={208} className="animate-fade" />
               ) : (
-                <div className="flex size-52 items-center justify-center bg-muted/40">
-                  <Spinner size={24} className="text-muted-foreground" />
+                <div className="flex size-52 items-center justify-center">
+                  <Spinner size={24} className="text-black/50" />
                 </div>
               )}
             </div>
 
-            <div className="w-full min-w-0 overflow-hidden rounded-md border bg-muted/40 px-3 py-2">
+            <div className="lw-inset w-full min-w-0 overflow-hidden rounded-xl px-4 py-3">
               <p
                 className="truncate font-mono text-xs text-muted-foreground"
                 title={url ?? ''}
@@ -229,30 +241,30 @@ export function CardActivationDialog({
 
             <div className="grid w-full grid-cols-3 gap-2">
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 onClick={handleCopy}
                 disabled={!url}
               >
-                <Copy className="mr-2 size-4" />
+                <Copy />
                 Copy
               </Button>
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 onClick={handleOpen}
                 disabled={!url}
               >
-                <ExternalLink className="mr-2 size-4" />
+                <ExternalLink />
                 Open
               </Button>
               <Button
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 onClick={handlePrint}
                 disabled={!url}
               >
-                <Printer className="mr-2 size-4" />
+                <Printer />
                 Print
               </Button>
             </div>
@@ -266,13 +278,11 @@ export function CardActivationDialog({
               onClick={mint}
               disabled={state === 'loading'}
             >
-              <RefreshCw className="mr-2 size-4" />
+              <RefreshCw />
               Regenerate
             </Button>
           )}
-          <Button variant="theme" onClick={() => onOpenChange(false)}>
-            Done
-          </Button>
+          <Button onClick={() => onOpenChange(false)}>Done</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

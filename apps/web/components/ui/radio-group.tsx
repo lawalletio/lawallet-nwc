@@ -1,9 +1,7 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-4927
 'use client'
 
 import * as React from 'react'
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group'
-import { Circle } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
@@ -13,7 +11,7 @@ const RadioGroup = React.forwardRef<
 >(({ className, ...props }, ref) => {
   return (
     <RadioGroupPrimitive.Root
-      className={cn('grid gap-2', className)}
+      className={cn('grid gap-3', className)}
       {...props}
       ref={ref}
     />
@@ -21,6 +19,8 @@ const RadioGroup = React.forwardRef<
 })
 RadioGroup.displayName = RadioGroupPrimitive.Root.displayName
 
+// Glass ring until chosen, then a ring in the page's tone around a dot that
+// pops in. `after:` widens the hit area to 44px without moving layout.
 const RadioGroupItem = React.forwardRef<
   React.ElementRef<typeof RadioGroupPrimitive.Item>,
   React.ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Item>
@@ -29,13 +29,13 @@ const RadioGroupItem = React.forwardRef<
     <RadioGroupPrimitive.Item
       ref={ref}
       className={cn(
-        'aspect-square h-4 w-4 rounded-full border border-primary text-primary ring-offset-background focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50',
+        'relative grid size-[22px] shrink-0 place-items-center rounded-full bg-white/5 inset-ring-[1.5px] inset-ring-white/28 transition-[scale,background-color] after:absolute after:-inset-[11px] hover:inset-ring-[1.5px] hover:inset-ring-tone-light active:scale-[0.88] active:duration-80 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:bg-primary data-[state=checked]:inset-ring-[1.5px] data-[state=checked]:inset-ring-primary',
         className
       )}
       {...props}
     >
-      <RadioGroupPrimitive.Indicator className="flex items-center justify-center">
-        <Circle className="h-2.5 w-2.5 fill-current text-current" />
+      <RadioGroupPrimitive.Indicator className="grid place-items-center">
+        <span className="size-2 animate-[success-pop_var(--lw-duration-fast)_var(--lw-ease-out)_both] rounded-full bg-primary-foreground" />
       </RadioGroupPrimitive.Indicator>
     </RadioGroupPrimitive.Item>
   )

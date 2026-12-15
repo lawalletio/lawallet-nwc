@@ -1,19 +1,19 @@
 import { useMemo } from 'react'
+import { Check } from 'lucide-react'
 
-// The lead confetti colour follows the community's theme (--primary, set from
-// settings); the rest stay as festive accents.
+// The page's tone, its light step and white: the community's colour, or the
+// network's inside a PageTone. Never a mix of network colours.
 const CONFETTI_COLORS = [
-  'hsl(var(--primary))',
-  '#F5A623',
-  '#E53935',
-  '#A78BFA',
-  '#ffffff'
+  'var(--lw-tone)',
+  'var(--lw-tone-light)',
+  'var(--lw-color-white)'
 ]
 
 /**
- * Confetti rain over the nearest positioned ancestor. Pure CSS
- * (`confetti-fall` in globals.css); pieces are seeded deterministically per
- * index so SSR and the client agree.
+ * Confetti rain over the nearest positioned ancestor, for a moment money
+ * lands (a card going live, a withdraw link claimed). Pure CSS
+ * (`confetti-fall` in globals.css), plays once, hidden under reduced motion;
+ * pieces are seeded deterministically per index so SSR and the client agree.
  */
 export function Confetti({ count = 36 }: { count?: number }) {
   const pieces = useMemo(
@@ -59,33 +59,23 @@ export function Confetti({ count = 36 }: { count?: number }) {
   )
 }
 
-/** Themed success badge: expanding rings around a drawn checkmark. */
+/**
+ * The success mark: the disc pops, one ring leaves it, the check draws
+ * itself. Green with a check, so the colour never stands alone.
+ */
 export function SuccessBadge() {
   return (
-    <div className="animate-success-pop relative mb-8 grid size-24 place-items-center">
-      <span className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary" />
+    <div className="animate-success-pop relative mb-7 grid size-20 place-items-center">
       <span
-        className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary"
-        style={{ animationDelay: '0.6s' }}
+        aria-hidden
+        className="animate-ring-once absolute inset-0 rounded-full border-2 border-success opacity-0"
       />
-      <span
-        className="grid size-20 place-items-center rounded-full border border-(--theme-300) bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground"
-        style={{ boxShadow: '0 0 36px hsl(var(--primary) / 0.55)' }}
-      >
-        <svg viewBox="0 0 52 52" className="size-10" fill="none" aria-hidden>
-          <path
-            d="M14 27 L23 36 L39 18"
-            stroke="currentColor"
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{
-              strokeDasharray: 48,
-              strokeDashoffset: 48,
-              animation: 'draw-check 0.5s ease-out 0.35s forwards'
-            }}
-          />
-        </svg>
+      <span className="grid size-20 place-items-center rounded-full bg-success/14 text-success inset-ring inset-ring-success/40">
+        <Check
+          aria-hidden
+          strokeWidth={2.5}
+          className="size-9 animate-[draw-check_300ms_var(--lw-ease-out)_350ms_forwards] [stroke-dasharray:24] [stroke-dashoffset:24]"
+        />
       </span>
     </div>
   )

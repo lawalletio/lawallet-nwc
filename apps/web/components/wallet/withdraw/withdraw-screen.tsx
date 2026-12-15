@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
-import { ArrowDownToLine, Wallet } from 'lucide-react'
+import { ArrowDownToLine, CircleAlert, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useWalletNwcOptional } from '@/components/wallet/nwc-provider'
@@ -220,7 +220,7 @@ export function WithdrawScreen() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-6">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4">
       <VoucherPreview
         host={params.host}
         description={params.defaultDescription}
@@ -241,7 +241,7 @@ export function WithdrawScreen() {
             ) : (
               <>
                 <AmountDisplay value={value} unit="sats" className="py-2" />
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[13px] tabular-nums text-muted-foreground">
                   {t.withdraw.range(
                     params.minWithdrawableSats.toLocaleString(),
                     params.maxWithdrawableSats.toLocaleString()
@@ -259,23 +259,30 @@ export function WithdrawScreen() {
                 setError(null)
               }}
               integerOnly
-              className="min-h-0 flex-1 grid-rows-4 gap-3"
-              buttonClassName="h-full min-h-[58px] rounded-2xl bg-card/90 text-3xl"
+              className="min-h-0 flex-1 grid-rows-4 gap-2"
+              buttonClassName="h-full min-h-[52px]"
             />
           )}
 
-          <div className="space-y-2 pt-1">
+          <div className="shrink-0 space-y-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1">
             {error && (
-              <p className="text-center text-xs text-destructive">{error}</p>
+              <p
+                role="alert"
+                className="flex animate-fade items-start justify-center gap-1.5 text-center text-[13px] text-danger"
+              >
+                <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <span>{error}</span>
+              </p>
             )}
             <Button
               type="button"
               onPointerDown={() => unlockClaimSound()}
               onClick={claim}
               disabled={!amountValid}
-              className="h-12 w-full"
+              size="lg"
+              className="w-full"
             >
-              <ArrowDownToLine className="size-4" />
+              <ArrowDownToLine />
               {amountSats
                 ? t.withdraw.ctaAmount(amountSats.toLocaleString())
                 : t.withdraw.cta}
@@ -332,22 +339,18 @@ function VoucherPreview({
 }) {
   const t = useT()
   return (
-    <section className="rounded-3xl border border-border/70 bg-card/80 p-3 shadow-xs">
+    <section className="lw-card animate-fade rounded-2xl p-3">
       <div className="flex items-center gap-3">
-        <span className="flex size-12 items-center justify-center rounded-full border border-border/70 bg-background text-muted-foreground">
-          <ArrowDownToLine className="size-5" />
+        <span className="lw-tint flex size-12 shrink-0 items-center justify-center rounded-full text-tone-light">
+          <ArrowDownToLine className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-            {t.withdraw.from}
-          </p>
-          <p className="truncate text-base font-semibold text-foreground">
+          <p className="lw-label">{t.withdraw.from}</p>
+          <p className="mt-1.5 truncate text-base font-semibold leading-tight text-foreground">
             {host || t.withdraw.voucher}
           </p>
           {description && (
-            <p className="truncate text-xs text-muted-foreground">
-              {description}
-            </p>
+            <p className="truncate text-[13px] text-subtle">{description}</p>
           )}
         </div>
       </div>
@@ -358,17 +361,17 @@ function VoucherPreview({
 function NoWalletNotice() {
   const t = useT()
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
-      <span className="flex size-14 items-center justify-center rounded-full bg-card text-muted-foreground">
-        <Wallet className="size-7" />
+    <div className="flex flex-1 animate-fade flex-col items-center justify-center gap-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center">
+      <span className="flex size-14 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+        <Wallet className="size-6" aria-hidden />
       </span>
-      <h2 className="text-base font-semibold text-foreground">
+      <h2 className="text-xl font-bold tracking-tight text-foreground">
         {t.withdraw.noWallet}
       </h2>
-      <p className="max-w-xs text-sm text-muted-foreground">
+      <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
         {t.withdraw.noWalletBody}
       </p>
-      <Button asChild variant="secondary" className="mt-1">
+      <Button asChild className="mt-1">
         <Link href="/wallet/settings/remote-wallets">
           {t.withdraw.manageWallets}
         </Link>

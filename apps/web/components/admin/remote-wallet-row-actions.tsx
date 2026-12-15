@@ -10,7 +10,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -147,22 +147,18 @@ export function RemoteWalletRowActions({
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
-            size="icon"
-            className="size-8"
+            size="icon-sm"
+            className="relative text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
             aria-label={`Actions for ${wallet.name}`}
             disabled={loading}
           >
-            {loading ? (
-              <Spinner className="size-4" />
-            ) : (
-              <MoreHorizontal className="size-4" />
-            )}
+            {loading ? <Spinner className="size-4" /> : <MoreHorizontal />}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuContent align="end" className="w-56">
           {canSetPrimary && (
             <DropdownMenuItem onSelect={handleSetPrimary}>
-              <Star className="mr-2 size-4" />
+              <Star />
               Use for primary address
             </DropdownMenuItem>
           )}
@@ -173,7 +169,7 @@ export function RemoteWalletRowActions({
                 setRenameOpen(true)
               }}
             >
-              <Pencil className="mr-2 size-4" />
+              <Pencil />
               Rename…
             </DropdownMenuItem>
           )}
@@ -181,12 +177,12 @@ export function RemoteWalletRowActions({
             <DropdownMenuItem onSelect={handleToggleStatus}>
               {wallet.status === 'ACTIVE' ? (
                 <>
-                  <Ban className="mr-2 size-4" />
+                  <Ban />
                   Disable
                 </>
               ) : (
                 <>
-                  <CircleCheck className="mr-2 size-4" />
+                  <CircleCheck />
                   Enable
                 </>
               )}
@@ -195,9 +191,9 @@ export function RemoteWalletRowActions({
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => setConfirmOpen(true)}
-            className="text-destructive focus:text-destructive"
+            className="text-danger focus:text-danger"
           >
-            <Trash2 className="mr-2 size-4" />
+            <Trash2 />
             Delete…
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -231,7 +227,7 @@ export function RemoteWalletRowActions({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!canRename} className="gap-2">
+              <Button type="submit" disabled={!canRename}>
                 {loading && <Spinner className="size-4" />}
                 Save
               </Button>
@@ -261,9 +257,9 @@ export function RemoteWalletRowActions({
                 handleDelete()
               }}
               disabled={loading}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className={buttonVariants({ variant: 'destructive' })}
             >
-              {loading && <Spinner className="mr-2 size-4" />}
+              {loading && <Spinner className="size-4" />}
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

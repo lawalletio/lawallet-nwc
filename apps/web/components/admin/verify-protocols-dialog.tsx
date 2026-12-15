@@ -5,14 +5,17 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronRight,
   RadioTower,
   ScanSearch,
+  Square,
   XCircle
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
 import { ProtocolChip } from '@/components/wallet/shared/protocol-chip'
 import { ProtocolChips } from '@/components/wallet/shared/protocol-chips'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,7 +28,6 @@ import {
 } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Spinner } from '@/components/ui/spinner'
 import type {
   AddressData,
   VerifyAddressProtocolsResult
@@ -38,6 +40,12 @@ import { PROTOCOL_REFERENCE, type ProtocolKey } from '@/lib/protocols/reference'
 import { cn } from '@/lib/utils'
 
 type Phase = 'idle' | 'loading' | 'running' | 'done' | 'empty' | 'failed'
+
+// One address of the report: a native <details>, so what changed folds away.
+const OUTCOME_SUMMARY =
+  'flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-4 py-2 transition-colors hover:bg-white/5 focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden'
+const OUTCOME_CHEVRON =
+  'size-3.5 shrink-0 text-subtle transition-transform group-open:rotate-90'
 
 /** Matches the address-detail chip order so the scan reads the same way. */
 const SCAN_ORDER: ProtocolKey[] = ['lud16', 'nip05', 'lud12', 'lud21', 'nip57']
@@ -230,15 +238,15 @@ export function VerifyProtocolsDialog({
       >
         <DialogHeader>
           <div className="flex items-start gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground ring-1 ring-border">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/16 text-tone-light">
               {running ? (
-                <RadioTower className="size-5 animate-pulse" aria-hidden />
+                <RadioTower className="size-5" aria-hidden />
               ) : (
                 <ScanSearch className="size-5" aria-hidden />
               )}
             </span>
-            <div className="flex min-w-0 flex-col gap-1">
-              <DialogTitle>Verify Protocols</DialogTitle>
+            <div className="flex min-w-0 flex-col gap-1.5 pr-6 text-left">
+              <DialogTitle>Verify protocols</DialogTitle>
               <DialogDescription>
                 Re-check LUD-16, NIP-05, LUD-12, LUD-21 and NIP-57 for every
                 lightning address. Alias targets are probed over the network.
@@ -250,7 +258,7 @@ export function VerifyProtocolsDialog({
         <div className="flex flex-col gap-4">
           {summary ? (
             <div
-              className="grid grid-cols-4 overflow-hidden rounded-lg border border-border bg-muted/30"
+              className="lw-inset rounded-2xl grid animate-fade grid-cols-4"
               aria-live="polite"
             >
               <StatCell label="Scanned" value={summary.scanned} />
@@ -268,7 +276,7 @@ export function VerifyProtocolsDialog({
             </div>
           ) : (
             <div
-              className="grid grid-cols-3 overflow-hidden rounded-lg border border-border bg-muted/30"
+              className="lw-inset rounded-2xl grid grid-cols-3"
               aria-live="polite"
             >
               <StatCell label="Scanned" value={completed} />
@@ -298,17 +306,15 @@ export function VerifyProtocolsDialog({
               <Progress
                 value={phase === 'loading' ? 18 : progressValue}
                 aria-label="Protocol verification progress"
-                className={cn(
-                  'h-2',
-                  phase === 'loading' && '[&>div]:animate-pulse'
-                )}
+                className="h-2 bg-white/8"
               />
+              {/* The dialog's one moving thing while a scan runs. */}
               {running ? (
                 <span
-                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
+                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-pill"
                   aria-hidden
                 >
-                  <span className="absolute inset-y-0 w-1/3 animate-[shimmer_1.4s_linear_infinite] bg-linear-to-r from-transparent via-primary-foreground/40 to-transparent" />
+                  <span className="absolute inset-y-0 w-1/3 animate-shimmer bg-linear-to-r from-transparent via-white/40 to-transparent" />
                 </span>
               ) : null}
             </div>
@@ -318,21 +324,17 @@ export function VerifyProtocolsDialog({
             <ProtocolReport summary={summary} domain={domain} />
           ) : (
             <>
-              <div className="relative overflow-hidden rounded-xl border border-border bg-card p-4">
-                <div
-                  className="pointer-events-none absolute inset-0 opacity-[0.07]"
-                  aria-hidden
-                  style={{
-                    backgroundImage:
-                      'linear-gradient(to right, hsl(var(--foreground)) 1px, transparent 1px), linear-gradient(to bottom, hsl(var(--foreground)) 1px, transparent 1px)',
-                    backgroundSize: '18px 18px'
-                  }}
-                />
-                <div className="relative flex flex-col gap-3">
-                  <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
+              <div
+                className={cn(
+                  'rounded-2xl p-4',
+                  current ? 'lw-tint' : 'lw-inset'
+                )}
+              >
+                <div className="flex flex-col gap-3">
+                  <p className={cn('lw-label', !current && 'text-subtle')}>
                     {current ? 'Now scanning' : 'Waiting'}
                   </p>
-                  <p className="truncate font-mono text-lg font-semibold tracking-tight">
+                  <p className="truncate font-mono text-lg font-medium">
                     {current
                       ? `${current}@${domain}`
                       : phase === 'loading'
@@ -352,25 +354,25 @@ export function VerifyProtocolsDialog({
               </div>
 
               {results.length > 0 ? (
-                <ScrollArea className="h-40 rounded-lg border border-border">
+                <ScrollArea className="lw-inset rounded-2xl h-40">
                   <ol className="flex flex-col">
                     {[...results].reverse().map(result => (
                       <li
                         key={result.username}
-                        className="flex items-center gap-3 border-b border-border/60 px-3 py-2 last:border-b-0"
+                        className="flex min-h-11 items-center gap-3 border-b px-4 py-2 lw-hairline last:border-b-0"
                       >
                         {result.error ? (
                           <XCircle
-                            className="size-3.5 shrink-0 text-destructive"
+                            className="size-4 shrink-0 text-danger"
                             aria-label="Failed"
                           />
                         ) : (
                           <CheckCircle2
-                            className="size-3.5 shrink-0 text-emerald-500"
+                            className="size-4 shrink-0 text-success"
                             aria-label="Verified"
                           />
                         )}
-                        <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                        <span className="min-w-0 flex-1 truncate font-mono text-[13px]">
                           {result.username}@{domain}
                         </span>
                         <ProtocolChips
@@ -386,14 +388,16 @@ export function VerifyProtocolsDialog({
           )}
 
           {phase === 'failed' && startError ? (
-            <div className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <p>{startError}</p>
-            </div>
+            <Alert variant="destructive">
+              <AlertTriangle className="size-4" aria-hidden />
+              <AlertDescription className="text-danger">
+                {startError}
+              </AlertDescription>
+            </Alert>
           ) : null}
 
           {phase === 'running' && remaining > 0 ? (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[13px] tabular-nums text-subtle">
               {remaining} remaining
               {current ? ` · probing ${current}` : ''}
             </p>
@@ -409,13 +413,13 @@ export function VerifyProtocolsDialog({
                 cancelledRef.current = true
               }}
             >
-              <Spinner size={16} data-icon="inline-start" />
+              <Square className="fill-current" aria-hidden />
               Stop
             </Button>
           ) : (
             <Button
               type="button"
-              variant="theme"
+              variant="secondary"
               onClick={() => onOpenChange(false)}
             >
               Close
@@ -441,39 +445,28 @@ function ProtocolReport({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="relative overflow-hidden rounded-xl border border-border bg-card p-4">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-[0.07]"
-          aria-hidden
-          style={{
-            backgroundImage:
-              'linear-gradient(to right, hsl(var(--foreground)) 1px, transparent 1px), linear-gradient(to bottom, hsl(var(--foreground)) 1px, transparent 1px)',
-            backgroundSize: '18px 18px'
-          }}
-        />
-        <div className="relative flex flex-col gap-3">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
-            Protocol changes
-          </p>
+      <div className="lw-inset rounded-2xl animate-fade p-4">
+        <div className="flex flex-col gap-3">
+          <p className="lw-label">Protocol changes</p>
           {ledger.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               No protocol values changed
             </p>
           ) : (
-            <ul className="flex flex-col gap-1.5">
+            <ul className="flex flex-col">
               {ledger.map(key => {
                 const tally = summary.byProtocol[key]
                 return (
                   <li
                     key={key}
-                    className="flex items-baseline justify-between gap-3 font-mono text-xs"
+                    className="flex items-baseline justify-between gap-3 border-b py-2 font-mono text-[13px] lw-hairline last:border-b-0 last:pb-0"
                   >
-                    <span className="font-medium tracking-tight">
+                    <span className="font-medium">
                       {PROTOCOL_REFERENCE[key].label}
                     </span>
                     <span className="flex flex-wrap justify-end gap-2 tabular-nums text-muted-foreground">
                       {tally.newlyValid > 0 ? (
-                        <span className="text-emerald-600 dark:text-emerald-400">
+                        <span className="text-success">
                           +{tally.newlyValid} valid
                         </span>
                       ) : null}
@@ -481,9 +474,7 @@ function ProtocolReport({
                         <span>+{tally.newlyKnown} checked</span>
                       ) : null}
                       {tally.lost > 0 ? (
-                        <span className="text-destructive">
-                          −{tally.lost} lost
-                        </span>
+                        <span className="text-danger">−{tally.lost} lost</span>
                       ) : null}
                     </span>
                   </li>
@@ -496,26 +487,26 @@ function ProtocolReport({
 
       {summary.changedAddresses.length > 0 ||
       summary.failedAddresses.length > 0 ? (
-        <ScrollArea className="h-48 rounded-lg border border-border">
+        <ScrollArea className="lw-inset rounded-2xl h-48">
           <ol className="flex flex-col">
             {summary.fixedAddresses.map(outcome => (
               <li
                 key={`fixed-${outcome.username}`}
-                className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2.5"
+                className="border-b lw-hairline last:border-b-0"
               >
-                <div className="flex items-center gap-2">
-                  <CheckCircle2
-                    className="size-3.5 shrink-0 text-emerald-500"
-                    aria-hidden
-                  />
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                    {outcome.username}@{domain}
-                  </span>
-                  <Badge variant="secondary" className="text-[10px]">
-                    Fixed
-                  </Badge>
-                </div>
-                <ChangeList changes={outcome.changes} />
+                <details open className="group">
+                  <summary className={OUTCOME_SUMMARY}>
+                    <ChevronRight className={OUTCOME_CHEVRON} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[13px]">
+                      {outcome.username}@{domain}
+                    </span>
+                    <Badge variant="success">
+                      <CheckCircle2 className="size-3" aria-hidden />
+                      Fixed
+                    </Badge>
+                  </summary>
+                  <ChangeList changes={outcome.changes} />
+                </details>
               </li>
             ))}
             {summary.changedAddresses
@@ -523,42 +514,42 @@ function ProtocolReport({
               .map(outcome => (
                 <li
                   key={`changed-${outcome.username}`}
-                  className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2.5"
+                  className="border-b lw-hairline last:border-b-0"
                 >
-                  <div className="flex items-center gap-2">
-                    <ArrowRight
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                      aria-hidden
-                    />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                      {outcome.username}@{domain}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      Changed
-                    </Badge>
-                  </div>
-                  <ChangeList changes={outcome.changes} />
+                  <details open className="group">
+                    <summary className={OUTCOME_SUMMARY}>
+                      <ChevronRight className={OUTCOME_CHEVRON} aria-hidden />
+                      <span className="min-w-0 flex-1 truncate font-mono text-[13px]">
+                        {outcome.username}@{domain}
+                      </span>
+                      <Badge variant="warning">
+                        <AlertTriangle className="size-3" aria-hidden />
+                        Changed
+                      </Badge>
+                    </summary>
+                    <ChangeList changes={outcome.changes} />
+                  </details>
                 </li>
               ))}
             {summary.failedAddresses.map(outcome => (
               <li
                 key={`failed-${outcome.username}`}
-                className="flex items-start gap-2 border-b border-border/60 px-3 py-2.5 last:border-b-0"
+                className="flex items-start gap-2 border-b px-4 py-3 lw-hairline last:border-b-0"
               >
-                <XCircle
-                  className="mt-0.5 size-3.5 shrink-0 text-destructive"
-                  aria-hidden
-                />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate font-mono text-xs">
+                <div className="flex min-w-0 flex-1 flex-col gap-1 pl-[22px]">
+                  <span className="truncate font-mono text-[13px]">
                     {outcome.username}@{domain}
                   </span>
                   {outcome.error ? (
-                    <span className="text-[11px] text-destructive">
+                    <span className="text-[13px] text-danger">
                       {outcome.error}
                     </span>
                   ) : null}
                 </div>
+                <Badge variant="destructive">
+                  <XCircle className="size-3" aria-hidden />
+                  Failed
+                </Badge>
               </li>
             ))}
           </ol>
@@ -570,17 +561,17 @@ function ProtocolReport({
 
 function ChangeList({ changes }: { changes: ProtocolChange[] }) {
   return (
-    <div className="flex flex-wrap gap-x-3 gap-y-1 pl-5">
+    <div className="flex flex-wrap gap-x-4 gap-y-1.5 pb-3 pl-[38px] pr-4">
       {changes.map(change => (
         <span
           key={change.key}
-          className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground"
+          className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground"
         >
-          <span className="font-medium text-foreground/80">
+          <span className="font-medium text-foreground">
             {PROTOCOL_REFERENCE[change.key].label}
           </span>
           <StateMark value={change.from} />
-          <ArrowRight className="size-2.5" aria-hidden />
+          <ArrowRight className="size-3 text-subtle" aria-hidden />
           <StateMark value={change.to} />
         </span>
       ))}
@@ -591,7 +582,7 @@ function ChangeList({ changes }: { changes: ProtocolChange[] }) {
 function StateMark({ value }: { value: boolean | null }) {
   if (value === true) {
     return (
-      <span className="text-emerald-600 dark:text-emerald-400" aria-label="on">
+      <span className="text-success" aria-label="on">
         ✓
       </span>
     )
@@ -614,15 +605,13 @@ function StatCell({
   emphasize?: boolean
 }) {
   return (
-    <div className="flex flex-col gap-0.5 px-3 py-2.5 text-center">
-      <span className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted-foreground">
-        {label}
-      </span>
+    <div className="flex flex-col gap-2 border-l px-3 py-3.5 text-center lw-hairline first:border-l-0">
+      <span className="lw-label text-[10px] text-subtle">{label}</span>
       <span
         className={cn(
-          'font-mono text-lg font-semibold tabular-nums',
-          warn && 'text-destructive',
-          emphasize && 'text-emerald-600 dark:text-emerald-400'
+          'lw-balance text-2xl',
+          warn && 'text-danger',
+          emphasize && 'text-success'
         )}
       >
         {value}

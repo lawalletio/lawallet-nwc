@@ -4,15 +4,14 @@ import {
   Activity as ActivityIcon,
   AlertTriangle,
   ArrowDownLeft,
+  ArrowRight,
   Clock3,
   RotateCcw,
   Route,
   WifiOff
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
@@ -69,21 +68,21 @@ export function ProxyForwardingActivity({
   }
 
   return (
-    <Card className="overflow-hidden bg-card shadow-none">
-      <CardHeader className="border-b border-border/60 p-5">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground ring-1 ring-inset ring-border">
+    <Card className="overflow-hidden">
+      <CardHeader className="p-5 sm:p-6">
+        <div className="flex min-w-0 items-start gap-4">
+          <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary/14 text-tone-light">
             <ActivityIcon className="size-5" aria-hidden />
           </span>
           <div className="min-w-0">
             <CardTitle
               role="heading"
               aria-level={3}
-              className="text-base text-foreground"
+              className="leading-tight text-foreground"
             >
               {t.title}
             </CardTitle>
-            <CardDescription className="mt-1 text-xs font-normal tracking-normal">
+            <CardDescription className="mt-1 text-sm font-normal tracking-normal">
               {t.description}
             </CardDescription>
           </div>
@@ -92,7 +91,7 @@ export function ProxyForwardingActivity({
 
       <CardContent className="p-0">
         {proxyInvoices.length > 0 ? (
-          <div className="grid grid-cols-3 border-b border-border/60 bg-muted/20">
+          <div className="grid grid-cols-3 divide-x divide-white/6 border-t lw-hairline">
             <ActivityMetric label={t.payments} value={proxyInvoices.length} />
             <ActivityMetric label={t.attempts} value={attemptCount} />
             <ActivityMetric
@@ -104,7 +103,7 @@ export function ProxyForwardingActivity({
         ) : null}
 
         {error && proxyInvoices.length === 0 ? (
-          <div className="p-5">
+          <div className="border-t lw-hairline p-5 sm:p-6">
             <Alert variant="destructive">
               <WifiOff className="size-4" aria-hidden />
               <AlertTitle>{t.unavailableTitle}</AlertTitle>
@@ -112,19 +111,25 @@ export function ProxyForwardingActivity({
             </Alert>
           </div>
         ) : proxyInvoices.length === 0 && loading ? (
-          <div className="flex items-center justify-center py-12">
+          <div className="flex items-center justify-center border-t lw-hairline py-14">
             <Spinner size={24} className="text-muted-foreground" />
           </div>
         ) : proxyInvoices.length === 0 ? (
-          <div className="flex items-center gap-3 px-5 py-10 text-sm text-muted-foreground">
-            <Clock3 className="size-5 shrink-0" aria-hidden />
+          <div className="flex items-center gap-4 border-t lw-hairline px-5 py-10 sm:px-6">
+            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-white/8 text-muted-foreground">
+              <Clock3 className="size-5" aria-hidden />
+            </span>
             <div>
-              <p className="font-medium text-foreground">{t.emptyTitle}</p>
-              <p className="mt-0.5 text-xs">{t.emptyBody}</p>
+              <p className="text-[15px] font-medium text-foreground">
+                {t.emptyTitle}
+              </p>
+              <p className="mt-0.5 text-[13px] text-muted-foreground">
+                {t.emptyBody}
+              </p>
             </div>
           </div>
         ) : (
-          <div className="stagger-in divide-y divide-border/60">
+          <div className="stagger-in divide-y divide-white/6 border-t lw-hairline">
             {proxyInvoices.map(invoice => (
               <ProxyPaymentActivity key={invoice.id} invoice={invoice} />
             ))}
@@ -132,7 +137,7 @@ export function ProxyForwardingActivity({
         )}
 
         {retryCount > 0 ? (
-          <div className="flex items-center gap-2 border-t border-border/60 bg-muted/20 px-5 py-3 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 border-t lw-hairline px-5 py-3.5 text-[13px] text-muted-foreground sm:px-6">
             <RotateCcw className="size-3.5" aria-hidden />
             {t.recordedRetries(retryCount)}
           </div>
@@ -152,16 +157,17 @@ function ActivityMetric({
   destructive?: boolean
 }) {
   return (
-    <div className="border-r border-border/60 px-4 py-3 last:border-r-0">
-      <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+    <div className="px-5 py-4 sm:px-6">
+      <p className="lw-label text-[10px] leading-snug text-subtle sm:text-[11px]">
         {label}
       </p>
       <p
         className={cn(
-          'mt-1 text-lg font-semibold tabular-nums',
-          destructive ? 'text-destructive' : 'text-foreground'
+          'lw-balance mt-2 flex items-center gap-1.5 text-2xl',
+          destructive ? 'text-danger' : 'text-foreground'
         )}
       >
+        {destructive ? <AlertTriangle className="size-4" aria-hidden /> : null}
         {value.toLocaleString()}
       </p>
     </div>
@@ -176,14 +182,14 @@ function ProxyPaymentActivity({ invoice }: { invoice: ProxyInvoice }) {
 
   return (
     <article className="[contain-intrinsic-size:0_220px] [content-visibility:auto]">
-      <header className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+      <header className="flex flex-col gap-3 px-5 pt-5 sm:flex-row sm:items-start sm:justify-between sm:px-6">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+          <span className="grid size-[38px] shrink-0 place-items-center rounded-full bg-success/14 text-success">
             <ArrowDownLeft className="size-4" aria-hidden />
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-medium">{t.paymentReceived}</p>
+              <p className="text-[15px] font-medium">{t.paymentReceived}</p>
               <ForwardingStatusBadge status={proxy.status} />
               {hasWorkerLease ? (
                 <Badge
@@ -194,39 +200,43 @@ function ProxyPaymentActivity({ invoice }: { invoice: ProxyInvoice }) {
                 </Badge>
               ) : null}
             </div>
-            <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-              → {proxy.destination}
+            <p className="mt-1.5 flex items-start gap-1.5 break-all font-mono text-xs text-muted-foreground">
+              <ArrowRight
+                className="mt-px size-3.5 shrink-0 text-subtle"
+                aria-hidden
+              />
+              {proxy.destination}
             </p>
-            <p className="mt-1 text-[11px] text-muted-foreground">
+            <p className="mt-1 text-xs text-subtle">
               {formatDateTime(sourceTime)} · {formatRelativeTime(sourceTime)}
             </p>
           </div>
         </div>
-        <div className="shrink-0 text-left sm:text-right">
-          <p className="text-sm font-semibold tabular-nums text-primary">
+        <div className="shrink-0 pl-[50px] text-left sm:pl-0 sm:text-right">
+          <p className="text-[15px] font-semibold tabular-nums text-success">
             +{formatMsats(proxy.grossAmountMsats)}
           </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
             {t.net(formatMsats(proxy.destinationAmountMsats))}
           </p>
         </div>
       </header>
 
-      <div className="border-t border-border/50 bg-background/25 px-5 py-4">
+      <div className="px-5 pb-5 pt-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Route className="size-4 text-muted-foreground" aria-hidden />
-            <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
+            <Route className="size-3.5 text-subtle" aria-hidden />
+            <p className="lw-label text-[11px] text-subtle">
               {t.destinationAttempts}
             </p>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {t.counts(proxy.attemptCount, proxy.retryCount)}
           </p>
         </div>
 
         {proxy.lastError ? (
-          <Alert variant="destructive" className="mt-3 bg-destructive/5">
+          <Alert variant="destructive" className="mt-3">
             <AlertTriangle className="size-4" aria-hidden />
             <AlertTitle>{t.latestError}</AlertTitle>
             <AlertDescription className="wrap-break-word">
@@ -236,14 +246,14 @@ function ProxyPaymentActivity({ invoice }: { invoice: ProxyInvoice }) {
         ) : null}
 
         {proxy.attempts.length === 0 ? (
-          <div className="mt-3 rounded-lg border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
+          <div className="mt-3 rounded-xl border border-dashed border-input px-4 py-4 text-[13px] text-muted-foreground">
             {t.noAttempt}{' '}
             <span className="text-foreground">
               {formatDateTime(proxy.nextRetryAt)}
             </span>
           </div>
         ) : (
-          <ol className="mt-3 flex flex-col gap-3">
+          <ol className="lw-inset mt-3 divide-y divide-white/6 rounded-2xl">
             {proxy.attempts.map(attempt => (
               <AttemptActivity
                 key={attempt.id}
@@ -274,35 +284,36 @@ function AttemptActivity({
   const when = attempt.resolvedAt ?? attempt.updatedAt
 
   return (
-    <li className="relative rounded-lg border border-border/70 bg-card p-3 pl-10">
+    <li className="relative py-4 pl-10 pr-4">
+      {/* The dot repeats what the status badge beside it says in words. */}
       <span
         className={cn(
-          'absolute left-3.5 top-4 size-3 rounded-full border-2 border-card ring-1 ring-border',
+          'absolute left-4 top-[22px] size-2.5 rounded-full',
           attempt.status === 'SUCCEEDED'
-            ? 'bg-primary'
+            ? 'bg-success'
             : ['REJECTED', 'EXPIRED'].includes(attempt.status)
-              ? 'bg-destructive'
-              : 'bg-muted-foreground'
+              ? 'bg-danger'
+              : 'bg-white/40'
         )}
         aria-hidden
       />
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-medium">{label}</p>
               <ForwardingStatusBadge status={attempt.status} />
             </div>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
+            <p className="mt-1 text-xs text-subtle">
               {ta.attemptNo(attempt.attemptNo)} ·{' '}
               {formatDateTime(attempt.createdAt)}
             </p>
           </div>
           <div className="text-left sm:text-right">
-            <p className="text-xs font-medium tabular-nums">
+            <p className="text-sm font-semibold tabular-nums">
               {formatMsats(attempt.amountMsats)}
             </p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
               {attempt.routingFeeMsats
                 ? t.routingFee(formatMsats(attempt.routingFeeMsats))
                 : t.updatedAgo(formatRelativeTime(when))}
@@ -310,13 +321,13 @@ function AttemptActivity({
           </div>
         </div>
 
-        <p className="break-all text-xs text-muted-foreground">
+        <p className="break-all text-[13px] text-muted-foreground">
           {ta.destination}{' '}
           <span className="font-mono text-foreground">{destination}</span>
         </p>
 
         {attempt.errorCode || attempt.errorMessage ? (
-          <Alert variant="destructive" className="bg-destructive/5 py-3">
+          <Alert variant="destructive">
             <AlertTriangle className="size-4" aria-hidden />
             <AlertTitle>{attempt.errorCode ?? t.forwardingError}</AlertTitle>
             <AlertDescription className="wrap-break-word">
@@ -325,7 +336,7 @@ function AttemptActivity({
           </Alert>
         ) : null}
 
-        <div className="grid gap-2 rounded-md bg-muted/40 p-2 sm:grid-cols-2">
+        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
           <DebugIdentifier label={t.requestId} value={attempt.requestId} />
           <DebugIdentifier label={ta.paymentHash} value={attempt.paymentHash} />
           <DebugIdentifier
@@ -351,11 +362,9 @@ function DebugIdentifier({
   return (
     <div className={cn('flex min-w-0 items-center gap-1.5', className)}>
       <div className="min-w-0 flex-1">
-        <p className="text-[9px] font-medium uppercase tracking-widest text-muted-foreground">
-          {label}
-        </p>
+        <p className="lw-label text-[10px] text-subtle">{label}</p>
         <p
-          className="truncate font-mono text-[10px] text-foreground"
+          className="mt-1.5 truncate font-mono text-xs text-foreground"
           title={value}
         >
           {value}

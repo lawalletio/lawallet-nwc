@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
   GitMerge,
@@ -9,7 +10,8 @@ import {
   Replace
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -197,11 +199,14 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
       {step === 'select-file' && (
         <div
           key="select-file"
-          className="space-y-6 animate-in fade-in slide-in-from-right-6 duration-300 motion-reduce:animate-none"
+          className="animate-in space-y-7 duration-300 ease-out fade-in slide-in-from-right-6"
         >
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold">Restore a backup</h1>
-            <p className="text-sm text-muted-foreground">
+          <div className="space-y-2">
+            <p className="lw-label lw-label-slashes">Restore</p>
+            <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.03em]">
+              Restore a backup.
+            </h1>
+            <p className="max-w-prose text-[15px] leading-relaxed text-muted-foreground">
               Upload a backup archive to review and restore it.
             </p>
           </div>
@@ -217,12 +222,12 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
           />
 
           {needsPassword && (
-            <div className="space-y-1.5 animate-in fade-in slide-in-from-top-2 duration-200">
+            <div className="animate-field-in space-y-2">
               <Label
                 htmlFor="restore-pw"
                 className="flex items-center gap-2 text-sm"
               >
-                <Lock className="size-4" />
+                <Lock aria-hidden className="size-4 text-tone-light" />
                 Backup password
               </Label>
               <Input
@@ -233,13 +238,16 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
                 placeholder="Enter the password used to encrypt this backup"
               />
               {passwordError && (
-                <p className="text-xs text-destructive">{passwordError}</p>
+                <p className="flex items-center gap-1.5 text-[13px] text-danger">
+                  <AlertCircle aria-hidden className="size-3.5 shrink-0" />
+                  {passwordError}
+                </p>
               )}
             </div>
           )}
 
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={onClose}>
+          <div className="flex justify-end gap-2.5">
+            <Button variant="secondary" onClick={onClose}>
               Cancel
             </Button>
             <Button
@@ -247,7 +255,7 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
               disabled={!file || (needsPassword && password.length === 0)}
             >
               Continue
-              <ArrowRight className="ml-2 size-4" />
+              <ArrowRight />
             </Button>
           </div>
         </div>
@@ -256,11 +264,14 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
       {step === 'choose-mode' && (
         <div
           key="choose-mode"
-          className="space-y-6 animate-in fade-in slide-in-from-right-6 duration-300 motion-reduce:animate-none"
+          className="animate-in space-y-7 duration-300 ease-out fade-in slide-in-from-right-6"
         >
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold">How should we restore?</h1>
-            <p className="text-sm text-muted-foreground">
+          <div className="space-y-2">
+            <p className="lw-label lw-label-slashes">Restore</p>
+            <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.03em]">
+              How should we restore?
+            </h1>
+            <p className="max-w-prose text-[15px] leading-relaxed text-muted-foreground">
               Choose how the backup combines with your current data.
             </p>
           </div>
@@ -283,13 +294,13 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
             />
           </div>
 
-          <div className="flex justify-between gap-2">
+          <div className="flex justify-between gap-2.5">
             <Button variant="ghost" onClick={() => setStep('select-file')}>
               Back
             </Button>
             <Button onClick={runAnalyze}>
               Analyze backup
-              <ArrowRight className="ml-2 size-4" />
+              <ArrowRight />
             </Button>
           </div>
         </div>
@@ -311,40 +322,56 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
       {step === 'review' && analysis && (
         <div
           key="review"
-          className="space-y-6 animate-in fade-in slide-in-from-right-6 duration-300 motion-reduce:animate-none"
+          className="animate-in space-y-7 duration-300 ease-out fade-in slide-in-from-right-6"
         >
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold">Review</h1>
-            <p className="text-sm text-muted-foreground">
+          <div className="space-y-2">
+            <p className="lw-label lw-label-slashes">Restore</p>
+            <h1 className="text-[28px] font-extrabold leading-tight tracking-[-0.03em]">
+              Review
+            </h1>
+            <p className="max-w-prose text-[15px] leading-relaxed text-muted-foreground">
               Here’s what’s in this backup and how it compares with your data.
             </p>
           </div>
 
           {analysis.warnings.length > 0 && (
-            <div className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-700 dark:text-amber-300">
+            <Alert
+              variant="warning"
+              role="status"
+              className="space-y-2 text-[13px] leading-relaxed"
+            >
               {analysis.warnings.map((warning, index) => (
-                <p key={index} className="flex items-start gap-1.5">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <p key={index} className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    aria-hidden
+                    className="mt-0.5 size-3.5 shrink-0 text-warning"
+                  />
                   {warning}
                 </p>
               ))}
-            </div>
+            </Alert>
           )}
 
           <TableSummaryGrid tables={analysis.tables} />
 
           {mode === 'replace' ? (
-            <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4">
-              <p className="flex items-center gap-2 text-sm font-medium text-destructive">
-                <AlertTriangle className="size-4" />
+            <Alert
+              variant="destructive"
+              role="status"
+              className="space-y-2 p-4"
+            >
+              <p className="flex items-center gap-2.5 text-[15px] font-semibold">
+                <AlertTriangle aria-hidden className="size-4 text-danger" />
                 Replace mode
               </p>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm leading-relaxed text-muted-foreground">
                 The current contents of these tables will be{' '}
-                <strong>permanently deleted</strong> and replaced with the
-                backup. This cannot be undone.
+                <strong className="font-semibold text-foreground">
+                  permanently deleted
+                </strong>{' '}
+                and replaced with the backup. This cannot be undone.
               </p>
-            </div>
+            </Alert>
           ) : (
             <ConflictList
               conflicts={resolvableConflicts}
@@ -370,24 +397,28 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
             />
           )}
 
-          <div className="sticky bottom-0 -mx-4 flex flex-col gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur-sm sm:mx-0 sm:flex-row sm:items-center sm:justify-between sm:rounded-lg sm:border sm:px-4">
+          {/* A small floating bar: the one surface here that casts a shadow. */}
+          <div className="lw-float sticky bottom-4 flex flex-col gap-3 rounded-2xl p-3 pl-5 sm:flex-row sm:items-center sm:justify-between sm:rounded-pill">
             {mode === 'merge' ? (
-              <p aria-live="polite" className="text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">
+              <p
+                aria-live="polite"
+                className="text-[13px] tabular-nums text-muted-foreground"
+              >
+                <span className="font-semibold text-foreground">
                   {tally.willImport}
                 </span>{' '}
                 to import ·{' '}
-                <span className="font-medium text-foreground">
+                <span className="font-semibold text-foreground">
                   {tally.willSkip}
                 </span>{' '}
                 skipped · {tally.unchanged} unchanged
               </p>
             ) : (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 Ready to replace and restore.
               </p>
             )}
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2.5">
               <Button variant="ghost" onClick={() => setStep('choose-mode')}>
                 Back
               </Button>
@@ -439,8 +470,7 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
             <AlertDialogAction
               onClick={runImport}
               className={cn(
-                mode === 'replace' &&
-                  'bg-destructive text-destructive-foreground hover:bg-destructive/90'
+                mode === 'replace' && buttonVariants({ variant: 'destructive' })
               )}
             >
               {mode === 'replace' ? 'Delete & restore' : 'Restore'}
@@ -471,27 +501,49 @@ function ModeCard({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
-        'flex items-start gap-3 rounded-lg border p-4 text-left transition-colors',
+        'flex items-start gap-4 rounded-2xl p-5 text-left transition-[scale,background-color] active:scale-[0.985] active:duration-80',
+        // The destructive choice lights in danger, not in the page's tone.
         active
           ? destructive
-            ? 'border-destructive/50 bg-destructive/5'
-            : 'border-primary/50 bg-primary/5'
-          : 'hover:bg-muted/50'
+            ? 'lw-tint lw-tint-danger'
+            : 'lw-tint'
+          : 'bg-white/5 inset-ring inset-ring-white/8 hover:bg-white/8'
       )}
     >
-      <div
+      <span
         className={cn(
-          'mt-0.5',
-          destructive ? 'text-destructive' : 'text-primary'
+          'grid size-11 shrink-0 place-items-center rounded-lg',
+          destructive
+            ? 'bg-danger/16 text-danger'
+            : 'bg-primary/16 text-tone-light'
         )}
       >
         {icon}
+      </span>
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <p className="text-base font-semibold leading-snug">{title}</p>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {description}
+        </p>
       </div>
-      <div className="space-y-0.5">
-        <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
+      {/* The kit's radio mark: a ring that fills when chosen. */}
+      <span
+        aria-hidden
+        className={cn(
+          'mt-0.5 grid size-5 shrink-0 place-items-center rounded-full',
+          active
+            ? destructive
+              ? 'bg-danger'
+              : 'bg-tone-light'
+            : 'inset-ring-[1.5px] inset-ring-white/30'
+        )}
+      >
+        {active && (
+          <span className="size-2 animate-pop rounded-full bg-lw-night" />
+        )}
+      </span>
     </button>
   )
 }

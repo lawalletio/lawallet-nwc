@@ -99,14 +99,10 @@ export function ReceiveAmountStep() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-5">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4">
       <div className="flex min-h-0 flex-1 flex-col justify-between gap-5">
-        <div className="flex flex-col items-center gap-3">
-          <AmountDisplay
-            value={value}
-            unit={displayUnit}
-            className="py-1 pt-2"
-          />
+        <div className="flex flex-col items-center gap-4">
+          <AmountDisplay value={value} unit={displayUnit} className="py-2" />
           <CurrencyToggle
             currencies={activeCurrencies}
             value={currencyCode}
@@ -123,39 +119,39 @@ export function ReceiveAmountStep() {
           disabled={loading}
           noteRef={noteRef}
           onSubmit={create}
-          className="min-h-0 flex-1 grid-rows-4 gap-3"
-          buttonClassName="h-full min-h-[58px] rounded-2xl bg-card/90 text-3xl"
+          className="min-h-0 flex-1 grid-rows-4 gap-2"
+          buttonClassName="h-full min-h-[52px]"
         />
       </div>
 
-      <div className="flex flex-col gap-3 pt-1">
+      <div className="flex shrink-0 flex-col gap-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1">
         <Input
           ref={noteRef}
           placeholder={t.receive.notePlaceholder}
           value={description}
           onChange={e => setDescription(e.target.value)}
           disabled={loading}
-          className="h-11"
         />
         <Button
           type="button"
+          size="lg"
           onClick={create}
           disabled={
             canonicalAmount === null ||
             loading ||
             (!effectiveNwc && !autoCreate)
           }
-          className="h-12 w-full"
+          className="w-full"
         >
           {loading ? (
             <>
-              <Spinner size={16} />
+              <Spinner size={16} className="text-current" />
               {t.receive.creatingInvoice}
             </>
           ) : (
             <>
               {t.common.continue}
-              <ArrowRight className="size-4" />
+              <ArrowRight />
             </>
           )}
         </Button>

@@ -87,21 +87,21 @@ export function TopVotersCard({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Users className="size-4" /> Top voters
+      <CardHeader className="gap-2 space-y-0 p-6 sm:p-7">
+        <CardTitle className="flex items-center gap-2.5 text-xl">
+          <Users aria-hidden className="size-5 text-tone-light" /> Top voters
         </CardTitle>
-        <CardDescription className="text-sm font-normal tracking-normal">
+        <CardDescription className="min-h-5 max-w-prose text-sm font-normal leading-relaxed tracking-normal">
           {data
             ? `${data.total} people answered at least one poll. Dismissing a voter leaves them out of every poll’s results.`
             : ' '}
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 px-0 sm:px-6">
+      <CardContent className="flex flex-col gap-4 px-0 pb-6 sm:px-7 sm:pb-7">
         {loading && !data ? (
-          <Skeleton className="mx-4 h-40 sm:mx-0" />
+          <Skeleton className="mx-6 h-40 sm:mx-0" />
         ) : !data?.items.length ? (
-          <p className="px-4 text-sm text-muted-foreground sm:px-0">
+          <p className="px-6 text-sm text-muted-foreground sm:px-0">
             No votes yet.
           </p>
         ) : (
@@ -120,7 +120,7 @@ export function TopVotersCard({
                   key={v.userId}
                   className={cn(v.dismissed && 'text-muted-foreground')}
                 >
-                  <TableCell className="text-right tabular-nums text-muted-foreground">
+                  <TableCell className="text-right tabular-nums text-subtle">
                     {(page - 1) * PAGE_SIZE + index + 1}
                   </TableCell>
                   <TableCell className="min-w-[180px] max-w-[280px]">
@@ -128,7 +128,7 @@ export function TopVotersCard({
                       <Link
                         href={`/admin/users/${v.userId}`}
                         className={cn(
-                          'flex min-w-0 flex-col hover:underline',
+                          'flex min-w-0 flex-col underline-offset-4 hover:underline',
                           v.dismissed && 'line-through'
                         )}
                       >
@@ -136,15 +136,15 @@ export function TopVotersCard({
                           {v.lightningAddress ?? truncateNpub(v.npub)}
                         </span>
                         {v.lightningAddress && (
-                          <span className="truncate font-mono text-xs text-muted-foreground">
+                          <span className="truncate font-mono text-xs text-subtle">
                             {truncateNpub(v.npub)}
                           </span>
                         )}
                       </Link>
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="size-7 shrink-0"
+                        size="icon-sm"
+                        className="relative shrink-0 after:absolute after:-inset-[5px]"
                         disabled={busy === v.userId}
                         aria-label={
                           v.dismissed ? 'Restore voter' : 'Dismiss voter'
@@ -164,13 +164,13 @@ export function TopVotersCard({
                       </Button>
                     </div>
                     {v.dismissed && (
-                      <span className="text-xs font-medium text-muted-foreground">
+                      <span className="text-xs font-medium text-subtle">
                         Dismissed · not counted in any poll
                       </span>
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right tabular-nums">
-                    <span className="font-medium">{v.responseCount}</span>
+                    <span className="font-semibold">{v.responseCount}</span>
                     <span className="text-muted-foreground">
                       {' '}
                       / {pollCount}

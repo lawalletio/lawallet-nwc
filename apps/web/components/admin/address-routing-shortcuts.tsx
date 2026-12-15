@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { Forward, Wallet } from 'lucide-react'
+import { ArrowRight, Forward, Wallet } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface AddressRoutingShortcutsProps {
@@ -28,47 +28,48 @@ export function AddressRoutingShortcuts({
   const options = [
     {
       label: 'Connect wallet',
+      hint: 'Receive straight into a wallet you control.',
       icon: Wallet,
-      href: addressConfigureHref(username, 'wallet'),
-      tone: 'wallet'
+      href: addressConfigureHref(username, 'wallet')
     },
     {
       label: 'Redirect',
+      hint: 'Forward payments to another Lightning address.',
       icon: Forward,
-      href: addressConfigureHref(username, 'redirect'),
-      tone: 'redirect'
+      href: addressConfigureHref(username, 'redirect')
     }
   ] as const
 
   return (
-    <div className={cn('grid w-full grid-cols-2 gap-4', className)}>
+    <div
+      className={cn(
+        'grid w-full grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-6',
+        className
+      )}
+    >
       {options.map(option => (
         <Link
           key={option.label}
           href={option.href}
-          className={cn(
-            'group relative isolate flex h-[clamp(220px,34vw,338px)] max-h-[338px] overflow-hidden rounded-xl border p-5 text-left transition-[background-color,border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-1 hover:shadow-[0_18px_44px_rgba(0,0,0,0.22)] active:translate-y-0',
-            option.tone === 'wallet'
-              ? 'border-[#897FFF]/30 bg-[radial-gradient(circle_at_22%_18%,rgba(137,127,255,0.22),transparent_34%),linear-gradient(135deg,rgba(137,127,255,0.14),rgba(137,127,255,0.035)_62%,rgba(255,255,255,0.035))] hover:border-[#897FFF]/70'
-              : 'border-primary/30 bg-[radial-gradient(circle_at_22%_18%,hsl(var(--primary)/0.22),transparent_34%),linear-gradient(135deg,hsl(var(--primary)/0.14),hsl(var(--primary)/0.035)_62%,rgba(255,255,255,0.035))] hover:border-primary/70'
-          )}
+          className="lw-card group relative isolate flex min-h-40 flex-col gap-4 overflow-hidden rounded-3xl p-5 text-left transition-transform active:scale-[0.985] active:duration-80 sm:min-h-52 sm:p-6"
         >
+          {/* The choice, drawn large and quiet behind the words. */}
           <option.icon
-            className={cn(
-              'absolute bottom-[-10%] right-[-7%] z-[-1] size-[88%] stroke-[1.05] opacity-55 transition-[opacity,transform] duration-300 ease-out group-hover:scale-110 group-hover:rotate-[-4deg] group-hover:opacity-75',
-              option.tone === 'wallet' ? 'text-[#897FFF]' : 'text-primary'
-            )}
+            className="pointer-events-none absolute -bottom-6 -right-4 z-[-1] size-40 stroke-[1.25] text-tone-light opacity-10 transition-[opacity,transform,translate,scale,rotate] duration-200 ease-out group-hover:-translate-y-1 group-hover:opacity-20 sm:size-52"
             aria-hidden
           />
-          <span
-            className={cn(
-              'absolute inset-3 z-[-2] rounded-lg opacity-0 blur-xl transition-opacity duration-300 group-hover:opacity-100',
-              option.tone === 'wallet' ? 'bg-[#897FFF]/25' : 'bg-primary/25'
-            )}
-            aria-hidden
-          />
-          <span className="mt-auto inline-flex items-center rounded-full border border-white/10 bg-background/55 px-4 py-2 text-lg font-semibold leading-none text-foreground shadow-xs backdrop-blur-sm transition-colors group-hover:bg-background/75 sm:text-xl">
-            {option.label}
+          <span className="flex size-11 items-center justify-center rounded-lg bg-primary/20 text-tone-light">
+            <option.icon className="size-5" aria-hidden />
+          </span>
+          <span className="mt-auto flex flex-col gap-1">
+            <span className="flex items-center gap-1.5 text-xl font-bold leading-tight tracking-tight text-foreground">
+              {option.label}
+              <ArrowRight
+                className="size-4 text-subtle transition-[transform,translate,scale,rotate,color] group-hover:translate-x-0.5 group-hover:text-foreground"
+                aria-hidden
+              />
+            </span>
+            <span className="text-sm text-muted-foreground">{option.hint}</span>
           </span>
         </Link>
       ))}
@@ -97,21 +98,21 @@ export function AddressRedirectCard({
     <Link
       href={addressConfigureHref(username, 'redirect')}
       className={cn(
-        'group relative isolate flex w-full items-center gap-4 overflow-hidden rounded-xl border border-primary/30 bg-[radial-gradient(circle_at_22%_18%,hsl(var(--primary)/0.22),transparent_38%),linear-gradient(135deg,hsl(var(--primary)/0.14),hsl(var(--primary)/0.035)_62%,rgba(255,255,255,0.035))] p-5 text-left transition-[border-color,box-shadow,transform] duration-200 ease-out hover:-translate-y-0.5 hover:border-primary/70 hover:shadow-[0_18px_44px_rgba(0,0,0,0.22)]',
+        'lw-tint group flex w-full items-center gap-4 rounded-3xl p-4 text-left transition-transform active:scale-[0.985] active:duration-80 sm:p-5',
         className
       )}
     >
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-        <Forward className="size-6" aria-hidden />
+      <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/20 text-tone-light">
+        <Forward className="size-5" aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-xs text-muted-foreground">Redirecting to</p>
-        <p className="truncate text-base font-semibold text-foreground sm:text-lg">
+        <p className="lw-label text-[11px]">Redirecting to</p>
+        <p className="mt-1.5 truncate text-base font-semibold text-foreground sm:text-lg">
           {redirect}
         </p>
       </div>
-      <Forward
-        className="pointer-events-none absolute bottom-[-22%] right-[-4%] z-[-1] size-[55%] stroke-[1.05] text-primary opacity-15 transition-opacity duration-300 group-hover:opacity-25"
+      <ArrowRight
+        className="size-5 shrink-0 text-subtle transition-[transform,translate,scale,rotate,color] group-hover:translate-x-0.5 group-hover:text-foreground"
         aria-hidden
       />
     </Link>

@@ -7,8 +7,6 @@ import {
   ArrowDownLeft,
   ArrowRight,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   CircleDollarSign,
   Clock3,
   FastForward,
@@ -28,6 +26,7 @@ import {
   WalletTransactionDetail,
   ZapEventJson
 } from '@/components/admin/remote-wallet/transactions-list'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -51,7 +50,11 @@ import {
   ForwardingStatusBadge,
   ForwardingStatusIcon
 } from '@/components/wallet/shared/forwarding-status'
-import { formatDateTime, formatMsats } from '@/lib/client/format'
+import {
+  formatDateTime,
+  formatMsats,
+  humanizeStatus
+} from '@/lib/client/format'
 import {
   useRemoteWalletForwardingMutations,
   useRemoteWalletForwardActivity,
@@ -73,6 +76,8 @@ import { useT } from '@/lib/client/i18n'
 import { cn } from '@/lib/utils'
 
 const FORWARDING_PAGE_SIZE = 5
+// A 34px inline button keeps its look and still offers a 44px touch target.
+const TOUCH_44 = 'relative after:absolute after:inset-x-0 after:-inset-y-[5px]'
 const RECEIPT_LOOKUP_LIMIT = 100
 
 export function RemoteWalletForwardingPanel({
@@ -212,36 +217,46 @@ export function RemoteWalletForwardingPanel({
 
   if (action.loading && !action.data) {
     return (
-      <div className="flex justify-center rounded-2xl border py-16">
+      <div className="lw-card flex justify-center rounded-3xl py-16">
         <Spinner />
       </div>
     )
   }
   if (action.error || !action.data) {
     return (
-      <div className="rounded-2xl border border-destructive/40 bg-destructive/5 p-5 text-sm text-destructive">
+      <div className="lw-card flex items-start gap-3 rounded-3xl p-5 text-sm sm:p-6">
+        <AlertTriangle
+          className="mt-0.5 size-4 shrink-0 text-danger"
+          aria-hidden
+        />
         {f.unavailable}
       </div>
     )
   }
 
   const data = action.data
+  const busy = mutations.forcing || attemptInProgress
+  // One spinner at a time: on the Forwarding tab the attempt's own row turns,
+  // so the button only swaps its label there.
+  const busySpinner = busy && activeTab !== 'activity'
   return (
-    <section className="overflow-hidden rounded-2xl border border-border/70 bg-card/60 shadow-[0_30px_80px_-60px_hsl(var(--primary))]">
-      <div className="flex flex-col gap-4 border-b border-border/60 bg-linear-to-br from-amber-500/10 via-card to-card p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-3">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-500 ring-1 ring-amber-500/25">
-            <GitBranch className="size-5" />
+    <section className="lw-card overflow-hidden rounded-3xl">
+      <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="flex items-start gap-4">
+          <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary/14 text-tone-light">
+            <GitBranch className="size-5" aria-hidden />
           </span>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-semibold">{f.title}</h2>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <h2 className="text-lg font-semibold leading-tight tracking-tight">
+                {f.title}
+              </h2>
               <StateBadge action={data} />
             </div>
-            <p className="mt-1 text-sm text-muted-foreground">{f.subtitle}</p>
+            <p className="mt-1.5 text-sm text-muted-foreground">{f.subtitle}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2 max-sm:*:flex-1">
           {!readOnly && data.configured && data.pendingReceipts > 0 && (
             <Button
               variant="secondary"
@@ -255,7 +270,7 @@ export function RemoteWalletForwardingPanel({
                     : f.forwardNow
               }
             >
-              {mutations.forcing || attemptInProgress ? (
+              {busySpinner ? (
                 <Spinner
                   data-icon="inline-start"
                   size={16}
@@ -264,9 +279,7 @@ export function RemoteWalletForwardingPanel({
               ) : (
                 <FastForward data-icon="inline-start" />
               )}
-              {mutations.forcing || attemptInProgress
-                ? f.forwardingBusy
-                : f.forceForward}
+              {busy ? f.forwardingBusy : f.forceForward}
             </Button>
           )}
           {!readOnly && data.configured && (
@@ -283,8 +296,11 @@ export function RemoteWalletForwardingPanel({
               {data.enabled ? rw.pause : rw.resume}
             </Button>
           )}
+          {/* Glass until there is a plan, a quiet rim after: this panel is
+              embedded in pages that already own the one primary action. */}
           {!readOnly && (
             <Button
+              variant={data.configured ? 'outline' : 'secondary'}
               onClick={() => setConfigOpen(true)}
               disabled={!data.eligible}
               title={data.reason ?? undefined}
@@ -297,28 +313,37 @@ export function RemoteWalletForwardingPanel({
       </div>
 
       {!data.eligible && (
-        <div className="m-5 flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-700 dark:text-amber-300">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          {data.reason}
-        </div>
+        <Alert
+          variant="warning"
+          role="status"
+          className="mx-5 mb-5 w-auto sm:mx-6 sm:mb-6"
+        >
+          <AlertTriangle className="size-4" aria-hidden />
+          <AlertDescription className="wrap-break-word text-foreground">
+            {data.reason}
+          </AlertDescription>
+        </Alert>
       )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="h-auto w-full justify-start gap-1 rounded-none border-b bg-transparent px-4 pt-2">
-          <TabsTrigger value="overview" className="gap-2 rounded-b-none">
-            <WalletCards className="size-4" />
-            {f.tabOverview}
-          </TabsTrigger>
-          <TabsTrigger value="payments" className="gap-2 rounded-b-none">
-            <CircleDollarSign className="size-4" />
-            {f.tabPayments}
-          </TabsTrigger>
-          <TabsTrigger value="activity" className="gap-2 rounded-b-none">
-            <Activity className="size-4" />
-            {f.tabActivity}
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="overview" className="m-0 p-5">
+        {/* The row scrolls sideways on a narrow phone; the edge fade says so. */}
+        <div className="overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [scrollbar-width:none]">
+          <TabsList className="flex w-full min-w-max justify-start px-2 sm:px-3">
+            <TabsTrigger value="overview" className="max-sm:px-2.5">
+              <WalletCards className="hidden size-4 sm:block" />
+              {f.tabOverview}
+            </TabsTrigger>
+            <TabsTrigger value="payments" className="max-sm:px-2.5">
+              <CircleDollarSign className="hidden size-4 sm:block" />
+              {f.tabPayments}
+            </TabsTrigger>
+            <TabsTrigger value="activity" className="max-sm:px-2.5">
+              <Activity className="hidden size-4 sm:block" />
+              {f.tabActivity}
+            </TabsTrigger>
+          </TabsList>
+        </div>
+        <TabsContent value="overview" className="m-0 p-5 sm:p-6">
           <Overview action={data} />
         </TabsContent>
         <TabsContent value="payments" className="m-0">
@@ -414,7 +439,7 @@ function RemoteWalletPaymentDialog({
   )
   return (
     <Dialog open={transaction != null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         {transaction && (
           <WalletTransactionDetail
             tx={transaction}
@@ -431,16 +456,20 @@ function Overview({ action }: { action: RemoteWalletReceiveActionData }) {
   const f = useT().remoteWallets.forwarding
   if (!action.revision) {
     return (
-      <div className="flex flex-col items-center gap-2 py-10 text-center">
-        <GitBranch className="size-8 text-muted-foreground" />
-        <p className="font-medium">{f.noPlan}</p>
-        <p className="max-w-sm text-sm text-muted-foreground">{f.noPlanBody}</p>
+      <div className="flex flex-col items-center px-2 py-8 text-center">
+        <span className="grid size-12 place-items-center rounded-full bg-white/8 text-muted-foreground">
+          <GitBranch className="size-5" aria-hidden />
+        </span>
+        <p className="mt-4 text-[15px] font-semibold">{f.noPlan}</p>
+        <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+          {f.noPlanBody}
+        </p>
       </div>
     )
   }
   return (
-    <div className="space-y-5">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric
           label={f.pendingBalance}
           value={formatMsats(String(action.pendingAmountMsats))}
@@ -457,10 +486,8 @@ function Overview({ action }: { action: RemoteWalletReceiveActionData }) {
         />
       </div>
       <div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-          {f.destinations}
-        </div>
-        <div className="divide-y overflow-hidden rounded-xl border">
+        <div className="lw-label mb-3">{f.destinations}</div>
+        <div className="lw-inset divide-y divide-white/6 rounded-2xl">
           {action.revision.destinations.map(destination => (
             <div
               key={destination.address}
@@ -469,7 +496,7 @@ function Overview({ action }: { action: RemoteWalletReceiveActionData }) {
               <span className="min-w-0 truncate font-mono text-sm">
                 {destination.address}
               </span>
-              <Badge variant="secondary">
+              <Badge variant="secondary" className="tabular-nums">
                 {(destination.allocationBps / 100).toFixed(2)}%
               </Badge>
             </div>
@@ -480,6 +507,7 @@ function Overview({ action }: { action: RemoteWalletReceiveActionData }) {
   )
 }
 
+/** A figure on a glass tile. `accent` lights the one that matters in the tone. */
 function Metric({
   label,
   value,
@@ -490,16 +518,13 @@ function Metric({
   accent?: boolean
 }) {
   return (
-    <div className="rounded-xl border bg-background/50 p-4">
-      <div className="text-xs uppercase tracking-wider text-muted-foreground">
+    <div
+      className={cn('min-w-0 rounded-2xl p-4', accent ? 'lw-tint' : 'lw-inset')}
+    >
+      <div className="lw-label text-[10px] leading-snug text-subtle">
         {label}
       </div>
-      <div
-        className={cn(
-          'mt-2 text-xl font-semibold tabular-nums',
-          accent && 'text-amber-500'
-        )}
-      >
+      <div className="lw-balance mt-3 wrap-break-word text-lg sm:text-xl">
         {value}
       </div>
     </div>
@@ -543,11 +568,18 @@ function ReceivedPaymentsList({
   return (
     <div>
       {error && (
-        <div className="border-b border-amber-500/20 bg-amber-500/5 px-5 py-2 text-xs text-amber-700 dark:text-amber-300">
-          {f.historyUnavailable}
-        </div>
+        <Alert
+          variant="warning"
+          role="status"
+          className="mx-5 mb-1 mt-4 w-auto sm:mx-6"
+        >
+          <AlertTriangle className="size-4" aria-hidden />
+          <AlertDescription className="text-foreground">
+            {f.historyUnavailable}
+          </AlertDescription>
+        </Alert>
       )}
-      <div className="divide-y">
+      <div className="stagger-in divide-y divide-white/6">
         {rows.map(row => {
           const receipt = row.receipt
           const transaction = row.transaction
@@ -562,7 +594,7 @@ function ReceivedPaymentsList({
                 if (receipt) onOpenReceipt(receipt)
                 else if (transaction) onOpenTransaction(transaction)
               }}
-              className="group flex w-full items-center gap-3 px-5 py-4 text-left transition-colors hover:bg-accent/50"
+              className="group flex w-full items-start gap-3 px-5 py-4 text-left transition-colors hover:bg-white/5 focus-visible:-outline-offset-2 active:bg-white/8 sm:items-center sm:px-6"
             >
               {receipt ? (
                 <ForwardingStatusIcon status={receipt.status} />
@@ -572,13 +604,13 @@ function ReceivedPaymentsList({
                   busyLabel={f.waitingForward}
                 />
               ) : (
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-success/14 text-success">
                   <ArrowDownLeft className="size-5" />
                 </span>
               )}
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate font-medium">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                  <span className="truncate text-[15px] font-medium">
                     {transaction?.description || f.paymentReceived}
                   </span>
                   {receipt ? (
@@ -590,11 +622,11 @@ function ReceivedPaymentsList({
                   )}
                 </div>
                 {receipt?.comment && (
-                  <p className="mt-1 line-clamp-2 border-l-2 border-border pl-2 text-xs italic text-muted-foreground">
+                  <p className="mt-1.5 line-clamp-2 border-l-2 border-white/14 pl-2.5 text-[13px] italic text-muted-foreground">
                     “{receipt.comment}”
                   </p>
                 )}
-                <div className="mt-1 text-xs text-muted-foreground">
+                <div className="mt-1 text-[13px] text-muted-foreground">
                   {formatDateTime(row.timestamp)}
                   {receipt
                     ? ` · ${f.destinationCount(receipt.legs.length)}`
@@ -603,20 +635,20 @@ function ReceivedPaymentsList({
                       : ''}
                 </div>
                 {receipt?.lastError && (
-                  <div className="mt-1 line-clamp-2 text-xs text-destructive">
+                  <div className="mt-1 line-clamp-2 text-[13px] text-danger">
                     {receipt.lastError}
                   </div>
                 )}
               </div>
-              <div className="text-right">
-                <div className="font-semibold tabular-nums text-emerald-500">
+              <div className="shrink-0 text-right">
+                <div className="text-[15px] font-semibold tabular-nums text-success">
                   +
                   {amountSats.toLocaleString(undefined, {
                     maximumFractionDigits: 3
                   })}{' '}
                   sats
                 </div>
-                <div className="text-xs text-muted-foreground">
+                <div className="mt-0.5 text-xs tabular-nums text-muted-foreground">
                   {receipt
                     ? f.sentAmount(
                         formatMsats(String(receipt.forwardedAmountMsats))
@@ -626,7 +658,7 @@ function ReceivedPaymentsList({
                       : f.keptInWallet}
                 </div>
               </div>
-              <ArrowRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+              <ArrowRight className="hidden size-4 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5 sm:block" />
             </button>
           )
         })}
@@ -659,25 +691,26 @@ function ForwardingActivity({
   if (activity.length === 0 && !queuedForwarding)
     return <EmptyActivity text={f.activityEmpty} />
   return (
-    <div className="divide-y">
+    <div className="divide-y divide-white/6">
       {queuedForwarding && (
-        <div className="flex gap-3 bg-amber-500/5 px-5 py-4">
+        <div className="flex animate-fade gap-3 px-5 py-4 sm:px-6">
           <span
             role="status"
             aria-label={f.attemptInProgress}
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-500/10 text-amber-500"
+            className="mt-0.5 flex size-[38px] shrink-0 items-center justify-center rounded-full bg-warning/14 text-warning"
           >
             <Spinner
               size={16}
-              color="yellow"
               className="motion-reduce:animate-none"
               aria-hidden="true"
             />
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">{f.attemptProcessing}</span>
-              <Badge variant="outline">PENDING</Badge>
+              <span className="text-[15px] font-medium">
+                {f.attemptProcessing}
+              </span>
+              <ForwardingStatusBadge status="PENDING" />
             </div>
             <div className="mt-1 truncate font-mono text-xs text-muted-foreground">
               {queuedForwarding.destinations.length === 0
@@ -685,9 +718,9 @@ function ForwardingActivity({
                 : f.preparingDestinations(queuedForwarding.destinations.length)}
             </div>
           </div>
-          <div className="text-right text-xs text-muted-foreground">
+          <div className="shrink-0 text-right text-xs text-subtle">
             {formatDateTime(new Date(queuedForwarding.startedAt).toISOString())}
-            <div className="mt-1 tabular-nums">
+            <div className="mt-1 text-[13px] font-medium tabular-nums text-foreground">
               {f.amountPending(
                 formatMsats(String(queuedForwarding.amountMsats))
               )}
@@ -699,17 +732,17 @@ function ForwardingActivity({
         const inProgress =
           entry.status === 'PENDING' || entry.status === 'UNKNOWN'
         return (
-          <div key={entry.id} className="flex gap-3 px-5 py-4">
+          <div key={entry.id} className="flex gap-3 px-5 py-4 sm:px-6">
             <span
               role={inProgress ? 'status' : undefined}
               aria-label={inProgress ? f.attemptInProgress : undefined}
               className={cn(
-                'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full',
+                'mt-0.5 flex size-[38px] shrink-0 items-center justify-center rounded-full',
                 entry.status === 'SUCCEEDED'
-                  ? 'bg-emerald-500/10 text-emerald-500'
+                  ? 'bg-success/14 text-success'
                   : entry.status === 'PENDING' || entry.status === 'UNKNOWN'
-                    ? 'bg-amber-500/10 text-amber-500'
-                    : 'bg-destructive/10 text-destructive'
+                    ? 'bg-warning/14 text-warning'
+                    : 'bg-danger/14 text-danger'
               )}
             >
               {entry.status === 'SUCCEEDED' ? (
@@ -717,7 +750,6 @@ function ForwardingActivity({
               ) : inProgress ? (
                 <Spinner
                   size={16}
-                  color="yellow"
                   className="motion-reduce:animate-none"
                   aria-hidden="true"
                 />
@@ -727,23 +759,23 @@ function ForwardingActivity({
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">
+                <span className="text-[15px] font-medium">
                   {rw.attempt(entry.attemptNo)}
                 </span>
-                <Badge variant="outline">{entry.status}</Badge>
+                <ForwardingStatusBadge status={entry.status} />
               </div>
               <div className="mt-1 truncate font-mono text-xs text-muted-foreground">
                 {entry.destination}
               </div>
               {entry.errorMessage && (
-                <div className="mt-2 text-sm text-destructive">
+                <div className="mt-2 wrap-break-word text-[13px] text-danger">
                   {entry.errorMessage}
                 </div>
               )}
             </div>
-            <div className="text-right text-xs text-muted-foreground">
+            <div className="shrink-0 text-right text-xs text-subtle">
               {formatDateTime(entry.createdAt)}
-              <div className="mt-1 tabular-nums">
+              <div className="mt-1 text-[13px] font-medium tabular-nums text-foreground">
                 {formatMsats(String(entry.amountMsats))}
               </div>
             </div>
@@ -828,7 +860,7 @@ function ForwardingConfigDialog({
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{f.configTitle}</DialogTitle>
           <DialogDescription>{f.configBody}</DialogDescription>
@@ -845,8 +877,9 @@ function ForwardingConfigDialog({
                 step="0.01"
                 value={feePercent}
                 onChange={event => setFeePercent(event.target.value)}
+                className="pr-10 tabular-nums"
               />
-              <span className="pointer-events-none absolute right-3 top-2.5 text-sm text-muted-foreground">
+              <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-subtle">
                 %
               </span>
             </div>
@@ -861,37 +894,48 @@ function ForwardingConfigDialog({
                 step="1"
                 value={baseFee}
                 onChange={event => setBaseFee(event.target.value)}
+                className="pr-14 tabular-nums"
               />
-              <span className="pointer-events-none absolute right-3 top-2.5 text-sm text-muted-foreground">
+              <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-subtle">
                 sats
               </span>
             </div>
           </div>
         </div>
-        <div className="space-y-3">
+        <div className="space-y-3 border-t lw-hairline pt-5">
           <div className="flex items-center justify-between">
             <Label>{f.destinations}</Label>
-            <Badge variant={valid ? 'secondary' : 'destructive'}>
+            {/* The total must reach 100%: the badge says so with an icon, not
+                with its colour alone. */}
+            <Badge
+              variant={valid ? 'secondary' : 'destructive'}
+              className="tabular-nums"
+            >
+              {!valid && <AlertTriangle className="size-3" aria-hidden />}
               {total.toFixed(2)}%
             </Badge>
           </div>
           {destinations.map((destination, index) => (
             <div
               key={destination.id}
-              className="grid grid-cols-[minmax(0,1fr)_6rem_auto] gap-2"
+              className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_6.5rem_auto]"
             >
-              <LightningAddressInput
-                aria-label={f.destinationN(index + 1)}
-                placeholder="name@example.com"
-                value={destination.address}
-                onChange={next =>
-                  setDestinations(rows =>
-                    rows.map((row, rowIndex) =>
-                      rowIndex === index ? { ...row, address: next } : row
+              {/* A phone gives the address its own line; the share and the
+                  remove button follow underneath. */}
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <LightningAddressInput
+                  aria-label={f.destinationN(index + 1)}
+                  placeholder="name@example.com"
+                  value={destination.address}
+                  onChange={next =>
+                    setDestinations(rows =>
+                      rows.map((row, rowIndex) =>
+                        rowIndex === index ? { ...row, address: next } : row
+                      )
                     )
-                  )
-                }
-              />
+                  }
+                />
+              </div>
               <div className="relative">
                 <Input
                   aria-label={f.allocationN(index + 1)}
@@ -909,8 +953,9 @@ function ForwardingConfigDialog({
                       )
                     )
                   }
+                  className="pr-9 tabular-nums"
                 />
-                <span className="pointer-events-none absolute right-2 top-2.5 text-xs text-muted-foreground">
+                <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-subtle">
                   %
                 </span>
               </div>
@@ -918,6 +963,7 @@ function ForwardingConfigDialog({
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="mt-0.5 text-muted-foreground hover:text-foreground"
                 disabled={destinations.length === 1}
                 onClick={() =>
                   setDestinations(rows =>
@@ -925,7 +971,7 @@ function ForwardingConfigDialog({
                   )
                 }
               >
-                <Trash2 className="size-4" />
+                <Trash2 />
                 <span className="sr-only">{f.removeDestination}</span>
               </Button>
             </div>
@@ -934,6 +980,7 @@ function ForwardingConfigDialog({
             type="button"
             variant="outline"
             size="sm"
+            className={TOUCH_44}
             onClick={() =>
               setDestinations(rows => [
                 ...rows,
@@ -992,8 +1039,9 @@ function ForwardReceiptDialog({
   const zap = payment.data?.zap ?? null
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto p-0 sm:max-w-4xl">
-        <DialogHeader className="px-5 pt-5 sm:px-6 sm:pt-6">
+      <DialogContent className="gap-0 p-0 sm:max-w-4xl">
+        {/* `pr-14` keeps the title clear of the dialog's close button. */}
+        <DialogHeader className="pb-3 pl-6 pr-14! pt-6">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle>{f.receiptTitle}</DialogTitle>
             <ForwardingStatusBadge status={receipt.status} />
@@ -1004,26 +1052,28 @@ function ForwardReceiptDialog({
           </DialogDescription>
         </DialogHeader>
         <Tabs defaultValue="overview" className="min-h-0">
-          <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-y bg-muted/20 px-5 py-2 sm:px-6">
-            <TabsTrigger value="overview" className="shrink-0 gap-2">
-              <WalletCards className="size-4" />
-              {f.tabOverview}
-            </TabsTrigger>
-            <TabsTrigger value="destinations" className="shrink-0 gap-2">
-              <GitBranch className="size-4" />
-              {f.destinations}
-            </TabsTrigger>
-            <TabsTrigger value="zap-request" className="shrink-0 gap-2">
-              <FileJson className="size-4" />
-              {f.zapRequest}
-            </TabsTrigger>
-            <TabsTrigger value="zap-receipt" className="shrink-0 gap-2">
-              <Radio className="size-4" />
-              {f.zapReceipt}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="overview" className="m-0 space-y-4 p-5 sm:p-6">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="overflow-x-auto [mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [scrollbar-width:none]">
+            <TabsList className="flex w-full min-w-max justify-start px-2.5">
+              <TabsTrigger value="overview" className="shrink-0">
+                <WalletCards className="hidden size-4 sm:block" />
+                {f.tabOverview}
+              </TabsTrigger>
+              <TabsTrigger value="destinations" className="shrink-0">
+                <GitBranch className="hidden size-4 sm:block" />
+                {f.destinations}
+              </TabsTrigger>
+              <TabsTrigger value="zap-request" className="shrink-0">
+                <FileJson className="hidden size-4 sm:block" />
+                {f.zapRequest}
+              </TabsTrigger>
+              <TabsTrigger value="zap-receipt" className="shrink-0">
+                <Radio className="hidden size-4 sm:block" />
+                {f.zapReceipt}
+              </TabsTrigger>
+            </TabsList>
+          </div>
+          <TabsContent value="overview" className="m-0 space-y-4 p-6">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
               <Metric
                 label={f.received}
                 value={formatMsats(String(receipt.grossAmountMsats))}
@@ -1055,22 +1105,24 @@ function ForwardReceiptDialog({
               />
             </div>
             {receipt.lastError && (
-              <div className="flex gap-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                <AlertTriangle className="size-4 shrink-0" />
-                {receipt.lastError}
-              </div>
+              <Alert variant="destructive" role="status">
+                <AlertTriangle className="size-4" aria-hidden />
+                <AlertDescription className="wrap-break-word text-foreground">
+                  {receipt.lastError}
+                </AlertDescription>
+              </Alert>
             )}
             {receipt.comment && (
-              <div className="rounded-xl border bg-background/40 p-4">
-                <p className="text-xs font-medium text-muted-foreground">
+              <div className="lw-inset rounded-2xl p-4">
+                <p className="lw-label text-[10px] text-subtle">
                   {f.payerComment}
                 </p>
-                <p className="mt-1 whitespace-pre-wrap wrap-break-word text-sm italic">
+                <p className="mt-2.5 whitespace-pre-wrap wrap-break-word text-sm italic">
                   “{receipt.comment}”
                 </p>
               </div>
             )}
-            <div className="grid gap-3 rounded-xl border bg-background/40 p-4 sm:grid-cols-2">
+            <div className="lw-inset grid gap-4 rounded-2xl p-4 sm:grid-cols-2">
               <AuditValue
                 label={f.sourcePaymentHash}
                 value={receipt.sourcePaymentHash}
@@ -1094,13 +1146,10 @@ function ForwardReceiptDialog({
               />
             </div>
           </TabsContent>
-          <TabsContent
-            value="destinations"
-            className="m-0 space-y-3 p-5 sm:p-6"
-          >
+          <TabsContent value="destinations" className="m-0 space-y-3 p-6">
             <ForwardReceiptLegs receipt={receipt} />
           </TabsContent>
-          <TabsContent value="zap-request" className="m-0 p-5 sm:p-6">
+          <TabsContent value="zap-request" className="m-0 p-6">
             <ZapAuditDocument
               loading={payment.loading}
               label={f.kind9734}
@@ -1108,12 +1157,12 @@ function ForwardReceiptDialog({
               empty={f.noZapRequest}
             />
           </TabsContent>
-          <TabsContent value="zap-receipt" className="m-0 p-5 sm:p-6">
+          <TabsContent value="zap-receipt" className="m-0 p-6">
             <ZapReceiptDocument loading={payment.loading} zap={zap} />
           </TabsContent>
         </Tabs>
-        <DialogFooter className="border-t px-5 py-4 sm:px-6">
-          {retryable && (
+        {retryable && (
+          <DialogFooter className="border-t lw-hairline px-6 py-4">
             <Button onClick={() => void onRetry(receipt)} disabled={retrying}>
               {retrying ? (
                 <Spinner data-icon="inline-start" size={16} />
@@ -1122,22 +1171,25 @@ function ForwardReceiptDialog({
               )}
               {f.retryFailedLegs}
             </Button>
-          )}
-        </DialogFooter>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   )
 }
 
 function ForwardReceiptLegs({ receipt }: { receipt: ForwardReceiptData }) {
-  const rw = useT().remoteWallets
+  const t = useT()
+  const rw = t.remoteWallets
   const f = rw.forwarding
+  const statuses: Record<string, string | undefined> =
+    t.shared.forwarding.statuses
   return receipt.legs.map(leg => (
-    <div key={leg.id} className="rounded-xl border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div key={leg.id} className="lw-inset rounded-2xl p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="truncate font-mono text-sm">{leg.destination}</div>
-          <div className="mt-1 text-xs text-muted-foreground">
+          <div className="mt-1.5 text-[13px] leading-relaxed tabular-nums text-muted-foreground">
             {f.legSummary({
               pct: (leg.allocationBps / 100).toFixed(2),
               requested: formatMsats(String(leg.requestedAmountMsats)),
@@ -1149,22 +1201,25 @@ function ForwardReceiptLegs({ receipt }: { receipt: ForwardReceiptData }) {
             })}
           </div>
         </div>
-        <Badge variant="outline">{leg.status}</Badge>
+        <ForwardingStatusBadge status={leg.status} />
       </div>
       {(leg.attempts ?? []).length > 0 && (
-        <div className="mt-3 space-y-2 border-t pt-3">
+        <div className="mt-4 space-y-2 border-t lw-hairline pt-4">
           {leg.attempts?.map(attempt => (
             <details
               key={attempt.id}
-              className="rounded-lg border bg-background/50 p-3 text-xs text-muted-foreground"
+              className="rounded-xl bg-black/30 px-4 py-3 text-[13px] text-muted-foreground"
             >
-              <summary className="cursor-pointer font-medium text-foreground">
+              <summary className="cursor-pointer rounded-md font-medium tabular-nums text-foreground">
                 {leg.batchAnchorId
                   ? f.batchAttempt(attempt.attemptNo)
                   : rw.attempt(attempt.attemptNo)}{' '}
-                · {attempt.status} · {formatMsats(String(attempt.amountMsats))}
+                ·{' '}
+                {statuses[attempt.status.toUpperCase()] ??
+                  humanizeStatus(attempt.status)}{' '}
+                · {formatMsats(String(attempt.amountMsats))}
               </summary>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <AuditValue label={f.requestId} value={attempt.requestId} />
                 <AuditValue label={f.paymentHash} value={attempt.paymentHash} />
                 <AuditValue label="BOLT11" value={attempt.bolt11} />
@@ -1254,25 +1309,23 @@ function ZapReceiptDocument({
   }
   if (!zap.receiptJson) {
     return (
-      <div className="space-y-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-4">
-        <div className="flex items-center gap-2 font-medium text-amber-500">
-          <Clock3 className="size-4" />
-          {f.zapPending}
-        </div>
-        <p className="text-sm text-muted-foreground">
-          {zap.error ?? f.awaitingSettlement}
-        </p>
-        {zap.nextRetryAt && (
-          <p className="text-xs text-muted-foreground">
-            {f.nextRetry(formatDateTime(zap.nextRetryAt))}
-          </p>
-        )}
-      </div>
+      <Alert variant="warning" role="status">
+        <Clock3 className="size-4" aria-hidden />
+        <AlertTitle>{f.zapPending}</AlertTitle>
+        <AlertDescription className="space-y-1">
+          <p>{zap.error ?? f.awaitingSettlement}</p>
+          {zap.nextRetryAt && (
+            <p className="text-[13px]">
+              {f.nextRetry(formatDateTime(zap.nextRetryAt))}
+            </p>
+          )}
+        </AlertDescription>
+      </Alert>
     )
   }
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 rounded-xl border bg-background/40 p-4 sm:grid-cols-2">
+      <div className="lw-inset grid gap-4 rounded-2xl p-4 sm:grid-cols-2">
         <AuditValue
           label={f.receiptEventId}
           value={zap.receiptEventId ?? f.notPublished}
@@ -1291,6 +1344,7 @@ function ZapReceiptDocument({
   )
 }
 
+/** A labelled identifier. `destructive` is always a named error or overage. */
 function AuditValue({
   label,
   value,
@@ -1302,13 +1356,13 @@ function AuditValue({
 }) {
   return (
     <div className="min-w-0">
-      <div className="text-[0.68rem] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="lw-label text-[10px] leading-snug text-subtle">
         {label}
       </div>
       <div
         className={cn(
-          'mt-1 break-all font-mono text-xs text-foreground',
-          destructive && 'text-destructive'
+          'mt-1.5 break-all font-mono text-xs leading-relaxed text-foreground',
+          destructive && 'text-danger'
         )}
       >
         {value}
@@ -1322,16 +1376,21 @@ function StateBadge({ action }: { action: RemoteWalletReceiveActionData }) {
   if (!action.configured)
     return <Badge variant="outline">{rw.forwarding.notConfigured}</Badge>
   return action.enabled ? (
-    <Badge className="bg-emerald-600">{rw.live}</Badge>
+    <Badge variant="success">
+      <span className="size-1.5 rounded-full bg-current" aria-hidden />
+      {rw.live}
+    </Badge>
   ) : (
     <Badge variant="secondary">{rw.paused}</Badge>
   )
 }
 function EmptyActivity({ text }: { text: string }) {
   return (
-    <div className="flex flex-col items-center gap-2 px-6 py-14 text-center text-sm text-muted-foreground">
-      <Activity className="size-7" />
-      <p>{text}</p>
+    <div className="flex flex-col items-center gap-4 px-6 py-12 text-center text-sm text-muted-foreground">
+      <span className="grid size-12 place-items-center rounded-full bg-white/8">
+        <Activity className="size-5" aria-hidden />
+      </span>
+      <p className="max-w-sm">{text}</p>
     </div>
   )
 }

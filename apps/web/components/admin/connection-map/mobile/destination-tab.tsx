@@ -1,6 +1,7 @@
 'use client'
 
-import { MapPin, Waypoints } from 'lucide-react'
+import { MapPin, Wallet, Waypoints } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import type { RemoteWalletData } from '@/lib/client/hooks/use-remote-wallets'
 import type { ProxyDestinationRoute } from '../proxy-destinations'
 
@@ -16,38 +17,40 @@ export function DestinationTab({
   const walletNames = new Map(wallets.map(wallet => [wallet.id, wallet.name]))
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-        <Waypoints className="size-4 text-orange-400" aria-hidden />
+    <div className="stagger-in flex flex-col gap-2.5">
+      <div className="flex items-center gap-2 px-1 pb-1 text-[13px] text-muted-foreground">
+        <Waypoints className="size-4 shrink-0" aria-hidden />
         Active destinations used by address and wallet proxies.
       </div>
       {destinations.map(destination => (
-        <div
-          key={destination.address}
-          className="rounded-xl border border-orange-500/25 bg-orange-500/4 p-4"
-        >
-          <div className="flex items-center gap-2">
-            <MapPin className="size-4 shrink-0 text-orange-400" aria-hidden />
+        <div key={destination.address} className="lw-card rounded-2xl p-4">
+          <div className="flex items-center gap-3">
+            <span className="grid size-[38px] shrink-0 place-items-center rounded-full bg-white/8">
+              <MapPin className="size-4" aria-hidden />
+            </span>
             <span className="min-w-0 truncate font-mono text-sm font-medium">
               {destination.address}
             </span>
           </div>
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="mt-4 flex flex-wrap gap-1.5">
             {destination.lightningAddressUsernames.map(username => (
-              <span
+              <Badge
                 key={`address:${username}`}
-                className="rounded-md bg-muted px-2 py-1 text-[11px] text-muted-foreground"
+                variant="secondary"
+                className="font-medium"
               >
                 {username}@{domain}
-              </span>
+              </Badge>
             ))}
             {destination.walletIds.map(walletId => (
-              <span
+              <Badge
                 key={`wallet:${walletId}`}
-                className="rounded-md bg-muted px-2 py-1 text-[11px] text-muted-foreground"
+                variant="secondary"
+                className="font-medium"
               >
+                <Wallet className="size-3" aria-hidden />
                 {walletNames.get(walletId) ?? 'Remote wallet'}
-              </span>
+              </Badge>
             ))}
           </div>
         </div>

@@ -308,8 +308,8 @@ export function EditProfileDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-lg max-h-[90vh] flex flex-col p-0">
-          <DialogHeader className="px-6 pt-6">
+        <DialogContent className="flex max-h-[90dvh] max-w-lg flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="px-[26px] pb-4 pt-[26px]">
             <DialogTitle>Edit profile</DialogTitle>
           </DialogHeader>
 
@@ -321,7 +321,7 @@ export function EditProfileDialog({
               type="button"
               onClick={() => openPicker('banner')}
               aria-label="Change cover image"
-              className="group relative block h-28 w-full bg-linear-to-br from-primary/30 via-primary/10 to-muted sm:h-36"
+              className="group relative block h-28 w-full bg-linear-to-br from-primary/40 via-primary/15 to-primary/5 -outline-offset-2 sm:h-36"
               style={
                 banner
                   ? {
@@ -332,8 +332,8 @@ export function EditProfileDialog({
                   : undefined
               }
             >
-              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-200 group-hover:bg-black/50 group-hover:opacity-100 group-focus-visible:bg-black/50 group-focus-visible:opacity-100">
-                <span className="flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium text-white">
+              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+                <span className="flex h-[34px] items-center gap-2 rounded-pill bg-black/60 px-4 text-[13px] font-semibold text-foreground">
                   <Camera className="size-4" />
                   Change cover
                 </span>
@@ -344,8 +344,8 @@ export function EditProfileDialog({
                   new image is on its way rather than staring at the
                   freshly-cropped blob with no feedback. */}
               {uploadingKind === 'banner' && (
-                <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 opacity-100 transition-opacity duration-200 animate-in fade-in">
-                  <span className="text-xs font-medium text-white">
+                <span className="pointer-events-none absolute inset-0 flex animate-fade flex-col items-center justify-center gap-2.5 bg-black/60">
+                  <span className="text-[13px] font-medium tabular-nums text-foreground">
                     {phaseProgress < 75
                       ? `Uploading cover… ${phaseProgress}%`
                       : phaseProgress < 100
@@ -354,7 +354,7 @@ export function EditProfileDialog({
                   </span>
                   <Progress
                     value={phaseProgress}
-                    className="h-1.5 w-2/3 bg-white/20"
+                    className="h-2 w-2/3 bg-white/20"
                   />
                 </span>
               )}
@@ -371,13 +371,13 @@ export function EditProfileDialog({
               }}
             />
 
-            <div className="relative px-6 pb-6">
+            <div className="relative px-[26px] pb-[26px]">
               {/* Avatar with click-to-upload overlay, mirroring the cover. */}
               <button
                 type="button"
                 onClick={() => openPicker('avatar')}
                 aria-label="Change avatar"
-                className="group absolute -top-10 left-6 size-20 overflow-hidden rounded-full ring-4 ring-card"
+                className="group absolute -top-10 left-[26px] size-20 overflow-hidden rounded-full ring-4 ring-card"
               >
                 <Avatar className="size-full">
                   {picture && <AvatarImage src={picture} alt={displayName} />}
@@ -385,15 +385,15 @@ export function EditProfileDialog({
                     {fallback}
                   </AvatarFallback>
                 </Avatar>
-                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-200 group-hover:bg-black/50 group-hover:opacity-100 group-focus-visible:bg-black/50 group-focus-visible:opacity-100">
-                  <Camera className="size-5 text-white" />
+                <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+                  <Camera className="size-5 text-foreground" />
                 </span>
 
                 {/* Circular progress overlay mirroring the banner's
                     treatment so both upload paths give the same affordance. */}
                 {uploadingKind === 'avatar' && (
-                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55 animate-in fade-in">
-                    <span className="text-[10px] font-semibold text-white tabular-nums">
+                  <span className="pointer-events-none absolute inset-0 flex animate-fade items-center justify-center bg-black/60">
+                    <span className="text-xs font-semibold tabular-nums text-foreground">
                       {phaseProgress}%
                     </span>
                   </span>
@@ -410,8 +410,8 @@ export function EditProfileDialog({
                 }}
               />
 
-              <div className="space-y-4 pt-12">
-                <div className="space-y-1.5">
+              <div className="space-y-5 pt-14">
+                <div className="space-y-2">
                   <Label htmlFor="profile-name">Username</Label>
                   <Input
                     id="profile-name"
@@ -422,7 +422,7 @@ export function EditProfileDialog({
                   />
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <Label htmlFor="profile-about">About</Label>
                   <Textarea
                     id="profile-about"
@@ -434,7 +434,7 @@ export function EditProfileDialog({
                   />
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <Label htmlFor="profile-picture">Avatar URL</Label>
                   <Input
                     id="profile-picture"
@@ -445,7 +445,7 @@ export function EditProfileDialog({
                   />
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <Label htmlFor="profile-banner">Cover URL</Label>
                   <Input
                     id="profile-banner"
@@ -457,7 +457,7 @@ export function EditProfileDialog({
                 </div>
 
                 {primaryAddress && (
-                  <div className="flex items-start justify-between gap-4 rounded-xl border p-4">
+                  <div className="lw-inset flex items-start justify-between gap-4 rounded-xl p-4">
                     <div className="min-w-0 space-y-1">
                       <Label
                         htmlFor="profile-verified"
@@ -470,11 +470,11 @@ export function EditProfileDialog({
                             'transition-opacity',
                             claim.state === 'ready' && claim.verified
                               ? 'opacity-100'
-                              : 'opacity-30 grayscale'
+                              : 'opacity-36 grayscale'
                           )}
                         />
                       </Label>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-[13px] leading-snug text-muted-foreground">
                         {claim.state === 'unavailable'
                           ? 'Couldn’t reach Nostr relays. Try again later.'
                           : claim.state === 'loading'
@@ -498,9 +498,9 @@ export function EditProfileDialog({
             </div>
           </div>
 
-          <DialogFooter className="border-t px-6 py-4">
+          <DialogFooter className="lw-hairline border-t px-[26px] py-4">
             <Button
-              variant="outline"
+              variant="secondary"
               onClick={() => onOpenChange(false)}
               disabled={saving || uploadingKind !== null}
             >

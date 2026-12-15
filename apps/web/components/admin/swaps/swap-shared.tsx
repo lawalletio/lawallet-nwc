@@ -1,8 +1,16 @@
 'use client'
 
-import { BadgeCheck, Building2, Hourglass, X } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Spinner } from '@/components/ui/spinner'
+import {
+  BadgeCheck,
+  Bitcoin,
+  Building2,
+  Check,
+  CircleDollarSign,
+  Hourglass,
+  X,
+  Zap
+} from 'lucide-react'
+import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import {
   type PayinTx,
@@ -97,39 +105,45 @@ export const PHASE_LABEL: Record<SwapPhase, string> = {
   failed: 'Failed'
 }
 
+const PHASE_VARIANT: Record<SwapPhase, NonNullable<BadgeProps['variant']>> = {
+  awaiting: 'secondary',
+  expired: 'outline',
+  canceled: 'outline',
+  transferring: 'tone',
+  completed: 'success',
+  failed: 'destructive'
+}
+
+/** Status pill: the state colour always comes with its word (and a mark). */
 export function PhaseBadge({ phase }: { phase: SwapPhase }) {
   return (
     <Badge
-      variant="outline"
+      variant={PHASE_VARIANT[phase]}
       className={cn(
-        'shrink-0',
-        phase === 'completed' &&
-          'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-        phase === 'failed' &&
-          'border-destructive/40 bg-destructive/10 text-destructive',
-        phase === 'transferring' &&
-          'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400',
-        (phase === 'awaiting' || phase === 'expired' || phase === 'canceled') &&
-          'text-muted-foreground'
+        'shrink-0 [&_svg]:size-3',
+        (phase === 'expired' || phase === 'canceled') && 'text-muted-foreground'
       )}
     >
+      {phase === 'completed' && <Check strokeWidth={3} aria-hidden />}
+      {phase === 'failed' && <X strokeWidth={3} aria-hidden />}
       {PHASE_LABEL[phase]}
     </Badge>
   )
 }
 
+/** Pesos, currency after the number: "10.000 ARS". */
 export const formatArs = (n: number) =>
-  `ARS ${n.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
+  `${n.toLocaleString('es-AR', { maximumFractionDigits: 2 })} ARS`
 
 export const formatSats = (n: number) => `${n.toLocaleString('en-US')} sats`
 
-/** sats/ARS ticker — "1 sat = ARS 1,2345" — from an ARS per sat price. */
+/** sats/ARS ticker — "1 sat = 1,2345 ARS" — from an ARS per sat price. */
 export const formatSatRate = (arsPerSat: number) =>
   arsPerSat > 0
-    ? `1 sat = ARS ${arsPerSat.toLocaleString('es-AR', {
+    ? `1 sat = ${arsPerSat.toLocaleString('es-AR', {
         minimumFractionDigits: 4,
         maximumFractionDigits: 4
-      })}`
+      })} ARS`
     : '—'
 
 /** sats/ARS ticker from an order's amount pair. */
@@ -158,6 +172,31 @@ export const railLabel = (network: SwapNetwork) =>
       ? 'On-chain'
       : 'Lightning'
 
+/**
+ * The pay-in network as a chip: its symbol, its word and its own colour (an
+ * element that names a network is the one place that colour appears).
+ */
+export function RailBadge({ network }: { network: SwapNetwork }) {
+  const usdt = isUsdtNetwork(network)
+  const Icon = usdt ? CircleDollarSign : network === 'bitcoin' ? Bitcoin : Zap
+  return (
+    <Badge
+      variant="secondary"
+      className={cn(
+        '[&_svg]:size-3',
+        usdt
+          ? 'text-lw-tether-light'
+          : network === 'bitcoin'
+            ? 'text-lw-bitcoin-light'
+            : 'text-lw-lightning-light'
+      )}
+    >
+      <Icon aria-hidden />
+      {railLabel(network)}
+    </Badge>
+  )
+}
+
 /** CUIT of a person (F) is XX-DNI-X; companies have no DNI. */
 export function ownerDocument(owner?: BankAccount['owners'][number]) {
   if (!owner?.cuit) return null
@@ -178,14 +217,18 @@ export function BankAccountCard({
   const owner = account.owners[0]
   const doc = ownerDocument(owner)
   return (
-    <div className="overflow-hidden rounded-xl border border-emerald-500/40 bg-emerald-500/5 animate-in fade-in zoom-in-95 duration-300">
-      <div className="flex items-center gap-3 px-4 py-3">
+    // The bank leg lights itself in the bank's own neutral tone.
+    <div
+      data-tone="bank"
+      className="lw-tint animate-pop overflow-hidden rounded-2xl"
+    >
+      <div className="flex items-center gap-3 px-4 py-3.5">
         <BankAvatar account={account} className="size-12" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-sm font-semibold">
+          <div className="flex items-center gap-1.5 text-[15px] font-semibold">
             <span className="truncate">{owner?.name || 'Unknown holder'}</span>
             <BadgeCheck
-              className="size-4 shrink-0 text-emerald-500"
+              className="size-4 shrink-0 text-success"
               aria-label="Verified holder"
             />
           </div>
@@ -195,7 +238,7 @@ export function BankAccountCard({
         </div>
       </div>
       {!compact && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-emerald-500/20 px-4 py-2.5 text-xs">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-t border-white/9 px-4 py-3 text-xs">
           <dt className="text-muted-foreground">CBU/CVU</dt>
           <dd className="truncate text-right font-mono">{account.cvu}</dd>
           {account.alias && (
@@ -223,18 +266,18 @@ export function BankAvatar({
       src={account.icon}
       alt={account.bank}
       className={cn(
-        'shrink-0 rounded-full bg-white object-contain p-1.5 ring-1 ring-border',
+        'shrink-0 rounded-full bg-white object-contain p-1.5',
         className
       )}
     />
   ) : (
     <span
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground',
+        'flex shrink-0 items-center justify-center rounded-full bg-white/8 text-muted-foreground',
         className
       )}
     >
-      <Building2 className="size-5" />
+      <Building2 className="size-5" aria-hidden />
     </span>
   )
 }
@@ -246,12 +289,13 @@ export function StepBar({ active, total }: { active: number; total: number }) {
       {Array.from({ length: total }).map((_, i) => (
         <span
           key={i}
-          className="h-1 flex-1 overflow-hidden rounded-full bg-muted"
+          className="h-1 flex-1 overflow-hidden rounded-pill bg-white/10"
         >
+          {/* Fills by transform, never by width. */}
           <span
             className={cn(
-              'block h-full rounded-full bg-primary transition-[width] duration-500 ease-out',
-              i <= active ? 'w-full' : 'w-0'
+              'block h-full origin-left rounded-pill bg-primary transition-transform duration-300 ease-out',
+              i <= active ? 'scale-x-100' : 'scale-x-0'
             )}
           />
         </span>
@@ -260,15 +304,21 @@ export function StepBar({ active, total }: { active: number; total: number }) {
   )
 }
 
-/** Checklist marker: done / active / pending / failed. */
+/**
+ * Stepper marker: done (success, with a check) / active (the tone, with one
+ * quiet live dot) / pending (an empty rim) / failed. `live={false}` holds the
+ * dot still when something else on screen is already the live signal.
+ */
 export function StepState({
-  state
+  state,
+  live = true
 }: {
   state: 'done' | 'active' | 'pending' | 'failed'
+  live?: boolean
 }) {
   if (state === 'done') {
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white animate-in zoom-in-50 duration-300">
+      <span className="flex size-6 shrink-0 animate-pop items-center justify-center rounded-full bg-success text-lw-night">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
           <path
             d="m5 12.5 4.5 4.5L19 7.5"
@@ -283,22 +333,25 @@ export function StepState({
   }
   if (state === 'failed') {
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-destructive text-white animate-in zoom-in-50 duration-300">
-        <X className="size-3.5" strokeWidth={3} />
+      <span className="flex size-6 shrink-0 animate-pop items-center justify-center rounded-full bg-destructive text-destructive-foreground">
+        <X className="size-3.5" strokeWidth={3} aria-hidden />
       </span>
     )
   }
   if (state === 'active') {
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-        <Spinner size={16} className="text-primary" />
+      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/16 inset-ring-[1.5px] inset-ring-tone-light">
+        <span
+          className={cn(
+            'size-2 rounded-full bg-tone-light',
+            live && 'animate-pulse'
+          )}
+        />
       </span>
     )
   }
   return (
-    <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted">
-      <span className="size-2 rounded-full bg-muted-foreground/40" />
-    </span>
+    <span className="size-6 shrink-0 rounded-full inset-ring-[1.5px] inset-ring-input" />
   )
 }
 
@@ -306,9 +359,9 @@ export function SuccessMark() {
   return (
     <div className="swap-ring-pop">
       <svg width="76" height="76" viewBox="0 0 72 72" fill="none" aria-hidden>
-        <circle cx="36" cy="36" r="26" className="fill-emerald-500/15" />
+        <circle cx="36" cy="36" r="26" className="fill-success/14" />
         <circle
-          className="swap-check-circle stroke-emerald-500"
+          className="swap-check-circle stroke-success"
           cx="36"
           cy="36"
           r="26"
@@ -316,7 +369,7 @@ export function SuccessMark() {
           fill="none"
         />
         <path
-          className="swap-check-mark stroke-emerald-500"
+          className="swap-check-mark stroke-success"
           d="M25 37.5 33 45.5 48 29"
           strokeWidth="3.5"
           strokeLinecap="round"
@@ -330,16 +383,16 @@ export function SuccessMark() {
 
 export function PendingMark() {
   return (
-    <div className="swap-ring-pop flex size-[76px] items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
-      <Hourglass className="size-9 animate-pulse" />
+    <div className="swap-ring-pop flex size-[76px] items-center justify-center rounded-full bg-primary/14 text-tone-light">
+      <Hourglass className="size-9" aria-hidden />
     </div>
   )
 }
 
 export function ErrorMark() {
   return (
-    <div className="swap-ring-pop flex size-[76px] items-center justify-center rounded-full bg-destructive/15 text-destructive">
-      <X className="size-10" strokeWidth={2.5} />
+    <div className="swap-ring-pop flex size-[76px] items-center justify-center rounded-full bg-danger/14 text-danger">
+      <X className="size-10" strokeWidth={2.5} aria-hidden />
     </div>
   )
 }

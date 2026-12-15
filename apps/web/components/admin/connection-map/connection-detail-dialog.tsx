@@ -49,8 +49,8 @@ interface Props {
  * On a miss we render nothing inside the still-open Dialog;
  * `onOpenChange(false)` closes it on the next ESC / outside-click.
  *
- * `key={selected.kind}` retriggers `animate-in fade-in-0` on each kind
- * change for a soft cross-fade between bodies inside the shared frame.
+ * `key={selected.kind}` retriggers `animate-fade` on each kind change
+ * for a soft cross-fade between bodies inside the shared frame.
  */
 export function ConnectionDetailDialog({
   selected,
@@ -67,11 +67,8 @@ export function ConnectionDetailDialog({
 
   return (
     <Dialog open={selected !== null} onOpenChange={o => !o && close()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
-        <div
-          key={selected?.kind ?? 'none'}
-          className="grid gap-4 animate-in fade-in-0 duration-200"
-        >
+      <DialogContent>
+        <div key={selected?.kind ?? 'none'} className="grid animate-fade gap-5">
           {selected?.kind === 'la' &&
             (() => {
               const addr = addresses?.find(

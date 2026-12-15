@@ -14,9 +14,10 @@ import {
   type Node
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-// Co-located admin theme overrides for the Controls panel — imported AFTER
-// the xyflow stylesheet so source-order wins on equal specificity.
+// Co-located brand styles for the canvas (controls, handles, wires) —
+// imported AFTER the xyflow stylesheet.
 import './connection-map.css'
+import { MousePointerClick, Waypoints } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   useRemoteWallets,
@@ -71,6 +72,17 @@ const walletIdFromNodeId = (
   nodeId && nodeId.startsWith('wallet:') ? nodeId.slice('wallet:'.length) : null
 const cardIdFromNodeId = (nodeId: string | null | undefined): string | null =>
   nodeId && nodeId.startsWith('card:') ? nodeId.slice('card:'.length) : null
+
+/**
+ * Every wire is the same quiet white line at rest and takes the page tone
+ * when its chain is hovered (see `HighlightEdge` + connection-map.css), so
+ * colour says "lit", never "what kind". A read-only proxy route is told
+ * apart by shape instead: a static dotted line.
+ */
+const PROXY_EDGE_STYLE = {
+  strokeDasharray: '1 6',
+  strokeLinecap: 'round'
+} as const
 
 /**
  * Edge type registry. Defined at module scope so React Flow sees a stable
@@ -128,6 +140,15 @@ function ConnectionMapInner() {
 
   const loading =
     walletsLoading || addressesLoading || cardsLoading || forwardingLoading
+  // The canvas mounts once, when every source has answered for the first
+  // time. xyflow fits the view a single time, on the first nodes it measures:
+  // mounting on the first source to arrive fitted (and centred) that one
+  // column and left the others to pop in outside the frame. Latched, so a
+  // later refetch never takes the canvas away.
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    if (!loading) setReady(true)
+  }, [loading])
   const domain = settings?.domain || 'your-domain'
   // When the user has no wallets, offer a one-tap LNCurl wallet (ghost node)
   // — but only if the operator enabled the integration.
@@ -495,7 +516,7 @@ function ConnectionMapInner() {
     return false
   }, [])
 
-  if (loading && !nodes.length) {
+  if (!ready) {
     return (
       <div className="flex h-full items-center justify-center">
         <Spinner size={24} className="text-muted-foreground" />
@@ -514,15 +535,15 @@ function ConnectionMapInner() {
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           // The app shell is always dark, so we hardcode dark here too.
-          // This flips xyflow's internal CSS vars
-          // (background, edge default colors, MiniMap, etc.) to dark-mode
-          // values. Our `connection-map.css` further tunes the Controls
-          // panel to match the admin palette.
+          // This flips xyflow's internal CSS vars to their dark values;
+          // `connection-map.css` then maps the ones we show (canvas,
+          // wires, handles, controls) onto the brand tokens.
           forceColorMode="dark"
           fitView
-          // xyflow 13: bare numbers are pixels. The old legacy-unit 0.2
-          // grew the bounds by 20% (~10% per side).
-          fitViewOptions={{ padding: '10%', maxZoom: 1 }}
+          // A fixed 24px margin, not a share of the viewport: the three
+          // columns are 980px wide, so the narrowest desktop canvas still
+          // shows them at (almost) 100% instead of shrinking the type.
+          fitViewOptions={{ padding: '24px', maxZoom: 1 }}
           // Layout stays fixed (positions are deterministic) but handles
           // are interactive so users can connect / rebind / disconnect LA
           // edges. Card handles opt out via `isConnectable={false}` in
@@ -533,8 +554,8 @@ function ConnectionMapInner() {
           elementsSelectable={false}
           proOptions={{ hideAttribution: true }}
           // Custom in-flight connection line: a bezier preview that
-          // matches the resting edges, colour-coded by drop validity,
-          // with a marching-ants animation + dots on both ends so the
+          // matches the resting edges, in the page tone (danger on an
+          // invalid drop), with marching dashes + dots on both ends so the
           // wire reads as live while the user drags it (see
           // ./connection-line.tsx).
           connectionLineComponent={ConnectionLine}
@@ -563,12 +584,27 @@ function ConnectionMapInner() {
             if (!isPanning && !isConnecting) setHovered(null)
           }}
         >
-          <Background gap={24} size={1} className="bg-background!" />
+          {/* Transparent, so the admin shell's light shows through; the
+              dots only give the pan something to move against. */}
+          <Background gap={24} size={1} />
           <Controls position="bottom-right" showInteractive={false} />
-          {nodes.length === 0 && !loading && (
+          {nodes.length === 0 && !loading ? (
             <Panel position="top-center">
-              <p className="text-sm text-muted-foreground">
-                Nothing to show yet — add a wallet, address, or card.
+              <div className="lw-card mt-16 flex max-w-xs animate-fade flex-col items-center gap-3 rounded-2xl px-6 py-7 text-center">
+                <span className="grid size-11 place-items-center rounded-full bg-white/8 text-muted-foreground">
+                  <Waypoints className="size-5" />
+                </span>
+                <p className="text-[15px] font-semibold">Nothing here yet.</p>
+                <p className="text-sm text-muted-foreground">
+                  Add a wallet, an address or a card and it shows up on the map.
+                </p>
+              </div>
+            </Panel>
+          ) : (
+            <Panel position="bottom-left">
+              <p className="flex items-center gap-2 text-xs text-subtle">
+                <MousePointerClick className="size-3.5 shrink-0" />
+                Drag a dot to bind. Drop a wire on empty space to unbind.
               </p>
             </Panel>
           )}
@@ -637,7 +673,8 @@ export function buildGraph({
   domain,
   lncurlEnabled
 }: BuildGraphInput): BuiltGraph {
-  const { addressX, walletX, cardX, rowGap, cardRowGap, topY } = NODE_LAYOUT
+  const { addressX, walletX, cardX, headerGap, rowGap, cardRowGap, topY } =
+    NODE_LAYOUT
   const nodes: Node[] = []
   const edges: Edge[] = []
   const proxyActionByWallet = new Map(
@@ -652,11 +689,11 @@ export function buildGraph({
       id: 'header:addresses',
       type: 'header',
       position: { x: addressX, y },
-      data: { label: 'Lightning Addresses' },
+      data: { label: 'Lightning addresses' },
       draggable: false,
       selectable: false
     })
-    y += rowGap
+    y += headerGap
     for (const addr of addresses) {
       nodes.push({
         id: addressNodeId(addr.username),
@@ -680,11 +717,11 @@ export function buildGraph({
       id: 'header:wallets',
       type: 'header',
       position: { x: walletX, y },
-      data: { label: 'Remote Wallets' },
+      data: { label: 'Remote wallets' },
       draggable: false,
       selectable: false
     })
-    y += rowGap
+    y += headerGap
     for (const w of wallets) {
       const proxyAction = proxyActionByWallet.get(w.id)
       nodes.push({
@@ -714,11 +751,11 @@ export function buildGraph({
       id: 'header:wallets',
       type: 'header',
       position: { x: walletX, y },
-      data: { label: 'Remote Wallets' },
+      data: { label: 'Remote wallets' },
       draggable: false,
       selectable: false
     })
-    y += rowGap
+    y += headerGap
     nodes.push({
       id: 'ghost:wallet',
       type: 'ghost-wallet',
@@ -744,11 +781,11 @@ export function buildGraph({
       draggable: false,
       selectable: false
     })
-    // Header → first card uses the standard `rowGap` so the cards-column
+    // Header → first card uses the shared `headerGap` so the cards-column
     // header lines up with the other columns. Between cards uses the
     // taller `cardRowGap` so the full-width design previews don't stack
     // into each other.
-    y += rowGap
+    y += headerGap
     for (const card of cards) {
       nodes.push({
         id: cardNodeId(card.id),
@@ -785,7 +822,7 @@ export function buildGraph({
       draggable: false,
       selectable: false
     })
-    y += rowGap
+    y += headerGap
     for (const destination of proxyDestinations) {
       nodes.push({
         id: destinationNodeId(destination.address),
@@ -834,10 +871,6 @@ export function buildGraph({
         data: {
           tooltipTitle: 'CUSTOM_NWC',
           tooltipHint: 'Bound to this specific wallet'
-        },
-        style: {
-          stroke: 'oklch(0.78 0.18 162)' /* emerald */,
-          strokeWidth: 1.5
         }
       })
     }
@@ -860,8 +893,7 @@ export function buildGraph({
       data: {
         tooltipTitle: 'CARD',
         tooltipHint: 'Card spends from this wallet'
-      },
-      style: { stroke: 'oklch(0.72 0.16 245)' /* sky */, strokeWidth: 1.5 }
+      }
     })
   }
 
@@ -883,7 +915,7 @@ export function buildGraph({
           tooltipTitle: 'DEFERRED PROXY',
           tooltipHint: `Forwards to ${destination.address}`
         },
-        style: { stroke: 'oklch(0.75 0.17 65)', strokeWidth: 1.5 }
+        style: PROXY_EDGE_STYLE
       })
     }
     for (const walletId of destination.walletIds) {
@@ -899,7 +931,7 @@ export function buildGraph({
           tooltipTitle: 'WALLET FORWARDING',
           tooltipHint: `Distributes receipts to ${destination.address}`
         },
-        style: { stroke: 'oklch(0.75 0.17 65)', strokeWidth: 1.5 }
+        style: PROXY_EDGE_STYLE
       })
     }
   }

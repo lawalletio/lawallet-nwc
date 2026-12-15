@@ -21,14 +21,6 @@ import { cn } from '@/lib/utils'
  */
 export const SETTING_DEBOUNCE_MS = 400
 
-/**
- * Error-state classes shared by every settings field. tailwind-merge lets the
- * `border-destructive` win over the component's default `border-input` /
- * `border-border`.
- */
-export const INVALID_CLASSES =
-  'border-destructive focus-visible:ring-destructive focus-within:ring-destructive'
-
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 
 /**
@@ -62,11 +54,21 @@ export function SaveStatusIcon({
 }) {
   if (status === 'saving') {
     return (
-      <Spinner size={16} className={cn('text-muted-foreground', className)} />
+      <Spinner
+        size={16}
+        aria-label="Saving"
+        className={cn('text-muted-foreground', className)}
+      />
     )
   }
   if (status === 'saved') {
-    return <Check className={cn('size-4 text-emerald-500', className)} />
+    return (
+      <Check
+        aria-label="Saved"
+        strokeWidth={2.5}
+        className={cn('size-4 animate-pop text-success', className)}
+      />
+    )
   }
   return null
 }
@@ -223,18 +225,14 @@ export function SettingTextInput({
             flush()
           }}
           onBlur={flush}
-          className={cn(status !== 'idle' && 'pr-9', className)}
+          className={cn(status !== 'idle' && 'pr-10', className)}
         />
       ) : (
         <Input
           {...inputProps}
           value={value}
           aria-invalid={invalid || undefined}
-          className={cn(
-            invalid && INVALID_CLASSES,
-            status !== 'idle' && 'pr-9',
-            className
-          )}
+          className={cn(status !== 'idle' && 'pr-10', className)}
           onChange={e => {
             onValueChange(e.target.value)
             handleChange(e.target.value)
@@ -248,7 +246,7 @@ export function SettingTextInput({
       {status !== 'idle' && (
         <SaveStatusIcon
           status={status}
-          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+          className="pointer-events-none absolute right-3.5 top-1/2 -mt-2"
         />
       )}
     </div>
@@ -294,7 +292,7 @@ export function SettingInputGroup({
     isInvalid: isInvalidValue
   })
   return (
-    <InputGroup className={cn(invalid && INVALID_CLASSES, groupClassName)}>
+    <InputGroup className={groupClassName}>
       {prefix != null && <InputGroupText>{prefix}</InputGroupText>}
       <Input
         {...inputProps}
@@ -308,13 +306,10 @@ export function SettingInputGroup({
           flush()
           onBlur?.(e)
         }}
-        className={cn(
-          'border-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0',
-          className
-        )}
+        className={className}
       />
       {status !== 'idle' && (
-        <span className="flex items-center self-stretch pl-1 pr-3">
+        <span className="flex items-center self-stretch pl-1 pr-3.5">
           <SaveStatusIcon status={status} />
         </span>
       )}

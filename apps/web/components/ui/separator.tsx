@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-5141
 'use client'
 
 import * as React from 'react'
@@ -19,7 +18,7 @@ const Separator = React.forwardRef<
       decorative={decorative}
       orientation={orientation}
       className={cn(
-        'shrink-0 bg-border',
+        'shrink-0 bg-white/8',
         orientation === 'horizontal' ? 'h-px w-full' : 'h-full w-px',
         className
       )}

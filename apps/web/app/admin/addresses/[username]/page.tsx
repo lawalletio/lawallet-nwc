@@ -8,12 +8,14 @@ import {
   Ban,
   Bitcoin,
   CheckCircle2,
+  CircleDashed,
   CircleDollarSign,
   ExternalLink,
   Forward,
   Hourglass,
   Plus,
   Receipt,
+  SearchX,
   Settings2,
   Sparkles,
   Trash2,
@@ -26,7 +28,8 @@ import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { LightningAddressHero } from '@/components/admin/lightning-address-hero'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
-import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
@@ -69,7 +72,6 @@ import { AddressInvoicesCard } from '@/components/wallet/address-invoices-card'
 import { AddressReceiveProtocols } from '@/components/wallet/address-receive-protocols'
 import { Bip353ValueCard } from '@/components/wallet/bip353-value-card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Badge } from '@/components/ui/badge'
 import { ProxyForwardingActivity } from '@/components/wallet/proxy-forwarding-activity'
 import { CreateRemoteWalletDialog } from '@/components/admin/create-remote-wallet-dialog'
 import { useSettings } from '@/lib/client/hooks/use-settings'
@@ -104,7 +106,7 @@ const MODE_DESCRIPTIONS: Record<
   },
   ALIAS: {
     label: 'Alias',
-    help: 'Forward incoming payments to another lightning address.',
+    help: 'Forward incoming payments to another Lightning address.',
     icon: Forward
   },
   PROXY_ALIAS: {
@@ -122,10 +124,9 @@ const MODE_DESCRIPTIONS: Record<
 type AddressTab = 'setup' | 'invoices' | 'danger'
 const ADDRESS_TABS: AddressTab[] = ['setup', 'invoices', 'danger']
 
-const TAB_TRIGGER_CLASS =
-  'gap-2 rounded-none border-b-2 border-transparent px-4 py-3 text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none [&_svg]:size-4'
-const TAB_CONTENT_CLASS =
-  'mt-0 flex flex-col gap-8 focus-visible:ring-offset-0 data-[state=active]:animate-field-in motion-reduce:animate-none'
+// The Tabs primitive already is the kit's underlined list; only sizing here.
+const TAB_TRIGGER_CLASS = 'px-4 [&_svg]:size-4'
+const TAB_CONTENT_CLASS = 'mt-0 flex flex-col gap-8'
 
 /** A titled group inside the Setup tab: label column + its controls. */
 function SetupSection({
@@ -142,21 +143,19 @@ function SetupSection({
   children: React.ReactNode
 }) {
   return (
-    <section className="grid gap-4 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] lg:gap-8">
-      <header className="flex gap-3 lg:flex-col lg:gap-2">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/70 text-muted-foreground ring-1 ring-border/60">
-          <Icon className="size-4" aria-hidden />
+    <section className="grid gap-4 border-t pt-8 lw-hairline first:border-t-0 first:pt-0 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] lg:gap-10">
+      <header className="flex gap-3 lg:flex-col">
+        <span className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-white/8 text-foreground">
+          <Icon className="size-[18px]" aria-hidden />
         </span>
-        <div className="flex flex-col gap-1">
-          <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+        <div className="flex flex-col gap-1.5">
+          <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold leading-tight tracking-tight">
             {title}
-            {badge && (
-              <Badge variant="secondary" className="px-2 py-0 text-[10px]">
-                {badge}
-              </Badge>
-            )}
+            {badge && <span className="lw-label text-[11px]">{badge}</span>}
           </h2>
-          <p className="text-xs text-muted-foreground">{description}</p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {description}
+          </p>
         </div>
       </header>
       <div className="flex min-w-0 flex-col gap-4">{children}</div>
@@ -274,13 +273,14 @@ function mapAliasProbeChecks(
 }
 
 function AliasProbeStatusIcon({ status }: { status: AliasProbeUiStatus }) {
+  // Pending is a still mark: the dialog's one spinner sits in its status line.
   if (status === 'pending') {
-    return <Spinner size={16} className="text-muted-foreground" aria-hidden />
+    return <CircleDashed className="size-4 text-subtle" aria-hidden />
   }
   if (status === 'valid') {
-    return <CheckCircle2 className="size-4 text-primary" aria-hidden />
+    return <CheckCircle2 className="size-4 text-success" aria-hidden />
   }
-  return <XCircle className="size-4 text-destructive" aria-hidden />
+  return <XCircle className="size-4 text-danger" aria-hidden />
 }
 
 function aliasProbeProgressValue(status: AliasProbeUiStatus): number {
@@ -644,7 +644,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
   return (
     <div className="flex flex-col">
       <AdminTopbar
-        title="Lightning Address"
+        title="Lightning address"
         type="subpage"
         onBack={() => router.push('/admin/addresses')}
       />
@@ -662,8 +662,15 @@ export default function AdminAddressEditPage({ params }: PageProps) {
           const isNotFound =
             !error || (error instanceof ApiClientError && error.status === 404)
           return (
-            <div className="space-y-3 py-12 text-center">
-              <p className="text-muted-foreground">
+            <div className="flex flex-col items-center gap-4 px-4 py-16 text-center">
+              <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                {isNotFound ? (
+                  <SearchX className="size-5" aria-hidden />
+                ) : (
+                  <AlertTriangle className="size-5" aria-hidden />
+                )}
+              </span>
+              <p className="text-sm text-muted-foreground">
                 {isNotFound
                   ? 'Address not found.'
                   : 'Couldn’t load this address. Please try again.'}
@@ -701,7 +708,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
           )
 
           return (
-            <div className="space-y-6 px-4 pb-6 pt-2 sm:px-6">
+            <div className="animate-fade space-y-6 px-4 pb-8 pt-2 sm:px-6">
               {/* Centered address hero — the address now leads the page content
               (mirroring the /admin dashboard's centered display) instead of
               sitting in the navbar. */}
@@ -715,7 +722,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                     {data.ownerPubkey ? (
                       <Link
                         href={`/admin/users/${encodeURIComponent(data.ownerPubkey)}`}
-                        className="font-mono text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        className="rounded-md font-mono text-foreground underline-offset-4 transition-colors hover:text-tone-light hover:underline"
                         title={`View ${truncateNpub(data.ownerPubkey)} user profile`}
                         aria-label={`View user profile for ${truncateNpub(data.ownerPubkey)}`}
                       >
@@ -749,7 +756,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
               >
                 <TabsList
                   aria-label="Address sections"
-                  className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-border bg-transparent p-0"
+                  className="w-full justify-start overflow-x-auto"
                 >
                   <TabsTrigger value="setup" className={TAB_TRIGGER_CLASS}>
                     <Settings2 aria-hidden />
@@ -771,7 +778,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                       value="danger"
                       className={cn(
                         TAB_TRIGGER_CLASS,
-                        'data-[state=active]:border-destructive data-[state=active]:text-destructive'
+                        'data-[state=active]:text-danger data-[state=active]:after:bg-danger'
                       )}
                     >
                       <AlertTriangle aria-hidden />
@@ -785,24 +792,22 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                   <SetupSection
                     icon={Zap}
                     title="Wallet"
-                    description={`Where lightning payments sent to ${fullAddress} end up.`}
+                    description={`Where Lightning payments sent to ${fullAddress} end up.`}
                   >
                     {/* Owner sees the editable configuration; an admin viewing
                     someone else's address gets a read-only summary. */}
                     {!isOwner ? (
-                      <div className="rounded-xl border border-border bg-card">
-                        <div className="flex flex-col gap-0.5 px-5 py-4">
-                          <span className="text-xs uppercase tracking-wider text-muted-foreground">
-                            Mode
-                          </span>
-                          <span className="text-sm font-medium">
+                      <div className="lw-card rounded-2xl">
+                        <div className="flex flex-col gap-1.5 px-5 py-4">
+                          <span className="lw-label">Mode</span>
+                          <span className="text-base font-semibold leading-tight">
                             {MODE_DESCRIPTIONS[persistedMode].label}
                           </span>
-                          <span className="text-xs text-muted-foreground">
+                          <span className="text-[13px] text-muted-foreground">
                             {MODE_DESCRIPTIONS[persistedMode].help}
                           </span>
                         </div>
-                        <div className="border-t border-border/60 px-5 py-4 text-sm">
+                        <div className="border-t px-5 py-4 text-sm lw-hairline">
                           {persistedMode === 'ALIAS' ||
                           persistedMode === 'PROXY_ALIAS' ? (
                             <div className="flex items-center gap-2 text-muted-foreground">
@@ -810,7 +815,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                 className="size-4 shrink-0"
                                 aria-hidden
                               />
-                              <span className="font-mono break-all text-foreground">
+                              <span className="break-all font-mono text-foreground">
                                 {data.address.redirect ?? '—'}
                               </span>
                             </div>
@@ -842,18 +847,25 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                       <Collapsible
                         open={modeOpen}
                         onOpenChange={setModeOpen}
-                        className="overflow-hidden rounded-xl border border-border bg-card"
+                        className="lw-card overflow-hidden rounded-2xl"
                         id="address-mode-settings"
                       >
-                        <div className="flex items-center gap-3 px-5 py-3">
+                        <div className="flex flex-wrap items-center gap-3 px-4 py-4 sm:px-5">
                           {/* The mode at a glance: its own icon, its name, and
                           where the money actually goes. `key` replays the fade
                           when the mode changes, so a save reads as a change. */}
                           <div
                             key={data.address.mode}
-                            className="flex min-w-0 flex-1 animate-field-in items-center gap-3 motion-reduce:animate-none"
+                            className="flex min-w-0 flex-1 basis-full animate-field-in items-center gap-3 sm:basis-0"
                           >
-                            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/70 text-muted-foreground ring-1 ring-border/60 transition-colors">
+                            <span
+                              className={cn(
+                                'flex size-11 shrink-0 items-center justify-center rounded-full',
+                                data.address.mode === 'IDLE'
+                                  ? 'bg-white/8 text-muted-foreground'
+                                  : 'bg-primary/16 text-tone-light'
+                              )}
+                            >
                               {React.createElement(
                                 MODE_DESCRIPTIONS[data.address.mode].icon,
                                 { className: 'size-5', 'aria-hidden': true }
@@ -866,13 +878,13 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                               {(data.address.mode === 'ALIAS' ||
                                 data.address.mode === 'PROXY_ALIAS') &&
                                 data.address.redirect && (
-                                  <span className="truncate font-mono text-xs text-muted-foreground">
+                                  <span className="truncate font-mono text-[13px] text-muted-foreground">
                                     → {data.address.redirect}
                                   </span>
                                 )}
                               {data.address.mode === 'CUSTOM_NWC' &&
                                 boundWallet && (
-                                  <span className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                                  <span className="flex items-center gap-1.5 truncate text-[13px] text-muted-foreground">
                                     {boundWallet.name}
                                     <WalletBalanceInline
                                       connectionString={
@@ -891,16 +903,14 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                 asChild
                                 variant="outline"
                                 size="sm"
-                                className="shrink-0 gap-1.5"
+                                className="shrink-0"
                               >
                                 <Link
                                   href={`/admin/remote-wallets/${boundWallet.id}`}
                                   aria-label={`View remote wallet ${boundWallet.name}`}
                                 >
                                   <Wallet className="size-3.5" aria-hidden />
-                                  <span className="hidden sm:inline">
-                                    View wallet
-                                  </span>
+                                  <span>View wallet</span>
                                   <ExternalLink
                                     className="size-3.5"
                                     aria-hidden
@@ -917,7 +927,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                             <div className="flex shrink-0 items-center gap-2">
                               <Button
                                 type="button"
-                                variant="secondary"
+                                variant="ghost"
                                 size="sm"
                                 disabled={saving}
                                 onClick={cancelModeEdit}
@@ -927,7 +937,6 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                               <Button
                                 type="submit"
                                 form={MODE_FORM_ID}
-                                variant="theme"
                                 size="sm"
                                 disabled={saveDisabled}
                               >
@@ -940,7 +949,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                           ) : (
                             <CollapsibleTrigger asChild>
                               <Button
-                                variant="outline"
+                                variant="secondary"
                                 size="sm"
                                 className="shrink-0"
                               >
@@ -949,11 +958,11 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                             </CollapsibleTrigger>
                           )}
                         </div>
-                        <CollapsibleContent className="overflow-hidden border-t border-border/60 data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
+                        <CollapsibleContent className="overflow-hidden border-t lw-hairline data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
                           <form
                             id={MODE_FORM_ID}
                             onSubmit={handleModeSubmit}
-                            className="flex flex-col gap-4 p-5"
+                            className="flex flex-col gap-5 p-4 sm:p-5"
                           >
                             <RadioGroup
                               value={mode}
@@ -970,9 +979,10 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                     key={option}
                                     htmlFor={`mode-${option}`}
                                     className={cn(
-                                      'flex cursor-pointer items-start gap-3 rounded-lg border border-input p-3 transition-colors hover:bg-muted/40',
-                                      isActive &&
-                                        'border-primary bg-primary/5 hover:bg-primary/5'
+                                      'flex min-h-14 cursor-pointer items-start gap-3 rounded-xl p-3.5 transition-colors',
+                                      isActive
+                                        ? 'lw-tint'
+                                        : 'bg-white/5 inset-ring inset-ring-border hover:bg-white/8'
                                     )}
                                   >
                                     <RadioGroupItem
@@ -980,19 +990,23 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                       value={option}
                                       className="mt-0.5"
                                     />
-                                    <div className="flex flex-col gap-0.5">
-                                      <span className="flex items-center gap-1.5 text-sm font-medium">
+                                    <div className="flex flex-col gap-1">
+                                      <span className="flex items-center gap-1.5 text-[15px] font-semibold leading-tight text-foreground">
                                         {React.createElement(
                                           MODE_DESCRIPTIONS[option].icon,
                                           {
-                                            className:
-                                              'size-3.5 text-muted-foreground',
+                                            className: cn(
+                                              'size-4',
+                                              isActive
+                                                ? 'text-tone-light'
+                                                : 'text-muted-foreground'
+                                            ),
                                             'aria-hidden': true
                                           }
                                         )}
                                         {MODE_DESCRIPTIONS[option].label}
                                       </span>
-                                      <span className="text-xs text-muted-foreground">
+                                      <span className="text-[13px] font-normal leading-snug text-muted-foreground">
                                         {MODE_DESCRIPTIONS[option].help}
                                       </span>
                                     </div>
@@ -1007,7 +1021,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                             {(mode === 'ALIAS' || mode === 'PROXY_ALIAS') && (
                               <div
                                 key={mode}
-                                className="animate-field-in space-y-2 motion-reduce:animate-none"
+                                className="animate-field-in space-y-2"
                               >
                                 <Label htmlFor="redirect">Redirect to</Label>
                                 <LightningAddressInput
@@ -1020,12 +1034,16 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                   onChange={setRedirect}
                                 />
                                 {aliasInvalid && (
-                                  <p className="text-xs text-destructive">
-                                    Enter a valid lightning address.
+                                  <p className="flex items-center gap-1.5 text-[13px] text-danger">
+                                    <AlertTriangle
+                                      className="size-3.5 shrink-0"
+                                      aria-hidden
+                                    />
+                                    Enter a valid Lightning address.
                                   </p>
                                 )}
                                 {mode === 'PROXY_ALIAS' && (
-                                  <p className="text-xs text-muted-foreground">
+                                  <p className="text-[13px] leading-relaxed text-muted-foreground">
                                     LaWallet receives the payer invoice first,
                                     then requests and pays the destination
                                     invoice in the background. This requires the
@@ -1038,7 +1056,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                             {mode === 'CUSTOM_NWC' && (
                               <div
                                 key={mode}
-                                className="animate-field-in space-y-4 motion-reduce:animate-none"
+                                className="animate-field-in space-y-4"
                               >
                                 {data.wallets.length > 0 ? (
                                   <div className="space-y-2">
@@ -1046,7 +1064,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                       Use wallet
                                     </Label>
                                     {data.address.isPrimary && (
-                                      <p className="text-xs text-muted-foreground">
+                                      <p className="text-[13px] text-muted-foreground">
                                         The selected wallet becomes the account
                                         primary wallet.
                                       </p>
@@ -1086,7 +1104,11 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                       </SelectContent>
                                     </Select>
                                     {customMissing && (
-                                      <p className="text-xs text-destructive">
+                                      <p className="flex items-center gap-1.5 text-[13px] text-danger">
+                                        <AlertTriangle
+                                          className="size-3.5 shrink-0"
+                                          aria-hidden
+                                        />
                                         Pick a wallet to continue.
                                       </p>
                                     )}
@@ -1094,13 +1116,13 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                                 ) : (
                                   // No wallets yet — wallets are created on the
                                   // Remote Wallets page, so point the user there.
-                                  <p className="text-xs text-muted-foreground">
+                                  <p className="text-[13px] text-muted-foreground">
                                     You don&apos;t have any wallets yet.{' '}
                                     <Link
                                       href="/admin/remote-wallets"
-                                      className="underline"
+                                      className="rounded-md text-tone-light underline-offset-4 hover:underline"
                                     >
-                                      Add one on the Remote Wallets page
+                                      Add one on the Remote wallets page
                                     </Link>{' '}
                                     first.
                                   </p>
@@ -1151,7 +1173,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                     icon={CircleDollarSign}
                     title="USDT on Polygon"
                     badge="UMA"
-                    description="Receive USDT on this lightning address. Wallets that settle on-chain (Tether Wallet, LaWallet) pay your Polygon address instead of a lightning invoice."
+                    description="Receive USDT on this Lightning address. Wallets that settle on-chain (Tether Wallet, LaWallet) pay your Polygon address instead of a Lightning invoice."
                   >
                     <Bip353ValueCard
                       key={data.address.usdtPolygonAddress ?? ''}
@@ -1177,7 +1199,7 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                     icon={Sparkles}
                     title="BOLT12 offer"
                     badge="BIP-353"
-                    description="A static, reusable lightning offer from your own node — payers fetch invoices over lightning, with no web server in between."
+                    description="A static, reusable Lightning offer from your own node — payers fetch invoices over Lightning, with no web server in between."
                   >
                     <Bip353ValueCard
                       key={data.address.bolt12Offer ?? ''}
@@ -1212,17 +1234,20 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                 {/* ── Danger ───────────────────────────────────────────── */}
                 {isOwner && (
                   <TabsContent value="danger" className={TAB_CONTENT_CLASS}>
-                    <div className="overflow-hidden rounded-xl border border-destructive/40 bg-destructive/[0.03]">
-                      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="flex gap-3">
-                          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive ring-1 ring-destructive/20">
+                    <div className="lw-tint lw-tint-danger overflow-hidden rounded-3xl">
+                      <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-7">
+                        <div className="flex gap-4">
+                          <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-danger/14 text-danger">
                             <Trash2 className="size-5" aria-hidden />
                           </span>
-                          <div className="flex flex-col gap-1">
-                            <h3 className="text-sm font-semibold">
+                          <div className="flex flex-col gap-1.5">
+                            <span className="lw-label text-danger">
+                              Danger zone
+                            </span>
+                            <h3 className="text-base font-semibold leading-tight tracking-tight">
                               Delete this address
                             </h3>
-                            <p className="text-xs text-muted-foreground">
+                            <p className="max-w-prose text-[13px] leading-relaxed text-muted-foreground">
                               Permanently removes{' '}
                               <span className="font-mono text-foreground">
                                 {fullAddress}
@@ -1234,12 +1259,11 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                         </div>
                         <Button
                           variant="destructive"
-                          size="sm"
                           disabled={deleting}
                           onClick={() => setDeleteOpen(true)}
-                          className="shrink-0 self-start"
+                          className="shrink-0 self-start sm:self-center"
                         >
-                          <Trash2 className="mr-2 size-4" />
+                          <Trash2 aria-hidden />
                           Delete address
                         </Button>
                       </div>
@@ -1270,9 +1294,11 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                               event.preventDefault()
                               handleDelete()
                             }}
-                            className="bg-destructive text-white hover:bg-destructive/90"
+                            className={buttonVariants({
+                              variant: 'destructive'
+                            })}
                           >
-                            {deleting && <Spinner size={16} className="mr-2" />}
+                            {deleting && <Spinner size={16} />}
                             Delete
                           </AlertDialogAction>
                         </AlertDialogFooter>
@@ -1311,13 +1337,13 @@ export default function AdminAddressEditPage({ params }: PageProps) {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-3">
+          <div className="lw-inset flex flex-col rounded-2xl px-4">
             {ALIAS_PROBE_CHECKS.map(checkMeta => {
               const check = aliasProbeChecks[checkMeta.key]
               return (
                 <div
                   key={checkMeta.key}
-                  className="rounded-md border border-border bg-card p-3"
+                  className="border-b py-3.5 lw-hairline last:border-b-0"
                 >
                   <div className="flex items-start gap-3">
                     <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center">
@@ -1325,12 +1351,14 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-3">
-                        <p className="text-sm font-medium">{checkMeta.label}</p>
+                        <p className="font-mono text-sm font-medium">
+                          {checkMeta.label}
+                        </p>
                         <span
                           className={cn(
-                            'text-xs text-muted-foreground',
-                            check.status === 'valid' && 'text-primary',
-                            check.status === 'invalid' && 'text-destructive'
+                            'text-xs font-semibold text-muted-foreground',
+                            check.status === 'valid' && 'text-success',
+                            check.status === 'invalid' && 'text-danger'
                           )}
                         >
                           {check.status === 'pending'
@@ -1340,16 +1368,16 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                               : 'Unsupported'}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <p className="mt-1 text-[13px] leading-snug text-muted-foreground">
                         {check.message || checkMeta.description}
                       </p>
                       <Progress
                         value={aliasProbeProgressValue(check.status)}
                         aria-label={`${checkMeta.label} validation progress`}
                         className={cn(
-                          'mt-3 h-1.5',
-                          check.status === 'pending' && '[&>div]:animate-pulse',
-                          check.status === 'invalid' && '[&>div]:bg-destructive'
+                          'mt-3 h-1 bg-white/8',
+                          check.status === 'valid' && '[&>div]:bg-success',
+                          check.status === 'invalid' && '[&>div]:bg-danger'
                         )}
                       />
                     </div>
@@ -1359,31 +1387,35 @@ export default function AdminAddressEditPage({ params }: PageProps) {
             })}
           </div>
 
-          {aliasProbePhase === 'blocked' && (
-            <div className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm">
-              <AlertTriangle
-                className="mt-0.5 size-4 shrink-0 text-destructive"
-                aria-hidden
-              />
-              <p className="text-destructive">
-                LUD-16 did not pass, so this alias cannot be saved.
-              </p>
+          {aliasProbePhase === 'checking' && (
+            <div className="flex items-center gap-3 rounded-xl bg-white/5 px-4 py-3 text-sm text-muted-foreground">
+              <Spinner size={16} aria-hidden />
+              Checking the alias target…
             </div>
+          )}
+
+          {aliasProbePhase === 'blocked' && (
+            <Alert variant="destructive">
+              <XCircle className="size-4" aria-hidden />
+              <AlertDescription>
+                LUD-16 did not pass, so this alias cannot be saved.
+              </AlertDescription>
+            </Alert>
           )}
 
           {aliasProbePhase === 'warnings' && (
-            <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <p>
+            <Alert variant="warning" role="status">
+              <AlertTriangle className="size-4" aria-hidden />
+              <AlertDescription>
                 {aliasProbeHasOptionalWarnings
                   ? 'LUD-16 passed. The optional capability warnings above will not block forwarding.'
                   : 'Validation passed, but the save did not complete. You can try again.'}
-              </p>
-            </div>
+              </AlertDescription>
+            </Alert>
           )}
 
           {aliasProbePhase === 'saving' && (
-            <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
+            <div className="flex items-center gap-3 rounded-xl bg-white/5 px-4 py-3 text-sm text-muted-foreground">
               <Spinner size={16} aria-hidden />
               Saving alias redirect…
             </div>
@@ -1411,7 +1443,6 @@ export default function AdminAddressEditPage({ params }: PageProps) {
                 </Button>
                 <Button
                   type="button"
-                  variant="theme"
                   disabled={saving}
                   onClick={saveAfterAliasProbeWarnings}
                 >

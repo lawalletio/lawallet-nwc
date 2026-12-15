@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { CheckCircle2, Clock, ExternalLink, XCircle } from 'lucide-react'
+import { Check, CircleAlert, Clock, ExternalLink, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
 import { ScreenHeader } from '@/components/wallet/shared/screen-header'
@@ -74,6 +74,11 @@ const PROVIDER_NAMES: Record<Provider, string> = {
 const DEST_RE = /^(\d{22}|[a-zA-Z0-9.-]{6,20})$/
 const CBU_RE = /^\d{22}$/
 const POLL_MS = 5_000
+
+// The kit's field: a quiet label above, a one-line message with an icon below.
+const FIELD_LABEL = 'block text-[13px] font-medium text-muted-foreground'
+const FIELD_MESSAGE = 'flex animate-fade items-start gap-1.5 text-[13px]'
+const FIELD_MESSAGE_ICON = 'mt-0.5 size-3.5 shrink-0'
 
 /** Debounced copy of `value`. */
 function useDebounced<T>(value: T, ms: number): T {
@@ -307,62 +312,66 @@ export function CashOutScreen() {
   }
 
   if (step === 'status' && swap) {
-    const Icon =
-      swap.status === 'COMPLETED'
-        ? CheckCircle2
-        : swap.status === 'FAILED' ||
-            swap.status === 'EXPIRED' ||
-            swap.status === 'CANCELED'
-          ? XCircle
-          : Clock
+    const failed =
+      swap.status === 'FAILED' ||
+      swap.status === 'EXPIRED' ||
+      swap.status === 'CANCELED'
+    const Icon = swap.status === 'COMPLETED' ? Check : failed ? X : Clock
     return (
-      <div className="flex flex-1 flex-col items-center gap-4 px-4 py-10 text-center">
-        <Icon
-          className={cn(
-            'size-14',
-            swap.status === 'COMPLETED' && 'text-emerald-500',
-            (swap.status === 'FAILED' ||
-              swap.status === 'EXPIRED' ||
-              swap.status === 'CANCELED') &&
-              'text-destructive',
-            swap.status === 'PENDING' && 'text-muted-foreground'
-          )}
-        />
-        <h2 className="text-xl font-semibold">
-          {t.cashOut.status[swap.status]}
-        </h2>
-        <p className="text-sm text-muted-foreground max-w-xs">
-          {swap.status === 'COMPLETED'
-            ? t.cashOut.completedBody
-            : swap.status === 'FAILED'
-              ? t.cashOut.failedBody
-              : swap.status === 'EXPIRED' || swap.status === 'CANCELED'
-                ? t.cashOut.expiredBody
-                : swap.amountUsdt != null
-                  ? t.cashOut.pendingBodyUsdt
-                  : t.cashOut.pendingBody}
-        </p>
-        <p className="text-2xl font-semibold tabular-nums">
-          ARS {swap.amountArs.toLocaleString()}
-        </p>
-        {swap.status === 'PENDING' && <Spinner size={16} />}
-        {swap.receiptUrl && (
-          <a
-            href={swap.receiptUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-sm underline underline-offset-2"
+      <div className="flex min-h-0 flex-1 flex-col px-4">
+        <div className="flex flex-1 animate-fade flex-col items-center justify-center gap-4 py-6 text-center">
+          <span
+            className={cn(
+              'grid size-20 place-items-center rounded-full ring-1 ring-inset',
+              swap.status === 'COMPLETED' &&
+                'animate-success-pop bg-success/14 text-success ring-success/40',
+              failed && 'bg-danger/14 text-danger ring-danger/40',
+              swap.status === 'PENDING' &&
+                'bg-white/8 text-muted-foreground ring-white/10'
+            )}
           >
-            {t.cashOut.receipt} <ExternalLink className="size-3.5" />
-          </a>
-        )}
-        <Button
-          variant="theme"
-          className="mt-4 h-12 w-full max-w-sm"
-          onClick={() => router.replace('/wallet')}
-        >
-          {t.cashOut.done}
-        </Button>
+            <Icon className="size-9" strokeWidth={2.5} aria-hidden />
+          </span>
+          <h2 className="mt-2 text-[28px] font-extrabold leading-tight tracking-tight text-foreground">
+            {t.cashOut.status[swap.status]}
+          </h2>
+          <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
+            {swap.status === 'COMPLETED'
+              ? t.cashOut.completedBody
+              : swap.status === 'FAILED'
+                ? t.cashOut.failedBody
+                : swap.status === 'EXPIRED' || swap.status === 'CANCELED'
+                  ? t.cashOut.expiredBody
+                  : swap.amountUsdt != null
+                    ? t.cashOut.pendingBodyUsdt
+                    : t.cashOut.pendingBody}
+          </p>
+          <p className="lw-balance mt-2 text-4xl text-foreground">
+            <span className="text-xl font-medium text-muted-foreground">
+              ARS
+            </span>{' '}
+            {swap.amountArs.toLocaleString()}
+          </p>
+          {swap.status === 'PENDING' && (
+            <Spinner size={16} className="text-tone-light" />
+          )}
+          {swap.receiptUrl && (
+            <Button asChild variant="link">
+              <a href={swap.receiptUrl} target="_blank" rel="noreferrer">
+                {t.cashOut.receipt} <ExternalLink />
+              </a>
+            </Button>
+          )}
+        </div>
+        <div className="shrink-0 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
+          <Button
+            size="lg"
+            className="w-full"
+            onClick={() => router.replace('/wallet')}
+          >
+            {t.cashOut.done}
+          </Button>
+        </div>
       </div>
     )
   }
@@ -387,197 +396,260 @@ export function CashOutScreen() {
         }`
       ]
     ]
+    const deposit = swap.network !== 'lightning' && !!swap.payinAddress
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-5 px-4 py-6">
-        <section className="flex flex-col items-center gap-2 rounded-3xl border bg-card px-5 py-6 text-center">
-          <span className="text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
-            {t.cashOut.youPay}
-          </span>
-          <div className="flex items-baseline gap-2 tabular-nums">
-            <span className="text-5xl font-semibold">
-              {swap.amountUsdt ?? swap.amountSats.toLocaleString()}
-            </span>
-            <span className="text-lg font-semibold text-muted-foreground">
-              {swap.amountUsdt != null ? 'USDT' : 'sats'}
-            </span>
-          </div>
-        </section>
-        <dl className="flex flex-col gap-3 rounded-xl border p-4 text-sm">
-          {rows.map(([k, v]) => (
-            <div key={k} className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">{k}</dt>
-              <dd className="text-right font-medium break-all">{v}</dd>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
+        <div className="min-h-0 flex-1 animate-fade space-y-4 overflow-y-auto overscroll-y-contain pb-4">
+          <section className="flex flex-col items-center gap-3 px-2 pb-4 pt-6 text-center">
+            <span className="lw-label">{t.cashOut.youPay}</span>
+            <div className="flex flex-wrap items-baseline justify-center gap-x-2">
+              <span className="lw-balance text-[clamp(2.75rem,14vw,3.75rem)] text-foreground">
+                {swap.amountUsdt ?? swap.amountSats.toLocaleString()}
+              </span>
+              <span className="text-xl font-medium text-muted-foreground">
+                {swap.amountUsdt != null ? 'USDT' : 'sats'}
+              </span>
             </div>
-          ))}
-        </dl>
-        {swap.network !== 'lightning' && swap.payinAddress ? (
-          <section className="rounded-3xl border bg-card px-4 py-5">
-            <SwapDeposit swap={swap} labels={t.cashOut.onchain} />
-            {swap.expiresAt && (
-              <p className="mt-3 text-center text-xs text-muted-foreground">
-                {t.cashOut.sendBefore(
-                  new Date(swap.expiresAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  })
-                )}
-              </p>
-            )}
-            <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-              <Spinner size={12} /> {t.cashOut.waitingTx}
-            </p>
           </section>
-        ) : (
-          <Button
-            variant="theme"
-            className="mt-auto h-12"
-            disabled={busy}
-            onClick={pay}
-          >
-            {busy ? (
-              <>
-                <Spinner size={16} /> {t.cashOut.paying}
-              </>
-            ) : (
-              t.cashOut.pay(swap.amountSats.toLocaleString())
-            )}
-          </Button>
+          <dl className="lw-card rounded-3xl px-4 py-1 text-[15px]">
+            {rows.map(([k, v]) => (
+              <div
+                key={k}
+                className="flex justify-between gap-4 border-t py-3 lw-hairline first:border-t-0"
+              >
+                <dt className="shrink-0 text-muted-foreground">{k}</dt>
+                <dd className="break-all text-right font-medium tabular-nums text-foreground">
+                  {v}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {deposit && (
+            // The deposit is about one network, so it takes that network's tone.
+            <section
+              data-tone={isUsdtNetwork(swap.network) ? 'usdt' : 'btc'}
+              className="lw-card rounded-3xl px-4 py-5"
+            >
+              <SwapDeposit swap={swap} labels={t.cashOut.onchain} />
+              {swap.expiresAt && (
+                <p className="mt-4 text-center text-[13px] tabular-nums text-muted-foreground">
+                  {t.cashOut.sendBefore(
+                    new Date(swap.expiresAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })
+                  )}
+                </p>
+              )}
+              <p className="mt-3 flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
+                <Spinner size={12} className="text-tone-light" />{' '}
+                {t.cashOut.waitingTx}
+              </p>
+            </section>
+          )}
+        </div>
+        {!deposit && (
+          <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline">
+            <Button size="lg" className="w-full" disabled={busy} onClick={pay}>
+              {busy ? (
+                <>
+                  <Spinner size={16} className="text-current" />{' '}
+                  {t.cashOut.paying}
+                </>
+              ) : (
+                t.cashOut.pay(swap.amountSats.toLocaleString())
+              )}
+            </Button>
+          </div>
         )}
       </div>
     )
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-6">
-      <div className="space-y-1.5">
-        <Label htmlFor="cash-out-amount">{t.cashOut.amountLabel}</Label>
-        <Input
-          id="cash-out-amount"
-          inputMode="decimal"
-          placeholder={t.cashOut.amountPlaceholder}
-          value={amount}
-          onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
-        />
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
+      <div className="-mx-1 min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-1 pb-4 pt-2">
+        <div className="space-y-2">
+          <Label htmlFor="cash-out-amount" className={FIELD_LABEL}>
+            {t.cashOut.amountLabel}
+          </Label>
+          <div className="relative">
+            <Input
+              id="cash-out-amount"
+              inputMode="decimal"
+              placeholder={t.cashOut.amountPlaceholder}
+              value={amount}
+              onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
+              className="pr-14 tabular-nums"
+            />
+            <span
+              aria-hidden
+              className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-xs text-subtle"
+            >
+              ARS
+            </span>
+          </div>
+        </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="cash-out-destination">
-          {t.cashOut.destinationLabel}
-        </Label>
-        <Input
-          id="cash-out-destination"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder={t.cashOut.destinationPlaceholder}
-          value={destination}
-          onChange={e => setDestination(e.target.value)}
-          aria-invalid={dest !== '' && !destValid}
-        />
-        {dest !== '' && !destValid && (
-          <p className="text-xs text-destructive">
-            {t.cashOut.destinationInvalid}
-          </p>
-        )}
-        {lookup.status === 'loading' && (
-          <p className="text-xs text-muted-foreground">{t.cashOut.lookingUp}</p>
-        )}
-        {lookup.status === 'missing' && (
-          <p className="text-xs text-destructive">{t.cashOut.notFound}</p>
-        )}
-        {lookup.status === 'found' && (
-          <p className="text-xs text-muted-foreground">
-            {lookup.data.owners[0]?.name} · {t.cashOut.bank(lookup.data.bank)}
-          </p>
-        )}
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="cash-out-holder">{t.cashOut.holderLabel}</Label>
-        <Input
-          id="cash-out-holder"
-          value={holderName}
-          onChange={e => setHolderName(e.target.value)}
-        />
-      </div>
-
-      {debouncedAmount > 0 && (
-        <NetworkPicker
-          network={network}
-          onNetwork={n => {
-            setNetwork(n)
-            // On-chain is Bull Bitcoin only, USDT is Wapu only; pick it.
-            if (n === 'bitcoin') setProvider('bullbitcoin')
-            if (isUsdtNetwork(n)) setProvider('wapu')
-          }}
-          payjoin={payjoin}
-          onPayjoin={setPayjoin}
-          usdt={wapuEnabled}
-          labels={t.cashOut.onchain}
-        />
-      )}
-
-      {debouncedAmount > 0 && (
-        <fieldset className="space-y-2">
-          <legend className="mb-1.5 text-sm font-medium">
-            {t.cashOut.providerLabel}
-          </legend>
-          {!quotes && (
-            <p className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Spinner size={12} /> {t.cashOut.quoting}
+        <div className="space-y-2">
+          <Label htmlFor="cash-out-destination" className={FIELD_LABEL}>
+            {t.cashOut.destinationLabel}
+          </Label>
+          <Input
+            id="cash-out-destination"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={t.cashOut.destinationPlaceholder}
+            value={destination}
+            onChange={e => setDestination(e.target.value)}
+            aria-invalid={dest !== '' && !destValid}
+          />
+          {dest !== '' && !destValid && (
+            <p className={cn(FIELD_MESSAGE, 'text-danger')}>
+              <CircleAlert className={FIELD_MESSAGE_ICON} aria-hidden />
+              {t.cashOut.destinationInvalid}
             </p>
           )}
-          {quotes?.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              {t.cashOut.noProviders}
+          {lookup.status === 'loading' && (
+            <p className={cn(FIELD_MESSAGE, 'text-muted-foreground')}>
+              <Spinner size={12} className="mt-0.5 shrink-0 text-current" />
+              {t.cashOut.lookingUp}
             </p>
           )}
-          {quotes?.map(q => {
-            const blocker = providerBlocker(q)
-            const active = provider === q.provider
-            return (
-              <button
-                key={q.provider}
-                type="button"
-                disabled={blocker !== null}
-                aria-pressed={active}
-                onClick={() => setProvider(q.provider)}
-                className={cn(
-                  'flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left text-sm transition-colors disabled:opacity-50',
-                  active && 'border-primary bg-primary/5'
-                )}
-              >
-                <span className="font-medium">
-                  {PROVIDER_NAMES[q.provider]}
-                </span>
-                <span className="text-muted-foreground tabular-nums">
-                  {blocker ??
-                    (usdt
-                      ? usdtQuote?.usdt
-                        ? t.cashOut.quoteUsdt(String(usdtQuote.usdt))
-                        : t.cashOut.quoting
-                      : t.cashOut.quoteSats((q.sats ?? 0).toLocaleString()))}
-                </span>
-              </button>
-            )
-          })}
-        </fieldset>
-      )}
+          {lookup.status === 'missing' && (
+            <p className={cn(FIELD_MESSAGE, 'text-danger')}>
+              <CircleAlert className={FIELD_MESSAGE_ICON} aria-hidden />
+              {t.cashOut.notFound}
+            </p>
+          )}
+          {lookup.status === 'found' && (
+            <p className={cn(FIELD_MESSAGE, 'text-muted-foreground')}>
+              <Check
+                className={cn(FIELD_MESSAGE_ICON, 'text-success')}
+                aria-hidden
+              />
+              <span>
+                {lookup.data.owners[0]?.name} ·{' '}
+                {t.cashOut.bank(lookup.data.bank)}
+              </span>
+            </p>
+          )}
+        </div>
 
-      <Button
-        variant="theme"
-        className="mt-auto h-12"
-        disabled={!canContinue || busy}
-        onClick={createOrder}
-      >
-        {busy ? (
-          <>
-            <Spinner size={16} /> {t.cashOut.creating}
-          </>
-        ) : (
-          t.cashOut.continue
+        <div className="space-y-2">
+          <Label htmlFor="cash-out-holder" className={FIELD_LABEL}>
+            {t.cashOut.holderLabel}
+          </Label>
+          <Input
+            id="cash-out-holder"
+            value={holderName}
+            onChange={e => setHolderName(e.target.value)}
+          />
+        </div>
+
+        {debouncedAmount > 0 && (
+          <NetworkPicker
+            network={network}
+            onNetwork={n => {
+              setNetwork(n)
+              // On-chain is Bull Bitcoin only, USDT is Wapu only; pick it.
+              if (n === 'bitcoin') setProvider('bullbitcoin')
+              if (isUsdtNetwork(n)) setProvider('wapu')
+            }}
+            payjoin={payjoin}
+            onPayjoin={setPayjoin}
+            usdt={wapuEnabled}
+            labels={t.cashOut.onchain}
+          />
         )}
-      </Button>
+
+        {debouncedAmount > 0 && (
+          <fieldset className="animate-fade space-y-2">
+            <legend className={cn(FIELD_LABEL, 'mb-2')}>
+              {t.cashOut.providerLabel}
+            </legend>
+            {!quotes && (
+              <p className={cn(FIELD_MESSAGE, 'text-muted-foreground')}>
+                <Spinner size={12} className="mt-0.5 shrink-0 text-current" />{' '}
+                {t.cashOut.quoting}
+              </p>
+            )}
+            {quotes?.length === 0 && (
+              <p className={cn(FIELD_MESSAGE, 'text-muted-foreground')}>
+                {t.cashOut.noProviders}
+              </p>
+            )}
+            {quotes?.map(q => {
+              const blocker = providerBlocker(q)
+              const active = provider === q.provider
+              return (
+                <button
+                  key={q.provider}
+                  type="button"
+                  disabled={blocker !== null}
+                  aria-pressed={active}
+                  onClick={() => setProvider(q.provider)}
+                  className={cn(
+                    'flex min-h-14 w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-[15px] transition-[background-color,transform,translate,scale,rotate] active:scale-[0.985] active:duration-80 disabled:pointer-events-none disabled:opacity-50',
+                    active
+                      ? 'lw-tint'
+                      : 'bg-white/5 ring-1 ring-inset ring-input hover:bg-white/8'
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'grid size-5 shrink-0 place-items-center rounded-full',
+                      active
+                        ? 'bg-primary text-primary-foreground'
+                        : 'ring-1 ring-inset ring-input'
+                    )}
+                  >
+                    {active && <Check className="size-3" strokeWidth={3} />}
+                  </span>
+                  <span className="flex-1 font-medium text-foreground">
+                    {PROVIDER_NAMES[q.provider]}
+                  </span>
+                  <span
+                    className={cn(
+                      'text-right tabular-nums',
+                      active
+                        ? 'font-medium text-foreground'
+                        : 'text-muted-foreground'
+                    )}
+                  >
+                    {blocker ??
+                      (usdt
+                        ? usdtQuote?.usdt
+                          ? t.cashOut.quoteUsdt(String(usdtQuote.usdt))
+                          : t.cashOut.quoting
+                        : t.cashOut.quoteSats((q.sats ?? 0).toLocaleString()))}
+                  </span>
+                </button>
+              )
+            })}
+          </fieldset>
+        )}
+      </div>
+
+      <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline">
+        <Button
+          size="lg"
+          className="w-full"
+          disabled={!canContinue || busy}
+          onClick={createOrder}
+        >
+          {busy ? (
+            <>
+              <Spinner size={16} className="text-current" />{' '}
+              {t.cashOut.creating}
+            </>
+          ) : (
+            t.cashOut.continue
+          )}
+        </Button>
+      </div>
     </div>
   )
 }

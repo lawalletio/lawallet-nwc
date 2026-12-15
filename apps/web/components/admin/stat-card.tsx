@@ -1,8 +1,9 @@
 'use client'
 
 import Link from 'next/link'
+import { ArrowUpRight } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
+import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
@@ -17,12 +18,11 @@ interface StatCardProps {
   titleMobile?: string
   value: string | number | undefined
   description?: string
-  badge?: { label: string; variant?: 'default' | 'secondary' | 'outline' }
+  badge?: { label: string; variant?: BadgeProps['variant'] }
   unit?: string
   /**
-   * Short prefix rendered immediately before the value (e.g. a currency
-   * symbol). Useful for sat-denominated stats where a leading "⚡" makes the
-   * unit instantly recognizable without burning a full `unit` suffix slot.
+   * Short text rendered immediately before the value, such as a currency
+   * symbol ("$"). Never an emoji: for sats pass `unit="sats"` instead.
    */
   prefix?: string
   secondary?: string
@@ -30,7 +30,7 @@ interface StatCardProps {
   className?: string
   /**
    * If set, the card renders as a Link to this path and gets a subtle
-   * hover affordance so admins can drill into the full-page view of
+   * hover affordance (a corner arrow, unless a badge takes its place) so admins can drill into the full-page view of
    * whatever the stat summarizes (e.g. the users list behind the
    * "Total users" card).
    */
@@ -51,61 +51,63 @@ export function StatCard({
   href
 }: StatCardProps) {
   const card = (
-    <Card
-      className={cn(
-        '',
-        href &&
-          'transition-colors cursor-pointer hover:bg-accent/40 focus-within:ring-2 focus-within:ring-ring',
-        className
-      )}
-    >
-      <CardContent className="p-3 sm:p-6">
-        <div className="flex flex-col gap-1 sm:gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs sm:text-sm text-muted-foreground truncate">
-              {titleMobile ? (
-                <>
-                  <span className="sm:hidden">{titleMobile}</span>
-                  <span className="hidden sm:inline">{title}</span>
-                </>
-              ) : (
-                title
-              )}
-            </span>
-            {badge && (
-              <Badge variant={badge.variant ?? 'default'}>{badge.label}</Badge>
+    <Card className={cn('h-full', className)}>
+      <CardContent className="flex h-full flex-col gap-2 p-4 sm:gap-3 sm:p-6">
+        <div className="flex min-h-6 items-center justify-between gap-2">
+          {/* Wraps on a phone, where the mono caps of a 3-up grid would cut a
+              two-word label to fragments; one line from sm up. */}
+          <span className="lw-label min-w-0 py-0.5 text-[11px] leading-tight sm:truncate sm:text-xs sm:leading-none">
+            {titleMobile ? (
+              <>
+                <span className="sm:hidden">{titleMobile}</span>
+                <span className="hidden sm:inline">{title}</span>
+              </>
+            ) : (
+              title
             )}
-          </div>
-          {loading ? (
-            <Skeleton className="h-6 sm:h-8 w-20 sm:w-24" />
+          </span>
+          {badge ? (
+            <Badge variant={badge.variant ?? 'secondary'} className="shrink-0">
+              {badge.label}
+            </Badge>
           ) : (
-            <div className="flex items-baseline gap-1">
-              {prefix && (
-                <span className="text-base sm:text-lg text-muted-foreground">
-                  {prefix}
-                </span>
-              )}
-              <span className="text-xl sm:text-2xl font-semibold">
-                {value ?? '—'}
-              </span>
-              {unit && (
-                <span className="text-xs sm:text-sm text-muted-foreground">
-                  {unit}
-                </span>
-              )}
-              {secondary && (
-                <span className="text-xs sm:text-sm text-muted-foreground">
-                  {secondary}
-                </span>
-              )}
-            </div>
-          )}
-          {description && (
-            <p className="hidden sm:block text-sm text-muted-foreground">
-              {description}
-            </p>
+            href && (
+              <ArrowUpRight
+                aria-hidden
+                className="size-4 shrink-0 text-subtle transition-[transform,translate,scale,rotate,color] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground"
+              />
+            )
           )}
         </div>
+        {loading ? (
+          <Skeleton className="h-[29px] w-20 sm:h-[38px] sm:w-28" />
+        ) : (
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            {prefix && (
+              <span className="text-lg font-semibold text-muted-foreground sm:text-2xl">
+                {prefix}
+              </span>
+            )}
+            <span className="lw-balance truncate text-[28px] sm:text-4xl">
+              {value ?? '—'}
+            </span>
+            {unit && (
+              <span className="text-xs font-medium text-muted-foreground sm:text-sm">
+                {unit}
+              </span>
+            )}
+            {secondary && (
+              <span className="text-xs text-muted-foreground sm:text-sm">
+                {secondary}
+              </span>
+            )}
+          </div>
+        )}
+        {description && (
+          <p className="hidden text-sm text-muted-foreground sm:line-clamp-2">
+            {description}
+          </p>
+        )}
       </CardContent>
     </Card>
   )
@@ -115,7 +117,10 @@ export function StatCard({
   // keeps the card filling the grid cell the way it did before.
   if (href) {
     return (
-      <Link href={href} className="block focus-visible:outline-hidden">
+      <Link
+        href={href}
+        className="group block rounded-3xl transition-transform active:scale-[0.985] active:duration-80"
+      >
         {card}
       </Link>
     )

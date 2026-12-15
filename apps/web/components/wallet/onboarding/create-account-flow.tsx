@@ -13,6 +13,12 @@ import { createNsecSigner } from '@/lib/client/nostr-signer'
 import { SecretKeyReveal } from '@/components/shared/secret-key-reveal'
 import { postAuthPath } from '@/lib/client/pending-activation'
 import { useT } from '@/lib/client/i18n'
+import {
+  AuthIntro,
+  AuthScreen,
+  ErrorLine,
+  riseDelay
+} from '@/components/wallet/onboarding/auth-screen'
 
 /**
  * Two-step create-account flow:
@@ -59,30 +65,14 @@ export function CreateAccountFlow() {
   }
 
   return (
-    <div className="flex flex-1 flex-col justify-between py-6">
-      <div className="space-y-6">
-        <div className="space-y-2">
-          <h1 className="text-2xl font-semibold text-foreground">{tc.title}</h1>
-          <p className="text-sm text-muted-foreground">{tc.subtitle}</p>
-        </div>
-
-        <SecretKeyReveal
-          nsec={nsec}
-          disabled={loading}
-          confirmed={confirmed}
-          onConfirmedChange={setConfirmed}
-          confirmLabel={tc.confirmLabel}
-        />
-
-        {error && <p className="text-xs text-destructive">{error}</p>}
-      </div>
-
-      <div className="space-y-3">
+    <AuthScreen
+      actions={
         <Button
           type="button"
+          size="lg"
           onClick={handleContinue}
           disabled={!confirmed || loading}
-          className="w-full h-12"
+          className="w-full"
         >
           {loading ? (
             <>
@@ -93,7 +83,23 @@ export function CreateAccountFlow() {
             t.common.continue
           )}
         </Button>
+      }
+    >
+      <div className="flex flex-col gap-8 pt-6">
+        <AuthIntro title={tc.title} lead={tc.subtitle} />
+
+        <div className="animate-rise" style={riseDelay(2)}>
+          <SecretKeyReveal
+            nsec={nsec}
+            disabled={loading}
+            confirmed={confirmed}
+            onConfirmedChange={setConfirmed}
+            confirmLabel={tc.confirmLabel}
+          />
+        </div>
+
+        {error && <ErrorLine>{error}</ErrorLine>}
       </div>
-    </div>
+    </AuthScreen>
   )
 }

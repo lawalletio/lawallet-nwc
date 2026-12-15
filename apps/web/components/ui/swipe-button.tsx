@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3177-6875
 'use client'
 
 import * as React from 'react'
@@ -20,7 +19,7 @@ const SwipeButton = React.forwardRef<HTMLDivElement, SwipeButtonProps>(
   (
     {
       className,
-      label = 'Swipe to Confirm',
+      label = 'Swipe to confirm',
       activeLabel = 'Zap it',
       loadingLabel = 'Pending',
       onConfirm,
@@ -158,53 +157,53 @@ const SwipeButton = React.forwardRef<HTMLDivElement, SwipeButtonProps>(
     const ThumbIcon = React.useMemo(() => {
       switch (state) {
         case 'loading':
-          return <Loader2 className="size-5 animate-spin text-neutral-900" />
+          return <Loader2 className="size-5 animate-spin" />
         case 'done':
-          return <Check className="size-5 text-neutral-900" />
+          return <Check className="size-5" />
         default:
-          return <ChevronsRight className="size-5 text-neutral-900" />
+          return <ChevronsRight className="size-5" />
       }
     }, [state])
 
+    // Slide to confirm: a glass track, a thumb in the page's tone, and a wash
+    // of the tone that follows it. Everything that moves moves by transform.
     return (
       <div
         ref={ref}
         className={cn(
-          'relative h-[52px] rounded-full border border-border overflow-hidden select-none touch-none',
-          disabled && 'opacity-50 cursor-not-allowed',
+          'lw-glass relative h-[52px] touch-none select-none overflow-hidden rounded-pill',
+          disabled && 'cursor-not-allowed opacity-40',
           className
         )}
         {...props}
       >
-        {/* Background */}
+        {/* The tone, drawn out behind the thumb */}
         <div
           className={cn(
-            'absolute inset-0 transition-colors duration-200',
-            state === 'done' ? 'bg-green-900/30' : 'bg-secondary'
+            'absolute inset-0 bg-primary/24',
+            // Released, it springs back with the thumb instead of snapping.
+            state === 'swiping'
+              ? 'transition-opacity duration-200'
+              : 'transition-[transform,opacity] duration-300 ease-pop',
+            state === 'idle' ? 'opacity-0' : 'opacity-100'
           )}
-        />
-
-        {/* Progress fill */}
-        <div
-          className="absolute inset-y-0 left-0 bg-linear-to-r from-neutral-600 to-neutral-400 transition-none"
           style={{
-            width: `${position + thumbWidth}px`,
-            opacity: state === 'swiping' ? 0.3 : 0
+            transform: `translateX(calc(${position + thumbWidth}px - 100%))`
           }}
         />
 
-        {/* Shimmer animation for idle state */}
-        {state === 'idle' && (
-          <div className="absolute inset-0 overflow-hidden">
-            <div className="absolute inset-0 -translate-x-full animate-[shimmer_2.5s_ease-in-out_infinite] bg-linear-to-r from-transparent via-white/5 to-transparent" />
+        {/* A sheen that invites the slide while the control waits */}
+        {state === 'idle' && !disabled && (
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div className="absolute inset-0 animate-shimmer bg-linear-to-r from-transparent via-white/8 to-transparent" />
           </div>
         )}
 
         {/* Center text */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pl-[52px] pr-4">
           <span
             className={cn(
-              'text-sm font-semibold transition-opacity duration-200',
+              'truncate text-[15px] font-semibold transition-colors',
               state === 'swiping' ? 'text-foreground' : 'text-muted-foreground'
             )}
             style={{
@@ -225,10 +224,10 @@ const SwipeButton = React.forwardRef<HTMLDivElement, SwipeButtonProps>(
         >
           <div
             className={cn(
-              'absolute top-0.5 left-0.5 h-[calc(100%-4px)] w-[48px] flex items-center justify-center rounded-full cursor-grab active:cursor-grabbing',
-              'bg-linear-to-b from-neutral-400 to-neutral-100 border border-neutral-700 shadow-md',
-              state !== 'swiping' && 'transition-all duration-300',
-              state === 'done' && 'bg-linear-to-b from-green-400 to-green-300'
+              'lw-fill absolute left-0.5 top-0.5 flex h-[calc(100%-4px)] w-[48px] cursor-grab items-center justify-center rounded-full active:cursor-grabbing',
+              state !== 'swiping' &&
+                'transition-transform duration-300 ease-pop',
+              disabled && 'cursor-not-allowed active:cursor-not-allowed'
             )}
             style={{ transform: `translateX(${position}px)` }}
             onMouseDown={handleMouseDown}

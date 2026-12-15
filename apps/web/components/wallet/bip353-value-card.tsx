@@ -61,7 +61,7 @@ export function Bip353ValueCard({
 
   if (!enabled && !current) {
     return (
-      <div className="rounded-xl border border-dashed border-border px-5 py-4 text-sm text-muted-foreground">
+      <div className="rounded-2xl border border-dashed border-input px-5 py-4 text-sm text-muted-foreground">
         {unavailable}
       </div>
     )
@@ -82,31 +82,34 @@ export function Bip353ValueCard({
   }
 
   return (
-    <Card className="rounded-xl">
-      <CardContent className="flex flex-col gap-4 p-5">
-        <p className="text-xs text-muted-foreground">
+    <Card className="rounded-2xl">
+      <CardContent className="flex flex-col gap-5 p-5">
+        <p className="text-sm leading-relaxed text-muted-foreground">
           {intro} <span className="font-mono text-foreground">{bip353}</span>.
         </p>
         {current && (
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-sm break-all">{bip353}</span>
+          <div className="lw-inset flex items-center justify-between gap-2 rounded-xl py-0.5 pl-4 pr-0.5">
+            <span className="min-w-0 break-all font-mono text-sm">
+              {bip353}
+            </span>
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label="Copy address"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
               onClick={() => {
                 navigator.clipboard?.writeText(bip353)
                 toast.success('Copied')
               }}
             >
-              <Copy className="size-4" />
+              <Copy />
             </Button>
           </div>
         )}
         {editable ? (
           <form
-            className="flex flex-col gap-2"
+            className="flex flex-col gap-2.5"
             onSubmit={e => {
               e.preventDefault()
               if (trimmed && dirty) void save(trimmed)
@@ -123,10 +126,12 @@ export function Bip353ValueCard({
               className="font-mono"
               disabled={saving}
             />
-            <div className="flex gap-2">
+            {/* Several of these cards share a page, so no card owns the
+                primary fill: the action is glass until the page gives it one. */}
+            <div className="mt-1.5 flex flex-wrap gap-2">
               <Button
                 type="submit"
-                size="sm"
+                variant="secondary"
                 disabled={!trimmed || !dirty || saving}
               >
                 {current ? 'Update' : 'Publish'}
@@ -134,7 +139,6 @@ export function Bip353ValueCard({
               {current && (
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
                   disabled={saving}
                   onClick={() => void save(null)}
@@ -146,7 +150,7 @@ export function Bip353ValueCard({
           </form>
         ) : (
           current && (
-            <p className="font-mono text-xs break-all text-muted-foreground">
+            <p className="break-all rounded-xl bg-white/5 px-4 py-3 font-mono text-xs leading-relaxed text-muted-foreground">
               {current}
             </p>
           )

@@ -1,7 +1,7 @@
 'use client'
 
 import { AlertTriangle, CheckCircle2 } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { humanizeStatus } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
@@ -37,6 +37,15 @@ const TONES: Record<string, Tone> = {
   UNKNOWN: 'pending'
 }
 
+// A state colour always comes with its word (the status) and, for the two
+// outcomes, an icon.
+const BADGE_VARIANT: Record<Tone, BadgeProps['variant']> = {
+  positive: 'success',
+  negative: 'destructive',
+  pending: 'secondary',
+  neutral: 'secondary'
+}
+
 export function forwardingStatusTone(status: string): Tone {
   return TONES[status.toUpperCase()] ?? 'neutral'
 }
@@ -54,16 +63,11 @@ export function ForwardingStatusBadge({
     t.shared.forwarding.statuses
   return (
     <Badge
-      variant={tone === 'negative' ? 'destructive' : 'outline'}
-      className={cn(
-        'shrink-0 text-[10px] [&_svg]:mr-1 [&_svg]:size-3',
-        tone === 'positive' && 'border-primary/30 bg-primary/10 text-primary',
-        tone === 'pending' && 'bg-muted text-muted-foreground',
-        tone === 'neutral' && 'bg-muted text-muted-foreground',
-        className
-      )}
+      variant={BADGE_VARIANT[tone]}
+      className={cn('shrink-0 [&_svg]:size-3', className)}
     >
       {tone === 'positive' ? <CheckCircle2 data-icon="inline-start" /> : null}
+      {tone === 'negative' ? <AlertTriangle data-icon="inline-start" /> : null}
       {statuses[status.toUpperCase()] ?? humanizeStatus(status)}
     </Badge>
   )
@@ -88,10 +92,10 @@ export function ForwardingStatusIcon({
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full',
         size === 8 ? 'size-8' : 'size-10',
-        tone === 'positive' && 'bg-emerald-500/10 text-emerald-500',
-        tone === 'negative' && 'bg-destructive/10 text-destructive',
+        tone === 'positive' && 'bg-success/14 text-success',
+        tone === 'negative' && 'bg-danger/14 text-danger',
         (tone === 'pending' || tone === 'neutral') &&
-          'bg-amber-500/10 text-amber-500'
+          'bg-warning/14 text-warning'
       )}
     >
       {tone === 'positive' ? (
@@ -101,7 +105,7 @@ export function ForwardingStatusIcon({
       ) : (
         <Spinner
           size={size === 8 ? 16 : 24}
-          color="yellow"
+          className="text-warning"
           aria-hidden="true"
         />
       )}
