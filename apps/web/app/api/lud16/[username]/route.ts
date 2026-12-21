@@ -10,6 +10,7 @@ import {
 } from '@/lib/validation/schemas'
 import { validateParams } from '@/lib/validation/middleware'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
+import { isSelfCall } from '@/lib/proxy/self-call'
 import {
   LUD16_MAX_SENDABLE_MSATS,
   LUD16_MIN_SENDABLE_MSATS,
@@ -124,7 +125,9 @@ export const GET = withErrorHandling(
       req: NextRequest,
       { params }: { params: Promise<{ username: string }> }
     ) => {
-      await rateLimit(req, RateLimitPresets.lud16)
+      // This instance's own alias and forwarding lookups share one source
+      // address; see `lib/proxy/self-call.ts`.
+      if (!isSelfCall(req)) await rateLimit(req, RateLimitPresets.lud16)
 
       const { username: _username } = validateParams(
         await params,

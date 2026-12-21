@@ -14,6 +14,7 @@ import {
 } from '@/lib/validation/schemas'
 import { validateQuery } from '@/lib/validation/middleware'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
+import { isSelfCall } from '@/lib/proxy/self-call'
 import {
   LUD16_MAX_SENDABLE_MSATS,
   LUD16_MIN_SENDABLE_MSATS,
@@ -60,7 +61,7 @@ export default async function pay(
   req: NextRequest,
   username: string
 ): Promise<NextResponse> {
-  await rateLimit(req, RateLimitPresets.lud16)
+  if (!isSelfCall(req)) await rateLimit(req, RateLimitPresets.lud16)
 
   const { amount, comment, nostr } = validateQuery(
     req.url,

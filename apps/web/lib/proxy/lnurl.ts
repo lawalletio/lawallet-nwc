@@ -10,6 +10,7 @@ import {
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import { isDestinationInvoiceAmountAcceptable } from './money'
 import { resolveLocalDestination, resolveSelfOrigin } from './local-destination'
+import { selfCallHeaders } from './self-call'
 
 const MAX_RESPONSE_BYTES = 64 * 1024
 const FETCH_TIMEOUT_MS = 7000
@@ -288,7 +289,8 @@ async function safeGet(
   const response = await fetch(url, {
     headers: {
       accept: 'application/json',
-      'user-agent': 'LaWallet-LUD16-Proxy/1'
+      'user-agent': 'LaWallet-LUD16-Proxy/1',
+      ...selfCallHeaders(url)
     },
     redirect: 'error',
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)

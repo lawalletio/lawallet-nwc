@@ -11,6 +11,7 @@ const { createProxyPayRequestMock } = vi.hoisted(() => ({
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },
+    jwt: { secret: 'test-lud16-jwt-secret-0123456789abcdef' },
     nwcVault: {
       secret: 'test-lud16-nwc-vault-secret-0123456789abcdef',
       enabled: true
@@ -205,6 +206,7 @@ import { DEV_ADMIN_USER_ID } from '@/lib/dev-identity'
 import { resetAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import { logger } from '@/lib/logger'
 import { rateLimit } from '@/lib/middleware/rate-limit'
+import { SELF_CALL_HEADER, selfCallHeaders } from '@/lib/proxy/self-call'
 import { TooManyRequestsError } from '@/types/server/errors'
 import { MAX_INVOICE_AMOUNT_MSATS } from '@/lib/lud16-limits'
 import {
@@ -733,6 +735,38 @@ describe('GET /api/lud16/[username]', () => {
     expect(prismaMock.lightningAddress.findUnique).not.toHaveBeenCalled()
   })
 
+  // Alias and forwarding lookups of a local address all come from this
+  // server's own IP: on the public budget, one tenant could starve the rest.
+  it('keeps this instance’s own signed lookups off the public limit', async () => {
+    vi.mocked(rateLimit).mockClear()
+    const req = createNextRequest('/api/lud16/alice')
+
+    await Lud16Get(
+      createNextRequest('/api/lud16/alice', {
+        headers: selfCallHeaders(new URL(req.url))
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(rateLimit).not.toHaveBeenCalled()
+  })
+
+  it('rate limits a lookup that only claims to be a self-call', async () => {
+    vi.mocked(rateLimit).mockClear()
+
+    await Lud16Get(
+      createNextRequest('/api/lud16/alice', {
+        headers: {
+          'user-agent': 'LaWallet-LUD16-Proxy/1',
+          [SELF_CALL_HEADER]: `${Date.now()}.${'0'.repeat(64)}`
+        }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(rateLimit).toHaveBeenCalledOnce()
+  })
+
   it('never advertises a proxy maximum the invoice table cannot hold', async () => {
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
       username: 'alice',
@@ -1152,6 +1186,39 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(prismaMock.lightningAddress.findUnique).not.toHaveBeenCalled()
   })
 
+  it('keeps this instance’s own signed callbacks off the public limit', async () => {
+    vi.mocked(rateLimit).mockClear()
+    const options = { searchParams: { amount: '10000' } }
+    const req = createNextRequest('/api/lud16/alice/cb', options)
+
+    await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        ...options,
+        headers: selfCallHeaders(new URL(req.url))
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(rateLimit).not.toHaveBeenCalled()
+  })
+
+  it('rate limits a callback whose proof was signed for another amount', async () => {
+    vi.mocked(rateLimit).mockClear()
+    const signedFor = createNextRequest('/api/lud16/alice/cb', {
+      searchParams: { amount: '10000' }
+    })
+
+    await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '999000' },
+        headers: selfCallHeaders(new URL(signedFor.url))
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(rateLimit).toHaveBeenCalledOnce()
+  })
+
   // 9007199254740000 msats is the production request that reached the wallet
   // and then overflowed `Invoice.amountSats` (int4) with a 500.
   it.each(['999', '1000000001', '9007199254740000'])(
@@ -1187,6 +1254,32 @@ describe('GET /api/lud16/[username]/cb', () => {
       expect(reviveDeadCourtesyWallet).not.toHaveBeenCalled()
       expect(makeInvoiceMock).not.toHaveBeenCalled()
       expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['0', 'abc', '1e6', '-1000'])(
+    'rejects malformed amount %s before touching a wallet',
+    async amount => {
+      mockPrimaryAddressWallet(null)
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+        username: 'pelo',
+        mode: 'CUSTOM_NWC',
+        redirect: null,
+        remoteWallet: null,
+        nwcConnection: null,
+        user: { id: 'user-1', remoteWallets: [] }
+      } as any)
+
+      const res = await Lud16CbGet(
+        createNextRequest('/api/lud16/pelo/cb', { searchParams: { amount } }),
+        createParamsPromise({ username: 'pelo' })
+      )
+      const body: any = await res.json()
+
+      expect(res.status).toBe(400)
+      expect(body.error.message).toBe('Invalid payment amount')
+      expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+      expect(makeInvoiceMock).not.toHaveBeenCalled()
     }
   )
 
