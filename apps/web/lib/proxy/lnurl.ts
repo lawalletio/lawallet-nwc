@@ -144,6 +144,12 @@ async function fetchMetadataUrl(
   throw new Error('Destination LNURL could not be resolved')
 }
 
+/**
+ * The destination callback answered with LNURL `status: "ERROR"`: a definitive
+ * refusal of this request, as opposed to a transport or protocol failure.
+ */
+export class DestinationRejectedError extends Error {}
+
 export async function requestDestinationInvoice(input: {
   metadata: ProxyLnurlMetadata
   amountMsats: number
@@ -184,7 +190,9 @@ export async function requestDestinationInvoice(input: {
     pr?: unknown
   }
   if (json.status === 'ERROR') {
-    throw new Error(json.reason || 'Destination callback rejected payment')
+    throw new DestinationRejectedError(
+      json.reason || 'Destination callback rejected payment'
+    )
   }
   if (typeof json.pr !== 'string' || !json.pr) {
     throw new Error('Destination callback did not return a BOLT11 invoice')

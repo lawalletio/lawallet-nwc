@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 
 const {
+  DestinationRejectedError,
   reportError,
   getListenerConfig,
   getListenerNwcPayment,
@@ -11,6 +12,7 @@ const {
   fetchDestinationMetadata,
   requestDestinationInvoice
 } = vi.hoisted(() => ({
+  DestinationRejectedError: class extends Error {},
   reportError: vi.fn(),
   getListenerConfig: vi.fn(),
   getListenerNwcPayment: vi.fn(),
@@ -31,6 +33,7 @@ vi.mock('@/lib/wallet/drivers/listener-transport', async importActual => ({
   listenerNwcRequest
 }))
 vi.mock('@/lib/proxy/lnurl', () => ({
+  DestinationRejectedError,
   fetchDestinationMetadata,
   requestDestinationInvoice
 }))
@@ -226,7 +229,7 @@ beforeEach(() => {
   requestDestinationInvoice.mockResolvedValue({
     bolt11: 'lnbc1destination',
     paymentHash: destinationHash,
-    amountMsats: 96_500,
+    amountMsats: 96_000,
     expiresAt: new Date(Date.now() + 60_000)
   })
 })
@@ -511,7 +514,7 @@ describe('remote wallet forwarding reconciler', () => {
     expect(result).toEqual({ claimed: 1, completed: 1, failed: 0 })
     expect(prismaMock.remoteWalletForwardAttempt.create).toHaveBeenCalledOnce()
     expect(requestDestinationInvoice).toHaveBeenCalledWith(
-      expect.objectContaining({ amountMsats: 96_500 })
+      expect.objectContaining({ amountMsats: 96_000 })
     )
     expect(prismaMock.remoteWalletForwardLeg.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -589,13 +592,13 @@ describe('remote wallet forwarding reconciler', () => {
     await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
 
     expect(requestDestinationInvoice).toHaveBeenCalledWith(
-      expect.objectContaining({ amountMsats: 96_500 })
+      expect.objectContaining({ amountMsats: 96_000 })
     )
     expect(prismaMock.remoteWalletForwardAttempt.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           attemptNo: 2,
-          routingReserveMsats: BigInt(2_000)
+          routingReserveMsats: BigInt(2_500)
         })
       })
     )
@@ -635,7 +638,7 @@ describe('remote wallet forwarding reconciler', () => {
     await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
 
     expect(requestDestinationInvoice).toHaveBeenCalledWith(
-      expect.objectContaining({ amountMsats: 96_500 })
+      expect.objectContaining({ amountMsats: 96_000 })
     )
   })
 
@@ -662,7 +665,7 @@ describe('remote wallet forwarding reconciler', () => {
     requestDestinationInvoice.mockResolvedValue({
       bolt11: 'lnbc1destination2',
       paymentHash: destinationHash,
-      amountMsats: 94_500,
+      amountMsats: 94_000,
       expiresAt: new Date(Date.now() + 60_000)
     })
     listenerNwcPayment.mockResolvedValue({
@@ -675,12 +678,12 @@ describe('remote wallet forwarding reconciler', () => {
     await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
 
     expect(requestDestinationInvoice).toHaveBeenCalledWith(
-      expect.objectContaining({ amountMsats: 94_500 })
+      expect.objectContaining({ amountMsats: 94_000 })
     )
     expect(prismaMock.remoteWalletForwardAttempt.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          routingReserveMsats: BigInt(4_000)
+          routingReserveMsats: BigInt(4_500)
         })
       })
     )
@@ -1003,6 +1006,83 @@ describe('remote wallet forwarding safety', () => {
           status: 'BLOCKED',
           lastError: 'db unavailable'
         })
+      })
+    )
+  })
+
+  it('records a destination callback rejection on the leg without reporting it', async () => {
+    requestDestinationInvoice.mockRejectedValue(
+      new DestinationRejectedError('amount must be a whole sat amount')
+    )
+    vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([
+      leg({ lastError: 'amount must be a whole sat amount' })
+    ] as never)
+
+    const result = await reconcileRemoteWalletForwarding({
+      workerId: 'worker-1'
+    })
+
+    expect(result).toEqual({ claimed: 1, completed: 0, failed: 0 })
+    expect(reportError).not.toHaveBeenCalled()
+    expect(prismaMock.remoteWalletForwardAttempt.create).not.toHaveBeenCalled()
+    expect(listenerNwcPayment).not.toHaveBeenCalled()
+    // Status and batch membership are left alone so the next pass can retry.
+    expect(prismaMock.remoteWalletForwardLeg.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['leg-1'] }, status: { not: 'SUCCEEDED' } },
+      data: {
+        lastError: 'amount must be a whole sat amount',
+        nextRetryAt: expect.any(Date)
+      }
+    })
+    expect(
+      prismaMock.remoteWalletForwardReceipt.updateMany
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'receipt-1', leaseOwner: 'worker-1' },
+        data: expect.objectContaining({
+          status: 'BLOCKED',
+          lastError: 'amount must be a whole sat amount',
+          nextRetryAt: expect.any(Date)
+        })
+      })
+    )
+  })
+
+  it('still reports a destination callback that fails without answering', async () => {
+    const error = new Error('Destination callback returned HTTP 502')
+    requestDestinationInvoice.mockRejectedValue(error)
+
+    const result = await reconcileRemoteWalletForwarding({
+      workerId: 'worker-1'
+    })
+
+    expect(result).toEqual({ claimed: 1, completed: 0, failed: 1 })
+    expect(reportError).toHaveBeenCalledWith(error, 'forwarding-reconcile')
+  })
+
+  it('never asks a destination for a sub-sat amount', async () => {
+    const odd = leg({ requestedAmountMsats: BigInt(98_499) })
+    vi.mocked(
+      prismaMock.remoteWalletForwardReceipt.findUnique
+    ).mockResolvedValue(receipt({ legs: [odd] }) as never)
+    vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([
+      odd
+    ] as never)
+    listenerNwcPayment.mockResolvedValue({
+      ok: false,
+      status: 'pending',
+      requestId: 'request-1'
+    })
+
+    await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+    expect(requestDestinationInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({ amountMsats: 96_000 })
+    )
+    // The sub-sat remainder stays in the source wallet as routing reserve.
+    expect(prismaMock.remoteWalletForwardAttempt.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ routingReserveMsats: BigInt(2_499) })
       })
     )
   })
