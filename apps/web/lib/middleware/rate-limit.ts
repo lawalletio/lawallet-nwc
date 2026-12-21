@@ -416,5 +416,16 @@ export const RateLimitPresets = {
     bucket: 'lud16',
     maxRequests: 120,
     maxRequestsAuth: 300
+  } as RateLimitOptions,
+
+  /**
+   * LUD-16 invoice callback. Its own bucket, so LUD-21 status polling (every
+   * few seconds per open payment, on `lud16`) cannot use up the budget for
+   * creating invoices. Sized like `cardScan`: a venue's payers share one NAT.
+   */
+  lud16Callback: {
+    bucket: 'lud16Callback',
+    maxRequests: 200,
+    maxRequestsAuth: 500
   } as RateLimitOptions
 } as const

@@ -10,6 +10,7 @@ import {
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import { isDestinationInvoiceAmountAcceptable } from './money'
 import { resolveLocalDestination, resolveSelfOrigin } from './local-destination'
+import { remoteHopHeaders, selfCallHeaders } from './self-call'
 
 const MAX_RESPONSE_BYTES = 64 * 1024
 const FETCH_TIMEOUT_MS = 7000
@@ -299,7 +300,8 @@ async function safeGet(
   const response = await fetch(url, {
     headers: {
       accept: 'application/json',
-      'user-agent': 'LaWallet-LUD16-Proxy/1'
+      'user-agent': 'LaWallet-LUD16-Proxy/1',
+      ...selfCallHeaders(url)
     },
     redirect: 'error',
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
@@ -322,6 +324,7 @@ async function safeHttpsGet(
   blockedHosts: string[]
 ): Promise<SafeResponse> {
   const pinned = await resolveSafeAddress(url, blockedHosts)
+  const hop = remoteHopHeaders()
   return new Promise((resolve, reject) => {
     const request = httpsRequest(
       url,
@@ -329,7 +332,8 @@ async function safeHttpsGet(
         method: 'GET',
         headers: {
           accept: 'application/json',
-          'user-agent': 'LaWallet-LUD16-Proxy/1'
+          'user-agent': 'LaWallet-LUD16-Proxy/1',
+          ...hop
         },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         lookup: createPinnedLookup(pinned)

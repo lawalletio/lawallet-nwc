@@ -22,6 +22,7 @@ export interface RetentionResult {
   activityLogs: number
   forwardingHops: number
   notificationDeliveries: number
+  invoices: number
 }
 
 /**
@@ -60,6 +61,19 @@ export async function runRetention(
         where: {
           status: { in: ['SUCCEEDED', 'EXPIRED'] },
           updatedAt: { lt: deliveryCutoff }
+        },
+        limit: BATCH_SIZE
+      })
+    ),
+    // Unpaid invoices only. A proxy invoice is left alone: its ProxyPayment
+    // (and that payment's forward attempts) would cascade away with it.
+    invoices: await deleteInBatches(() =>
+      prisma.invoice.deleteMany({
+        where: {
+          status: 'EXPIRED',
+          paidAt: null,
+          expiresAt: { lt: cutoff },
+          proxyPayment: null
         },
         limit: BATCH_SIZE
       })
