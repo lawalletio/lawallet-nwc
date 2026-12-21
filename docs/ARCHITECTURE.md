@@ -505,13 +505,19 @@ tap counter. Keys are exported by exactly two hardware-programming endpoints:
   keys. **Replay-protected**: requires a single-use token minted by
   `POST /api/cards/[id]/write-token` (valid only while the card is _fresh_ —
   never tapped — and consumed on the first fetch); returns **403** otherwise.
-- `GET /api/cards/[id]/wipe` — reset the chip's keys to factory defaults.
+- `GET /api/cards/[id]/wipe?token=…` — reset the chip's keys to factory defaults.
+  Requires a single-use token minted by
+  `POST /api/cards/[id]/write-token?purpose=wipe`, or a `CARDS_WRITE` credential
+  in `Authorization`. The card id is on the chip (`lnurlw://…/api/cards/{id}/scan`),
+  so it is never a secret.
 
 Both **unpair the card** from any user as a side effect (clearing `Card.userId`,
 `Card.username`, `Card.remoteWalletId`, and `Ntag424.userId`) — once a card's
 secrets have been handed out it can no longer be safely owned. The admin card
 emulator never receives keys either: it calls `POST /api/cards/[id]/emulate-tap`,
 which signs a SUN tap server-side and returns only the public `p`/`c` params.
+A signed tap is spending authority, so for a card with a holder or a bound
+wallet it is limited to the person who owns both, or an ADMIN session.
 
 #### Card lifecycle status
 
@@ -550,7 +556,9 @@ register each in the system as _initialized_ (ready to activate). Per chip it:
    host**, so the chip is programmed with the correct tap URL regardless of
    which host fetched the keys.
 
-`/wipe` (reset) is fetched directly with the device JWT and is not token-gated.
+`/wipe` (reset) is fetched directly with the device JWT (`CARDS_WRITE`); callers
+without a credential — the admin reset QR — present a single-use
+`/write-token?purpose=wipe` token instead.
 Neither flow uses the card read endpoint, which never returns keys.
 
 Once a card is _initialized_, [card-manager](https://github.com/lawalletio/card-manager)
@@ -751,10 +759,10 @@ Pino-based structured logging with AsyncLocalStorage for request ID correlation.
 | GET    | `/api/cards/[id]/scan/cb`       | Public   | LUD-03 callback, pay an invoice from the card wallet                                                                                                                                                                                       |
 | GET    | `/api/cards/[id]/lnurlp`        | Public   | LUD-19 target: LUD-06 payRequest that tops up the card’s RemoteWallet (not the owner’s Lightning Address)                                                                                                                                  |
 | GET    | `/api/cards/[id]/lnurlp/cb`     | Public   | LUD-06 callback; mints a `CARD_TOPUP` invoice on that RemoteWallet                                                                                                                                                                         |
-| POST   | `/api/cards/[id]/write-token`   | OPERATOR | Mint a single-use BoltCard programming URL — only while the card is **fresh** (never tapped); **409** otherwise                                                                                                                            |
+| POST   | `/api/cards/[id]/write-token`   | OPERATOR | Mint a single-use BoltCard programming URL — only while the card is **fresh** (never tapped); **409** otherwise. `?purpose=wipe` mints the reset token for `/wipe` instead, for any card with NTAG424 data |
 | GET    | `/api/cards/[id]/write`         | Public   | NFC program payload (keys). **Requires** the single-use `?token=` from `/write-token` (replay-protected; **403** without it or once tapped); **unpairs** the card and **consumes** the token                                               |
-| GET    | `/api/cards/[id]/wipe`          | Public   | NFC reset payload (keys); **blocks** the card (unpairs + marks `Blocked`, decommissioned). Re-fetchable; delete to remove                                                                                                                  |
-| POST   | `/api/cards/[id]/emulate-tap`   | Auth     | Server-side SUN signing for the card emulator (no keys)                                                                                                                                                                                    |
+| GET    | `/api/cards/[id]/wipe`          | Public   | NFC reset payload (keys). **Requires** a single-use `?token=` from `/write-token?purpose=wipe` or a `CARDS_WRITE` credential; **blocks** the card (unpairs + marks `Blocked`). Re-fetchable; delete to remove                              |
+| POST   | `/api/cards/[id]/emulate-tap`   | Auth     | Server-side SUN signing for the card emulator (no keys). `CARDS_WRITE`; a card with a holder or a bound wallet only for the person who owns both, or an ADMIN session |
 | GET    | `/api/cards/otc/[otc]`          | Public   | Lookup card by one-time code                                                                                                                                                                                                               |
 | POST   | `/api/cards/otc/[otc]/activate` | Auth     | Activate card with username                                                                                                                                                                                                                |
 

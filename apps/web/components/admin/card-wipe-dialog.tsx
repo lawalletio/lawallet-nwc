@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { useAuth } from '@/components/admin/auth-context'
 
 type WipeData = {
   k0: string
@@ -35,7 +36,8 @@ type WipeData = {
  * Two-step reset-and-remove dialog.
  *
  * Step 1 (reset) renders a BoltCard-spec QR pointing at this card's `/wipe`
- * endpoint. The BoltCard NFC Card Creator app scans it, fetches the
+ * endpoint with a single-use token (minted on open, like the programming QR
+ * in `boltcard-qr-dialog.tsx`). The BoltCard NFC Card Creator app scans it, fetches the
  * `{ action: 'wipe', k0..k4, uid }` payload, and resets the NTAG424 to factory
  * defaults so the card can be reused. The keys are NOT loaded up-front (they
  * never travel in the normal card responses any more) — the operator can
@@ -49,9 +51,8 @@ type WipeData = {
  * "Confirm removal" button deletes the DB record. Reset the physical card
  * first — once deleted, the reset payload is gone.
  *
- * The endpoint must be absolute so the phone app can reach the server from
- * outside the admin's browser; we derive `window.location.origin` after mount
- * to avoid an SSR hydration mismatch.
+ * The QR URL is absolute (the instance's API URL, built server-side) so the
+ * phone app can reach the server from outside the admin's browser.
  */
 export function CardWipeDialog({
   cardId,
@@ -68,22 +69,45 @@ export function CardWipeDialog({
   onConfirmDelete: () => void
   deleting: boolean
 }) {
-  const [origin, setOrigin] = useState<string | null>(null)
+  const { apiClient } = useAuth()
+  const [url, setUrl] = useState('')
   const [step, setStep] = useState<'reset' | 'confirm'>('reset')
   const [wipeData, setWipeData] = useState<WipeData | null>(null)
   const [revealing, setRevealing] = useState(false)
 
+  // Mint a fresh single-use reset link every time the dialog opens; the
+  // server replaces the outstanding token, so an old QR stops working.
   useEffect(() => {
-    setOrigin(window.location.origin)
-  }, [])
-
-  const url = origin ? `${origin}/api/cards/${cardId}/wipe` : ''
+    if (!open) return
+    let cancelled = false
+    apiClient
+      .post<{ url: string }>(
+        `/api/cards/${cardId}/write-token?purpose=wipe`,
+        {}
+      )
+      .then(res => {
+        if (!cancelled) setUrl(res.url)
+      })
+      .catch(err => {
+        if (cancelled) return
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : 'Could not generate the reset link'
+        )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, cardId, apiClient])
 
   function handleOpenChange(next: boolean) {
-    // Restart at the reset step and drop any revealed keys when reopened.
+    // Restart at the reset step and drop any revealed keys (and the spent
+    // reset link) when reopened.
     if (!next) {
       setStep('reset')
       setWipeData(null)
+      setUrl('')
     }
     onOpenChange(next)
   }
@@ -99,12 +123,11 @@ export function CardWipeDialog({
 
   // Fetch the reset payload for manual entry. This call unpairs the card
   // server-side (it exports the keys), same as the phone app scanning the QR.
+  // It goes out with the admin's own credentials, so the QR's token survives.
   async function revealKeys() {
     setRevealing(true)
     try {
-      const res = await fetch(`/api/cards/${cardId}/wipe`)
-      if (!res.ok) throw new Error(`Failed to load reset keys (${res.status})`)
-      setWipeData(await res.json())
+      setWipeData(await apiClient.get<WipeData>(`/api/cards/${cardId}/wipe`))
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Failed to load reset keys'

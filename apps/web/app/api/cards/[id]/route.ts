@@ -2,9 +2,11 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import type { Card } from '@/types/card'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
-import { Permission } from '@/lib/auth/permissions'
+import { resolveAccountId } from '@/lib/auth/account'
+import { Permission, Role } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
+  AuthorizationError,
   ConflictError,
   NotFoundError,
   ValidationError
@@ -131,7 +133,10 @@ export const GET = withErrorHandling(
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
     await checkRequestLimits(request, 'json')
-    await authenticateWithPermission(request, Permission.CARDS_WRITE)
+    const auth = await authenticateWithPermission(
+      request,
+      Permission.CARDS_WRITE
+    )
     const { id } = validateParams(await params, idParam)
     const body = await validateBody(request, updateCardSchema)
 
@@ -157,14 +162,26 @@ export const PATCH = withErrorHandling(
         where: { id: body.remoteWalletId }
       })
       // The card's owner is the wallet ownership anchor. If the card has
-      // no owner yet (orphan in the inventory), only an ADMIN can be
-      // hitting this endpoint anyway (CARDS_WRITE), and we let the
-      // wallet match against whatever user the wallet belongs to.
+      // no owner yet (orphan in the inventory) there is no anchor, and a
+      // tap on it spends from whatever wallet it is bound to — so only an
+      // ADMIN session may bind it to somebody else's wallet. Everyone else
+      // holding CARDS_WRITE (OPERATOR, device tokens) is limited to their
+      // own wallet, and a device token never counts as its owner.
       if (!wallet || wallet.status === 'REVOKED' || wallet.status === 'DEAD') {
         throw new ValidationError('Unknown wallet')
       }
       if (card.userId && wallet.userId !== card.userId) {
         throw new ValidationError('Wallet does not belong to the card owner')
+      }
+      if (!card.userId && (auth.deviceToken || auth.role !== Role.ADMIN)) {
+        const callerId = auth.deviceToken
+          ? null
+          : await resolveAccountId(auth.pubkey)
+        if (wallet.userId !== callerId) {
+          throw new AuthorizationError(
+            'Only an admin can bind an unowned card to a wallet they do not own'
+          )
+        }
       }
       nextWalletId = wallet.id
     }

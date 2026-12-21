@@ -12,6 +12,13 @@ import { prisma } from '@/lib/prisma'
 export const WRITE_TOKEN_TTL_MS = 15 * 60 * 1000 // 15 minutes
 
 /**
+ * Marks a token minted for `GET /api/cards/[id]/wipe` (reset) instead of
+ * `/write`. Both live in the same `writeToken` column, so the purpose travels
+ * in the token: `/wipe` only honours prefixed tokens and `/write` refuses them.
+ */
+export const WIPE_TOKEN_PREFIX = 'wipe_'
+
+/**
  * A card may only be (re)programmed while it has never been tapped. The first
  * tap advances the NTAG424 counter and stamps `lastUsedAt` (see
  * `scan/cb/route.ts`), after which the keys must stay locked — exporting them
@@ -32,12 +39,16 @@ export function isCardFresh(card: {
 /**
  * Mint a fresh single-use write token for a card, replacing any outstanding
  * one (so re-opening the modal always yields a unique URL and invalidates the
- * previous QR). Callers MUST verify {@link isCardFresh} first.
+ * previous QR). Callers MUST verify {@link isCardFresh} first for `write`; a
+ * `wipe` token may be minted for any card (reset keys stay re-fetchable).
  */
 export async function mintWriteToken(
-  cardId: string
+  cardId: string,
+  purpose: 'write' | 'wipe' = 'write'
 ): Promise<{ token: string; expiresAt: Date }> {
-  const token = randomBytes(32).toString('hex')
+  const token =
+    (purpose === 'wipe' ? WIPE_TOKEN_PREFIX : '') +
+    randomBytes(32).toString('hex')
   const expiresAt = new Date(Date.now() + WRITE_TOKEN_TTL_MS)
   await prisma.card.update({
     where: { id: cardId },
@@ -72,6 +83,7 @@ export function isWriteTokenValid(
   presented: string | null | undefined
 ): boolean {
   if (!presented || !card.writeToken) return false
+  if (presented.startsWith(WIPE_TOKEN_PREFIX)) return false
   if (presented !== card.writeToken) return false
   if (
     card.writeTokenExpiresAt &&

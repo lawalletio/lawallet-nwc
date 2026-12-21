@@ -231,6 +231,10 @@ export const scanCardQuerySchema = z.object({
   c: z.string().min(1, 'Parameter c is required')
 })
 
+export const cardWriteTokenQuerySchema = z.object({
+  purpose: z.enum(['write', 'wipe']).default('write')
+})
+
 export const payActionQuerySchema = z.object({
   pr: z
     .string()

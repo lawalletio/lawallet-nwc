@@ -29,7 +29,8 @@ import { logger } from '@/lib/logger'
  * `POST /api/cards/[id]/recovery-tokens` — mint a RECOVER QR (card-manager).
  *
  * Claiming it moves the card holder's whole account onto whoever scans it, so
- * it takes more than `CARDS_WRITE`: the body carries the `p`/`c` SUN params
+ * it takes more than `CARDS_WRITE`: a delegated device token is refused (its
+ * scopes can outrank its owner's role), and the body carries the `p`/`c` SUN params
  * from a fresh physical tap, verified against the card's keys and burned
  * (counter advanced) before anything is minted. A card id alone — or a
  * replayed tap — can't produce one. The holder must allow card recovery, and
@@ -43,6 +44,9 @@ export const POST = withErrorHandling(
       request,
       Permission.CARDS_WRITE
     )
+    if (auth.deviceToken) {
+      throw new AuthorizationError('Device tokens cannot issue a recovery QR')
+    }
     await rateLimit(request, {
       ...RateLimitPresets.sensitive,
       identifier: `card-recovery:${auth.pubkey}`

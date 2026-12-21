@@ -60,6 +60,11 @@ describe('isWriteTokenValid', () => {
     expect(isWriteTokenValid({ ...base, writeToken: null }, 'abc')).toBe(false)
   })
 
+  it('rejects a /wipe token, even when it is the stored one', () => {
+    const wipe = 'wipe_abc'
+    expect(isWriteTokenValid({ ...base, writeToken: wipe }, wipe)).toBe(false)
+  })
+
   it('rejects an expired token', () => {
     expect(
       isWriteTokenValid(
