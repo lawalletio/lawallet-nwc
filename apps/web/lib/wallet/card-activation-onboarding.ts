@@ -8,6 +8,7 @@ import {
   getPrimaryRemoteWalletForUser
 } from '@/lib/wallet/primary-wallet'
 import { driverForWallet } from '@/lib/wallet/drivers'
+import { preFlightRejectionCode } from '@/lib/wallet/payment-outcome'
 import { ValidationError } from '@/types/server/errors'
 
 type PrismaLike = typeof prisma | Prisma.TransactionClient
@@ -206,8 +207,14 @@ export async function reserveActivationBonuses(
 
 /**
  * Pay a reserved SATS grant from the admin treasury into `userWalletId`.
- * Success marks the grant REDEEMED. Failure leaves it RESERVED so a later
- * activation of the same card can retry. Never throws — claim must succeed.
+ *
+ * The grant is claimed (RESERVED → REDEEMED) before the payment, so two
+ * activations of the same card cannot both pay. It goes back to RESERVED, for
+ * a later activation to retry, only when nothing can have left the treasury:
+ * the failure came before the payment, or the wallet refused it pre-flight.
+ * A timeout or any other payment error leaves it REDEEMED — the payment may
+ * still settle, and losing a bonus is better than paying it twice.
+ * Never throws — claim must succeed.
  */
 export async function deliverReservedSatsBonus(input: {
   cardId: string
@@ -228,7 +235,16 @@ export async function deliverReservedSatsBonus(input: {
     return { granted: false, amountSats: grant.amountSats ?? undefined }
   }
 
+  let claimed = false
+  let paying = false
   try {
+    const claim = await prisma.cardActivationBonus.updateMany({
+      where: { id: grant.id, status: 'RESERVED' },
+      data: { status: 'REDEEMED' }
+    })
+    claimed = claim.count === 1
+    if (!claimed) return { granted: false }
+
     const [userWallet, treasury] = await Promise.all([
       prisma.remoteWallet.findUnique({
         where: { id: input.userWalletId }
@@ -250,24 +266,39 @@ export async function deliverReservedSatsBonus(input: {
       description: 'Card activation bonus'
     })
     const source = driverForWallet(treasury)
+    paying = true
     await source.driver.payInvoice(source.config, { bolt11: invoice.bolt11 })
 
-    await prisma.cardActivationBonus.update({
-      where: { id: grant.id },
-      data: { status: 'REDEEMED' }
-    })
     return { granted: true, amountSats: grant.amountSats }
   } catch (err) {
-    logger.error(
-      {
-        cardId: input.cardId,
-        userWalletId: input.userWalletId,
-        sourceWalletId: grant.sourceWalletId,
-        amountSats: grant.amountSats,
-        err: String(err)
-      },
-      'Card activation sats bonus payment failed'
-    )
+    const context = {
+      cardId: input.cardId,
+      userWalletId: input.userWalletId,
+      sourceWalletId: grant.sourceWalletId,
+      amountSats: grant.amountSats,
+      err: String(err)
+    }
+    if (claimed && paying && preFlightRejectionCode(err) === null) {
+      logger.error(
+        context,
+        'Card activation sats bonus outcome unknown; grant left REDEEMED, reconcile against the treasury wallet'
+      )
+    } else {
+      logger.error(context, 'Card activation sats bonus payment failed')
+      if (claimed) {
+        await prisma.cardActivationBonus
+          .updateMany({
+            where: { id: grant.id, status: 'REDEEMED' },
+            data: { status: 'RESERVED' }
+          })
+          .catch(releaseErr =>
+            logger.error(
+              { cardId: input.cardId, err: String(releaseErr) },
+              'Card activation sats bonus could not be released for retry'
+            )
+          )
+      }
+    }
     return { granted: false, amountSats: grant.amountSats }
   }
 }

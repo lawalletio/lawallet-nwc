@@ -595,6 +595,9 @@ describe('POST /api/activation-tokens/[id]/claim', () => {
       amountSats: 210,
       sourceWalletId: 'treasury-1'
     } as any)
+    vi.mocked(prismaMock.cardActivationBonus.updateMany).mockResolvedValue({
+      count: 1
+    } as any)
     const makeInvoice = vi.fn().mockResolvedValue({ bolt11: 'lnbc1' })
     const payInvoice = vi.fn().mockResolvedValue({ preimage: 'ab', feesPaidSats: 0 })
     vi.mocked(driverForWallet).mockReturnValue({
@@ -614,12 +617,17 @@ describe('POST /api/activation-tokens/[id]/claim', () => {
     expect(prismaMock.cardActivationBonus.upsert).toHaveBeenCalled()
     expect(makeInvoice).toHaveBeenCalled()
     expect(payInvoice).toHaveBeenCalledWith({}, { bolt11: 'lnbc1' })
-    expect(prismaMock.cardActivationBonus.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'sats-1' },
-        data: { status: 'REDEEMED' }
-      })
-    )
+    // The grant is claimed before the payment, never after it.
+    expect(
+      prismaMock.cardActivationBonus.updateMany
+    ).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'sats-1', status: 'RESERVED' },
+      data: { status: 'REDEEMED' }
+    })
+    expect(
+      vi.mocked(prismaMock.cardActivationBonus.updateMany).mock
+        .invocationCallOrder[0]
+    ).toBeLessThan(payInvoice.mock.invocationCallOrder[0])
     expect(body.bonuses.sats).toEqual({ granted: true, amountSats: 210 })
   })
 
@@ -652,6 +660,9 @@ describe('POST /api/activation-tokens/[id]/claim', () => {
       amountSats: 210,
       sourceWalletId: 'treasury-1'
     } as any)
+    vi.mocked(prismaMock.cardActivationBonus.updateMany).mockResolvedValue({
+      count: 1
+    } as any)
     vi.mocked(driverForWallet).mockImplementation(() => {
       throw new Error('treasury empty')
     })
@@ -666,6 +677,10 @@ describe('POST /api/activation-tokens/[id]/claim', () => {
     const body: any = await assertResponse(res, 200)
 
     expect(body.bonuses.sats.granted).toBe(false)
-    expect(prismaMock.cardActivationBonus.update).not.toHaveBeenCalled()
+    // Nothing was paid, so the claim is released for the next activation.
+    expect(prismaMock.cardActivationBonus.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'sats-1', status: 'REDEEMED' },
+      data: { status: 'RESERVED' }
+    })
   })
 })
