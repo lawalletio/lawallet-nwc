@@ -206,6 +206,19 @@ describe('service worker: navigation caching', () => {
     expect(sw.pages.has(url)).toBe(false)
   })
 
+  it.each(['/wallet/activate/tok_123', '/wallet/auth/email#token=secret'])(
+    'never caches %s, whose URL is a credential',
+    async path => {
+      const sw = loadServiceWorker(async () => htmlResponse('page'))
+      const url = `${SW_ORIGIN}${path}`
+
+      expect(sw.intercepts(navigateRequest(url))).toBe(false)
+
+      await sw.settled()
+      expect(sw.pages.has(url)).toBe(false)
+    }
+  )
+
   it('caches a successful navigation and returns the network response', async () => {
     const sw = loadServiceWorker(async () => htmlResponse('wallet-shell'))
 
@@ -392,6 +405,9 @@ describe('service worker: activate', () => {
         'lawallet-static-v3',
         'lawallet-pages-v3',
         'lawallet-api-v3',
+        // The version before this one: its pages include non-wallet routes.
+        'lawallet-static-v5',
+        'lawallet-pages-v5',
         'lawallet-lottie-v1',
         'unrelated-cache'
       ]

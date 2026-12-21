@@ -152,6 +152,16 @@ self.addEventListener('fetch', event => {
   // the page cache by one entry per authorization.
   if (url.pathname.startsWith('/oauth/')) return
 
+  // Pages whose URL is a credential: the activation token in the path, the
+  // email sign-in token in the fragment (which the cache key keeps). Neither
+  // works offline, so they are never written to the page cache.
+  if (
+    url.pathname.startsWith('/wallet/activate/') ||
+    url.pathname.startsWith('/wallet/auth/')
+  ) {
+    return
+  }
+
   // Wallet navigations — network-first with a timed cache fallback. Any other
   // page goes straight to the network.
   if (request.mode === 'navigate') {
