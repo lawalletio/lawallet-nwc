@@ -585,6 +585,22 @@ describe('deliverReservedSatsBonus', () => {
     expect(grant.status).toBe('RESERVED')
   })
 
+  it('does not pay when the claim itself fails', async () => {
+    const grant = storedGrant()
+    activeWallets()
+    const payInvoice = vi.fn()
+    drivers(payInvoice)
+    vi.mocked(prismaMock.cardActivationBonus.updateMany).mockRejectedValueOnce(
+      new Error('db unavailable')
+    )
+
+    await expect(deliver()).resolves.toEqual({ granted: false, amountSats: 21 })
+    expect(payInvoice).not.toHaveBeenCalled()
+    // Nothing was claimed, so there is nothing to release either.
+    expect(prismaMock.cardActivationBonus.updateMany).toHaveBeenCalledOnce()
+    expect(grant.status).toBe('RESERVED')
+  })
+
   it('still resolves when the grant cannot be released', async () => {
     const grant = storedGrant()
     activeWallets()
