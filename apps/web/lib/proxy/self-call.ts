@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { getConfig } from '@/lib/config'
 
 /**
@@ -7,47 +8,99 @@ import { getConfig } from '@/lib/config'
  *
  * Those requests all arrive from one address — loopback, or the platform's
  * shared egress — so counting them against the public per-IP budget lets one
- * customer's alias starve everybody else's. The public request that triggered
- * the self-call was already rate limited, and the hop counter bounds how many
- * self-calls it can fan out into, so a verified one skips the public limiter.
+ * customer's alias starve everybody else's. A verified self-call skips the
+ * public limiter instead, and is bounded by its own budget: the proof carries
+ * how deep the chain of self-calls already is, and nothing is sent past
+ * {@link MAX_SELF_CALL_DEPTH}. One public request — itself rate limited — can
+ * therefore cause at most that many, whatever the addresses point at
+ * (`a` proxies `b`, `b` aliases `a` recurses over HTTP otherwise).
  *
- * The proof is an HMAC under a server-only secret over the path and query,
- * valid for a minute. Nothing a client can send (a User-Agent, a forwarded
- * IP) earns the exemption.
+ * The proof is an HMAC under a server-only secret over the depth, path and
+ * query, valid for a minute. Nothing a client can send (a User-Agent, a
+ * forwarded IP) earns the exemption or resets the depth.
  */
 export const SELF_CALL_HEADER = 'x-lawallet-self-call'
+/** proxy → alias → wallet is 2 deep; forwarding allows 3 hops. */
+export const MAX_SELF_CALL_DEPTH = 4
 const MAX_SKEW_MS = 60_000
 
-function mac(timestamp: string, url: URL): string | null {
-  let secret: string | undefined
+/** Depth of the self-call being served; 0 for a public request or a job. */
+const servedDepth = new AsyncLocalStorage<number>()
+
+// Used when no secret is configured (JWT is optional): still right for a
+// single process calling itself over loopback. Instances that share nothing
+// cannot verify each other and fall back to the public limiter.
+const processSecret = randomBytes(32).toString('hex')
+
+function secret(): string {
   try {
-    secret = getConfig(false).jwt.secret
+    const config = getConfig(false)
+    return (
+      config.jwt?.secret ||
+      config.nwcVault?.secret ||
+      config.keyVault?.secret ||
+      processSecret
+    )
   } catch {
-    // No config, no proof: the call is treated like any public one.
+    return processSecret
   }
-  if (!secret) return null
-  return createHmac('sha256', secret)
-    .update(`lud16-self-call.${timestamp}.${url.pathname}${url.search}`)
+}
+
+function mac(timestamp: string, depth: number, url: URL): string {
+  return createHmac('sha256', secret())
+    .update(
+      `lud16-self-call.${timestamp}.${depth}.${url.pathname}${url.search}`
+    )
     .digest('hex')
 }
 
-/** Headers to send with a request to this instance's own LUD-16 endpoint. */
+/**
+ * Headers to send with a request to this instance's own LUD-16 endpoint.
+ * Throws once the chain of self-calls is as deep as it may get.
+ */
 export function selfCallHeaders(url: URL): Record<string, string> {
+  const depth = (servedDepth.getStore() ?? 0) + 1
+  if (depth > MAX_SELF_CALL_DEPTH) {
+    throw new Error('Local LUD-16 destination chain is too deep')
+  }
   const timestamp = String(Date.now())
-  const signature = mac(timestamp, url)
-  return signature ? { [SELF_CALL_HEADER]: `${timestamp}.${signature}` } : {}
+  return {
+    [SELF_CALL_HEADER]: `${timestamp}.${depth}.${mac(timestamp, depth, url)}`
+  }
 }
 
-/** True only for a request carrying a fresh proof minted by this instance. */
-export function isSelfCall(request: Request): boolean {
-  const [timestamp, presented] =
+/** The depth a fresh proof minted by this instance vouches for, else 0. */
+function verifiedDepth(request: Request): number {
+  const [timestamp, rawDepth, presented] =
     request.headers.get(SELF_CALL_HEADER)?.split('.') ?? []
-  if (!timestamp || !presented) return false
+  if (!timestamp || !rawDepth || !presented) return 0
   const age = Date.now() - Number(timestamp)
-  if (!Number.isFinite(age) || Math.abs(age) > MAX_SKEW_MS) return false
-  const expected = mac(timestamp, new URL(request.url))
-  if (!expected) return false
-  const a = Buffer.from(expected)
+  if (!Number.isFinite(age) || Math.abs(age) > MAX_SKEW_MS) return 0
+  const depth = Number(rawDepth)
+  if (!Number.isInteger(depth) || depth < 1 || depth > MAX_SELF_CALL_DEPTH) {
+    return 0
+  }
+  const a = Buffer.from(mac(timestamp, depth, new URL(request.url)))
   const b = Buffer.from(presented)
-  return a.length === b.length && timingSafeEqual(a, b)
+  return a.length === b.length && timingSafeEqual(a, b) ? depth : 0
+}
+
+/**
+ * Wraps a route handler so that self-calls it makes continue the chain of the
+ * self-call it is serving, and {@link isSelfCall} can tell which it is.
+ */
+export function withSelfCallDepth<
+  Req extends Request,
+  Rest extends unknown[],
+  R
+>(
+  handler: (request: Req, ...rest: Rest) => R
+): (request: Req, ...rest: Rest) => R {
+  return (request, ...rest) =>
+    servedDepth.run(verifiedDepth(request), () => handler(request, ...rest))
+}
+
+/** True inside a handler serving a request this instance verifiably made. */
+export function isSelfCall(): boolean {
+  return (servedDepth.getStore() ?? 0) > 0
 }

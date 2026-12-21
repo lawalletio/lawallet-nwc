@@ -758,7 +758,7 @@ describe('GET /api/lud16/[username]', () => {
       createNextRequest('/api/lud16/alice', {
         headers: {
           'user-agent': 'LaWallet-LUD16-Proxy/1',
-          [SELF_CALL_HEADER]: `${Date.now()}.${'0'.repeat(64)}`
+          [SELF_CALL_HEADER]: `${Date.now()}.1.${'0'.repeat(64)}`
         }
       }),
       createParamsPromise({ username: 'alice' })

@@ -1,10 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { getConfig } = vi.hoisted(() => ({
-  getConfig: vi.fn(() => ({
-    jwt: { secret: 'test-self-call-secret-0123456789abcdef' }
-  }))
-}))
+const { getConfig } = vi.hoisted(() => ({ getConfig: vi.fn() }))
 vi.mock('@/lib/config', () => ({ getConfig }))
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }
@@ -15,15 +11,39 @@ vi.mock('@/lib/proxy/local-destination', () => ({
 }))
 
 import {
+  MAX_SELF_CALL_DEPTH,
   SELF_CALL_HEADER,
   isSelfCall,
-  selfCallHeaders
+  selfCallHeaders,
+  withSelfCallDepth
 } from '@/lib/proxy/self-call'
 import { requestDestinationInvoice } from '@/lib/proxy/lnurl'
 
 const url = new URL('http://127.0.0.1:3000/api/lud16/alice/cb?amount=1000')
-const signed = (target: URL | string, headers = selfCallHeaders(url)) =>
-  new Request(target, { headers })
+
+/** Runs `inside` the way a route serving `target` with `headers` would. */
+function serve<T>(
+  target: URL | string,
+  headers: Record<string, string>,
+  inside: () => T
+): T {
+  return withSelfCallDepth(inside)(new Request(target, { headers }))
+}
+const accepted = (target: URL | string, headers = selfCallHeaders(url)) =>
+  serve(target, headers, isSelfCall)
+
+/** A proof this instance would mint `depth` self-calls into a chain. */
+function proofAtDepth(depth: number): Record<string, string> {
+  return depth === 1
+    ? selfCallHeaders(url)
+    : serve(url, proofAtDepth(depth - 1), () => selfCallHeaders(url))
+}
+
+beforeEach(() => {
+  getConfig.mockReturnValue({
+    jwt: { secret: 'test-self-call-secret-0123456789abcdef' }
+  })
+})
 
 afterEach(() => {
   vi.useRealTimers()
@@ -32,7 +52,7 @@ afterEach(() => {
 
 describe('self-call proof', () => {
   it('accepts a request this instance signed for that exact URL', () => {
-    expect(isSelfCall(signed(url))).toBe(true)
+    expect(accepted(url)).toBe(true)
   })
 
   // The two halves have to agree on what is signed: this is the real fetch a
@@ -51,16 +71,12 @@ describe('self-call proof', () => {
 
     const [fetched, init] = fetchMock.mock.calls[0]
     expect(fetched.search).toBe('?amount=21000')
-    expect(isSelfCall(new Request(fetched, { headers: init.headers }))).toBe(
-      true
-    )
+    expect(accepted(fetched, init.headers as Record<string, string>)).toBe(true)
   })
 
   it('accepts it on another host: only the path and query are bound', () => {
     expect(
-      isSelfCall(
-        signed('https://pay.example.com/api/lud16/alice/cb?amount=1000')
-      )
+      accepted('https://pay.example.com/api/lud16/alice/cb?amount=1000')
     ).toBe(true)
   })
 
@@ -68,22 +84,20 @@ describe('self-call proof', () => {
     ['another path', 'http://127.0.0.1:3000/api/lud16/bob/cb?amount=1000'],
     ['another query', 'http://127.0.0.1:3000/api/lud16/alice/cb?amount=2000']
   ])('rejects a proof replayed on %s', (_label, target) => {
-    expect(isSelfCall(signed(target))).toBe(false)
+    expect(accepted(target)).toBe(false)
   })
 
   it('rejects a request without the header, or with a forged one', () => {
-    expect(isSelfCall(new Request(url))).toBe(false)
+    expect(accepted(url, {})).toBe(false)
     expect(
-      isSelfCall(
-        signed(url, { [SELF_CALL_HEADER]: `${Date.now()}.${'0'.repeat(64)}` })
-      )
+      accepted(url, {
+        [SELF_CALL_HEADER]: `${Date.now()}.1.${'0'.repeat(64)}`
+      })
     ).toBe(false)
-    expect(isSelfCall(signed(url, { [SELF_CALL_HEADER]: 'garbage' }))).toBe(
+    expect(accepted(url, { [SELF_CALL_HEADER]: 'garbage' })).toBe(false)
+    expect(accepted(url, { 'user-agent': 'LaWallet-LUD16-Proxy/1' })).toBe(
       false
     )
-    expect(
-      isSelfCall(signed(url, { 'user-agent': 'LaWallet-LUD16-Proxy/1' }))
-    ).toBe(false)
   })
 
   it('rejects a proof older than a minute', () => {
@@ -91,19 +105,99 @@ describe('self-call proof', () => {
     const headers = selfCallHeaders(url)
     vi.advanceTimersByTime(61_000)
 
-    expect(isSelfCall(signed(url, headers))).toBe(false)
+    expect(accepted(url, headers)).toBe(false)
   })
 
-  it('signs nothing and accepts nothing without a server secret', () => {
-    const headers = selfCallHeaders(url)
-    getConfig.mockReturnValue({ jwt: { secret: undefined } } as never)
+  it('is not a self-call outside a wrapped handler', () => {
+    expect(isSelfCall()).toBe(false)
+  })
+})
 
-    expect(selfCallHeaders(url)).toEqual({})
-    expect(isSelfCall(signed(url, headers))).toBe(false)
+// `a` proxies `b` and `b` aliases `a`: every lookup re-enters the route over
+// HTTP. Off the public limiter, the depth in the proof is what stops it.
+describe('self-call depth', () => {
+  const depthOf = (headers: Record<string, string>) =>
+    Number(headers[SELF_CALL_HEADER].split('.')[1])
 
+  it('counts each self-call made while serving one', () => {
+    expect(depthOf(proofAtDepth(1))).toBe(1)
+    expect(depthOf(proofAtDepth(3))).toBe(3)
+  })
+
+  it('refuses to go past the limit, so a cycle ends', () => {
+    const deepest = proofAtDepth(MAX_SELF_CALL_DEPTH)
+
+    expect(accepted(url, deepest)).toBe(true)
+    expect(() => serve(url, deepest, () => selfCallHeaders(url))).toThrow(
+      'chain is too deep'
+    )
+  })
+
+  it('sends nothing to a local callback once the chain is that deep', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const callback = new URL('http://self.test/api/lud16/alice/cb')
+
+    await expect(
+      serve(url, proofAtDepth(MAX_SELF_CALL_DEPTH), () =>
+        requestDestinationInvoice({
+          metadata: { callback: callback.href } as never,
+          amountMsats: 21000
+        })
+      )
+    ).rejects.toThrow('chain is too deep')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not let a caller rewrite the depth it was given', () => {
+    const [timestamp, , signature] =
+      proofAtDepth(MAX_SELF_CALL_DEPTH)[SELF_CALL_HEADER].split('.')
+
+    expect(
+      accepted(url, { [SELF_CALL_HEADER]: `${timestamp}.1.${signature}` })
+    ).toBe(false)
+  })
+
+  it.each(['0', '-1', '1.5', String(MAX_SELF_CALL_DEPTH + 1), 'x'])(
+    'rejects a proof claiming depth %s',
+    depth => {
+      const [timestamp, , signature] =
+        selfCallHeaders(url)[SELF_CALL_HEADER].split('.')
+
+      expect(
+        accepted(url, {
+          [SELF_CALL_HEADER]: `${timestamp}.${depth}.${signature}`
+        })
+      ).toBe(false)
+    }
+  )
+})
+
+// JWT_SECRET is optional (NIP-98-only instances): self-calls must still be
+// recognisable, or they are back on the shared public budget.
+describe('self-call secret', () => {
+  it.each([
+    ['the NWC vault secret', { nwcVault: { secret: 'n'.repeat(32) } }],
+    ['the key vault secret', { keyVault: { secret: 'k'.repeat(32) } }],
+    ['a process-local secret', {}]
+  ])('signs and verifies with %s when there is no JWT secret', (_l, config) => {
+    getConfig.mockReturnValue(config)
+
+    expect(accepted(url)).toBe(true)
+  })
+
+  it('signs and verifies when the config cannot be read at all', () => {
     getConfig.mockImplementation(() => {
       throw new Error('config unavailable')
     })
-    expect(selfCallHeaders(url)).toEqual({})
+
+    expect(accepted(url)).toBe(true)
+  })
+
+  it('does not accept a proof made under another secret', () => {
+    const headers = selfCallHeaders(url)
+    getConfig.mockReturnValue({ jwt: { secret: 'another-secret-'.repeat(3) } })
+
+    expect(accepted(url, headers)).toBe(false)
   })
 })

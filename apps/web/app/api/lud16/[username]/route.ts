@@ -10,7 +10,7 @@ import {
 } from '@/lib/validation/schemas'
 import { validateParams } from '@/lib/validation/middleware'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
-import { isSelfCall } from '@/lib/proxy/self-call'
+import { isSelfCall, withSelfCallDepth } from '@/lib/proxy/self-call'
 import {
   LUD16_MAX_SENDABLE_MSATS,
   LUD16_MIN_SENDABLE_MSATS,
@@ -119,7 +119,7 @@ async function followLocalAliases(
 
 export const OPTIONS = publicReadOptions
 
-export const GET = withErrorHandling(
+const handleGet = withErrorHandling(
   withPublicReadCors(
     async (
       req: NextRequest,
@@ -127,7 +127,7 @@ export const GET = withErrorHandling(
     ) => {
       // This instance's own alias and forwarding lookups share one source
       // address; see `lib/proxy/self-call.ts`.
-      if (!isSelfCall(req)) await rateLimit(req, RateLimitPresets.lud16)
+      if (!isSelfCall()) await rateLimit(req, RateLimitPresets.lud16)
 
       const { username: _username } = validateParams(
         await params,
@@ -448,3 +448,5 @@ export const GET = withErrorHandling(
   ),
   { headers: PUBLIC_READ_CORS_HEADERS }
 )
+
+export const GET = withSelfCallDepth(handleGet)
