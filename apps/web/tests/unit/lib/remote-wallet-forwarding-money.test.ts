@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  absorbSubSatRemainder,
   allocateForwardingAmounts,
   calculateForwardingAmounts,
   calculateRoutingReserve,
@@ -42,6 +43,33 @@ describe('remote wallet forwarding money', () => {
       routingReserveMsats: BigInt(500),
       invoiceAmountMsats: BigInt(0)
     })
+  })
+
+  it('absorbs the sub-sat remainder into the reserve so the invoice is whole sats', () => {
+    expect(calculateRoutingReserve(BigInt(98_500))).toEqual({
+      requestedAmountMsats: BigInt(98_500),
+      routingReserveMsats: BigInt(2_500),
+      invoiceAmountMsats: BigInt(96_000)
+    })
+    for (const requested of [
+      1, 999, 1_001, 2_999, 3_001, 98_499, 123_456_789
+    ]) {
+      const amounts = calculateRoutingReserve(BigInt(requested))
+      expect(amounts.invoiceAmountMsats % BigInt(1_000)).toBe(BigInt(0))
+      expect(amounts.invoiceAmountMsats >= BigInt(0)).toBe(true)
+      expect(amounts.routingReserveMsats + amounts.invoiceAmountMsats).toBe(
+        BigInt(requested)
+      )
+    }
+  })
+
+  it('aligns an escalated reserve to the same whole-sat invoice rule', () => {
+    const reserve = absorbSubSatRemainder(BigInt(98_500), BigInt(4_000))
+    expect(reserve).toBe(BigInt(4_500))
+    expect((BigInt(98_500) - reserve) % BigInt(1_000)).toBe(BigInt(0))
+    expect(absorbSubSatRemainder(BigInt(98_500), BigInt(98_500))).toBe(
+      BigInt(98_500)
+    )
   })
 
   it('allocates every millisatoshi with deterministic largest remainders', () => {

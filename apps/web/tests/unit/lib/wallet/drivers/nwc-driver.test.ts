@@ -25,7 +25,15 @@ vi.mock('@getalby/sdk', () => {
     lookupInvoice = lookupInvoiceMock
     close = closeMock
   }
-  return { NWCClient: FakeNWCClient }
+  class Nip47WalletError extends Error {
+    constructor(
+      message: string,
+      readonly code: string
+    ) {
+      super(message)
+    }
+  }
+  return { NWCClient: FakeNWCClient, Nip47WalletError }
 })
 
 /**
@@ -60,7 +68,12 @@ vi.mock('@/lib/wallet/drivers/listener-transport', () => {
 })
 
 // Import AFTER the mock so the driver's cache module picks up the stub.
-import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
+import { Nip47WalletError } from '@getalby/sdk'
+import {
+  DriverRemoteError,
+  PaymentOutcomeUnknownError,
+  PaymentRejectedError
+} from '@/lib/wallet/drivers/errors'
 import { nwcDriver } from '@/lib/wallet/drivers/nwc-driver'
 import {
   closeAllServerNwcClients,
@@ -309,6 +322,29 @@ describe('nwcDriver', () => {
       await expect(
         nwcDriver.payInvoice(CONFIG, { bolt11: BOLT11 })
       ).rejects.toBeInstanceOf(DriverRemoteError)
+    })
+
+    it('classifies a wallet rejection by class, whatever the class is named', async () => {
+      // A production bundle minifies class names, so the SDK's error class is
+      // never literally called `Nip47WalletError` there.
+      class Minified extends Nip47WalletError {}
+      payInvoiceMock.mockRejectedValueOnce(
+        new Minified('Insufficient balance', 'INSUFFICIENT_BALANCE')
+      )
+      const error = await nwcDriver
+        .payInvoice(CONFIG, { bolt11: BOLT11 })
+        .catch(err => err)
+      expect(error).toBeInstanceOf(PaymentRejectedError)
+      expect(error.code).toBe('INSUFFICIENT_BALANCE')
+    })
+
+    it('keeps the outcome unknown for an error that only shares the class name', async () => {
+      const Impostor = class Nip47WalletError extends Error {}
+      payInvoiceMock.mockRejectedValueOnce(new Impostor('relay closed'))
+      const error = await nwcDriver
+        .payInvoice(CONFIG, { bolt11: BOLT11 })
+        .catch(err => err)
+      expect(error).toBeInstanceOf(PaymentOutcomeUnknownError)
     })
   })
 

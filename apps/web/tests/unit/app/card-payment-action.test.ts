@@ -61,11 +61,11 @@ vi.mock('@/lib/card-payments/lifecycle', () => ({
   preimageMatchesPaymentHash: mocks.preimageMatches
 }))
 
-vi.mock('@/lib/wallet/drivers', () => {
-  class PaymentRejectedError extends Error {
-    code?: string
-    transport?: 'DIRECT' | 'LISTENER'
-  }
+vi.mock('@/lib/wallet/drivers', async () => {
+  // The real class: the handler classifies rejections with `instanceof`.
+  const { PaymentRejectedError } = await vi.importActual<
+    typeof import('@/lib/wallet/drivers/errors')
+  >('@/lib/wallet/drivers/errors')
 
   class PaymentOutcomeUnknownError extends Error {
     constructor(
@@ -696,6 +696,60 @@ describe('card payment callback action', () => {
       created.transport
     )
     expect(mocks.reportError).toHaveBeenCalledWith(crash, 'card-pay', 'warning')
+  })
+
+  // The wallet's own error reply only proves nothing left it for the
+  // pre-flight codes; on anything else the HTLC may still be in flight.
+  it.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
+    'keeps a DIRECT wallet error %s unknown, so the card cannot pay twice',
+    async code => {
+      const created = attempt()
+      mocks.claim.mockResolvedValue({ outcome: 'CREATED', attempt: created })
+      mocks.driverPay.mockRejectedValue(
+        new PaymentRejectedError('NWC wallet rejected payment', {
+          code,
+          transport: 'DIRECT'
+        })
+      )
+
+      const response = await pay(request(), card, 7)
+
+      expect(await responseBody(response)).toEqual({
+        status: 'ERROR',
+        reason: 'Payment outcome is still being resolved'
+      })
+      expect(mocks.reject).not.toHaveBeenCalled()
+      expect(mocks.markUnknown).toHaveBeenCalledWith(
+        created.id,
+        'PAYMENT_OUTCOME_UNKNOWN',
+        'DIRECT'
+      )
+      expect(mocks.reportError).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rejects the attempt on a DIRECT pre-flight error', async () => {
+    const created = attempt()
+    mocks.claim.mockResolvedValue({ outcome: 'CREATED', attempt: created })
+    mocks.driverPay.mockRejectedValue(
+      new PaymentRejectedError('NWC wallet rejected payment', {
+        code: 'INSUFFICIENT_BALANCE',
+        transport: 'DIRECT'
+      })
+    )
+
+    const response = await pay(request(), card, 7)
+
+    expect(await responseBody(response)).toMatchObject({
+      status: 'ERROR',
+      reason: 'Payment was rejected by the wallet'
+    })
+    expect(mocks.reject).toHaveBeenCalledWith(
+      created.id,
+      'INSUFFICIENT_BALANCE',
+      'DIRECT'
+    )
+    expect(mocks.markUnknown).not.toHaveBeenCalled()
   })
 
   describe('balance read alongside the payment', () => {

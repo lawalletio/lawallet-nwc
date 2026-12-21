@@ -11,6 +11,7 @@ import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
 import { prisma } from '@/lib/prisma'
 import {
+  DestinationRejectedError,
   fetchDestinationMetadata,
   requestDestinationInvoice
 } from '@/lib/proxy/lnurl'
@@ -31,6 +32,7 @@ import {
 } from '@/lib/wallet/drivers/listener-transport'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import {
+  absorbSubSatRemainder,
   allocateForwardingAmounts,
   calculateForwardingAmounts,
   calculateRoutingReserve,
@@ -589,11 +591,40 @@ async function reconcileLeg(
       )
       return
     }
-    invoice = await requestDestinationInvoice({
-      metadata,
-      amountMsats: requested,
-      blockedHosts
-    })
+    try {
+      invoice = await requestDestinationInvoice({
+        metadata,
+        amountMsats: requested,
+        blockedHosts
+      })
+    } catch (error) {
+      if (!(error instanceof DestinationRejectedError)) throw error
+      // The destination answered and said no. Asking again gets the same
+      // answer until something changes on its side, so record the reason and
+      // wait for the next pass instead of reporting a failure every time. No
+      // attempt exists, so status and batch membership stay as they are: a
+      // leg marked REJECTED before it was ever batched could not join the
+      // attempt a later pass creates.
+      logger.warn(
+        {
+          batchAnchorId: batch.anchorId,
+          remoteWalletForwardLegId: leg.id,
+          reason: error.message
+        },
+        'remote_wallet_forwarding.destination_rejected_invoice_request'
+      )
+      await prisma.remoteWalletForwardLeg.updateMany({
+        where: {
+          id: { in: batch.members.map(member => member.id) },
+          status: { not: 'SUCCEEDED' }
+        },
+        data: {
+          lastError: error.message,
+          nextRetryAt: new Date(Date.now() + RETRY_MS)
+        }
+      })
+      return
+    }
     if (local) await recordForwardHop(invoice.paymentHash, depth + 1)
   }
 
@@ -1451,11 +1482,15 @@ function nextRoutingReserve(
     previous.routingReserveMsats > BigInt(0)
       ? previous.routingReserveMsats * BigInt(2)
       : base
-  return increased >= requestedAmountMsats
-    ? requestedAmountMsats
-    : increased > base
-      ? increased
-      : base
+  // A doubled reserve is not sat-aligned with the requested amount any more.
+  return absorbSubSatRemainder(
+    requestedAmountMsats,
+    increased >= requestedAmountMsats
+      ? requestedAmountMsats
+      : increased > base
+        ? increased
+        : base
+  )
 }
 
 function paymentErrorCode(result: {

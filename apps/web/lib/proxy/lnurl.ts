@@ -144,6 +144,12 @@ async function fetchMetadataUrl(
   throw new Error('Destination LNURL could not be resolved')
 }
 
+/**
+ * The destination callback answered with LNURL `status: "ERROR"`: a definitive
+ * refusal of this request, as opposed to a transport or protocol failure.
+ */
+export class DestinationRejectedError extends Error {}
+
 export async function requestDestinationInvoice(input: {
   metadata: ProxyLnurlMetadata
   amountMsats: number
@@ -173,6 +179,9 @@ export async function requestDestinationInvoice(input: {
     throw new Error('Destination callback must not redirect')
   }
   if (response.status < 200 || response.status >= 300) {
+    // LNURL servers often send their `status: "ERROR"` refusal as a 4xx.
+    const refusal = response.status < 500 ? lnurlRefusal(response.body) : null
+    if (refusal) throw new DestinationRejectedError(refusal)
     throw new Error(`Destination callback returned HTTP ${response.status}`)
   }
   const json = parseJson(
@@ -184,7 +193,9 @@ export async function requestDestinationInvoice(input: {
     pr?: unknown
   }
   if (json.status === 'ERROR') {
-    throw new Error(json.reason || 'Destination callback rejected payment')
+    throw new DestinationRejectedError(
+      json.reason || 'Destination callback rejected payment'
+    )
   }
   if (typeof json.pr !== 'string' || !json.pr) {
     throw new Error('Destination callback did not return a BOLT11 invoice')
@@ -380,6 +391,21 @@ function parseJson(bytes: Uint8Array, message: string): unknown {
     return JSON.parse(new TextDecoder().decode(bytes))
   } catch {
     throw new Error(message)
+  }
+}
+
+/** The reason of a LUD-06 `status: "ERROR"` body, or null when it is not one. */
+function lnurlRefusal(bytes: Uint8Array): string | null {
+  try {
+    const json = parseJson(bytes, '') as {
+      status?: string
+      reason?: string
+    } | null
+    return json?.status === 'ERROR'
+      ? json.reason || 'Destination callback rejected payment'
+      : null
+  } catch {
+    return null
   }
 }
 
