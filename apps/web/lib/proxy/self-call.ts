@@ -28,8 +28,31 @@ export const SELF_CALL_HEADER = 'x-lawallet-self-call'
 export const MAX_SELF_CALL_DEPTH = 2 * MAX_FORWARD_HOPS
 const MAX_SKEW_MS = 60_000
 
-/** Depth of the self-call being served; 0 for a public request or a job. */
-const servedDepth = new AsyncLocalStorage<number>()
+/**
+ * Sent with a lookup that leaves this instance: the depth alone, unsigned. A
+ * remote server can redirect that lookup back here under any hostname (a
+ * platform alias, a DNS name of its own), where it would start a fresh chain
+ * and loop for as long as each hop answers. The proof cannot go along — it
+ * would hand the exemption to that server — but the count can: it earns
+ * nothing, and a client that forges it only gets refused sooner.
+ */
+export const LOOKUP_DEPTH_HEADER = 'x-lawallet-lookup-depth'
+
+/** The request being served; depth 0 for a public request or a job. */
+const served = new AsyncLocalStorage<{ depth: number; verified: boolean }>()
+
+function nextDepth(): number {
+  const depth = (served.getStore()?.depth ?? 0) + 1
+  if (depth > MAX_SELF_CALL_DEPTH) {
+    throw new Error('LUD-16 destination chain is too deep')
+  }
+  return depth
+}
+
+/** Headers for a lookup or callback sent to another server. */
+export function remoteHopHeaders(): Record<string, string> {
+  return { [LOOKUP_DEPTH_HEADER]: String(nextDepth()) }
+}
 
 // Last resort, right only for a single process calling itself over loopback.
 const processSecret = randomBytes(32).toString('hex')
@@ -68,10 +91,7 @@ function mac(timestamp: string, depth: number, url: URL): string {
  * Throws once the chain of self-calls is as deep as it may get.
  */
 export function selfCallHeaders(url: URL): Record<string, string> {
-  const depth = (servedDepth.getStore() ?? 0) + 1
-  if (depth > MAX_SELF_CALL_DEPTH) {
-    throw new Error('Local LUD-16 destination chain is too deep')
-  }
+  const depth = nextDepth()
   const timestamp = String(Date.now())
   return {
     [SELF_CALL_HEADER]: `${timestamp}.${depth}.${mac(timestamp, depth, url)}`
@@ -95,8 +115,9 @@ function verifiedDepth(request: Request): number {
 }
 
 /**
- * Wraps a route handler so that self-calls it makes continue the chain of the
- * self-call it is serving, and {@link isSelfCall} can tell which it is.
+ * Wraps a route handler so that the lookups it makes continue the chain of the
+ * request it is serving, and {@link isSelfCall} can tell a verified self-call
+ * from everything else.
  */
 export function withSelfCallDepth<
   Req extends Request,
@@ -105,11 +126,19 @@ export function withSelfCallDepth<
 >(
   handler: (request: Req, ...rest: Rest) => R
 ): (request: Req, ...rest: Rest) => R {
-  return (request, ...rest) =>
-    servedDepth.run(verifiedDepth(request), () => handler(request, ...rest))
+  return (request, ...rest) => {
+    const verified = verifiedDepth(request)
+    const claimed = Number(request.headers.get(LOOKUP_DEPTH_HEADER))
+    const depth =
+      verified ||
+      (claimed >= 1 ? Math.min(Math.floor(claimed), MAX_SELF_CALL_DEPTH) : 0)
+    return served.run({ depth, verified: verified > 0 }, () =>
+      handler(request, ...rest)
+    )
+  }
 }
 
 /** True inside a handler serving a request this instance verifiably made. */
 export function isSelfCall(): boolean {
-  return (servedDepth.getStore() ?? 0) > 0
+  return served.getStore()?.verified ?? false
 }

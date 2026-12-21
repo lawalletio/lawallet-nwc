@@ -12,9 +12,11 @@ vi.mock('@/lib/proxy/local-destination', () => ({
 }))
 
 import {
+  LOOKUP_DEPTH_HEADER,
   MAX_SELF_CALL_DEPTH,
   SELF_CALL_HEADER,
   isSelfCall,
+  remoteHopHeaders,
   selfCallHeaders,
   withSelfCallDepth
 } from '@/lib/proxy/self-call'
@@ -196,6 +198,58 @@ describe('self-call depth', () => {
       ).toBe(false)
     }
   )
+})
+
+// An alias to another server: that server can redirect the lookup back here
+// under any hostname, where it would otherwise start a fresh chain every time.
+describe('lookup depth across a remote hop', () => {
+  const depthSent = () => Number(remoteHopHeaders()[LOOKUP_DEPTH_HEADER])
+  const returning = (depth: string) => ({ [LOOKUP_DEPTH_HEADER]: depth })
+
+  it('starts at 1 for a public request', () => {
+    expect(depthSent()).toBe(1)
+  })
+
+  it('continues the count a returning lookup carries', () => {
+    expect(serve(url, returning('3'), depthSent)).toBe(4)
+    expect(
+      serve(url, returning('3'), () => selfCallHeaders(url))[
+        SELF_CALL_HEADER
+      ].split('.')[1]
+    ).toBe('4')
+  })
+
+  it('ends a redirect loop at the limit', () => {
+    let headers = remoteHopHeaders()
+    for (let hop = 1; hop < MAX_SELF_CALL_DEPTH; hop++) {
+      headers = serve(url, headers, remoteHopHeaders)
+    }
+
+    expect(() => serve(url, headers, remoteHopHeaders)).toThrow(
+      'chain is too deep'
+    )
+  })
+
+  it('earns no exemption from the rate limit', () => {
+    expect(serve(url, returning('2'), isSelfCall)).toBe(false)
+  })
+
+  it.each(['0', '-3', 'abc', ''])('ignores a depth of "%s"', value => {
+    expect(serve(url, returning(value), depthSent)).toBe(1)
+  })
+
+  it('caps an absurd depth instead of trusting it', () => {
+    expect(() => serve(url, returning('1e9'), remoteHopHeaders)).toThrow(
+      'chain is too deep'
+    )
+  })
+
+  it('cannot lower the depth of a signed self-call', () => {
+    const headers = { ...proofAtDepth(3), ...returning('1') }
+
+    expect(serve(url, headers, depthSent)).toBe(4)
+    expect(serve(url, headers, isSelfCall)).toBe(true)
+  })
 })
 
 // JWT_SECRET is optional (NIP-98-only instances): self-calls must still be
