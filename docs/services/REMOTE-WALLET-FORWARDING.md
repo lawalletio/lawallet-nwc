@@ -22,7 +22,8 @@ target   = max(0, gross - retained)
 The target is split with deterministic largest-remainder allocation, so the
 legs always sum exactly to the target. Before requesting each destination
 invoice, the engine reserves **1% + 1 sat** from that leg (the percentage is
-rounded up to whole sats). The invoice is requested for the remainder. The
+rounded up to whole sats), plus whatever sub-sat remainder is left, so the
+invoice is requested for a whole number of sats. The
 planned reserve, actual routing fee, unused reserve and any fee overage are
 stored separately. A destination invoice may be up to 10 sats below that
 reduced request, never above it; this separate shortfall remains in the wallet

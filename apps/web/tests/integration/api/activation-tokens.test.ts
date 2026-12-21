@@ -599,7 +599,9 @@ describe('POST /api/activation-tokens/[id]/claim', () => {
       count: 1
     } as any)
     const makeInvoice = vi.fn().mockResolvedValue({ bolt11: 'lnbc1' })
-    const payInvoice = vi.fn().mockResolvedValue({ preimage: 'ab', feesPaidSats: 0 })
+    const payInvoice = vi
+      .fn()
+      .mockResolvedValue({ preimage: 'ab', feesPaidSats: 0 })
     vi.mocked(driverForWallet).mockReturnValue({
       driver: { makeInvoice, payInvoice },
       config: {}
@@ -677,10 +679,8 @@ describe('POST /api/activation-tokens/[id]/claim', () => {
     const body: any = await assertResponse(res, 200)
 
     expect(body.bonuses.sats.granted).toBe(false)
-    // Nothing was paid, so the claim is released for the next activation.
-    expect(prismaMock.cardActivationBonus.updateMany).toHaveBeenLastCalledWith({
-      where: { id: 'sats-1', status: 'REDEEMED' },
-      data: { status: 'RESERVED' }
-    })
+    // It failed before the grant was claimed, so it is still RESERVED for the
+    // next activation.
+    expect(prismaMock.cardActivationBonus.updateMany).not.toHaveBeenCalled()
   })
 })

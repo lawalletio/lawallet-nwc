@@ -236,15 +236,8 @@ export async function deliverReservedSatsBonus(input: {
   }
 
   let claimed = false
-  let paying = false
+  let paymentHash: string | undefined
   try {
-    const claim = await prisma.cardActivationBonus.updateMany({
-      where: { id: grant.id, status: 'RESERVED' },
-      data: { status: 'REDEEMED' }
-    })
-    claimed = claim.count === 1
-    if (!claimed) return { granted: false }
-
     const [userWallet, treasury] = await Promise.all([
       prisma.remoteWallet.findUnique({
         where: { id: input.userWalletId }
@@ -266,7 +259,16 @@ export async function deliverReservedSatsBonus(input: {
       description: 'Card activation bonus'
     })
     const source = driverForWallet(treasury)
-    paying = true
+    // Claimed last, right before the money moves: a crash while the invoice
+    // is being made must leave the grant RESERVED, not spent with nothing sent.
+    // Of two concurrent deliveries only one matches, so the grant is paid once.
+    const claim = await prisma.cardActivationBonus.updateMany({
+      where: { id: grant.id, status: 'RESERVED' },
+      data: { status: 'REDEEMED' }
+    })
+    claimed = claim.count === 1
+    if (!claimed) return { granted: false }
+    paymentHash = invoice.paymentHash
     await source.driver.payInvoice(source.config, { bolt11: invoice.bolt11 })
 
     return { granted: true, amountSats: grant.amountSats }
@@ -276,9 +278,10 @@ export async function deliverReservedSatsBonus(input: {
       userWalletId: input.userWalletId,
       sourceWalletId: grant.sourceWalletId,
       amountSats: grant.amountSats,
+      paymentHash,
       err: String(err)
     }
-    if (claimed && paying && preFlightRejectionCode(err) === null) {
+    if (claimed && preFlightRejectionCode(err) === null) {
       logger.error(
         context,
         'Card activation sats bonus outcome unknown; grant left REDEEMED, reconcile against the treasury wallet'

@@ -46,6 +46,30 @@ describe('requestDestinationInvoice', () => {
     ).rejects.toThrow('Destination callback rejected payment')
   })
 
+  it('reads a refusal sent with a 4xx status', async () => {
+    answer({ status: 'ERROR', reason: 'amount out of range' }, 400)
+
+    const error = await requestDestinationInvoice({
+      metadata,
+      amountMsats: 1000
+    }).catch(e => e)
+
+    expect(error).toBeInstanceOf(DestinationRejectedError)
+    expect(error.message).toBe('amount out of range')
+  })
+
+  it('keeps a 5xx an HTTP failure whatever its body says', async () => {
+    answer({ status: 'ERROR', reason: 'upstream down' }, 503)
+
+    const error = await requestDestinationInvoice({
+      metadata,
+      amountMsats: 1000
+    }).catch(e => e)
+
+    expect(error).not.toBeInstanceOf(DestinationRejectedError)
+    expect(error.message).toBe('Destination callback returned HTTP 503')
+  })
+
   it('does not treat an HTTP failure as a destination rejection', async () => {
     answer({}, 502)
 

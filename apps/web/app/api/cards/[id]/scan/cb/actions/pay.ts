@@ -45,6 +45,7 @@ import {
   resolveListenerBridge
 } from '@/lib/wallet/drivers/listener-transport'
 import { nwcWalletCanSend } from '@/lib/wallet/nwc-send-capability'
+import { preFlightRejectionCode } from '@/lib/wallet/payment-outcome'
 import { probeCardBalanceMsats } from '@/lib/card-payments/balance-probe'
 import { derivePrimaryWallet } from '@/lib/wallet/primary-wallet'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -475,7 +476,16 @@ async function handleDispatchError(
   error: unknown,
   walletType: RemoteWalletType
 ): Promise<NextResponse> {
-  if (error instanceof PaymentRejectedError) {
+  // A wallet's own error reply proves nothing was sent only for the pre-flight
+  // codes: PAYMENT_FAILED, INTERNAL or OTHER may come from a wallet that gave up
+  // while the HTLC was still in flight. Rejecting on those would free the card
+  // for a second tap that pays the same purchase again, so they stay unknown
+  // until a lookup settles them.
+  const ambiguous =
+    error instanceof PaymentRejectedError &&
+    error.transport === 'DIRECT' &&
+    preFlightRejectionCode(error) === null
+  if (error instanceof PaymentRejectedError && !ambiguous) {
     const transitioned = await rejectCardPaymentAttempt(
       attempt.id,
       stableErrorCode(error.code ?? 'WALLET_REJECTED'),
@@ -494,18 +504,19 @@ async function handleDispatchError(
       : responseFromCurrentAttempt(attempt.id)
   }
 
-  const transport =
-    error instanceof PaymentOutcomeUnknownError
+  const outcomeUnknown =
+    ambiguous || error instanceof PaymentOutcomeUnknownError
+  const transport = ambiguous
+    ? 'DIRECT'
+    : error instanceof PaymentOutcomeUnknownError
       ? error.transport
       : attempt.transport
   const transitioned = await markCardPaymentUnknown(
     attempt.id,
-    error instanceof PaymentOutcomeUnknownError
-      ? 'PAYMENT_OUTCOME_UNKNOWN'
-      : 'PAYMENT_DISPATCH_ERROR',
+    outcomeUnknown ? 'PAYMENT_OUTCOME_UNKNOWN' : 'PAYMENT_DISPATCH_ERROR',
     transport
   )
-  if (error instanceof PaymentOutcomeUnknownError) {
+  if (outcomeUnknown) {
     // A slow wallet, resolved later by lookup: expected, so a warn log (Sentry
     // Logs) rather than an issue (LAWALLET-WEB-11).
     logger.warn(
