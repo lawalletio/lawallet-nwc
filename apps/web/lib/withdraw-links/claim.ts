@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import type { WithdrawLink } from '@/lib/generated/prisma'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
@@ -226,7 +227,16 @@ async function pay(
     })
 
   const settled = await waitAtMost(outcome, PAY_WAIT_MS)
-  if (settled === TIMED_OUT) return 'PENDING'
+  if (settled === TIMED_OUT) {
+    // Inside a request `after()` keeps a serverless function alive until the
+    // late answer is recorded, instead of freezing it once we respond.
+    try {
+      after(outcome)
+    } catch {
+      // Not in a request scope — the payment is already running.
+    }
+    return 'PENDING'
+  }
   if (settled === 'RELEASED') {
     throw new ClaimRejection(
       'UNAVAILABLE',

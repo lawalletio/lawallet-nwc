@@ -1,7 +1,9 @@
 import { after, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { logger } from '@/lib/logger'
 import { expireStaleInvoices } from '@/lib/maintenance/expire-invoices'
 import { runRetention } from '@/lib/maintenance/retention'
+import { reportError } from '@/lib/observability/report'
 import { readAuthenticatedListenerBody } from '@/lib/proxy/internal-auth'
 import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { reconcileRemoteWalletForwarding } from '@/lib/remote-wallet-forwarding/reconcile'
@@ -30,24 +32,36 @@ export const POST = withErrorHandling(async (request: Request) => {
     throw new ValidationError('Invalid request data', parsed.error.issues)
   }
   after(async () => {
-    await Promise.all([
-      reconcileProxyPayments({ ids: parsed.data.settlementIds }),
-      reconcileRemoteWalletForwarding({
+    const jobs = {
+      reconcileProxyPayments: reconcileProxyPayments({
+        ids: parsed.data.settlementIds
+      }),
+      reconcileRemoteWalletForwarding: reconcileRemoteWalletForwarding({
         ids: parsed.data.forwardingReceiptIds
       }),
-      reconcileInvoiceZapReceipts(),
+      reconcileInvoiceZapReceipts: reconcileInvoiceZapReceipts(),
       // Safety net: an operator running a listener old enough to lack the
       // dedicated zap-settle timer still gets zaps settled on this tick.
-      settlePendingZapInvoices(),
-      reconcileRemoteWalletNotifications(),
+      settlePendingZapInvoices: settlePendingZapInvoices(),
+      reconcileRemoteWalletNotifications: reconcileRemoteWalletNotifications(),
       // Cash-out swaps: follow the provider's bank transfer so status (and
       // the owner's SSE refresh) moves without anyone polling.
-      reconcilePendingSwaps(),
+      reconcilePendingSwaps: reconcilePendingSwaps(),
       // Housekeeping rides the same durable tick: web has no scheduler of its
       // own on serverless. Retention throttles itself to once an hour.
-      expireStaleInvoices(),
-      runRetention()
-    ])
+      expireStaleInvoices: expireStaleInvoices(),
+      runRetention: runRetention()
+    }
+    // allSettled, not all: one rejection must not settle this task early and
+    // let a serverless instance freeze while the other jobs are mid-flight.
+    const results = await Promise.allSettled(Object.values(jobs))
+    Object.keys(jobs).forEach((job, i) => {
+      const result = results[i]
+      if (result.status === 'rejected') {
+        logger.error({ err: result.reason, job }, 'reconcile_tick.job_failed')
+        reportError(result.reason, `reconcile-tick:${job}`)
+      }
+    })
   })
   return NextResponse.json({ accepted: true })
 })

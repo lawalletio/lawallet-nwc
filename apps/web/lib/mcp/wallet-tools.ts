@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { z } from 'zod'
 import type { McpPayment, Prisma, RemoteWallet } from '@/lib/generated/prisma'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -691,6 +692,17 @@ async function payWithinBudget(
     .catch(outcomeOf)
     .then(result => settle(payment, result, grant))
   const settled = await waitAtMost(outcome, PAY_WAIT_MS)
+  if (settled === TIMED_OUT) {
+    // Inside a request `after()` keeps a serverless function alive past the
+    // response so a late answer is recorded, for as long as the route's
+    // `maxDuration` allows. Past that the row stays UNKNOWN and a lookup
+    // resolves it.
+    try {
+      after(outcome)
+    } catch {
+      // Not in a request scope — the payment is already running.
+    }
+  }
   return reportPayment(
     settled === TIMED_OUT
       ? await settle(payment, { status: 'UNKNOWN', error: 'TIMEOUT' }, grant)

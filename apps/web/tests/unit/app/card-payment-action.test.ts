@@ -262,6 +262,34 @@ describe('card payment callback action', () => {
     expect(mocks.succeed).toHaveBeenCalledTimes(1)
   })
 
+  it('answers a busy tap at once and keeps its reconciliation alive with after()', async () => {
+    const busy = attempt({ requestId: 'request-busy' })
+    let finish!: (value: unknown) => void
+    mocks.claim.mockResolvedValue({ outcome: 'BUSY', attempt: busy })
+    mocks.getInFlight.mockReturnValue(
+      new Promise(resolve => (finish = resolve))
+    )
+
+    const response = await pay(request(), card, 7)
+
+    expect(await responseBody(response)).toMatchObject({
+      status: 'ERROR',
+      reason: 'A previous card payment is still being resolved'
+    })
+    expect(mocks.after).toHaveBeenCalledOnce()
+    expect(mocks.succeed).not.toHaveBeenCalled()
+
+    // The promise handed to after() is the one that resolves the attempt.
+    finish({
+      preimage: '01'.repeat(32),
+      feesPaidSats: 0,
+      feesPaidMsats: 0,
+      transport: 'DIRECT'
+    })
+    await mocks.after.mock.calls[0][0]
+    expect(mocks.succeed).toHaveBeenCalledTimes(1)
+  })
+
   it('resumes a pending LISTENER attempt through the status endpoint without publishing again', async () => {
     const existing = attempt({ transport: 'LISTENER' })
     const bridge = {

@@ -24,6 +24,7 @@ const reconcileNotificationsMock = vi.hoisted(() => vi.fn())
 const expireInvoicesMock = vi.hoisted(() => vi.fn())
 const retentionMock = vi.hoisted(() => vi.fn())
 const reconcileSwapsMock = vi.hoisted(() => vi.fn())
+const reportErrorMock = vi.hoisted(() => vi.fn())
 
 vi.mock('next/server', async importActual => ({
   ...(await importActual<typeof import('next/server')>()),
@@ -55,6 +56,7 @@ vi.mock('@/lib/logger', () => ({
 }))
 
 vi.mock('@/lib/middleware/maintenance', () => ({ checkMaintenance: vi.fn() }))
+vi.mock('@/lib/observability/report', () => ({ reportError: reportErrorMock }))
 
 vi.mock('@/lib/proxy/reconcile', () => ({
   reconcileProxyPayments: reconcileProxyMock
@@ -83,6 +85,7 @@ vi.mock('@/lib/integrations/swaps', () => ({
 }))
 
 import { POST } from '@/app/api/internal/lud16-proxy/reconcile/route'
+import { logger } from '@/lib/logger'
 
 function signedRequest(
   payload: unknown = {},
@@ -168,6 +171,38 @@ describe('POST /api/internal/lud16-proxy/reconcile', () => {
     await POST(signedRequest())
 
     expect(afterMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets the other jobs finish when one rejects, and names the failure', async () => {
+    afterMock.mockImplementationOnce(() => {})
+    const boom = new Error('retention exploded')
+    retentionMock.mockRejectedValue(boom)
+    let finishProxy!: () => void
+    reconcileProxyMock.mockReturnValue(
+      new Promise<void>(resolve => (finishProxy = resolve))
+    )
+
+    await POST(signedRequest())
+    let settled = false
+    const task = Promise.resolve(afterMock.mock.calls[0][0]()).finally(() => {
+      settled = true
+    })
+    // Long enough for the rejection to propagate: the task must still be
+    // waiting on the reconciler that has not finished.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(settled).toBe(false)
+
+    finishProxy()
+    await expect(task).resolves.toBeUndefined()
+    expect(logger.error).toHaveBeenCalledTimes(1)
+    expect(logger.error).toHaveBeenCalledWith(
+      { err: boom, job: 'runRetention' },
+      'reconcile_tick.job_failed'
+    )
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      boom,
+      'reconcile-tick:runRetention'
+    )
   })
 
   it('rejects a bad signature', async () => {
