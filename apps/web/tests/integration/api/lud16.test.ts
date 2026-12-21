@@ -30,7 +30,10 @@ vi.mock('@/lib/middleware/maintenance', () => ({
 
 vi.mock('@/lib/middleware/rate-limit', () => ({
   rateLimit: vi.fn(),
-  RateLimitPresets: { lud16: { bucket: 'lud16' } }
+  RateLimitPresets: {
+    lud16: { bucket: 'lud16' },
+    lud16Callback: { bucket: 'lud16Callback' }
+  }
 }))
 
 vi.mock('@/lib/settings', () => ({
@@ -206,7 +209,7 @@ import { DEV_ADMIN_USER_ID } from '@/lib/dev-identity'
 import { resetAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import { logger } from '@/lib/logger'
 import { rateLimit } from '@/lib/middleware/rate-limit'
-import { SELF_CALL_HEADER, selfCallHeaders } from '@/lib/proxy/self-call'
+import { selfCallHeaders } from '@/lib/proxy/self-call'
 import { TooManyRequestsError } from '@/types/server/errors'
 import { MAX_INVOICE_AMOUNT_MSATS } from '@/lib/lud16-limits'
 import {
@@ -722,49 +725,17 @@ describe('GET /api/lud16/[username]', () => {
     ])
   })
 
-  it('rate limits lookups with the LUD-16 preset', async () => {
-    vi.mocked(rateLimit).mockRejectedValueOnce(
-      new TooManyRequestsError('Rate limit exceeded', { retryAfter: 30 })
-    )
-
-    const req = createNextRequest('/api/lud16/alice')
-    const res = await Lud16Get(req, createParamsPromise({ username: 'alice' }))
-
-    expect(res.status).toBe(429)
-    expect(rateLimit).toHaveBeenCalledWith(req, { bucket: 'lud16' })
-    expect(prismaMock.lightningAddress.findUnique).not.toHaveBeenCalled()
-  })
-
-  // Alias and forwarding lookups of a local address all come from this
-  // server's own IP: on the public budget, one tenant could starve the rest.
-  it('keeps this instance’s own signed lookups off the public limit', async () => {
+  // Communities proxy `/.well-known/lnurlp/*` from their own domain, so all of
+  // a domain's payers share the proxy's address.
+  it('does not rate limit lookups per IP', async () => {
     vi.mocked(rateLimit).mockClear()
-    const req = createNextRequest('/api/lud16/alice')
 
     await Lud16Get(
-      createNextRequest('/api/lud16/alice', {
-        headers: selfCallHeaders(new URL(req.url))
-      }),
+      createNextRequest('/api/lud16/alice'),
       createParamsPromise({ username: 'alice' })
     )
 
     expect(rateLimit).not.toHaveBeenCalled()
-  })
-
-  it('rate limits a lookup that only claims to be a self-call', async () => {
-    vi.mocked(rateLimit).mockClear()
-
-    await Lud16Get(
-      createNextRequest('/api/lud16/alice', {
-        headers: {
-          'user-agent': 'LaWallet-LUD16-Proxy/1',
-          [SELF_CALL_HEADER]: `${Date.now()}.1.${'0'.repeat(64)}`
-        }
-      }),
-      createParamsPromise({ username: 'alice' })
-    )
-
-    expect(rateLimit).toHaveBeenCalledOnce()
   })
 
   it('never advertises a proxy maximum the invoice table cannot hold', async () => {
@@ -1168,7 +1139,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(createProxyPayRequestMock).not.toHaveBeenCalled()
   })
 
-  it('rate limits callbacks with the LUD-16 preset', async () => {
+  it('rate limits callbacks on their own bucket', async () => {
     vi.mocked(rateLimit).mockRejectedValueOnce(
       new TooManyRequestsError('Rate limit exceeded', { retryAfter: 30 })
     )
@@ -1182,7 +1153,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     expect(res.status).toBe(429)
-    expect(rateLimit).toHaveBeenCalledWith(req, { bucket: 'lud16' })
+    expect(rateLimit).toHaveBeenCalledWith(req, { bucket: 'lud16Callback' })
     expect(prismaMock.lightningAddress.findUnique).not.toHaveBeenCalled()
   })
 

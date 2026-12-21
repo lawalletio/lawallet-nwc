@@ -9,8 +9,7 @@ import {
   LUD12_MAX_COMMENT_LENGTH
 } from '@/lib/validation/schemas'
 import { validateParams } from '@/lib/validation/middleware'
-import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
-import { isSelfCall, withSelfCallDepth } from '@/lib/proxy/self-call'
+import { withSelfCallDepth } from '@/lib/proxy/self-call'
 import {
   LUD16_MAX_SENDABLE_MSATS,
   LUD16_MIN_SENDABLE_MSATS,
@@ -125,9 +124,12 @@ const handleGet = withErrorHandling(
       req: NextRequest,
       { params }: { params: Promise<{ username: string }> }
     ) => {
-      // This instance's own alias and forwarding lookups share one source
-      // address; see `lib/proxy/self-call.ts`.
-      if (!isSelfCall()) await rateLimit(req, RateLimitPresets.lud16)
+      // Deliberately not rate limited per IP: communities proxy
+      // `/.well-known/lnurlp/*` from their own domain (the snippets in
+      // `lib/domain-onboarding.ts`), so every payer of that domain arrives from
+      // the proxy's one address and a per-IP budget would let a single client
+      // close it for all of them. A lookup never mints a wallet or an invoice;
+      // the callback, which wallets call directly, is where the limit is.
 
       const { username: _username } = validateParams(
         await params,

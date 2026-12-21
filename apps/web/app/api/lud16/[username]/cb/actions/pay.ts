@@ -61,7 +61,7 @@ export default async function pay(
   req: NextRequest,
   username: string
 ): Promise<NextResponse> {
-  if (!isSelfCall()) await rateLimit(req, RateLimitPresets.lud16)
+  if (!isSelfCall()) await rateLimit(req, RateLimitPresets.lud16Callback)
 
   const { amount, comment, nostr } = validateQuery(
     req.url,

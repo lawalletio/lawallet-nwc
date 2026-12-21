@@ -1,27 +1,31 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { getConfig } from '@/lib/config'
+import { MAX_FORWARD_HOPS } from './forward-hops'
 
 /**
  * Marks an HTTP request this instance makes to its own LUD-16 endpoints
  * (a local ALIAS or forwarding destination, see `safeGet` in `./lnurl.ts`).
  *
  * Those requests all arrive from one address — loopback, or the platform's
- * shared egress — so counting them against the public per-IP budget lets one
- * customer's alias starve everybody else's. A verified self-call skips the
- * public limiter instead, and is bounded by its own budget: the proof carries
- * how deep the chain of self-calls already is, and nothing is sent past
- * {@link MAX_SELF_CALL_DEPTH}. One public request — itself rate limited — can
- * therefore cause at most that many, whatever the addresses point at
- * (`a` proxies `b`, `b` aliases `a` recurses over HTTP otherwise).
+ * shared egress — so counting them against the callback's per-IP budget lets
+ * one customer's forwarding starve everybody else's. A verified self-call
+ * skips that limiter instead, and is bounded by its own budget: the proof
+ * carries how deep the chain of self-calls already is, and nothing is sent
+ * past {@link MAX_SELF_CALL_DEPTH}. One public request can therefore cause at
+ * most that many, whatever the addresses point at (`a` proxies `b`, `b`
+ * aliases `a` recurses over HTTP otherwise).
  *
  * The proof is an HMAC under a server-only secret over the depth, path and
  * query, valid for a minute. Nothing a client can send (a User-Agent, a
  * forwarded IP) earns the exemption or resets the depth.
  */
 export const SELF_CALL_HEADER = 'x-lawallet-self-call'
-/** proxy → alias → wallet is 2 deep; forwarding allows 3 hops. */
-export const MAX_SELF_CALL_DEPTH = 4
+/**
+ * The longest chain the forwarding rules allow: each of its hops may sit
+ * behind an alias, and both the proxy and the alias cost one self-call.
+ */
+export const MAX_SELF_CALL_DEPTH = 2 * MAX_FORWARD_HOPS
 const MAX_SKEW_MS = 60_000
 
 /** Depth of the self-call being served; 0 for a public request or a job. */
@@ -34,8 +38,10 @@ const processSecret = randomBytes(32).toString('hex')
  * Every secret here is optional (JWT included), but all workers of one
  * instance must sign alike or a self-call served by another worker is
  * unverifiable and lands back on the public limiter. The database URL is what
- * they always share and no client knows; it is read from the environment, not
- * the config, whose build-time default is a public constant.
+ * they always share, and it is exactly as secret as the database: an install
+ * still on the example credentials has no secret here, and no rate limit worth
+ * the name either. It is read from the environment, not the config, whose
+ * build-time default is a public constant.
  */
 function secret(): string {
   let configured: string | undefined

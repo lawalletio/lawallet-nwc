@@ -5,6 +5,7 @@ vi.mock('@/lib/config', () => ({ getConfig }))
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }
 }))
+vi.mock('@/lib/prisma', () => ({ prisma: {} }))
 vi.mock('@/lib/proxy/local-destination', () => ({
   resolveSelfOrigin: vi.fn(async () => 'http://self.test'),
   resolveLocalDestination: vi.fn(async () => null)
@@ -107,6 +108,29 @@ describe('self-call proof', () => {
     vi.advanceTimersByTime(61_000)
 
     expect(accepted(url, headers)).toBe(false)
+  })
+
+  it('rejects a proof dated more than a minute ahead', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.now() + 61_000)
+    const headers = selfCallHeaders(url)
+    vi.useRealTimers()
+
+    expect(accepted(url, headers)).toBe(false)
+  })
+
+  // The timestamp is signed: an old proof cannot be kept alive by re-dating it.
+  it('rejects an expired proof given a fresh timestamp', () => {
+    vi.useFakeTimers()
+    const [, depth, signature] =
+      selfCallHeaders(url)[SELF_CALL_HEADER].split('.')
+    vi.advanceTimersByTime(61_000)
+
+    expect(
+      accepted(url, {
+        [SELF_CALL_HEADER]: `${Date.now()}.${depth}.${signature}`
+      })
+    ).toBe(false)
   })
 
   it('is not a self-call outside a wrapped handler', () => {
