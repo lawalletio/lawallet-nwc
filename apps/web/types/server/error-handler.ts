@@ -192,11 +192,13 @@ export const handleApiError = (
   // Forward 5xx to Sentry when configured. withErrorHandling swallows the
   // throw (Next's onRequestError never fires for these routes), so this is
   // THE server capture seam. Fire-and-forget: a Sentry failure must never
-  // change the response. Maintenance 503s are expected, not errors.
+  // change the response. A 503 thrown on purpose (maintenance mode, a route
+  // that already reported its upstream) is expected, not an error; one that
+  // wraps a `cause` is a database or upstream failure mapped by toApiError.
   if (
     apiError.statusCode >= 500 &&
     process.env.SENTRY_DSN &&
-    !(apiError instanceof ServiceUnavailableError)
+    !(apiError instanceof ServiceUnavailableError && !apiError.cause)
   ) {
     try {
       import('@sentry/nextjs')
