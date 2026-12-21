@@ -103,6 +103,18 @@ describe('POST /api/cards/[id]/write-token', () => {
     )
   })
 
+  it('400s an unknown purpose instead of minting a programming token', async () => {
+    const res = await POST(
+      createNextRequest('/api/cards/card-1/write-token?purpose=Wipe', {
+        method: 'POST'
+      }),
+      createParamsPromise({ id: 'card-1' })
+    )
+
+    expect(res.status).toBe(400)
+    expect(prismaMock.card.findUnique).not.toHaveBeenCalled()
+  })
+
   it('requires CARDS_WRITE', async () => {
     // The route awaits authenticateWithPermission(req, CARDS_WRITE); ensure it
     // is invoked with that permission before any DB work.

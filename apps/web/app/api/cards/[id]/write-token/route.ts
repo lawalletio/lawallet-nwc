@@ -8,8 +8,8 @@ import {
   NotFoundError,
   ValidationError
 } from '@/types/server/errors'
-import { idParam } from '@/lib/validation/schemas'
-import { validateParams } from '@/lib/validation/middleware'
+import { cardWriteTokenQuerySchema, idParam } from '@/lib/validation/schemas'
+import { validateParams, validateQuery } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { resolveApiUrl } from '@/lib/public-url'
 import { isCardFresh, mintWriteToken } from '@/lib/card-write-token'
@@ -33,10 +33,7 @@ export const POST = withErrorHandling(
     await checkRequestLimits(request, 'json')
     await authenticateWithPermission(request, Permission.CARDS_WRITE)
     const { id } = validateParams(await params, idParam)
-    const purpose =
-      new URL(request.url).searchParams.get('purpose') === 'wipe'
-        ? 'wipe'
-        : 'write'
+    const { purpose } = validateQuery(request.url, cardWriteTokenQuerySchema)
 
     const card = await prisma.card.findUnique({
       where: { id },

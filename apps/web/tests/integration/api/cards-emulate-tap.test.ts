@@ -147,6 +147,18 @@ describe('POST /api/cards/[id]/emulate-tap', () => {
     expect((await emulate()).status).toBe(403)
   })
 
+  it('403s the holder of a card still bound to another user’s wallet', async () => {
+    // Reachable by activating an admin-bound card with its OTC.
+    mockCaller(Role.OPERATOR)
+    vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
+      userId: CALLER_ID,
+      remoteWallet: { userId: 'victim-1' },
+      ntag424: createNtag424Fixture({ ctr: 7 })
+    } as any)
+
+    expect((await emulate()).status).toBe(403)
+  })
+
   it('signs an unowned card for a device token', async () => {
     mockCaller(Role.OPERATOR, true)
     vi.mocked(prismaMock.card.findUnique).mockResolvedValue({

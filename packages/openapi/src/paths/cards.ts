@@ -668,7 +668,9 @@ registry.registerPath({
   summary: 'Activate a card by OTC.',
   description:
     'Pairs the card to the caller and consumes the OTC (single-use). **409** when ' +
-    'the card is blocked, already belongs to another user, or the code was already used.',
+    'the card is blocked, already belongs to another user, or another request ' +
+    'consumed the code first. A code that was consumed earlier no longer matches ' +
+    'any card and behaves like an unknown one: **200** with no card paired.',
   operationId: 'cards.otc.activate',
   security: protectedSecurity,
   request: { params: schemas.OtcParam },

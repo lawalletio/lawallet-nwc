@@ -31,9 +31,9 @@ import { checkRequestLimits } from '@/lib/middleware/request-limits'
  *
  * A signed tap is spending authority over the holder's wallet (`/scan/cb`) and
  * proof of possession for a RECOVER QR, so `CARDS_WRITE` alone only covers
- * cards nobody owns. A card with an owner — or, unpaired, bound to somebody's
- * wallet, which a tap would spend from — can be signed for by that person or
- * by an ADMIN session, never by a delegated device token.
+ * cards nobody owns. A card with a holder, or bound to somebody's wallet (which
+ * a tap would spend from), can be signed for only by the one person who is
+ * both, or by an ADMIN session — never by a delegated device token.
  */
 export const POST = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -56,12 +56,15 @@ export const POST = withErrorHandling(
     if (!card) {
       throw new NotFoundError('Card not found')
     }
-    const ownerId = card.userId ?? card.remoteWallet?.userId
-    if (ownerId && (auth.deviceToken || auth.role !== Role.ADMIN)) {
+    // Both, not whichever comes first: an OTC pairs the holder without touching
+    // the bound wallet, so a card can be held by one person and spend from
+    // another's wallet.
+    const owners = [card.userId, card.remoteWallet?.userId].filter(Boolean)
+    if (owners.length && (auth.deviceToken || auth.role !== Role.ADMIN)) {
       const callerId = auth.deviceToken
         ? null
         : await resolveAccountId(auth.pubkey)
-      if (callerId !== ownerId) {
+      if (owners.some(ownerId => ownerId !== callerId)) {
         throw new AuthorizationError(
           'Only the card owner or an admin can emulate a tap on this card'
         )
