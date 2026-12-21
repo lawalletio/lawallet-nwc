@@ -14,7 +14,7 @@ import {
   ListenerUnavailableError,
   resolveListenerBridge
 } from './listener-transport'
-import { getServerNwcClient } from './nwc-client-cache'
+import { getServerNwcClient, isNip47WalletError } from './nwc-client-cache'
 import type {
   LookupPaymentResult,
   BalanceResult,
@@ -472,7 +472,7 @@ async function executeDirectPayInvoice(
         : {})
     }
   } catch (err) {
-    if (isNip47WalletError(err)) {
+    if (await isNip47WalletError(err)) {
       throw new PaymentRejectedError('NWC wallet rejected payment', {
         cause: err,
         code: errorCode(err),
@@ -548,10 +548,6 @@ export async function reconcileDirectNwcPayment(
   } catch {
     return null
   }
-}
-
-function isNip47WalletError(error: unknown): boolean {
-  return error instanceof Error && error.constructor.name === 'Nip47WalletError'
 }
 
 function errorCode(error: unknown): string | undefined {

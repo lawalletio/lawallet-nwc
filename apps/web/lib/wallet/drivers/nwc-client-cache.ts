@@ -20,6 +20,19 @@ function loadSdk(): Promise<SdkModule> {
 }
 
 /**
+ * True when the wallet itself answered with a NIP-47 error. Checked against
+ * the SDK class from the same lazy load the clients come from: comparing the
+ * class *name* fails in production, where the bundle minifies it.
+ */
+export async function isNip47WalletError(error: unknown): Promise<boolean> {
+  try {
+    return error instanceof (await loadSdk()).Nip47WalletError
+  } catch {
+    return false
+  }
+}
+
+/**
  * Server-side mirror of `lib/client/nwc/nwc-client.ts` — memoises one
  * `NWCClient` per connection string so a long-running server (Node, Vercel
  * fluid compute, etc.) doesn't pay the relay-handshake cost on every

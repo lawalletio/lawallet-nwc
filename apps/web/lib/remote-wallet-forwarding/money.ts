@@ -69,6 +69,11 @@ export function calculateForwardingAmounts(
  * the destination for an invoice. The percentage component is rounded up to
  * a whole satoshi, then the one-sat base is added. Escalation after a terminal
  * insufficient balance rejection is handled by the reconciler.
+ *
+ * Fee and share splits leave sub-sat remainders in the requested amount, and
+ * LNURL destinations may refuse anything but whole sats. The reserve absorbs
+ * that remainder so the invoice is always a whole sat; whatever routing does
+ * not spend is carried to the destination's next forward like any reserve.
  */
 export function calculateRoutingReserve(
   requestedAmountMsats: bigint
@@ -84,16 +89,29 @@ export function calculateRoutingReserve(
   const requestedReserve =
     (percentageSats + BigInt(REMOTE_WALLET_ROUTING_RESERVE_BASE_SATS)) *
     MSATS_PER_SAT
-  const routingReserveMsats =
+  const routingReserveMsats = absorbSubSatRemainder(
+    requestedAmountMsats,
     requestedReserve >= requestedAmountMsats
       ? requestedAmountMsats
       : requestedReserve
+  )
 
   return {
     requestedAmountMsats,
     routingReserveMsats,
     invoiceAmountMsats: requestedAmountMsats - routingReserveMsats
   }
+}
+
+/** Grows a reserve by under one sat so `requested - reserve` is a whole sat. */
+export function absorbSubSatRemainder(
+  requestedAmountMsats: bigint,
+  routingReserveMsats: bigint
+): bigint {
+  return (
+    routingReserveMsats +
+    ((requestedAmountMsats - routingReserveMsats) % MSATS_PER_SAT)
+  )
 }
 
 /**
