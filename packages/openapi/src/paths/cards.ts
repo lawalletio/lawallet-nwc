@@ -300,10 +300,22 @@ registry.registerPath({
     'admin BoltCard QR. Allowed only while the card is still fresh (never tapped); a ' +
     'card already in use returns **409** and cannot be re-programmed. Each call ' +
     'replaces any outstanding token, so re-opening the modal invalidates the previous ' +
-    'QR. Gated to `CARDS_WRITE`.',
+    'QR. Gated to `CARDS_WRITE`. With `?purpose=wipe` it mints the token for ' +
+    '`GET /api/cards/{id}/wipe?token=…` instead (the reset QR), which is allowed for ' +
+    'any card with NTAG424 data — tapped or blocked included.',
   operationId: 'cards.writeToken',
   security: protectedSecurity,
-  request: { params: schemas.IdParam },
+  request: {
+    params: schemas.IdParam,
+    query: z
+      .object({
+        purpose: z.enum(['write', 'wipe']).optional().openapi({
+          description:
+            'Which key-export endpoint the token is for. Defaults to `write`.'
+        })
+      })
+      .openapi('CardWriteTokenQuery')
+  },
   responses: {
     200: inlineJsonResponse(
       'Tokenized programming URL.',
@@ -367,14 +379,36 @@ registry.registerPath({
   summary: 'Get NTAG424 reset payload for an admin programming device.',
   description:
     'Returns the card keys so a programming device can reset the NTAG424 to factory ' +
-    'defaults. **Side effect:** exporting the keys unpairs the card from any user ' +
-    '(holder, lightning address, and bound wallet are cleared). Idempotent.',
+    'defaults. **Requires a single-use `token`** minted by ' +
+    '`POST /api/cards/{id}/write-token?purpose=wipe` (consumed by this request), or ' +
+    'a `CARDS_WRITE` credential in `Authorization` — the card id alone is not a ' +
+    'secret (it is in the `lnurlw://` URL on the chip). **Side effect:** exporting ' +
+    'the keys unpairs the card from any user (holder, lightning address, and bound ' +
+    'wallet are cleared) and blocks it.',
   operationId: 'cards.wipe',
   security: publicSecurity,
-  request: { params: schemas.IdParam },
+  request: {
+    params: schemas.IdParam,
+    query: z
+      .object({
+        token: z
+          .string()
+          .optional()
+          .openapi({
+            description:
+              'Single-use reset token from /write-token?purpose=wipe. Omit only ' +
+              'when authenticating with a `CARDS_WRITE` credential.'
+          })
+      })
+      .openapi('CardWipeQuery')
+  },
   responses: {
     200: cardWipeResponse,
     ...publicErrorResponses,
+    401: responses.unauthenticated,
+    403: errorResponse(
+      'Missing, invalid, expired, or already-consumed reset token.'
+    ),
     404: responses.notFound
   }
 })
@@ -401,7 +435,9 @@ registry.registerPath({
     'Server-side SUN signing for the admin card emulator. Returns the public `p`/`c` ' +
     'params for the card’s next counter so a tap can be replayed through the scan flow ' +
     '— the NTAG424 keys never leave the server. Does not export keys, so it does not ' +
-    'unpair the card.',
+    'unpair the card. `CARDS_WRITE` covers unowned cards only: a card with an owner ' +
+    '(or, unpaired, bound to someone’s wallet) returns **403** unless the caller is ' +
+    'that person or an ADMIN session (a device token never qualifies).',
   operationId: 'cards.emulateTap',
   security: protectedSecurity,
   request: { params: schemas.IdParam },
@@ -630,6 +666,9 @@ registry.registerPath({
   path: '/api/cards/otc/{otc}/activate',
   tags: [TAG],
   summary: 'Activate a card by OTC.',
+  description:
+    'Pairs the card to the caller and consumes the OTC (single-use). **409** when ' +
+    'the card is blocked, already belongs to another user, or the code was already used.',
   operationId: 'cards.otc.activate',
   security: protectedSecurity,
   request: { params: schemas.OtcParam },

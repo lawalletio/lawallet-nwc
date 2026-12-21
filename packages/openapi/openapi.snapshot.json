@@ -6633,7 +6633,7 @@
           "Cards"
         ],
         "summary": "Mint a single-use BoltCard programming URL.",
-        "description": "Mints a fresh, replay-protected `GET /api/cards/{id}/write?token=…` URL for the admin BoltCard QR. Allowed only while the card is still fresh (never tapped); a card already in use returns **409** and cannot be re-programmed. Each call replaces any outstanding token, so re-opening the modal invalidates the previous QR. Gated to `CARDS_WRITE`.",
+        "description": "Mints a fresh, replay-protected `GET /api/cards/{id}/write?token=…` URL for the admin BoltCard QR. Allowed only while the card is still fresh (never tapped); a card already in use returns **409** and cannot be re-programmed. Each call replaces any outstanding token, so re-opening the modal invalidates the previous QR. Gated to `CARDS_WRITE`. With `?purpose=wipe` it mints the token for `GET /api/cards/{id}/wipe?token=…` instead (the reset QR), which is allowed for any card with NTAG424 data — tapped or blocked included.",
         "operationId": "cards.writeToken",
         "security": [
           {
@@ -6652,6 +6652,20 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "write",
+                "wipe"
+              ],
+              "description": "Which key-export endpoint the token is for. Defaults to `write`."
+            },
+            "required": false,
+            "description": "Which key-export endpoint the token is for. Defaults to `write`.",
+            "name": "purpose",
+            "in": "query"
           }
         ],
         "responses": {
@@ -6754,7 +6768,7 @@
           "Cards"
         ],
         "summary": "Get NTAG424 reset payload for an admin programming device.",
-        "description": "Returns the card keys so a programming device can reset the NTAG424 to factory defaults. **Side effect:** exporting the keys unpairs the card from any user (holder, lightning address, and bound wallet are cleared). Idempotent.",
+        "description": "Returns the card keys so a programming device can reset the NTAG424 to factory defaults. **Requires a single-use `token`** minted by `POST /api/cards/{id}/write-token?purpose=wipe` (consumed by this request), or a `CARDS_WRITE` credential in `Authorization` — the card id alone is not a secret (it is in the `lnurlw://` URL on the chip). **Side effect:** exporting the keys unpairs the card from any user (holder, lightning address, and bound wallet are cleared) and blocks it.",
         "operationId": "cards.wipe",
         "security": [],
         "parameters": [
@@ -6766,6 +6780,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Single-use reset token from /write-token?purpose=wipe. Omit only when authenticating with a `CARDS_WRITE` credential."
+            },
+            "required": false,
+            "description": "Single-use reset token from /write-token?purpose=wipe. Omit only when authenticating with a `CARDS_WRITE` credential.",
+            "name": "token",
+            "in": "query"
           }
         ],
         "responses": {
@@ -6832,6 +6856,26 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing, invalid, expired, or already-consumed reset token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Resource not found.",
             "content": {
@@ -6887,7 +6931,7 @@
           "Cards"
         ],
         "summary": "Sign a simulated NTAG424 tap (admin card emulator).",
-        "description": "Server-side SUN signing for the admin card emulator. Returns the public `p`/`c` params for the card’s next counter so a tap can be replayed through the scan flow — the NTAG424 keys never leave the server. Does not export keys, so it does not unpair the card.",
+        "description": "Server-side SUN signing for the admin card emulator. Returns the public `p`/`c` params for the card’s next counter so a tap can be replayed through the scan flow — the NTAG424 keys never leave the server. Does not export keys, so it does not unpair the card. `CARDS_WRITE` covers unowned cards only: a card with an owner (or, unpaired, bound to someone’s wallet) returns **403** unless the caller is that person or an ADMIN session (a device token never qualifies).",
         "operationId": "cards.emulateTap",
         "security": [
           {
@@ -7665,6 +7709,7 @@
           "Cards"
         ],
         "summary": "Activate a card by OTC.",
+        "description": "Pairs the card to the caller and consumes the OTC (single-use). **409** when the card is blocked, already belongs to another user, or the code was already used.",
         "operationId": "cards.otc.activate",
         "security": [
           {
@@ -8780,7 +8825,7 @@
           "Card Activation"
         ],
         "summary": "Mint a RECOVER QR that hands the card holder’s account over.",
-        "description": "Requires the SUN params from a fresh physical tap, verified and burned server-side. Refused when the card has no owner, is blocked or paused (409), or the owner turned card recovery off (403). The QR (activation URL tagged `?tag=recover`) expires after 15 minutes and supersedes any outstanding activation QR for the card.",
+        "description": "Requires the SUN params from a fresh physical tap, verified and burned server-side. A delegated device token is refused (403). Refused when the card has no owner, is blocked or paused (409), or the owner turned card recovery off (403). The QR (activation URL tagged `?tag=recover`) expires after 15 minutes and supersedes any outstanding activation QR for the card.",
         "operationId": "cards.recoveryTokens.create",
         "security": [
           {
