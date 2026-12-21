@@ -27,6 +27,11 @@ vi.mock('@/lib/middleware/maintenance', () => ({
   checkMaintenance: vi.fn()
 }))
 
+vi.mock('@/lib/middleware/rate-limit', () => ({
+  rateLimit: vi.fn(),
+  RateLimitPresets: { lud16: { bucket: 'lud16' } }
+}))
+
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
@@ -199,6 +204,9 @@ import {
 import { DEV_ADMIN_USER_ID } from '@/lib/dev-identity'
 import { resetAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import { logger } from '@/lib/logger'
+import { rateLimit } from '@/lib/middleware/rate-limit'
+import { TooManyRequestsError } from '@/types/server/errors'
+import { MAX_INVOICE_AMOUNT_MSATS } from '@/lib/lud16-limits'
 import {
   holdsProtectedBalance,
   readWalletBalance
@@ -712,6 +720,53 @@ describe('GET /api/lud16/[username]', () => {
     ])
   })
 
+  it('rate limits lookups with the LUD-16 preset', async () => {
+    vi.mocked(rateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Rate limit exceeded', { retryAfter: 30 })
+    )
+
+    const req = createNextRequest('/api/lud16/alice')
+    const res = await Lud16Get(req, createParamsPromise({ username: 'alice' }))
+
+    expect(res.status).toBe(429)
+    expect(rateLimit).toHaveBeenCalledWith(req, { bucket: 'lud16' })
+    expect(prismaMock.lightningAddress.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('never advertises a proxy maximum the invoice table cannot hold', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'PROXY_ALIAS',
+      redirect: 'bob@remote.example',
+      remoteWallet: null,
+      user: { id: 'user-1', pubkey: null }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      listener_enabled: 'true',
+      listener_url: 'http://listener.test',
+      listener_auth_secret: 's'.repeat(32)
+    })
+    getActiveProxyConfigMock.mockResolvedValue({
+      row: { feeBps: 100, receiptPubkey: null },
+      receiptPrivateKey: null
+    })
+    fetchDestinationMetadata.mockResolvedValue({
+      minSendable: 1000,
+      maxSendable: 5_000_000_000_000,
+      metadata: '[]'
+    })
+
+    const res = await Lud16Get(
+      createNextRequest('/api/lud16/alice'),
+      createParamsPromise({ username: 'alice' })
+    )
+    const body: any = await assertResponse(res, 200)
+
+    expect(body.maxSendable).toBe(MAX_INVOICE_AMOUNT_MSATS)
+  })
+
   it('omits zap fields and comments from a proxy payRequest without a receipt signer', async () => {
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
       username: 'alice',
@@ -1076,6 +1131,111 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(res.status).toBe(400)
     expect(body.error.code).toBe('VALIDATION_ERROR')
     expect(body.error.message).toBe('Invalid payment amount')
+    expect(createProxyPayRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('rate limits callbacks with the LUD-16 preset', async () => {
+    vi.mocked(rateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Rate limit exceeded', { retryAfter: 30 })
+    )
+
+    const req = createNextRequest('/api/lud16/alice/cb', {
+      searchParams: { amount: '10000' }
+    })
+    const res = await Lud16CbGet(
+      req,
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(res.status).toBe(429)
+    expect(rateLimit).toHaveBeenCalledWith(req, { bucket: 'lud16' })
+    expect(prismaMock.lightningAddress.findUnique).not.toHaveBeenCalled()
+  })
+
+  // 9007199254740000 msats is the production request that reached the wallet
+  // and then overflowed `Invoice.amountSats` (int4) with a 500.
+  it.each(['999', '1000000001', '9007199254740000'])(
+    'rejects amount %s outside the advertised range before touching a wallet',
+    async amount => {
+      mockPrimaryAddressWallet(null)
+      // An unroutable address with LNCurl auto-recreate on: the callback
+      // would provision a wallet here if the amount were checked any later.
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+        username: 'pelo',
+        mode: 'CUSTOM_NWC',
+        redirect: null,
+        remoteWallet: null,
+        nwcConnection: null,
+        user: { id: 'user-1', remoteWallets: [] }
+      } as any)
+      vi.mocked(getSettings).mockResolvedValue({
+        domain: 'test.com',
+        endpoint: 'https://app.test.com',
+        lncurl_enabled: 'true',
+        lncurl_auto_recreate: 'true'
+      })
+
+      const res = await Lud16CbGet(
+        createNextRequest('/api/lud16/pelo/cb', { searchParams: { amount } }),
+        createParamsPromise({ username: 'pelo' })
+      )
+      const body: any = await res.json()
+
+      expect(res.status).toBe(400)
+      expect(body.error.message).toBe('Amount is outside the allowed range')
+      expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+      expect(reviveDeadCourtesyWallet).not.toHaveBeenCalled()
+      expect(makeInvoiceMock).not.toHaveBeenCalled()
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it('accepts both ends of the advertised range', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      nwcConnection: null,
+      remoteWallet: DEFAULT_WALLET,
+      user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
+      id: 'invoice-1',
+      paymentHash: 'a'.repeat(64)
+    } as any)
+
+    for (const amount of ['1000', '1000000000']) {
+      const res = await Lud16CbGet(
+        createNextRequest('/api/lud16/alice/cb', { searchParams: { amount } }),
+        createParamsPromise({ username: 'alice' })
+      )
+      expect(res.status).toBe(200)
+    }
+  })
+
+  it('rejects a proxy callback above what an invoice row can hold', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'proxy',
+      mode: 'PROXY_ALIAS',
+      redirect: 'bob@destination.example',
+      remoteWallet: null,
+      user: {
+        id: DEV_ADMIN_USER_ID,
+        pubkey: DEV_ADMIN_USER_ID,
+        nostrIdentities: [{ pubkey: DEV_ADMIN_USER_ID }]
+      }
+    } as any)
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/proxy/cb', {
+        searchParams: { amount: String(MAX_INVOICE_AMOUNT_MSATS + 1) }
+      }),
+      createParamsPromise({ username: 'proxy' })
+    )
+    const body: any = await res.json()
+
+    expect(res.status).toBe(400)
+    expect(body.error.message).toBe('Amount is outside the allowed range')
     expect(createProxyPayRequestMock).not.toHaveBeenCalled()
   })
 
