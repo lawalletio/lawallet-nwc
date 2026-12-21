@@ -165,7 +165,8 @@ export const handleApiError = (
   // Log errors with context. When the original error was mapped to a
   // sanitized ApiError (e.g. Prisma P2002 → 409), keep its name/message for
   // server-side debugging — the client only ever sees the sanitized shape.
-  logger.error(
+  // An expected client error (4xx) is not a server fault: warn, not error.
+  logger[apiError.statusCode >= 500 ? 'error' : 'warn'](
     {
       err: apiError,
       originalError:
@@ -288,19 +289,16 @@ export const withErrorHandling = <
   handler: RouteHandler<TResponse, TArgs>,
   options?: { headers?: HeadersInit; slowRequestThreshold?: number }
 ) => {
-  // Wrap handler with request logging first, then error handling
-  const loggedHandler = withRequestLogging(handler as any) as RouteHandler<
-    TResponse,
-    TArgs
-  >
-
-  return async (...args: TArgs) => {
+  // Error conversion and the maintenance gate run INSIDE the request-logging
+  // scope, so the error log, the Sentry tag, the ActivityLog row and the
+  // `x-request-id` response header all carry the request's reqId.
+  return withRequestLogging(async (...args: TArgs) => {
     const request = args[0]
     try {
       if (request instanceof Request) {
         await checkMaintenance(request)
       }
-      return await loggedHandler(...args)
+      return await handler(...args)
     } catch (error) {
       return handleApiError(
         error,
@@ -308,5 +306,5 @@ export const withErrorHandling = <
         request instanceof Request ? request : undefined
       )
     }
-  }
+  })
 }
