@@ -161,6 +161,40 @@ describe('service worker: API reads', () => {
   })
 })
 
+describe('service worker: navigations outside the wallet', () => {
+  // The worker controls the whole origin while the PWA is scoped to /wallet.
+  // `/w/<token>` is a bearer secret, and none of these pages may be answered
+  // with the wallet shell on a bad connection.
+  it.each(['/', '/admin/x', '/w/abc', '/walletx', '/walletx/send'])(
+    'leaves %s to the network, uncached',
+    async path => {
+      const fetchImpl = vi.fn(async () => htmlResponse('page'))
+      const sw = loadServiceWorker(fetchImpl)
+      sw.pages.set(WALLET_URL, htmlResponse('wallet-shell'))
+
+      expect(sw.intercepts(navigateRequest(`${SW_ORIGIN}${path}`))).toBe(false)
+
+      await sw.settled()
+      expect(fetchImpl).not.toHaveBeenCalled()
+      expect([...sw.pages.keys()]).toEqual([WALLET_URL])
+    }
+  )
+
+  it.each(['/wallet', '/wallet/', '/wallet/send', '/wallet?source=pwa'])(
+    'answers %s with the cached wallet shell when offline',
+    async path => {
+      const sw = loadServiceWorker(async () => {
+        throw new Error('offline')
+      })
+      sw.pages.set(WALLET_URL, htmlResponse('wallet-shell'))
+
+      const offline = await sw.handle(navigateRequest(`${SW_ORIGIN}${path}`))
+      expect(offline.status).toBe(200)
+      expect(await offline.text()).toBe('wallet-shell')
+    }
+  )
+})
+
 describe('service worker: navigation caching', () => {
   it('leaves the OAuth consent page to the browser', async () => {
     const sw = loadServiceWorker(async () => htmlResponse('consent'))
@@ -171,6 +205,19 @@ describe('service worker: navigation caching', () => {
     await sw.settled()
     expect(sw.pages.has(url)).toBe(false)
   })
+
+  it.each(['/wallet/activate/tok_123', '/wallet/auth/email#token=secret'])(
+    'never caches %s, whose URL is a credential',
+    async path => {
+      const sw = loadServiceWorker(async () => htmlResponse('page'))
+      const url = `${SW_ORIGIN}${path}`
+
+      expect(sw.intercepts(navigateRequest(url))).toBe(false)
+
+      await sw.settled()
+      expect(sw.pages.has(url)).toBe(false)
+    }
+  )
 
   it('caches a successful navigation and returns the network response', async () => {
     const sw = loadServiceWorker(async () => htmlResponse('wallet-shell'))
@@ -198,12 +245,14 @@ describe('service worker: navigation caching', () => {
   it('returns a 404 navigation without caching it', async () => {
     const sw = loadServiceWorker(async () => htmlResponse('not-found', 404))
 
-    const response = await sw.handle(navigateRequest(`${SW_ORIGIN}/missing`))
+    const response = await sw.handle(
+      navigateRequest(`${SW_ORIGIN}/wallet/missing`)
+    )
     expect(response.status).toBe(404)
     expect(await response.text()).toBe('not-found')
 
     await sw.settled()
-    expect(sw.pages.has(`${SW_ORIGIN}/missing`)).toBe(false)
+    expect(sw.pages.has(`${SW_ORIGIN}/wallet/missing`)).toBe(false)
   })
 
   it('falls back to the last cached 200 page when the network is unreachable', async () => {
@@ -338,13 +387,13 @@ describe('service worker: navigation timeout', () => {
     const sw = loadServiceWorker(() => network.promise)
 
     let settled = false
-    const pending = sw.handle(navigateRequest(`${SW_ORIGIN}/admin`))
+    const pending = sw.handle(navigateRequest(`${SW_ORIGIN}/wallet/send`))
     void pending.then(() => (settled = true))
     await vi.advanceTimersByTimeAsync(10_000)
     expect(settled).toBe(false)
 
-    network.resolve(htmlResponse('admin'))
-    expect(await (await pending).text()).toBe('admin')
+    network.resolve(htmlResponse('send'))
+    expect(await (await pending).text()).toBe('send')
   })
 })
 
@@ -356,6 +405,9 @@ describe('service worker: activate', () => {
         'lawallet-static-v3',
         'lawallet-pages-v3',
         'lawallet-api-v3',
+        // The version before this one: its pages include non-wallet routes.
+        'lawallet-static-v5',
+        'lawallet-pages-v5',
         'lawallet-lottie-v1',
         'unrelated-cache'
       ]
@@ -365,21 +417,17 @@ describe('service worker: activate', () => {
     await sw.activate()
 
     expect([...sw.stores.keys()].sort()).toEqual(
-      [
-        PAGE_CACHE,
-        STATIC_CACHE,
-        'lawallet-lottie-v1',
-        'unrelated-cache'
-      ].sort()
+      [PAGE_CACHE, STATIC_CACHE, 'lawallet-lottie-v1', 'unrelated-cache'].sort()
     )
   })
 })
 
 describe('service worker: CLEAR_USER_DATA', () => {
   it('drops visited pages but keeps the app shell', async () => {
-    const sw = loadServiceWorker(async () => new Response(), [
-      'lawallet-lottie-v1'
-    ])
+    const sw = loadServiceWorker(
+      async () => new Response(),
+      ['lawallet-lottie-v1']
+    )
     sw.pages.set(WALLET_URL, htmlResponse('wallet-shell'))
     sw.pages.set(`${SW_ORIGIN}/wallet/send`, htmlResponse('send'))
     sw.pages.set(`${SW_ORIGIN}/admin/users/alice`, htmlResponse('alice'))
