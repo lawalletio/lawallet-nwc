@@ -7,6 +7,7 @@ import {
   createNtag424Fixture
 } from '@/tests/helpers/fixtures'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
+import { AuthenticationError } from '@/types/server/errors'
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
@@ -25,12 +26,24 @@ vi.mock('@/lib/ntag424', () => ({
   cardToNtag424WipeData: vi.fn()
 }))
 
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
+}))
+
 import { GET, OPTIONS } from '@/app/api/cards/[id]/wipe/route'
 import { cardToNtag424WipeData } from '@/lib/ntag424'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+
+const TOKEN = 'wipe_' + 'ab'.repeat(32)
 
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
+  // No Authorization header by default — the phone app scanning the QR.
+  vi.mocked(authenticateWithPermission).mockRejectedValue(
+    new AuthenticationError('Authorization header is required')
+  )
+  vi.mocked(prismaMock.card.updateMany).mockResolvedValue({ count: 1 } as any)
 })
 
 describe('OPTIONS /api/cards/[id]/wipe', () => {
@@ -46,6 +59,100 @@ describe('OPTIONS /api/cards/[id]/wipe', () => {
 })
 
 describe('GET /api/cards/[id]/wipe', () => {
+  function seedCard() {
+    const ntag424 = createNtag424Fixture()
+    const card = {
+      ...createCardFixture(),
+      design: createCardDesignFixture(),
+      ntag424
+    }
+    vi.mocked(prismaMock.card.findUnique).mockResolvedValue(card as any)
+    vi.mocked(cardToNtag424WipeData).mockReturnValue({
+      action: 'wipe',
+      k0: ntag424.k0,
+      uid: ntag424.cid,
+      version: 1
+    } as any)
+    return card
+  }
+
+  // The card id is on the chip (`lnurlw://…/api/cards/{id}/scan`), so knowing
+  // it must not be enough to pull the keys and block the card.
+  it('rejects a request with neither a token nor a credential', async () => {
+    const card = seedCard()
+
+    const req = createNextRequest(`/api/cards/${card.id}/wipe`)
+    const res = await GET(req, createParamsPromise({ id: card.id }))
+
+    expect(res.status).toBe(401)
+    expect(prismaMock.card.findUnique).not.toHaveBeenCalled()
+    expect(prismaMock.card.update).not.toHaveBeenCalled()
+    expect(cardToNtag424WipeData).not.toHaveBeenCalled()
+  })
+
+  it('rejects a reused (already consumed) token', async () => {
+    const card = seedCard()
+    // The compare-and-consume matches no row: the token is gone.
+    vi.mocked(prismaMock.card.updateMany).mockResolvedValue({
+      count: 0
+    } as any)
+
+    const req = createNextRequest(`/api/cards/${card.id}/wipe?token=${TOKEN}`)
+    const res = await GET(req, createParamsPromise({ id: card.id }))
+
+    expect(res.status).toBe(403)
+    expect(prismaMock.card.update).not.toHaveBeenCalled()
+    expect(cardToNtag424WipeData).not.toHaveBeenCalled()
+  })
+
+  it('rejects a /write token (wrong purpose) without touching the card', async () => {
+    const card = seedCard()
+
+    const req = createNextRequest(
+      `/api/cards/${card.id}/wipe?token=${'ab'.repeat(32)}`
+    )
+    const res = await GET(req, createParamsPromise({ id: card.id }))
+
+    expect(res.status).toBe(403)
+    expect(prismaMock.card.updateMany).not.toHaveBeenCalled()
+    expect(cardToNtag424WipeData).not.toHaveBeenCalled()
+  })
+
+  it('consumes the token atomically, bounded by its expiry', async () => {
+    const card = seedCard()
+
+    const req = createNextRequest(`/api/cards/${card.id}/wipe?token=${TOKEN}`)
+    const res = await GET(req, createParamsPromise({ id: card.id }))
+    await assertResponse(res, 200)
+
+    expect(authenticateWithPermission).not.toHaveBeenCalled()
+    expect(prismaMock.card.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: card.id,
+        writeToken: TOKEN,
+        writeTokenExpiresAt: { gt: expect.any(Date) }
+      },
+      data: { writeToken: null, writeTokenExpiresAt: null }
+    })
+  })
+
+  it('lets a CARDS_WRITE caller skip the token', async () => {
+    const card = seedCard()
+    vi.mocked(authenticateWithPermission).mockResolvedValue({
+      pubkey: 'x'
+    } as any)
+
+    const req = createNextRequest(`/api/cards/${card.id}/wipe`)
+    const res = await GET(req, createParamsPromise({ id: card.id }))
+    await assertResponse(res, 200)
+
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      'cards:write'
+    )
+    expect(prismaMock.card.updateMany).not.toHaveBeenCalled()
+  })
+
   it('returns the BoltCard wipe payload for a card', async () => {
     const ntag424 = createNtag424Fixture()
     const card = {
@@ -65,7 +172,7 @@ describe('GET /api/cards/[id]/wipe', () => {
       version: 1
     } as any)
 
-    const req = createNextRequest(`/api/cards/${card.id}/wipe`)
+    const req = createNextRequest(`/api/cards/${card.id}/wipe?token=${TOKEN}`)
     const res = await GET(req, createParamsPromise({ id: card.id }))
     const body: any = await assertResponse(res, 200)
 
@@ -107,7 +214,7 @@ describe('GET /api/cards/[id]/wipe', () => {
       version: 1
     } as any)
 
-    const req = createNextRequest(`/api/cards/${card.id}/wipe`)
+    const req = createNextRequest(`/api/cards/${card.id}/wipe?token=${TOKEN}`)
     const res = await GET(req, createParamsPromise({ id: card.id }))
     const body: any = await assertResponse(res, 200)
 
@@ -124,7 +231,7 @@ describe('GET /api/cards/[id]/wipe', () => {
   it('returns 404 for nonexistent card', async () => {
     vi.mocked(prismaMock.card.findUnique).mockResolvedValue(null)
 
-    const req = createNextRequest('/api/cards/nonexistent/wipe')
+    const req = createNextRequest(`/api/cards/nonexistent/wipe?token=${TOKEN}`)
     const res = await GET(req, createParamsPromise({ id: 'nonexistent' }))
 
     expect(res.status).toBe(404)
@@ -138,7 +245,7 @@ describe('GET /api/cards/[id]/wipe', () => {
     }
     vi.mocked(prismaMock.card.findUnique).mockResolvedValue(card as any)
 
-    const req = createNextRequest(`/api/cards/${card.id}/wipe`)
+    const req = createNextRequest(`/api/cards/${card.id}/wipe?token=${TOKEN}`)
     const res = await GET(req, createParamsPromise({ id: card.id }))
 
     expect(res.status).toBe(400)

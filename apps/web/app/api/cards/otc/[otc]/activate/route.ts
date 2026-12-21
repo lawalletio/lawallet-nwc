@@ -44,13 +44,7 @@ export const POST = withErrorHandling(
     const user = existingUser || (await createNewUser(pubkey))
     // If OTC is provided, try to assign a card to this user
     if (otc) {
-      const card = await prisma.card.findFirst({
-        where: {
-          otc: otc
-          // TODO: Unless there is a specific user lock, whoever scans the otc will get the card
-          // userId: null // Only assign unassigned cards
-        }
-      })
+      const card = await prisma.card.findFirst({ where: { otc } })
 
       if (card) {
         // A blocked card (reset keys exported) is decommissioned — it can't be
@@ -60,13 +54,29 @@ export const POST = withErrorHandling(
             'This card has been blocked and can no longer be activated.'
           )
         }
+        // An OTC never moves a card away from its owner — re-homing a paired
+        // card goes through reset or an activation QR.
+        if (card.userId && card.userId !== user.id) {
+          throw new ConflictError('This card already belongs to another user.')
+        }
         // `kind: 'SIMPLE'` because the MASTER designation never travels with
         // the card — it's the holder's own decision about their account, so a
         // card changing hands always lands unpromoted.
-        await prisma.card.update({
-          where: { id: card.id },
-          data: { userId: user.id, kind: 'SIMPLE' }
+        //
+        // Conditional on the live row, and it burns the OTC in the same
+        // statement: of two racing activations (or a replay) only one matches.
+        const paired = await prisma.card.updateMany({
+          where: {
+            id: card.id,
+            otc,
+            blockedAt: null,
+            OR: [{ userId: null }, { userId: user.id }]
+          },
+          data: { userId: user.id, kind: 'SIMPLE', otc: null }
         })
+        if (paired.count === 0) {
+          throw new ConflictError('This activation code was already used.')
+        }
         logActivity.fireAndForget({
           category: 'CARD',
           event: ActivityEvent.CARD_PAIRED,

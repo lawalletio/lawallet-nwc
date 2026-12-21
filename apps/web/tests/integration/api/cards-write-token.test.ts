@@ -76,6 +76,45 @@ describe('POST /api/cards/[id]/write-token', () => {
     )
   })
 
+  it('mints a /wipe token with ?purpose=wipe, even for a tapped or blocked card', async () => {
+    // Reset keys stay re-fetchable, so freshness doesn't gate a wipe token.
+    vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
+      id: 'card-1',
+      lastUsedAt: new Date(),
+      blockedAt: new Date(),
+      ntag424: { ctr: 9 }
+    } as any)
+    vi.mocked(prismaMock.card.update).mockResolvedValue({} as any)
+
+    const req = createNextRequest(
+      '/api/cards/card-1/write-token?purpose=wipe',
+      { method: 'POST', body: {} }
+    )
+    const res = await POST(req, createParamsPromise({ id: 'card-1' }))
+    const body: any = await assertResponse(res, 200)
+
+    expect(body.token).toMatch(/^wipe_[a-f0-9]{64}$/)
+    expect(body.url).toBe(
+      `https://test.com/api/cards/card-1/wipe?token=${body.token}`
+    )
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      'cards:write'
+    )
+  })
+
+  it('400s an unknown purpose instead of minting a programming token', async () => {
+    const res = await POST(
+      createNextRequest('/api/cards/card-1/write-token?purpose=Wipe', {
+        method: 'POST'
+      }),
+      createParamsPromise({ id: 'card-1' })
+    )
+
+    expect(res.status).toBe(400)
+    expect(prismaMock.card.findUnique).not.toHaveBeenCalled()
+  })
+
   it('requires CARDS_WRITE', async () => {
     // The route awaits authenticateWithPermission(req, CARDS_WRITE); ensure it
     // is invoked with that permission before any DB work.

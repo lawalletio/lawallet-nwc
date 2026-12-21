@@ -295,7 +295,7 @@ registry.registerPath({
   tags: [TAG],
   summary: 'Mint a RECOVER QR that hands the card holder’s account over.',
   description:
-    'Requires the SUN params from a fresh physical tap, verified and burned server-side. Refused when the card has no owner, is blocked or paused (409), or the owner turned card recovery off (403). The QR (activation URL tagged `?tag=recover`) expires after 15 minutes and supersedes any outstanding activation QR for the card.',
+    'Requires the SUN params from a fresh physical tap, verified and burned server-side. A delegated device token is refused (403). Refused when the card has no owner, is blocked or paused (409), or the owner turned card recovery off (403). The QR (activation URL tagged `?tag=recover`) expires after 15 minutes and supersedes any outstanding activation QR for the card.',
   operationId: 'cards.recoveryTokens.create',
   security: protectedSecurity,
   request: {

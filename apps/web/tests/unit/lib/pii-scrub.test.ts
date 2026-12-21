@@ -21,6 +21,11 @@ describe('scrubPii', () => {
     expect(out).not.toContain(HEX_B)
   })
 
+  it('redacts a card reset token, prefix included', () => {
+    const out = scrubPii(`GET /api/cards/c1/wipe?token=wipe_${HEX_A} failed`)
+    expect(out).toBe('GET /api/cards/c1/wipe?token=[redacted] failed')
+  })
+
   it('redacts nsec keys', () => {
     const out = scrubPii(`invalid key nsec1${'q'.repeat(58)} provided`)
     expect(out).toBe('invalid key [redacted] provided')
