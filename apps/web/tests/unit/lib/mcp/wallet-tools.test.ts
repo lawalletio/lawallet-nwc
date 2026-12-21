@@ -10,7 +10,13 @@ const mocks = vi.hoisted(() => ({
   canSend: vi.fn(),
   fetchMetadata: vi.fn(),
   requestInvoice: vi.fn(),
-  activity: vi.fn()
+  activity: vi.fn(),
+  after: vi.fn()
+}))
+
+vi.mock('next/server', async importOriginal => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: mocks.after
 }))
 
 vi.mock('@/lib/config', () => ({
@@ -1549,8 +1555,11 @@ describe('wallet_pay_invoice', () => {
       const pending = call('wallet_pay_invoice', { bolt11: inv.bolt11 })
       await vi.advanceTimersByTimeAsync(44_999)
       expect(updates()).toEqual([])
+      expect(mocks.after).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
       const result = await pending
+      // The late answer is handed to after() so serverless waits for it.
+      expect(mocks.after).toHaveBeenCalledOnce()
 
       expect(result).toMatchObject({ status: 'UNKNOWN' })
       expect(result.message).toMatch(/Do NOT retry/)
@@ -1562,12 +1571,27 @@ describe('wallet_pay_invoice', () => {
       ])
 
       finish({ preimage: inv.preimage, feesPaidSats: 3 })
-      await vi.waitFor(() => expect(updates()).toHaveLength(2))
+      await mocks.after.mock.calls[0][0]
+      expect(updates()).toHaveLength(2)
       expect(updates()[1]).toMatchObject({
         where: { status: { in: ['PENDING', 'UNKNOWN'] } },
         data: { status: 'SUCCEEDED', preimage: inv.preimage, feesPaidSats: 3 }
       })
       expect(driver.payInvoice).toHaveBeenCalledTimes(1)
+    })
+
+    it('still answers UNKNOWN on timeout outside a request scope', async () => {
+      vi.useFakeTimers()
+      ledger()
+      mocks.after.mockImplementation(() => {
+        throw new Error('`after` was called outside a request scope')
+      })
+      driver.payInvoice.mockReturnValue(new Promise(() => {}))
+
+      const pending = call('wallet_pay_invoice', { bolt11: invoice().bolt11 })
+      await vi.advanceTimersByTimeAsync(45_000)
+
+      expect(await pending).toMatchObject({ status: 'UNKNOWN' })
     })
 
     it('reports the ledger state when another resolver got there first', async () => {

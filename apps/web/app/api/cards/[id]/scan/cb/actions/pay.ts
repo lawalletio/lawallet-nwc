@@ -298,6 +298,9 @@ function reconcileInBackground(attempt: CardPaymentAttempt): void {
       }
     })
   backgroundReconciliations.set(attempt.requestId, reconciliation)
+  // The tap is answered right away: keep a serverless function alive until
+  // the reconciliation lands instead of freezing it mid-lookup.
+  after(reconciliation)
 }
 
 async function resumeAttempt(
