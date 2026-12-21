@@ -9,6 +9,12 @@ import {
   LUD12_MAX_COMMENT_LENGTH
 } from '@/lib/validation/schemas'
 import { validateParams } from '@/lib/validation/middleware'
+import { withSelfCallDepth } from '@/lib/proxy/self-call'
+import {
+  LUD16_MAX_SENDABLE_MSATS,
+  LUD16_MIN_SENDABLE_MSATS,
+  MAX_INVOICE_AMOUNT_MSATS
+} from '@/lib/lud16-limits'
 import {
   resolvePublicEndpoint,
   resolveApiUrl,
@@ -112,12 +118,19 @@ async function followLocalAliases(
 
 export const OPTIONS = publicReadOptions
 
-export const GET = withErrorHandling(
+const handleGet = withErrorHandling(
   withPublicReadCors(
     async (
       req: NextRequest,
       { params }: { params: Promise<{ username: string }> }
     ) => {
+      // Deliberately not rate limited per IP: communities proxy
+      // `/.well-known/lnurlp/*` from their own domain (the snippets in
+      // `lib/domain-onboarding.ts`), so every payer of that domain arrives from
+      // the proxy's one address and a per-IP budget would let a single client
+      // close it for all of them. A lookup never mints a wallet or an invoice;
+      // the callback, which wallets call directly, is where the limit is.
+
       const { username: _username } = validateParams(
         await params,
         lud16UsernameParam
@@ -350,6 +363,8 @@ export const GET = withErrorHandling(
             tag: 'payRequest',
             callback,
             ...range,
+            // `Invoice.amountSats` is an int4; /cb rejects anything above it.
+            maxSendable: Math.min(range.maxSendable, MAX_INVOICE_AMOUNT_MSATS),
             metadata: JSON.stringify(metadata),
             commentAllowed: Math.min(
               LUD12_MAX_COMMENT_LENGTH,
@@ -405,8 +420,8 @@ export const GET = withErrorHandling(
           status: 'OK',
           tag: 'payRequest',
           callback,
-          minSendable: 1000, // 1 satoshi in msats
-          maxSendable: 1000000000, // 1,000,000 sats in msats
+          minSendable: LUD16_MIN_SENDABLE_MSATS,
+          maxSendable: LUD16_MAX_SENDABLE_MSATS,
           metadata: JSON.stringify(metadata),
           // LUD-12: declare the max comment length we accept on the callback.
           // See: https://github.com/lnurl/luds/blob/luds/12.md
@@ -435,3 +450,5 @@ export const GET = withErrorHandling(
   ),
   { headers: PUBLIC_READ_CORS_HEADERS }
 )
+
+export const GET = withSelfCallDepth(handleGet)

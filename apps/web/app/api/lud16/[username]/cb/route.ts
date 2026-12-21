@@ -7,6 +7,7 @@ import {
   publicActionOptions,
   withPublicActionCors
 } from '@/lib/public-cors'
+import { withSelfCallDepth } from '@/lib/proxy/self-call'
 import pay from './actions/pay'
 import voucher from './actions/voucher'
 
@@ -26,12 +27,14 @@ type Ctx = { params: Promise<{ username: string }> }
 
 export const OPTIONS = publicActionOptions
 
-export const GET = withErrorHandling(
-  withPublicActionCors(async (req: NextRequest, { params }: Ctx) => {
-    const { username } = await params
-    return pay(req, username.trim().toLowerCase())
-  }),
-  { headers: PUBLIC_ACTION_CORS_HEADERS }
+export const GET = withSelfCallDepth(
+  withErrorHandling(
+    withPublicActionCors(async (req: NextRequest, { params }: Ctx) => {
+      const { username } = await params
+      return pay(req, username.trim().toLowerCase())
+    }),
+    { headers: PUBLIC_ACTION_CORS_HEADERS }
+  )
 )
 
 export const POST = withErrorHandling(

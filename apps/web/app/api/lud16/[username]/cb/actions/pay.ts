@@ -13,6 +13,13 @@ import {
   LUD12_MAX_COMMENT_LENGTH
 } from '@/lib/validation/schemas'
 import { validateQuery } from '@/lib/validation/middleware'
+import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
+import { isSelfCall } from '@/lib/proxy/self-call'
+import {
+  LUD16_MAX_SENDABLE_MSATS,
+  LUD16_MIN_SENDABLE_MSATS,
+  MAX_INVOICE_AMOUNT_MSATS
+} from '@/lib/lud16-limits'
 import { resolveApiUrl } from '@/lib/public-url'
 import { resolvePublicEndpoint } from '@/lib/public-url'
 import {
@@ -54,6 +61,8 @@ export default async function pay(
   req: NextRequest,
   username: string
 ): Promise<NextResponse> {
+  if (!isSelfCall()) await rateLimit(req, RateLimitPresets.lud16Callback)
+
   const { amount, comment, nostr } = validateQuery(
     req.url,
     lud16CallbackQuerySchema
@@ -119,6 +128,12 @@ export default async function pay(
     if (!/^[1-9]\d*$/.test(amount) || !Number.isSafeInteger(amountMsats)) {
       throw new ValidationError('Invalid payment amount')
     }
+    // The destination's own range is enforced by createProxyPayRequest before
+    // it asks the proxy wallet for an invoice. This is the ceiling the
+    // metadata route clamps that range to.
+    if (amountMsats > MAX_INVOICE_AMOUNT_MSATS) {
+      throw new ValidationError('Amount is outside the allowed range')
+    }
     const [publicEndpoint, apiUrl] = await Promise.all([
       resolvePublicEndpoint(req),
       resolveApiUrl(req)
@@ -149,6 +164,19 @@ export default async function pay(
       routes: [],
       verify
     } satisfies LUD06CallbackSuccess)
+  }
+
+  // Enforce the advertised range before anything reaches a wallet: courtesy
+  // revive, LNCurl provisioning and make_invoice all sit below this line.
+  const amountMsats = Number(amount)
+  if (!/^[1-9]\d*$/.test(amount) || !Number.isSafeInteger(amountMsats)) {
+    throw new ValidationError('Invalid payment amount')
+  }
+  if (
+    amountMsats < LUD16_MIN_SENDABLE_MSATS ||
+    amountMsats > LUD16_MAX_SENDABLE_MSATS
+  ) {
+    throw new ValidationError('Amount is outside the allowed range')
   }
 
   // The listener archives a dead courtesy wallet and unlinks the primary
@@ -259,10 +287,6 @@ export default async function pay(
     throw new NotFoundError('User not configured for payments')
   }
 
-  const amountMsats = Number(amount)
-  if (!/^[1-9]\d*$/.test(amount) || !Number.isSafeInteger(amountMsats)) {
-    throw new ValidationError('Invalid payment amount')
-  }
   // NIP-57 is intentionally unavailable while the listener is disabled:
   // without an authenticated settlement notification we cannot guarantee a
   // receipt will be published. Validate and commit the raw request before

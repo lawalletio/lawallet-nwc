@@ -25,7 +25,8 @@ beforeEach(() => {
   for (const model of [
     prismaMock.activityLog,
     prismaMock.forwardingHop,
-    prismaMock.remoteWalletNotificationDelivery
+    prismaMock.remoteWalletNotificationDelivery,
+    prismaMock.invoice
   ]) {
     vi.mocked(model.deleteMany).mockResolvedValue({ count: 0 } as never)
   }
@@ -42,11 +43,15 @@ describe('runRetention', () => {
     vi.mocked(
       prismaMock.remoteWalletNotificationDelivery.deleteMany
     ).mockResolvedValueOnce({ count: 1 } as never)
+    vi.mocked(prismaMock.invoice.deleteMany).mockResolvedValueOnce({
+      count: 7
+    } as never)
 
     await expect(runRetention(now)).resolves.toEqual({
       activityLogs: 1004,
       forwardingHops: 2,
-      notificationDeliveries: 1
+      notificationDeliveries: 1,
+      invoices: 7
     })
 
     const cutoff = new Date(now.getTime() - 90 * DAY_MS)
@@ -66,6 +71,17 @@ describe('runRetention', () => {
       where: {
         status: { in: ['SUCCEEDED', 'EXPIRED'] },
         updatedAt: { lt: cutoff }
+      },
+      limit: 1000
+    })
+    // Only invoices that expired unpaid before the window, and never one a
+    // ProxyPayment hangs off (deleting it would cascade the payment away).
+    expect(prismaMock.invoice.deleteMany).toHaveBeenCalledWith({
+      where: {
+        status: 'EXPIRED',
+        paidAt: null,
+        expiresAt: { lt: cutoff },
+        proxyPayment: null
       },
       limit: 1000
     })

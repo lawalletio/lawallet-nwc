@@ -254,7 +254,7 @@ const envSchema = z.object({
       .transform(val => parseInt(val, 10))
       .pipe(z.number().int().nonnegative())
       .describe(
-        'Days to keep the activity log, forwarding-hop markers and finished notification deliveries (0 keeps them forever)'
+        'Days to keep the activity log, forwarding-hop markers, finished notification deliveries and unpaid expired invoices (0 keeps them forever)'
       )
   ),
 

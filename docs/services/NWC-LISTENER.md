@@ -89,10 +89,10 @@ The proxy reconcile tick also carries web's housekeeping, since web has no
 scheduler of its own on serverless: ordinary (non-proxy) invoices still
 `PENDING` an hour past `expiresAt` are moved to `EXPIRED` in `LIMIT`ed batches
 (`lib/maintenance/expire-invoices.ts`), and at most once an hour
-`lib/maintenance/retention.ts` prunes the activity log, forwarding-hop markers
-and finished notification deliveries older than `DATA_RETENTION_DAYS` (web env,
-default 90, `0` disables). A late `payment_received` webhook still settles an
-`EXPIRED` invoice.
+`lib/maintenance/retention.ts` prunes the activity log, forwarding-hop markers,
+finished notification deliveries and non-proxy invoices that expired unpaid,
+once older than `DATA_RETENTION_DAYS` (web env, default 90, `0` disables). Until
+then a late `payment_received` webhook still settles an `EXPIRED` invoice.
 
 A Prisma migration in `apps/web` installs a trigger on `"RemoteWallet"`:
 every INSERT/UPDATE/DELETE fires `pg_notify('remote_wallet_changed',
