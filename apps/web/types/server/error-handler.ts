@@ -12,6 +12,7 @@ import {
 import { getCurrentReqId, withRequestLogging } from '@/lib/logger'
 import { logger } from '@/lib/logger'
 import { redactPathBearerTokens } from '@/lib/observability/pii'
+import { keepAlive } from '@/lib/observability/report'
 import { checkMaintenance } from '@/lib/middleware/maintenance'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import {
@@ -61,11 +62,17 @@ export const toApiError = (error: unknown): ApiError => {
   // them to clients. Map the well-known codes to proper status codes and keep
   // the original error as `cause` for logs/Sentry.
   if (isPrismaKnownRequestError(error)) {
+    // `cause` is for the log only (its stack, via the pino serializer); the
+    // response is built from the message, code and details.
     if (error.code === 'P2002') {
-      return new ConflictError('A record with this value already exists')
+      const e = new ConflictError('A record with this value already exists')
+      ;(e as any).cause = error
+      return e
     }
     if (error.code === 'P2025') {
-      return new NotFoundError('Record not found')
+      const e = new NotFoundError('Record not found')
+      ;(e as any).cause = error
+      return e
     }
     return new InternalServerError('Database error', { cause: error })
   }
@@ -170,9 +177,13 @@ export const handleApiError = (
     {
       err: apiError,
       originalError:
-        error instanceof Error && !(error instanceof ApiError)
-          ? { name: error.name, message: error.message }
-          : undefined,
+        error instanceof ApiError
+          ? undefined
+          : error instanceof Error
+            ? { name: error.name, message: error.message }
+            : // Not an Error (libraries reject with bare strings): without
+              // this the thrown value is gone.
+              { thrown: String(error) },
       statusCode: apiError.statusCode,
       code: apiError.code,
       details: apiError.details
@@ -193,16 +204,17 @@ export const handleApiError = (
   // throw (Next's onRequestError never fires for these routes), so this is
   // THE server capture seam. Fire-and-forget: a Sentry failure must never
   // change the response. A 503 thrown on purpose (maintenance mode, a route
-  // that already reported its upstream) is expected, not an error; one that
-  // wraps a `cause` is a database or upstream failure mapped by toApiError.
+  // that logged its own upstream failure and answered 503) is expected and is
+  // not captured here; one that wraps a `cause` is a database or upstream
+  // failure mapped by toApiError.
   if (
     apiError.statusCode >= 500 &&
     process.env.SENTRY_DSN &&
     !(apiError instanceof ServiceUnavailableError && !apiError.cause)
   ) {
     try {
-      import('@sentry/nextjs')
-        .then(Sentry =>
+      keepAlive(
+        import('@sentry/nextjs').then(Sentry => {
           // Capture the original error when available for better grouping.
           Sentry.captureException(apiError.cause ?? apiError, {
             tags: {
@@ -215,8 +227,9 @@ export const handleApiError = (
               path: redactedPath
             }
           })
-        )
-        .catch(() => {})
+          return Sentry.flush(2000)
+        })
+      )
     } catch {
       // ignore — observability must not affect the request path
     }

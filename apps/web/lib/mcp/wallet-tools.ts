@@ -693,8 +693,10 @@ async function payWithinBudget(
     .then(result => settle(payment, result, grant))
   const settled = await waitAtMost(outcome, PAY_WAIT_MS)
   if (settled === TIMED_OUT) {
-    // Inside a request `after()` keeps a serverless function alive until the
-    // late answer is recorded, instead of freezing it once we respond.
+    // Inside a request `after()` keeps a serverless function alive past the
+    // response so a late answer is recorded, for as long as the route's
+    // `maxDuration` allows. Past that the row stays UNKNOWN and a lookup
+    // resolves it.
     try {
       after(outcome)
     } catch {
