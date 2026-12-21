@@ -27,7 +27,7 @@ export default async function newOTC(
   // Activation link targets the wallet app — instance endpoint, not LUD-16 domain.
   const url = await resolveApiUrl(req)
 
-  logger.info({ cardId: card.id, otc }, 'Generated new OTC for card')
+  logger.info({ cardId: card.id }, 'Generated new OTC for card')
 
   return NextResponse.json(
     {
