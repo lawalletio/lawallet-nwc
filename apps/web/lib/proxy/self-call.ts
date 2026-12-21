@@ -27,23 +27,26 @@ const MAX_SKEW_MS = 60_000
 /** Depth of the self-call being served; 0 for a public request or a job. */
 const servedDepth = new AsyncLocalStorage<number>()
 
-// Used when no secret is configured (JWT is optional): still right for a
-// single process calling itself over loopback. Instances that share nothing
-// cannot verify each other and fall back to the public limiter.
+// Last resort, right only for a single process calling itself over loopback.
 const processSecret = randomBytes(32).toString('hex')
 
+/**
+ * Every secret here is optional (JWT included), but all workers of one
+ * instance must sign alike or a self-call served by another worker is
+ * unverifiable and lands back on the public limiter. The database URL is what
+ * they always share and no client knows; it is read from the environment, not
+ * the config, whose build-time default is a public constant.
+ */
 function secret(): string {
+  let configured: string | undefined
   try {
     const config = getConfig(false)
-    return (
-      config.jwt?.secret ||
-      config.nwcVault?.secret ||
-      config.keyVault?.secret ||
-      processSecret
-    )
+    configured =
+      config.jwt?.secret || config.nwcVault?.secret || config.keyVault?.secret
   } catch {
-    return processSecret
+    // No config: fall through to what the environment offers.
   }
+  return configured || process.env.DATABASE_URL || processSecret
 }
 
 function mac(timestamp: string, depth: number, url: URL): string {

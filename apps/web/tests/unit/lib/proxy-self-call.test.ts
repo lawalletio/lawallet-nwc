@@ -48,6 +48,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('self-call proof', () => {
@@ -192,6 +193,32 @@ describe('self-call secret', () => {
     })
 
     expect(accepted(url)).toBe(true)
+  })
+
+  // Two workers of one instance with no secret configured: each has its own
+  // process-local key, so they must agree on something else.
+  it('verifies a proof minted by another worker sharing only the database', async () => {
+    getConfig.mockReturnValue({})
+    vi.stubEnv('DATABASE_URL', 'postgresql://app:s3cret@db.internal/lawallet')
+    const headers = selfCallHeaders(url)
+
+    vi.resetModules()
+    const otherWorker = await import('@/lib/proxy/self-call')
+    const served = otherWorker.withSelfCallDepth(otherWorker.isSelfCall)
+
+    expect(served(new Request(url, { headers }))).toBe(true)
+  })
+
+  it('does not verify another process when they share nothing', async () => {
+    getConfig.mockReturnValue({})
+    vi.stubEnv('DATABASE_URL', '')
+    const headers = selfCallHeaders(url)
+
+    vi.resetModules()
+    const otherWorker = await import('@/lib/proxy/self-call')
+    const served = otherWorker.withSelfCallDepth(otherWorker.isSelfCall)
+
+    expect(served(new Request(url, { headers }))).toBe(false)
   })
 
   it('does not accept a proof made under another secret', () => {
