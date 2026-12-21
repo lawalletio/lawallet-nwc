@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 
+const afterMock = vi.hoisted(() => vi.fn())
+vi.mock('next/server', async importOriginal => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: afterMock
+}))
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }))
@@ -27,6 +32,7 @@ const driver = { payInvoice: vi.fn(), lookupPayment: vi.fn() }
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
+  afterMock.mockReset()
   vi.mocked(loadSourceWallet).mockResolvedValue({
     wallet: { id: 'source-wallet', type: 'NWC', status: 'ACTIVE' },
     driver,
@@ -130,9 +136,36 @@ describe('claimWithdrawLink', () => {
     await vi.advanceTimersByTimeAsync(PAY_WAIT_MS)
     await expect(claim).resolves.toBe('PENDING')
     expect(store.row.status).toBe('PENDING')
+    // The late answer is handed to after() so serverless waits for it.
+    expect(afterMock).toHaveBeenCalledOnce()
 
     resolvePay({ preimage: inv.preimage })
-    await vi.waitFor(() => expect(store.row.status).toBe('PAID'))
+    await afterMock.mock.calls[0][0]
+    expect(store.row.status).toBe('PAID')
+  })
+
+  it('answers PENDING on timeout outside a request scope too', async () => {
+    vi.useFakeTimers()
+    afterMock.mockImplementation(() => {
+      throw new Error('`after` was called outside a request scope')
+    })
+    driver.payInvoice.mockReturnValue(new Promise(() => {}))
+
+    const claim = claimWithdrawLink(
+      withdrawLinkStore().row,
+      signedInvoice().bolt11
+    )
+    await vi.advanceTimersByTimeAsync(PAY_WAIT_MS)
+    await expect(claim).resolves.toBe('PENDING')
+  })
+
+  it('does not involve after() when the wallet answers in time', async () => {
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+
+    await claimWithdrawLink(withdrawLinkStore().row, inv.bolt11)
+
+    expect(afterMock).not.toHaveBeenCalled()
   })
 
   it('never marks PAID on a preimage that does not prove the hash', async () => {
