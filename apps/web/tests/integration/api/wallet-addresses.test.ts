@@ -14,6 +14,11 @@ vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
 }))
 
+vi.mock('@/lib/middleware/rate-limit', () => ({
+  rateLimit: vi.fn(),
+  RateLimitPresets: { lnurlProbe: {} }
+}))
+
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   withRequestLogging: (fn: any) => fn

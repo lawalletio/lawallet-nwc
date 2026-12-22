@@ -516,8 +516,10 @@ Both **unpair the card** from any user as a side effect (clearing `Card.userId`,
 secrets have been handed out it can no longer be safely owned. The admin card
 emulator never receives keys either: it calls `POST /api/cards/[id]/emulate-tap`,
 which signs a SUN tap server-side and returns only the public `p`/`c` params.
-A signed tap is spending authority, so for a card with a holder or a bound
-wallet it is limited to the person who owns both, or an ADMIN session.
+A signed tap is spending authority, so it is limited to an ADMIN session or,
+for a card with a holder or a bound wallet, the person who owns both. A card
+nobody owns yet is ADMIN-only: its tap would stay valid after someone claims
+it.
 
 #### Card lifecycle status
 

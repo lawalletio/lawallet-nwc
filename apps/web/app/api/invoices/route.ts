@@ -18,6 +18,7 @@ import {
 import { logger } from '@/lib/logger'
 import { extractPaymentHash } from '@/lib/invoice-utils'
 import { resolveInvoice } from '@/lib/lnurl-probe'
+import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 
 export const dynamic = 'force-dynamic'
 // Minting goes out to a third-party Lightning Address provider twice (metadata
@@ -28,6 +29,11 @@ export const maxDuration = 60
 export const POST = withErrorHandling(async (request: NextRequest) => {
   await checkRequestLimits(request, 'json')
   const { pubkey, role } = await authenticate(request)
+  // Each call mints an invoice on the operator's address.
+  await rateLimit(request, {
+    ...RateLimitPresets.lnurlProbe,
+    identifier: `invoice-mint:${pubkey}`
+  })
   const body = await validateBody(request, createInvoiceSchema)
 
   // Resolve the user (any linked pubkey maps to the owning account)

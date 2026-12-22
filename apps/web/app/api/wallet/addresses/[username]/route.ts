@@ -48,6 +48,7 @@ import {
   type StoredAliasProtocols
 } from '@/lib/wallet/address-protocols'
 import { probeLightningAddressCapabilities } from '@/lib/lnurl-probe'
+import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -317,6 +318,11 @@ export const PUT = withErrorHandling(
       // API call skips that dialog entirely, and the stored result is what the
       // address list reports without re-fetching every target.
       if (body.mode === 'ALIAS') {
+        // Same budget as the preview: the probe mints an invoice on the target.
+        await rateLimit(request, {
+          ...RateLimitPresets.lnurlProbe,
+          identifier: `lnurl-probe:${pubkey}`
+        })
         try {
           aliasProtocols = aliasProtocolsFromProbe(
             await probeLightningAddressCapabilities(body.redirect)

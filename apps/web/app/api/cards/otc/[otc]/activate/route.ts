@@ -59,12 +59,13 @@ export const POST = withErrorHandling(
         })
       : null
 
-    const user = existingUser || (await createNewUser(pubkey))
     // An OTC never moves a card away from its owner — re-homing a paired
-    // card goes through reset or an activation QR.
-    if (card.userId && card.userId !== user.id) {
+    // card goes through reset or an activation QR. Checked before an account
+    // is created for a caller who would be refused anyway.
+    if (card.userId && card.userId !== existingUser?.id) {
       throw new ConflictError('This card already belongs to another user.')
     }
+    const user = existingUser || (await createNewUser(pubkey))
     // `kind: 'SIMPLE'` because the MASTER designation never travels with
     // the card — it's the holder's own decision about their account, so a
     // card changing hands always lands unpromoted.

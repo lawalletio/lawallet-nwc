@@ -184,6 +184,22 @@ describe('POST /api/cards/otc/[otc]/activate', () => {
     expect(prismaMock.card.update).not.toHaveBeenCalled()
   })
 
+  it('creates no account for a new caller the card will refuse', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(null)
+    vi.mocked(prismaMock.card.findFirst).mockResolvedValue(
+      createCardFixture({ otc: 'abc123', userId: 'someone-else' }) as any
+    )
+
+    const req = createNextRequest('/api/cards/otc/abc123/activate', {
+      method: 'POST'
+    })
+    const res = await ActivateOtc(req, createParamsPromise({ otc: 'abc123' }))
+
+    expect(res.status).toBe(409)
+    expect(createNewUser).not.toHaveBeenCalled()
+  })
+
   it('refuses an OTC that was consumed in the meantime (409)', async () => {
     // Replay / race: the snapshot still shows the code, the live row doesn't.
     mockAuth()

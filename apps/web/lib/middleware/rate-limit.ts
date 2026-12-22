@@ -427,5 +427,17 @@ export const RateLimitPresets = {
     bucket: 'lud16Callback',
     maxRequests: 200,
     maxRequestsAuth: 500
+  } as RateLimitOptions,
+
+  /**
+   * Actions that make this server request an invoice from a Lightning Address
+   * on a member's behalf (alias probes, address purchases). Pass the account
+   * as `identifier`: when the address is on this instance the request is a
+   * signed self-call, exempt from `lud16Callback`, so this is its only budget.
+   */
+  lnurlProbe: {
+    bucket: 'lnurlProbe',
+    maxRequests: 10,
+    maxRequestsAuth: 10
   } as RateLimitOptions
 } as const

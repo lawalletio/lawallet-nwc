@@ -123,9 +123,11 @@ async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
     await assertSafeLnurlTarget(current)
     // A probe of an address on this instance reaches our own callback from the
     // platform's shared egress address. Prove it is us, so it is not counted
-    // against the public per-IP budget every tenant's probes would share. Only
-    // to our own origin (from settings), and per hop: a redirect gets no proof.
-    const self = await resolveSelfOrigin().catch(() => null)
+    // against the public per-IP budget every tenant's probes would share —
+    // the caller's own budget (`RateLimitPresets.lnurlProbe`) bounds it
+    // instead. Only to our own origin (from settings), and never after a
+    // redirect, whose target another server chose.
+    const self = hop === 0 ? await resolveSelfOrigin().catch(() => null) : null
     const res = await fetchWithTimeout(
       current.toString(),
       timeoutMs,
