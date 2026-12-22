@@ -44,17 +44,14 @@ beforeEach(() => {
 // A probe mints a real invoice on the target's wallet, and to an address on
 // this instance it is a signed self-call the callback's own limiter skips.
 describe('POST /api/wallet/addresses/alias-probe', () => {
-  it('spends the caller’s own budget before probing', async () => {
+  // Keyed on the caller's IP: a budget per pubkey is unlimited, since any
+  // freshly minted NIP-98 key authenticates here.
+  it('spends a per-IP budget before probing', async () => {
     expect((await call()).status).toBe(200)
 
-    expect(rateLimit).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        bucket: 'lnurlProbe',
-        maxRequests: 10,
-        identifier: 'lnurl-probe:caller-pubkey'
-      })
-    )
+    const [, options] = rateLimit.mock.calls[0]
+    expect(options).toMatchObject({ bucket: 'lnurlProbe', maxRequests: 60 })
+    expect(options.identifier).toBeUndefined()
   })
 
   it('does not probe once the budget is spent', async () => {

@@ -30,10 +30,7 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
   await checkRequestLimits(request, 'json')
   const { pubkey, role } = await authenticate(request)
   // Each call mints an invoice on the operator's address.
-  await rateLimit(request, {
-    ...RateLimitPresets.lnurlProbe,
-    identifier: `invoice-mint:${pubkey}`
-  })
+  await rateLimit(request, RateLimitPresets.lnurlProbe)
   const body = await validateBody(request, createInvoiceSchema)
 
   // Resolve the user (any linked pubkey maps to the owning account)

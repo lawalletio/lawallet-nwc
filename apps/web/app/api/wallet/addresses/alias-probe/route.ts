@@ -18,12 +18,9 @@ export const revalidate = 0
  */
 export const POST = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
-  const { pubkey } = await authenticate(request)
+  await authenticate(request)
   // Each probe mints a real invoice on the target's wallet.
-  await rateLimit(request, {
-    ...RateLimitPresets.lnurlProbe,
-    identifier: `lnurl-probe:${pubkey}`
-  })
+  await rateLimit(request, RateLimitPresets.lnurlProbe)
 
   const { address } = await validateBody(request, probeAliasAddressSchema)
   const result = await probeLightningAddressCapabilities(address)

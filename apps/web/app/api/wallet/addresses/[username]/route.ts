@@ -319,10 +319,7 @@ export const PUT = withErrorHandling(
       // address list reports without re-fetching every target.
       if (body.mode === 'ALIAS') {
         // Same budget as the preview: the probe mints an invoice on the target.
-        await rateLimit(request, {
-          ...RateLimitPresets.lnurlProbe,
-          identifier: `lnurl-probe:${pubkey}`
-        })
+        await rateLimit(request, RateLimitPresets.lnurlProbe)
         try {
           aliasProtocols = aliasProtocolsFromProbe(
             await probeLightningAddressCapabilities(body.redirect)
