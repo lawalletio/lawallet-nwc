@@ -30,7 +30,7 @@ import {
   listenerNwcRequest,
   ListenerPaymentAmbiguousError
 } from '@/lib/wallet/drivers/listener-transport'
-import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
+import { lookupOutgoingPayment } from '@/lib/wallet/outgoing-payment-lookup'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import {
   absorbSubSatRemainder,
@@ -973,37 +973,31 @@ async function resolveExpiredAttempt(
   receipt: ReceiptWithRelations,
   attempt: RemoteWalletForwardAttempt
 ): Promise<'SUCCEEDED' | 'RETRY' | 'WAIT'> {
-  const bridge = await getListenerConfig()
-  try {
-    const tx = await listenerNwcRequest<{
-      state?: string
-      preimage?: string
-      fees_paid?: number
-    }>(bridge, {
-      connectionString: walletConfig(receipt).connectionString,
-      method: 'lookup_invoice',
-      params: { payment_hash: attempt.paymentHash }
-    })
-    if (tx.state === 'settled') {
-      if (
-        !tx.preimage ||
-        !preimageMatchesPaymentHash(tx.preimage, attempt.paymentHash)
-      ) {
-        return 'WAIT'
-      }
-      await settleAttempt(attempt, tx.preimage, tx.fees_paid ?? 0)
-      return 'SUCCEEDED'
+  const lookup = await lookupOutgoingPayment(
+    await getListenerConfig(),
+    walletConfig(receipt).connectionString,
+    attempt.paymentHash
+  )
+  if (lookup.outcome === 'SETTLED') {
+    await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
+    return 'SUCCEEDED'
+  }
+  if (lookup.outcome !== 'NOT_PAID') {
+    if (lookup.outcome === 'UNCHECKED') {
+      logger.warn(
+        {
+          remoteWalletForwardAttemptId: attempt.id,
+          paymentHash: attempt.paymentHash,
+          err: lookup.error
+        },
+        'remote_wallet_forwarding.expired_attempt_lookup_failed'
+      )
     }
-    if (tx.state === 'pending') return 'WAIT'
-  } catch {
     return 'WAIT'
   }
   await markAttempt(attempt.id, 'EXPIRED', 'invoice_expired', null)
   return 'RETRY'
 }
-
-/** Wallet answers that say nothing about the payment: ask again later. */
-const TRANSIENT_WALLET_ERRORS = new Set(['RATE_LIMITED', 'INTERNAL'])
 
 /**
  * Ask the source wallet what became of a rejected attempt. Returns the settled
@@ -1017,63 +1011,36 @@ async function lookupRejectedAttempt(
   receipt: ReceiptWithRelations,
   attempt: RemoteWalletForwardAttempt
 ): Promise<RemoteWalletForwardAttempt | 'PENDING' | 'UNCHECKED' | null> {
-  const bridge = await getListenerConfig()
-  const { connectionString } = walletConfig(receipt)
   const log = {
     remoteWalletForwardAttemptId: attempt.id,
     paymentHash: attempt.paymentHash
   }
-  let tx:
-    | {
-        type?: string
-        state?: string
-        preimage?: string
-        fees_paid?: number
-      }
-    | undefined
-  try {
-    tx = await listenerNwcRequest(bridge, {
-      connectionString,
-      method: 'lookup_invoice',
-      params: { payment_hash: attempt.paymentHash }
-    })
-  } catch (error) {
-    // The wallet answered that it does not know the payment (or cannot look
-    // one up): the rejection stands. A busy wallet, a bridge that is down or
-    // no answer at all says nothing about the payment.
-    if (
-      error instanceof DriverRemoteError &&
-      !TRANSIENT_WALLET_ERRORS.has(error.code ?? '')
-    ) {
-      return null
-    }
+  const lookup = await lookupOutgoingPayment(
+    await getListenerConfig(),
+    walletConfig(receipt).connectionString,
+    attempt.paymentHash
+  )
+  if (lookup.outcome === 'NOT_PAID') return null
+  if (lookup.outcome === 'UNCHECKED') {
     logger.warn(
-      { ...log, err: error },
+      { ...log, err: lookup.error },
       'remote_wallet_forwarding.rejected_attempt_lookup_failed'
     )
     return 'UNCHECKED'
   }
-  if (tx?.state === 'failed' || tx?.state === 'expired') return null
-  // `incoming` is the invoice itself, when the source wallet also issued it:
-  // unpaid, it reads `pending` for as long as it lives, and its issuer knows
-  // the preimage either way.
-  if (tx?.type === 'incoming' && tx.state !== 'settled') return null
-  if (tx?.state === 'pending') return 'PENDING'
-  // Settled, or a wallet that reports settlement through the preimage alone.
-  if (
-    !tx?.preimage ||
-    !preimageMatchesPaymentHash(tx.preimage, attempt.paymentHash)
-  ) {
-    // Not provably paid, and nothing says it failed: never a reason to pay
-    // again.
-    logger.warn(
-      { ...log, state: tx?.state },
-      'remote_wallet_forwarding.rejected_attempt_unproven'
-    )
+  if (lookup.outcome === 'IN_FLIGHT') {
+    if (lookup.state !== 'pending') {
+      // Not provably paid, and nothing says it failed: never a reason to pay
+      // again.
+      logger.warn(
+        { ...log, state: lookup.state },
+        'remote_wallet_forwarding.rejected_attempt_unproven'
+      )
+    }
     return 'PENDING'
   }
   logger.warn(log, 'remote_wallet_forwarding.rejected_attempt_actually_settled')
-  await settleAttempt(attempt, tx.preimage, tx.fees_paid ?? 0)
+  await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
   return prisma.remoteWalletForwardAttempt.findUnique({
     where: { id: attempt.id }
   })

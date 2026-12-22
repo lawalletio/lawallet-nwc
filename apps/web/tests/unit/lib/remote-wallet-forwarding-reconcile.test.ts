@@ -61,6 +61,7 @@ import {
   ListenerUnavailableError
 } from '@/lib/wallet/drivers/listener-transport'
 import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
+import { logger } from '@/lib/logger'
 
 const preimage = '33'.repeat(32)
 const destinationHash = createHash('sha256')
@@ -1141,6 +1142,114 @@ describe('remote wallet forwarding safety', () => {
       })
     )
     expect(requestDestinationInvoice).toHaveBeenCalled()
+  })
+
+  // The journal still says unknown and the invoice has expired: the same rule
+  // decides whether the attempt is written off.
+  describe('an expired attempt whose outcome is unknown', () => {
+    const unknownExpired = () => {
+      const unknown = attempt({ expiresAt: new Date(Date.now() - 60_000) })
+      vi.mocked(
+        prismaMock.remoteWalletForwardReceipt.findUnique
+      ).mockResolvedValue(
+        receipt({
+          legs: [leg({ status: 'UNKNOWN', attempts: [unknown] })]
+        }) as never
+      )
+      getListenerNwcPayment.mockResolvedValue({
+        ok: false,
+        status: 'unknown',
+        error: { code: 'outcome_unknown', message: 'still unknown' }
+      })
+      return unknown
+    }
+    const attemptWrites = () =>
+      vi
+        .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
+        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+
+    it('writes it off once the wallet does not know the payment', async () => {
+      const unknown = unknownExpired()
+      vi.mocked(
+        prismaMock.remoteWalletForwardAttempt.findUnique
+      ).mockResolvedValue({ ...unknown, status: 'EXPIRED' } as never)
+      listenerNwcRequest.mockRejectedValue(
+        new DriverRemoteError('NWC wallet error (NOT_FOUND): no such invoice', {
+          code: 'NOT_FOUND'
+        })
+      )
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(attemptWrites().slice(0, 2)).toEqual(['UNKNOWN', 'EXPIRED'])
+      expect(requestDestinationInvoice).toHaveBeenCalled()
+    })
+
+    it.each([
+      [
+        'the bridge is down',
+        () => {
+          throw new ListenerUnavailableError('Listener bridge request failed')
+        },
+        true
+      ],
+      [
+        'the wallet is busy',
+        () => {
+          throw new DriverRemoteError('NWC wallet error (INTERNAL): busy', {
+            code: 'INTERNAL'
+          })
+        },
+        true
+      ],
+      ['the payment is in flight', () => ({ state: 'pending' }), false]
+    ])('keeps waiting while %s', async (_label, lookup, failedLookup) => {
+      unknownExpired()
+      listenerNwcRequest.mockImplementation(async () => lookup())
+
+      const result = await reconcileRemoteWalletForwarding({
+        workerId: 'worker-1'
+      })
+
+      expect(result.failed).toBe(0)
+      expect(attemptWrites()).toEqual(['UNKNOWN'])
+      expect(requestDestinationInvoice).not.toHaveBeenCalled()
+      expect(listenerNwcPayment).not.toHaveBeenCalled()
+      expect(
+        vi
+          .mocked(logger.warn)
+          .mock.calls.filter(
+            call =>
+              call[1] ===
+              'remote_wallet_forwarding.expired_attempt_lookup_failed'
+          )
+      ).toHaveLength(failedLookup ? 1 : 0)
+    })
+
+    it('completes when the wallet proves it settled', async () => {
+      const unknown = unknownExpired()
+      vi.mocked(
+        prismaMock.remoteWalletForwardAttempt.findUniqueOrThrow
+      ).mockResolvedValue({
+        ...unknown,
+        status: 'SUCCEEDED',
+        preimage,
+        routingFeeMsats: BigInt(25)
+      } as never)
+      listenerNwcRequest.mockResolvedValue({
+        state: 'settled',
+        preimage,
+        fees_paid: 25
+      })
+
+      const result = await reconcileRemoteWalletForwarding({
+        workerId: 'worker-1'
+      })
+
+      expect(result.failed).toBe(0)
+      expect(attemptWrites()).toEqual(['UNKNOWN', 'SUCCEEDED'])
+      expect(requestDestinationInvoice).not.toHaveBeenCalled()
+    })
   })
 
   it('reports and blocks a receipt whose reconcile pass throws', async () => {
