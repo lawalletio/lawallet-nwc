@@ -480,6 +480,26 @@ async function reconcileLeg(
     })
     lastAttemptNo = Math.max(lastAttemptNo, latest?.attemptNo ?? 0)
   }
+  // A wallet can report a failure for a payment whose HTLC settled, or is
+  // still in flight. Paying again would send the destination the same money
+  // twice, so prove the rejection before building another attempt — and before
+  // the expiry below writes the attempt off, since an HTLC can outlive its
+  // invoice.
+  if (latest?.status === 'REJECTED') {
+    const paid = await lookupRejectedAttempt(receipt, latest)
+    if (paid === 'PENDING') {
+      await setBatchLegState(
+        batch.anchorId,
+        'UNKNOWN',
+        'Rejected forwarding payment is still in flight'
+      )
+      return
+    }
+    if (paid) {
+      await completeBatch(receipt.id, batch.anchorId, paid)
+      return
+    }
+  }
   if (latest && latest.expiresAt <= new Date()) {
     await prisma.remoteWalletForwardAttempt.updateMany({
       where: {
@@ -502,17 +522,6 @@ async function reconcileLeg(
 
   latest = await hydrateRejectedWalletError(latest)
   batch = await loadForwardingBatch(receipt, leg, true)
-
-  // A wallet can report a failure for a payment whose HTLC actually settled.
-  // Paying again would send the destination the same money twice, so prove the
-  // rejection before building another attempt.
-  if (latest?.status === 'REJECTED') {
-    const settled = await settleIfPaidDespiteRejection(receipt, latest)
-    if (settled) {
-      await completeBatch(receipt.id, batch.anchorId, settled)
-      return
-    }
-  }
 
   const insufficientBalance = isInsufficientBalance(latest)
   const requestedAmountMsats = batch.members.reduce(
@@ -980,14 +989,16 @@ async function resolveExpiredAttempt(
 }
 
 /**
- * Ask the source wallet whether a rejected attempt actually settled. Returns
- * the settled attempt when it did, so the caller completes the batch instead
- * of paying the destination a second time.
+ * Ask the source wallet what became of a rejected attempt. Returns the settled
+ * attempt when it was paid after all, so the caller completes the batch
+ * instead of paying the destination a second time; `'PENDING'` while the
+ * payment is still in flight and may yet settle; `null` when nothing says it
+ * went out.
  */
-async function settleIfPaidDespiteRejection(
+async function lookupRejectedAttempt(
   receipt: ReceiptWithRelations,
   attempt: RemoteWalletForwardAttempt
-): Promise<RemoteWalletForwardAttempt | null> {
+): Promise<RemoteWalletForwardAttempt | 'PENDING' | null> {
   const bridge = await getListenerConfig()
   try {
     const tx = await listenerNwcRequest<{
@@ -999,6 +1010,7 @@ async function settleIfPaidDespiteRejection(
       method: 'lookup_invoice',
       params: { payment_hash: attempt.paymentHash }
     })
+    if (tx.state === 'pending') return 'PENDING'
     if (
       tx.state !== 'settled' ||
       !tx.preimage ||
