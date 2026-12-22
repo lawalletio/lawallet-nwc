@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { enabledPlugins } from './loader'
 import type { PluginHookName, PluginHookPayloads } from './types'
 
@@ -62,10 +63,20 @@ export async function dispatchHook<N extends PluginHookName>(
   )
 }
 
-/** Convenience for emit sites that must not await plugin work. */
+/**
+ * Convenience for emit sites that must not await plugin work. The work is
+ * handed to `after()` so a serverless instance does not freeze mid-handler
+ * once the response is out; outside a request scope `after` throws and the
+ * dispatch simply runs untracked.
+ */
 export function dispatchHookAndForget<N extends PluginHookName>(
   name: N,
   payload: PluginHookPayloads[N]
 ): void {
-  void dispatchHook(name, payload)
+  const work = dispatchHook(name, payload).catch(() => {})
+  try {
+    after(work)
+  } catch {
+    // Not in a request scope — the dispatch is already running.
+  }
 }

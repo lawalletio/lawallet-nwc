@@ -20,6 +20,7 @@ import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
 import { unpublishBip353 } from '@/lib/silent-payments'
+import { keepAlive } from '@/lib/observability/report'
 import {
   findInitialPrimaryWalletCandidate,
   getPrimaryRemoteWalletForUser,
@@ -128,8 +129,10 @@ export const PUT = withErrorHandling(
         oldLightningAddress.bolt12Offer)
     ) {
       const stale = oldLightningAddress.username
-      unpublishBip353(stale).catch(err =>
-        logger.warn({ err, username: stale }, 'BIP-353 record cleanup failed')
+      keepAlive(
+        unpublishBip353(stale).catch(err =>
+          logger.warn({ err, username: stale }, 'BIP-353 record cleanup failed')
+        )
       )
     }
 

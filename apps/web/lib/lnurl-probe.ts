@@ -1,6 +1,7 @@
 import { ValidationError } from '@/types/server/errors'
 import { resolveSafeAddress } from '@/lib/proxy/lnurl'
 import { resolveSelfOrigin } from '@/lib/proxy/local-destination'
+import { selfCallHeaders } from '@/lib/proxy/self-call'
 
 /**
  * LUD-16 / LUD-21 helpers shared by the invoice route and the settings probe.
@@ -72,13 +73,16 @@ export interface LnurlFetchOptions {
 
 function fetchWithTimeout(
   url: string,
-  timeoutMs: number = DEFAULT_TIMEOUT_MS
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  headers: Record<string, string> = {}
 ): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-  return fetch(url, { signal: controller.signal, redirect: 'manual' }).finally(
-    () => clearTimeout(timer)
-  )
+  return fetch(url, {
+    signal: controller.signal,
+    redirect: 'manual',
+    headers
+  }).finally(() => clearTimeout(timer))
 }
 
 /**
@@ -117,7 +121,20 @@ async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
   let current = new URL(url)
   for (let hop = 0; ; hop++) {
     await assertSafeLnurlTarget(current)
-    const res = await fetchWithTimeout(current.toString(), timeoutMs)
+    // A probe of an address on this instance reaches our own callback from the
+    // platform's shared egress address. Prove it is us, so it is not counted
+    // against the public per-IP budget every tenant's probes would share —
+    // the entry point's own per-IP budget (`RateLimitPresets.lnurlProbe`)
+    // bounds it instead. The proof only ever goes to our own origin (from
+    // settings), and never after a redirect. The URL itself may come from a
+    // remote server's metadata, so a proof says "this instance asked", not
+    // "a member of this instance chose this path".
+    const self = hop === 0 ? await resolveSelfOrigin().catch(() => null) : null
+    const res = await fetchWithTimeout(
+      current.toString(),
+      timeoutMs,
+      current.origin === self ? selfCallHeaders(current) : {}
+    )
     const location =
       res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
     if (!location) return res

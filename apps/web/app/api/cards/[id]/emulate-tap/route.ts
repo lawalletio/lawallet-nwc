@@ -30,10 +30,12 @@ import { checkRequestLimits } from '@/lib/middleware/request-limits'
  * so it does NOT unpair the card.
  *
  * A signed tap is spending authority over the holder's wallet (`/scan/cb`) and
- * proof of possession for a RECOVER QR, so `CARDS_WRITE` alone only covers
- * cards nobody owns. A card with a holder, or bound to somebody's wallet (which
- * a tap would spend from), can be signed for only by the one person who is
- * both, or by an ADMIN session — never by a delegated device token.
+ * proof of possession for a RECOVER QR, so `CARDS_WRITE` alone signs nothing.
+ * A card with a holder, or bound to somebody's wallet (which a tap would spend
+ * from), can be signed for only by the one person who is both, or by an ADMIN
+ * session — never by a delegated device token. A card nobody owns yet is
+ * ADMIN-only too: its signed tap stays valid until the counter moves past it,
+ * so it would still spend after somebody claims the card.
  */
 export const POST = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -60,11 +62,11 @@ export const POST = withErrorHandling(
     // the bound wallet, so a card can be held by one person and spend from
     // another's wallet.
     const owners = [card.userId, card.remoteWallet?.userId].filter(Boolean)
-    if (owners.length && (auth.deviceToken || auth.role !== Role.ADMIN)) {
+    if (auth.deviceToken || auth.role !== Role.ADMIN) {
       const callerId = auth.deviceToken
         ? null
         : await resolveAccountId(auth.pubkey)
-      if (owners.some(ownerId => ownerId !== callerId)) {
+      if (!owners.length || owners.some(ownerId => ownerId !== callerId)) {
         throw new AuthorizationError(
           'Only the card owner or an admin can emulate a tap on this card'
         )

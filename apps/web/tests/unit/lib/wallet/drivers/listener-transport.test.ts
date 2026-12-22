@@ -222,6 +222,26 @@ describe('listenerNwcRequest', () => {
     expect(err).toBeInstanceOf(DriverRemoteError)
     expect(err).not.toBeInstanceOf(ListenerUnavailableError)
     expect((err as Error).message).toContain('INSUFFICIENT_BALANCE')
+    // Callers tell a busy wallet from a definitive answer by the code.
+    expect((err as DriverRemoteError).code).toBe('INSUFFICIENT_BALANCE')
+  })
+
+  it('carries no code when the wallet error names none', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json(
+            { ok: false, error: { code: 'wallet_error', message: 'nope' } },
+            { status: 502 }
+          )
+        )
+    )
+    const err = await listenerNwcRequest(BRIDGE, INPUT).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(DriverRemoteError)
+    expect((err as DriverRemoteError).code).toBeUndefined()
+    expect((err as Error).message).toBe('NWC wallet error: nope')
   })
 })
 

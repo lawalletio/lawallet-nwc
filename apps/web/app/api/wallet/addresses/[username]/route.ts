@@ -40,6 +40,7 @@ import {
   isSilentPaymentsActive,
   unpublishBip353
 } from '@/lib/silent-payments'
+import { keepAlive } from '@/lib/observability/report'
 import { logger } from '@/lib/logger'
 import {
   aliasProtocolsFromProbe,
@@ -47,6 +48,7 @@ import {
   type StoredAliasProtocols
 } from '@/lib/wallet/address-protocols'
 import { probeLightningAddressCapabilities } from '@/lib/lnurl-probe'
+import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -317,12 +319,16 @@ export const PUT = withErrorHandling(
       // address list reports without re-fetching every target.
       if (body.mode === 'ALIAS') {
         try {
+          // Same budget as the preview: the probe mints an invoice on the
+          // target.
+          await rateLimit(request, RateLimitPresets.lnurlProbe)
           aliasProtocols = aliasProtocolsFromProbe(
             await probeLightningAddressCapabilities(body.redirect)
           )
         } catch {
-          // A probe failure must not block saving a valid alias; the address
-          // simply reports "unknown" until the next save.
+          // A failed probe, or a spent probe budget, must not block saving a
+          // valid alias; the address simply reports "unknown" until the next
+          // save.
           aliasProtocols = null
         }
       }
@@ -471,8 +477,10 @@ export const DELETE = withErrorHandling(
 
     // Best effort: a stale TXT record must never block the delete.
     if (existing.silentPaymentAddress || existing.bolt12Offer) {
-      unpublishBip353(username).catch(err =>
-        logger.warn({ err, username }, 'BIP-353 record cleanup failed')
+      keepAlive(
+        unpublishBip353(username).catch(err =>
+          logger.warn({ err, username }, 'BIP-353 record cleanup failed')
+        )
       )
     }
 

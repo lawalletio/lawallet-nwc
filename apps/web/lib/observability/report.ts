@@ -31,11 +31,12 @@ export function reportError(
 const SENTRY_FLUSH_MS = 2000
 
 /**
- * Lets a Sentry send finish. A serverless instance can freeze as soon as the
- * response is out, and the event is only queued by `captureException`, so the
- * send is flushed and handed to `after()`. Outside a request scope `after`
- * throws and the send simply runs untracked. Shared with the error handler's
- * own capture.
+ * Lets work started after the response finish. A serverless instance can
+ * freeze as soon as the response is out, so the promise is handed to
+ * `after()`. For a Sentry send that means flushing too, since
+ * `captureException` only queues the event. Outside a request scope `after`
+ * throws and the work simply runs untracked. Shared with the error handler's
+ * own capture and with best-effort cleanups that must not block a response.
  */
 export function keepAlive(send: Promise<unknown>): void {
   const settled = send.catch(() => {})

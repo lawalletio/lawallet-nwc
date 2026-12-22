@@ -67,6 +67,7 @@ beforeEach(() => {
 
 describe('POST /api/cards/[id]/emulate-tap', () => {
   it('returns the signed p/c for the next counter, without any keys', async () => {
+    mockCaller(Role.ADMIN)
     const ntag424 = createNtag424Fixture({ ctr: 7 })
     vi.mocked(prismaMock.card.findUnique).mockResolvedValue({ ntag424 } as any)
 
@@ -159,16 +160,20 @@ describe('POST /api/cards/[id]/emulate-tap', () => {
     expect((await emulate()).status).toBe(403)
   })
 
-  it('signs an unowned card for a device token', async () => {
-    mockCaller(Role.OPERATOR, true)
+  // The tap would outlive the claim: signed today, it still spends from
+  // whoever activates the card tomorrow.
+  it.each([
+    ['an OPERATOR', false],
+    ['a device token', true]
+  ])('403s %s on a card nobody owns yet', async (_who, deviceToken) => {
+    mockCaller(Role.OPERATOR, deviceToken)
     vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
       userId: null,
       remoteWallet: null,
       ntag424: createNtag424Fixture({ ctr: 7 })
     } as any)
 
-    const body: any = await assertResponse(await emulate(), 200)
-    expect(body.ctr).toBe(8)
+    expect((await emulate()).status).toBe(403)
   })
 
   it('returns 404 for a missing card', async () => {
@@ -184,6 +189,7 @@ describe('POST /api/cards/[id]/emulate-tap', () => {
   })
 
   it('returns 400 when the card has no NTAG424', async () => {
+    mockCaller(Role.ADMIN)
     vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
       ntag424: null
     } as any)

@@ -19,6 +19,9 @@ vi.mock('node:dns/promises', () => ({
 vi.mock('@/lib/proxy/local-destination', () => ({
   resolveSelfOrigin: selfOriginMock
 }))
+vi.mock('@/lib/proxy/self-call', () => ({
+  selfCallHeaders: (url: URL) => ({ 'x-lawallet-self-call': url.pathname })
+}))
 
 const PUBLIC_IP = [{ address: '93.184.216.34', family: 4 }]
 
@@ -378,6 +381,31 @@ describe('SSRF guard', () => {
     expect(result.checks.lud16.message).toMatch(/private network/i)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(lookupMock).not.toHaveBeenCalled()
+  })
+
+  // An address on this instance: its callback is our own, reached from the
+  // platform's shared egress address, so it must not spend the public budget.
+  it('proves itself to its own origin, and to no other host', async () => {
+    const fetchMock = stubFetch(async (url: string) =>
+      url.includes('/.well-known/')
+        ? (payRequest('https://lawallet.example/api/lud16/admin/cb') as any)
+        : ({
+            ok: true,
+            status: 200,
+            json: async () => ({ pr: 'lnbc1', verify: 'https://x.test/v' })
+          } as any)
+    )
+
+    await probeLud21Support('admin@example.com', 21)
+
+    const sent = fetchMock.mock.calls.map(call => [
+      new URL(String(call[0])).host,
+      (call[1] as RequestInit).headers
+    ])
+    expect(sent).toEqual([
+      ['example.com', {}],
+      ['lawallet.example', { 'x-lawallet-self-call': '/api/lud16/admin/cb' }]
+    ])
   })
 
   it('refuses a callback that points at a private address', async () => {

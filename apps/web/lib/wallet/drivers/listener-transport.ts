@@ -267,7 +267,8 @@ export async function listenerNwcRequest<T>(
       // The wallet's own NIP-47 rejection (e.g. INSUFFICIENT_BALANCE) —
       // final, exactly as if the direct path had received it.
       throw new DriverRemoteError(
-        `NWC wallet error${walletErrorCode ? ` (${walletErrorCode})` : ''}: ${message}`
+        `NWC wallet error${walletErrorCode ? ` (${walletErrorCode})` : ''}: ${message}`,
+        { code: walletErrorCode }
       )
     }
     throw new ListenerUnavailableError(

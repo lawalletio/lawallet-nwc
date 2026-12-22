@@ -6931,7 +6931,7 @@
           "Cards"
         ],
         "summary": "Sign a simulated NTAG424 tap (admin card emulator).",
-        "description": "Server-side SUN signing for the admin card emulator. Returns the public `p`/`c` params for the card’s next counter so a tap can be replayed through the scan flow — the NTAG424 keys never leave the server. Does not export keys, so it does not unpair the card. `CARDS_WRITE` covers unowned cards only: a card with an owner (or, unpaired, bound to someone’s wallet) returns **403** unless the caller is that person or an ADMIN session (a device token never qualifies).",
+        "description": "Server-side SUN signing for the admin card emulator. Returns the public `p`/`c` params for the card’s next counter so a tap can be replayed through the scan flow — the NTAG424 keys never leave the server. Does not export keys, so it does not unpair the card. `CARDS_WRITE` alone is not enough: the caller must be an ADMIN session, or the one person who is both the card’s holder and the owner of its bound wallet. Anything else returns **403**, including a card nobody owns yet (its tap would stay valid after someone claims it) and any device token.",
         "operationId": "cards.emulateTap",
         "security": [
           {
@@ -7709,7 +7709,7 @@
           "Cards"
         ],
         "summary": "Activate a card by OTC.",
-        "description": "Pairs the card to the caller and consumes the OTC (single-use). **409** when the card is blocked, already belongs to another user, or another request consumed the code first. A code that was consumed earlier no longer matches any card and behaves like an unknown one: **200** with no card paired.",
+        "description": "Pairs the card to the caller and consumes the OTC (single-use). **409** when the card is blocked, already belongs to another user, or another request consumed the code first. **404** when no card has that code, which includes a code consumed earlier; nothing is created for the caller in that case.",
         "operationId": "cards.otc.activate",
         "security": [
           {
