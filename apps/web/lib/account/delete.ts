@@ -4,6 +4,7 @@ import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { forgetResolvedAccounts } from '@/lib/auth/account'
 import { logger } from '@/lib/logger'
 import { unpublishBip353 } from '@/lib/silent-payments'
+import { keepAlive } from '@/lib/observability/report'
 
 export interface DeleteAccountResult {
   deletedAddresses: number
@@ -120,8 +121,10 @@ export async function deleteAccount(
   forgetResolvedAccounts()
   // Best effort, after commit: stale BIP-353 records never block a delete.
   for (const { username } of published) {
-    unpublishBip353(username).catch(err =>
-      logger.warn({ err, username }, 'BIP-353 record cleanup failed')
+    keepAlive(
+      unpublishBip353(username).catch(err =>
+        logger.warn({ err, username }, 'BIP-353 record cleanup failed')
+      )
     )
   }
   // No `userId`: the row is gone and the FK would reject the insert.

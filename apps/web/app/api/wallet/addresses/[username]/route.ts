@@ -40,6 +40,7 @@ import {
   isSilentPaymentsActive,
   unpublishBip353
 } from '@/lib/silent-payments'
+import { keepAlive } from '@/lib/observability/report'
 import { logger } from '@/lib/logger'
 import {
   aliasProtocolsFromProbe,
@@ -471,8 +472,10 @@ export const DELETE = withErrorHandling(
 
     // Best effort: a stale TXT record must never block the delete.
     if (existing.silentPaymentAddress || existing.bolt12Offer) {
-      unpublishBip353(username).catch(err =>
-        logger.warn({ err, username }, 'BIP-353 record cleanup failed')
+      keepAlive(
+        unpublishBip353(username).catch(err =>
+          logger.warn({ err, username }, 'BIP-353 record cleanup failed')
+        )
       )
     }
 

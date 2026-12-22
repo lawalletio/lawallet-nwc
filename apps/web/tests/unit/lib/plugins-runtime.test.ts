@@ -12,10 +12,13 @@ import {
   listPluginStates,
   setPluginEnabled
 } from '@/plugins/_runtime/loader'
-import { dispatchHook } from '@/plugins/_runtime/hooks'
+import { dispatchHook, dispatchHookAndForget } from '@/plugins/_runtime/hooks'
 import { invalidateHotSettingsCache } from '@/lib/settings'
 import { putRecord, getRecord, listRecords } from '@/plugins/_runtime/records'
 import type { LawalletPlugin } from '@/plugins/_runtime/types'
+
+const { after } = vi.hoisted(() => ({ after: vi.fn() }))
+vi.mock('next/server', () => ({ after }))
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
@@ -158,6 +161,38 @@ describe('hooks', () => {
     await expect(
       dispatchHook('plugin:toggled', { pluginId: 'x', enabled: true })
     ).resolves.toBeUndefined()
+  })
+
+  // A serverless instance freezes once the response is out; the dispatch has
+  // to be registered with after() or a handler can stop halfway.
+  it('keeps a forgotten dispatch alive past the response', async () => {
+    const handler = vi.fn()
+    registerPlugin(
+      makePlugin({ defaultEnabled: true, hooks: { 'invoice:paid': handler } })
+    )
+    settingsRows([])
+
+    dispatchHookAndForget('invoice:paid', {} as never)
+
+    expect(after).toHaveBeenCalledTimes(1)
+    await after.mock.calls[0][0]
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('still dispatches outside a request scope, where after() throws', async () => {
+    after.mockImplementationOnce(() => {
+      throw new Error('outside a request scope')
+    })
+    const handler = vi.fn()
+    registerPlugin(
+      makePlugin({ defaultEnabled: true, hooks: { 'invoice:paid': handler } })
+    )
+    settingsRows([])
+
+    expect(() =>
+      dispatchHookAndForget('invoice:paid', {} as never)
+    ).not.toThrow()
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
   })
 })
 

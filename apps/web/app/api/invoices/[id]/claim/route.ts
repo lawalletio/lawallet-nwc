@@ -25,6 +25,7 @@ import {
 } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
 import { unpublishBip353 } from '@/lib/silent-payments'
+import { keepAlive } from '@/lib/observability/report'
 import { mintCourtesyLncurlWallet } from '@/lib/wallet/lncurl-wallet'
 import { resolveDefaultAddressRouting } from '@/lib/wallet/default-address-mode'
 import {
@@ -270,10 +271,12 @@ export const POST = withErrorHandling(
       // must not outlive it (a stale record would keep routing payments).
       const stale = replaced.primary
       if (stale && (stale.silentPaymentAddress || stale.bolt12Offer)) {
-        unpublishBip353(stale.username).catch(err =>
-          logger.warn(
-            { err, username: stale.username },
-            'BIP-353 record cleanup failed'
+        keepAlive(
+          unpublishBip353(stale.username).catch(err =>
+            logger.warn(
+              { err, username: stale.username },
+              'BIP-353 record cleanup failed'
+            )
           )
         )
       }
