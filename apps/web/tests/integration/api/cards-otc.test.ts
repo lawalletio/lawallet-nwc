@@ -184,6 +184,22 @@ describe('POST /api/cards/otc/[otc]/activate', () => {
     expect(prismaMock.card.update).not.toHaveBeenCalled()
   })
 
+  it('refuses a blocked card without creating an account (409)', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.card.findFirst).mockResolvedValue(
+      createCardFixture({ otc: 'abc123', blockedAt: new Date() }) as any
+    )
+
+    const req = createNextRequest('/api/cards/otc/abc123/activate', {
+      method: 'POST'
+    })
+    const res = await ActivateOtc(req, createParamsPromise({ otc: 'abc123' }))
+
+    expect(res.status).toBe(409)
+    expect(createNewUser).not.toHaveBeenCalled()
+    expect(prismaMock.card.updateMany).not.toHaveBeenCalled()
+  })
+
   it('creates no account for a new caller the card will refuse', async () => {
     mockAuth()
     vi.mocked(prismaMock.user.findUnique).mockResolvedValue(null)
