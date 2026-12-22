@@ -30,6 +30,7 @@ import {
   listenerNwcRequest,
   ListenerPaymentAmbiguousError
 } from '@/lib/wallet/drivers/listener-transport'
+import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import {
   absorbSubSatRemainder,
@@ -488,6 +489,15 @@ async function reconcileLeg(
   if (latest?.status === 'REJECTED') {
     const paid = await lookupRejectedAttempt(receipt, latest)
     if (paid === 'PENDING') {
+      // The attempt goes back to UNKNOWN with its leg: the next pass re-reads
+      // it from there, and the guards that keep an owner from re-pointing
+      // money in flight (`service.ts`) look at the attempt, not the leg.
+      await markAttempt(
+        latest.id,
+        'UNKNOWN',
+        'payment_in_flight',
+        'Rejected forwarding payment is still in flight'
+      )
       await setBatchLegState(
         batch.anchorId,
         'UNKNOWN',
@@ -992,8 +1002,8 @@ async function resolveExpiredAttempt(
  * Ask the source wallet what became of a rejected attempt. Returns the settled
  * attempt when it was paid after all, so the caller completes the batch
  * instead of paying the destination a second time; `'PENDING'` while the
- * payment is still in flight and may yet settle; `null` when nothing says it
- * went out.
+ * payment is in flight or the wallet could not be asked, since either may yet
+ * settle; `null` only when the wallet answered and nothing says it went out.
  */
 async function lookupRejectedAttempt(
   receipt: ReceiptWithRelations,
@@ -1002,6 +1012,7 @@ async function lookupRejectedAttempt(
   const bridge = await getListenerConfig()
   try {
     const tx = await listenerNwcRequest<{
+      type?: string
       state?: string
       preimage?: string
       fees_paid?: number
@@ -1010,13 +1021,18 @@ async function lookupRejectedAttempt(
       method: 'lookup_invoice',
       params: { payment_hash: attempt.paymentHash }
     })
-    if (tx.state === 'pending') return 'PENDING'
+    // `incoming` is the invoice itself, when the source wallet also issued
+    // it: unpaid, it reads `pending` for as long as it lives.
+    if (tx.state === 'pending') {
+      return tx.type === 'incoming' ? null : 'PENDING'
+    }
+    if (tx.state !== 'settled') return null
     if (
-      tx.state !== 'settled' ||
       !tx.preimage ||
       !preimageMatchesPaymentHash(tx.preimage, attempt.paymentHash)
     ) {
-      return null
+      // Paid, but not provably: never a reason to pay again.
+      return 'PENDING'
     }
     logger.warn(
       {
@@ -1029,10 +1045,11 @@ async function lookupRejectedAttempt(
     return prisma.remoteWalletForwardAttempt.findUnique({
       where: { id: attempt.id }
     })
-  } catch {
-    // The destination invoice is unknown to the wallet, or the bridge is down.
-    // Treat the rejection as genuine and let the normal retry path run.
-    return null
+  } catch (error) {
+    // The wallet answered that it does not know the payment (or cannot look
+    // one up): the rejection stands. Anything else — bridge down, no answer —
+    // says nothing about the payment, so it is not a reason to pay again.
+    return error instanceof DriverRemoteError ? null : 'PENDING'
   }
 }
 

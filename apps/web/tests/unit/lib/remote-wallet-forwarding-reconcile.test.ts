@@ -56,7 +56,11 @@ vi.mock('@/lib/logger', () => ({
 }))
 
 import { reconcileRemoteWalletForwarding } from '@/lib/remote-wallet-forwarding/reconcile'
-import { ListenerPaymentAmbiguousError } from '@/lib/wallet/drivers/listener-transport'
+import {
+  ListenerPaymentAmbiguousError,
+  ListenerUnavailableError
+} from '@/lib/wallet/drivers/listener-transport'
+import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
 
 const preimage = '33'.repeat(32)
 const destinationHash = createHash('sha256')
@@ -219,6 +223,9 @@ beforeEach(() => {
     }
   )
   getListenerConfig.mockResolvedValue({ enabled: true, url: 'http://listener' })
+  // A rejected attempt is looked up before it is retried; by default the
+  // wallet confirms it failed.
+  listenerNwcRequest.mockResolvedValue({ state: 'failed' })
   fetchDestinationMetadata.mockResolvedValue({
     callback: 'https://destination.example/cb',
     minSendable: 1,
@@ -986,15 +993,10 @@ describe('remote wallet forwarding safety', () => {
     expect(listenerNwcPayment).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['still valid', new Date(Date.now() + 60_000)],
-    ['expired', new Date(Date.now() - 60_000)]
-  ])(
-    'waits instead of paying again while a rejected attempt is in flight (invoice %s)',
-    async (_label, expiresAt) => {
-      vi.mocked(
-        prismaMock.remoteWalletForwardReceipt.findUnique
-      ).mockResolvedValue(
+  const rejectedLeg = (expiresAt = new Date(Date.now() + 60_000)) =>
+    vi
+      .mocked(prismaMock.remoteWalletForwardReceipt.findUnique)
+      .mockResolvedValue(
         receipt({
           legs: [
             leg({
@@ -1010,7 +1012,30 @@ describe('remote wallet forwarding safety', () => {
           ]
         }) as never
       )
-      listenerNwcRequest.mockResolvedValue({ state: 'pending' })
+
+  // Nothing here proves the money did not go out, so none of it may lead to a
+  // second invoice. The attempt goes back to UNKNOWN with its leg, which is
+  // what the next pass and the config-change guards read.
+  it.each([
+    ['is in flight', () => ({ state: 'pending' }), undefined],
+    [
+      'is in flight and its invoice expired',
+      () => ({ state: 'pending' }),
+      new Date(Date.now() - 60_000)
+    ],
+    ['settled without a preimage', () => ({ state: 'settled' }), undefined],
+    [
+      'cannot be looked up',
+      () => {
+        throw new ListenerUnavailableError('Listener bridge request failed')
+      },
+      new Date(Date.now() - 60_000)
+    ]
+  ])(
+    'waits instead of paying again when a rejected attempt %s',
+    async (_label, lookup, expiresAt) => {
+      rejectedLeg(expiresAt)
+      listenerNwcRequest.mockImplementation(async () => lookup())
 
       const result = await reconcileRemoteWalletForwarding({
         workerId: 'worker-1'
@@ -1019,13 +1044,10 @@ describe('remote wallet forwarding safety', () => {
       expect(result.failed).toBe(0)
       expect(requestDestinationInvoice).not.toHaveBeenCalled()
       expect(listenerNwcPayment).not.toHaveBeenCalled()
-      expect(
-        prismaMock.remoteWalletForwardAttempt.updateMany
-      ).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ status: 'EXPIRED' })
-        })
-      )
+      const attemptWrites = vi
+        .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
+        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+      expect(attemptWrites).toEqual(['UNKNOWN'])
       expect(prismaMock.remoteWalletForwardLeg.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: 'UNKNOWN' })
@@ -1033,6 +1055,37 @@ describe('remote wallet forwarding safety', () => {
       )
     }
   )
+
+  // The wallet answered, and nothing says the payment went out: waiting here
+  // would park the leg for good.
+  it.each([
+    [
+      'the wallet does not know the payment',
+      () => {
+        throw new DriverRemoteError(
+          'NWC wallet error (NOT_FOUND): no such invoice'
+        )
+      }
+    ],
+    [
+      'the lookup returns the unpaid invoice itself',
+      () => ({ type: 'incoming', state: 'pending' })
+    ]
+  ])('retries a rejected attempt when %s', async (_label, lookup) => {
+    rejectedLeg()
+    listenerNwcRequest.mockImplementation(async () => lookup())
+
+    await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+    expect(
+      prismaMock.remoteWalletForwardAttempt.updateMany
+    ).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'UNKNOWN' })
+      })
+    )
+    expect(requestDestinationInvoice).toHaveBeenCalled()
+  })
 
   it('reports and blocks a receipt whose reconcile pass throws', async () => {
     const error = new Error('db unavailable')
