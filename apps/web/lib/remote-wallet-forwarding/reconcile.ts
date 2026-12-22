@@ -488,21 +488,21 @@ async function reconcileLeg(
   // invoice.
   if (latest?.status === 'REJECTED') {
     const paid = await lookupRejectedAttempt(receipt, latest)
-    if (paid === 'PENDING') {
+    if (paid === 'PENDING' || paid === 'UNCHECKED') {
+      const message =
+        paid === 'PENDING'
+          ? 'Rejected forwarding payment is still in flight'
+          : 'Rejected forwarding payment could not be checked with the source wallet'
       // The attempt goes back to UNKNOWN with its leg: the next pass re-reads
       // it from there, and the guards that keep an owner from re-pointing
       // money in flight (`service.ts`) look at the attempt, not the leg.
       await markAttempt(
         latest.id,
         'UNKNOWN',
-        'payment_in_flight',
-        'Rejected forwarding payment is still in flight'
+        paid === 'PENDING' ? 'payment_in_flight' : 'lookup_failed',
+        message
       )
-      await setBatchLegState(
-        batch.anchorId,
-        'UNKNOWN',
-        'Rejected forwarding payment is still in flight'
-      )
+      await setBatchLegState(batch.anchorId, 'UNKNOWN', message)
       return
     }
     if (paid) {
@@ -910,7 +910,11 @@ async function setBatchLegState(
   incrementRetry = false
 ): Promise<void> {
   await prisma.remoteWalletForwardLeg.updateMany({
-    where: { batchAnchorId: anchorId, status: { not: 'SUCCEEDED' } },
+    // Never a superseded leg: its replacements already carry the money.
+    where: {
+      batchAnchorId: anchorId,
+      status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] }
+    },
     data: {
       status,
       retryCount: { increment: incrementRetry ? 1 : 0 },
@@ -998,59 +1002,81 @@ async function resolveExpiredAttempt(
   return 'RETRY'
 }
 
+/** Wallet answers that say nothing about the payment: ask again later. */
+const TRANSIENT_WALLET_ERRORS = new Set(['RATE_LIMITED', 'INTERNAL'])
+
 /**
  * Ask the source wallet what became of a rejected attempt. Returns the settled
  * attempt when it was paid after all, so the caller completes the batch
  * instead of paying the destination a second time; `'PENDING'` while the
- * payment is in flight or the wallet could not be asked, since either may yet
- * settle; `null` only when the wallet answered and nothing says it went out.
+ * payment is in flight or settled without proof, and `'UNCHECKED'` when the
+ * wallet could not be asked, since either may yet settle; `null` only when the
+ * wallet answered and nothing says it went out.
  */
 async function lookupRejectedAttempt(
   receipt: ReceiptWithRelations,
   attempt: RemoteWalletForwardAttempt
-): Promise<RemoteWalletForwardAttempt | 'PENDING' | null> {
+): Promise<RemoteWalletForwardAttempt | 'PENDING' | 'UNCHECKED' | null> {
   const bridge = await getListenerConfig()
+  const { connectionString } = walletConfig(receipt)
+  const log = {
+    remoteWalletForwardAttemptId: attempt.id,
+    paymentHash: attempt.paymentHash
+  }
+  let tx:
+    | {
+        type?: string
+        state?: string
+        preimage?: string
+        fees_paid?: number
+      }
+    | undefined
   try {
-    const tx = await listenerNwcRequest<{
-      type?: string
-      state?: string
-      preimage?: string
-      fees_paid?: number
-    }>(bridge, {
-      connectionString: walletConfig(receipt).connectionString,
+    tx = await listenerNwcRequest(bridge, {
+      connectionString,
       method: 'lookup_invoice',
       params: { payment_hash: attempt.paymentHash }
     })
-    // `incoming` is the invoice itself, when the source wallet also issued
-    // it: unpaid, it reads `pending` for as long as it lives.
-    if (tx.state === 'pending') {
-      return tx.type === 'incoming' ? null : 'PENDING'
-    }
-    if (tx.state !== 'settled') return null
-    if (
-      !tx.preimage ||
-      !preimageMatchesPaymentHash(tx.preimage, attempt.paymentHash)
-    ) {
-      // Paid, but not provably: never a reason to pay again.
-      return 'PENDING'
-    }
-    logger.warn(
-      {
-        remoteWalletForwardAttemptId: attempt.id,
-        paymentHash: attempt.paymentHash
-      },
-      'remote_wallet_forwarding.rejected_attempt_actually_settled'
-    )
-    await settleAttempt(attempt, tx.preimage, tx.fees_paid ?? 0)
-    return prisma.remoteWalletForwardAttempt.findUnique({
-      where: { id: attempt.id }
-    })
   } catch (error) {
     // The wallet answered that it does not know the payment (or cannot look
-    // one up): the rejection stands. Anything else — bridge down, no answer —
-    // says nothing about the payment, so it is not a reason to pay again.
-    return error instanceof DriverRemoteError ? null : 'PENDING'
+    // one up): the rejection stands. A busy wallet, a bridge that is down or
+    // no answer at all says nothing about the payment.
+    if (
+      error instanceof DriverRemoteError &&
+      !TRANSIENT_WALLET_ERRORS.has(error.code ?? '')
+    ) {
+      return null
+    }
+    logger.warn(
+      { ...log, err: error },
+      'remote_wallet_forwarding.rejected_attempt_lookup_failed'
+    )
+    return 'UNCHECKED'
   }
+  if (tx?.state === 'failed' || tx?.state === 'expired') return null
+  // `incoming` is the invoice itself, when the source wallet also issued it:
+  // unpaid, it reads `pending` for as long as it lives, and its issuer knows
+  // the preimage either way.
+  if (tx?.type === 'incoming' && tx.state !== 'settled') return null
+  if (tx?.state === 'pending') return 'PENDING'
+  // Settled, or a wallet that reports settlement through the preimage alone.
+  if (
+    !tx?.preimage ||
+    !preimageMatchesPaymentHash(tx.preimage, attempt.paymentHash)
+  ) {
+    // Not provably paid, and nothing says it failed: never a reason to pay
+    // again.
+    logger.warn(
+      { ...log, state: tx?.state },
+      'remote_wallet_forwarding.rejected_attempt_unproven'
+    )
+    return 'PENDING'
+  }
+  logger.warn(log, 'remote_wallet_forwarding.rejected_attempt_actually_settled')
+  await settleAttempt(attempt, tx.preimage, tx.fees_paid ?? 0)
+  return prisma.remoteWalletForwardAttempt.findUnique({
+    where: { id: attempt.id }
+  })
 }
 
 async function settleAttempt(

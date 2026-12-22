@@ -1,4 +1,4 @@
-import type { RemoteWallet } from '@/lib/generated/prisma'
+import type { Prisma, RemoteWallet } from '@/lib/generated/prisma'
 import { eventBus } from '@/lib/events/event-bus'
 import { parseExactPaymentInvoice } from '@/lib/invoice-utils'
 import { prisma } from '@/lib/prisma'
@@ -245,15 +245,30 @@ export async function putReceiveAction(
     if (!currentEligibility.eligible) {
       throw new ValidationError(currentEligibility.reason!)
     }
+    // Row lock: the reconciler claims actions with SKIP LOCKED, so it cannot
+    // start on this one between the lease check below and our commit.
+    await tx.$queryRaw`
+      SELECT 1 FROM "RemoteWalletReceiveAction"
+       WHERE "remoteWalletId" = ${walletId} FOR UPDATE
+    `
     const existingAction = await tx.remoteWalletReceiveAction.findUnique({
       where: { remoteWalletId: walletId },
-      select: { id: true, enabled: true, enabledAt: true }
+      select: { id: true, enabled: true, enabledAt: true, leaseExpiresAt: true }
     })
     const nextEnabled = input.enabled ?? existingAction?.enabled ?? false
     let actionId = existingAction?.id
     let nextRevision = 1
     if (existingAction) {
       actionId = existingAction.id
+      // While the reconciler holds the action it may be asking the wallet
+      // about a rejected payment, and that attempt reads REJECTED until the
+      // answer is in.
+      const reconciling =
+        !!existingAction.leaseExpiresAt &&
+        existingAction.leaseExpiresAt > new Date()
+      const open = {
+        status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] }
+      } satisfies Prisma.RemoteWalletForwardLegWhereInput
       const uncertain = await tx.remoteWalletForwardAttempt.count({
         where: {
           leg: { receipt: { actionId } },
@@ -261,10 +276,8 @@ export async function putReceiveAction(
             { status: { in: ['PENDING', 'UNKNOWN'] } },
             // A settled attempt whose batch has not been credited yet would
             // lose its payment if we superseded those legs now.
-            {
-              status: 'SUCCEEDED',
-              leg: { status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] } }
-            }
+            { status: 'SUCCEEDED', leg: open },
+            ...(reconciling ? [{ status: 'REJECTED' as const, leg: open }] : [])
           ]
         }
       })
