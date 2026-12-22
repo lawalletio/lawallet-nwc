@@ -125,8 +125,10 @@ async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
     // platform's shared egress address. Prove it is us, so it is not counted
     // against the public per-IP budget every tenant's probes would share —
     // the entry point's own per-IP budget (`RateLimitPresets.lnurlProbe`)
-    // bounds it instead. Only to our own origin (from settings), and never after a
-    // redirect, whose target another server chose.
+    // bounds it instead. The proof only ever goes to our own origin (from
+    // settings), and never after a redirect. The URL itself may come from a
+    // remote server's metadata, so a proof says "this instance asked", not
+    // "a member of this instance chose this path".
     const self = hop === 0 ? await resolveSelfOrigin().catch(() => null) : null
     const res = await fetchWithTimeout(
       current.toString(),

@@ -318,15 +318,17 @@ export const PUT = withErrorHandling(
       // API call skips that dialog entirely, and the stored result is what the
       // address list reports without re-fetching every target.
       if (body.mode === 'ALIAS') {
-        // Same budget as the preview: the probe mints an invoice on the target.
-        await rateLimit(request, RateLimitPresets.lnurlProbe)
         try {
+          // Same budget as the preview: the probe mints an invoice on the
+          // target.
+          await rateLimit(request, RateLimitPresets.lnurlProbe)
           aliasProtocols = aliasProtocolsFromProbe(
             await probeLightningAddressCapabilities(body.redirect)
           )
         } catch {
-          // A probe failure must not block saving a valid alias; the address
-          // simply reports "unknown" until the next save.
+          // A failed probe, or a spent probe budget, must not block saving a
+          // valid alias; the address simply reports "unknown" until the next
+          // save.
           aliasProtocols = null
         }
       }
