@@ -184,6 +184,38 @@ describe('POST /api/cards/otc/[otc]/activate', () => {
     expect(prismaMock.card.update).not.toHaveBeenCalled()
   })
 
+  it('refuses a blocked card without creating an account (409)', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.card.findFirst).mockResolvedValue(
+      createCardFixture({ otc: 'abc123', blockedAt: new Date() }) as any
+    )
+
+    const req = createNextRequest('/api/cards/otc/abc123/activate', {
+      method: 'POST'
+    })
+    const res = await ActivateOtc(req, createParamsPromise({ otc: 'abc123' }))
+
+    expect(res.status).toBe(409)
+    expect(createNewUser).not.toHaveBeenCalled()
+    expect(prismaMock.card.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('creates no account for a new caller the card will refuse', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(null)
+    vi.mocked(prismaMock.card.findFirst).mockResolvedValue(
+      createCardFixture({ otc: 'abc123', userId: 'someone-else' }) as any
+    )
+
+    const req = createNextRequest('/api/cards/otc/abc123/activate', {
+      method: 'POST'
+    })
+    const res = await ActivateOtc(req, createParamsPromise({ otc: 'abc123' }))
+
+    expect(res.status).toBe(409)
+    expect(createNewUser).not.toHaveBeenCalled()
+  })
+
   it('refuses an OTC that was consumed in the meantime (409)', async () => {
     // Replay / race: the snapshot still shows the code, the live row doesn't.
     mockAuth()
@@ -243,24 +275,19 @@ describe('POST /api/cards/otc/[otc]/activate', () => {
     expect(res.status).toBe(401)
   })
 
-  it('succeeds even if card not found for OTC', async () => {
+  // A consumed code no longer matches any card, so a replay ends here too:
+  // the caller must not be told a card was activated, nor get an account.
+  it('404s an unknown or already used OTC without creating an account', async () => {
     mockAuth()
-    const user = createUserFixture({
-      pubkey: mockPubkey,
-      lightningAddresses: []
-    })
-    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as any)
     vi.mocked(prismaMock.card.findFirst).mockResolvedValue(null)
-    vi.mocked(getSettings).mockResolvedValue({ domain: 'test.com' })
 
     const req = createNextRequest('/api/cards/otc/bad-otc/activate', {
       method: 'POST'
     })
     const res = await ActivateOtc(req, createParamsPromise({ otc: 'bad-otc' }))
-    const body: any = await assertResponse(res, 200)
 
-    // Route still returns user data even if no card found
-    expect(body.userId).toBe(user.id)
+    expect(res.status).toBe(404)
+    expect(createNewUser).not.toHaveBeenCalled()
     expect(prismaMock.card.updateMany).not.toHaveBeenCalled()
   })
 })

@@ -516,8 +516,10 @@ Both **unpair the card** from any user as a side effect (clearing `Card.userId`,
 secrets have been handed out it can no longer be safely owned. The admin card
 emulator never receives keys either: it calls `POST /api/cards/[id]/emulate-tap`,
 which signs a SUN tap server-side and returns only the public `p`/`c` params.
-A signed tap is spending authority, so for a card with a holder or a bound
-wallet it is limited to the person who owns both, or an ADMIN session.
+A signed tap is spending authority, so it is limited to an ADMIN session or,
+for a card with a holder or a bound wallet, the person who owns both. A card
+nobody owns yet is ADMIN-only: its tap would stay valid after someone claims
+it.
 
 #### Card lifecycle status
 
@@ -762,7 +764,7 @@ Pino-based structured logging with AsyncLocalStorage for request ID correlation.
 | POST   | `/api/cards/[id]/write-token`   | OPERATOR | Mint a single-use BoltCard programming URL — only while the card is **fresh** (never tapped); **409** otherwise. `?purpose=wipe` mints the reset token for `/wipe` instead, for any card with NTAG424 data |
 | GET    | `/api/cards/[id]/write`         | Public   | NFC program payload (keys). **Requires** the single-use `?token=` from `/write-token` (replay-protected; **403** without it or once tapped); **unpairs** the card and **consumes** the token                                               |
 | GET    | `/api/cards/[id]/wipe`          | Public   | NFC reset payload (keys). **Requires** a single-use `?token=` from `/write-token?purpose=wipe` or a `CARDS_WRITE` credential; **blocks** the card (unpairs + marks `Blocked`). Re-fetchable; delete to remove                              |
-| POST   | `/api/cards/[id]/emulate-tap`   | Auth     | Server-side SUN signing for the card emulator (no keys). `CARDS_WRITE`; a card with a holder or a bound wallet only for the person who owns both, or an ADMIN session |
+| POST   | `/api/cards/[id]/emulate-tap`   | Auth     | Server-side SUN signing for the card emulator (no keys). `CARDS_WRITE`, and only an ADMIN session or the person who owns both the card and its bound wallet; a card nobody owns yet is ADMIN-only |
 | GET    | `/api/cards/otc/[otc]`          | Public   | Lookup card by one-time code                                                                                                                                                                                                               |
 | POST   | `/api/cards/otc/[otc]/activate` | Auth     | Activate card with username                                                                                                                                                                                                                |
 

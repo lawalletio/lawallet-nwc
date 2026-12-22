@@ -427,5 +427,19 @@ export const RateLimitPresets = {
     bucket: 'lud16Callback',
     maxRequests: 200,
     maxRequestsAuth: 500
+  } as RateLimitOptions,
+
+  /**
+   * Actions that make this server request an invoice from a Lightning Address
+   * on a caller's behalf (alias probes, address purchases). When the address
+   * is on this instance the request is a signed self-call, exempt from
+   * `lud16Callback`, so this is its only budget. Per IP, not per account: a
+   * NIP-98 key costs nothing to mint, so a budget keyed on it is unlimited.
+   * Well under what the public callback allows the same address directly.
+   */
+  lnurlProbe: {
+    bucket: 'lnurlProbe',
+    maxRequests: 60,
+    maxRequestsAuth: 60
   } as RateLimitOptions
 } as const

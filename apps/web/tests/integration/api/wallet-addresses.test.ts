@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
-import { AuthenticationError } from '@/types/server/errors'
+import {
+  AuthenticationError,
+  TooManyRequestsError
+} from '@/types/server/errors'
 
 // The LNURL SSRF guard resolves hosts before fetching; keep tests off real DNS.
 vi.mock('node:dns/promises', () => {
@@ -12,6 +15,11 @@ vi.mock('node:dns/promises', () => {
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
+}))
+
+vi.mock('@/lib/middleware/rate-limit', () => ({
+  rateLimit: vi.fn(),
+  RateLimitPresets: { lnurlProbe: {} }
 }))
 
 vi.mock('@/lib/logger', () => ({
@@ -816,6 +824,27 @@ describe('PUT /api/wallet/addresses/[username]', () => {
     const body: any = await assertResponse(res, 200)
     expect(body.mode).toBe('ALIAS')
     expect(body.redirect).toBe('someone@example.com')
+  })
+
+  it('saves an alias without probing once the probe budget is spent', async () => {
+    const { rateLimit } = await import('@/lib/middleware/rate-limit')
+    vi.mocked(rateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Too many requests')
+    )
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+
+    const res = await DetailPut(
+      createNextRequest('/api/wallet/addresses/alice', {
+        method: 'PUT',
+        body: { mode: 'ALIAS', redirect: 'someone@example.com' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    await assertResponse(res, 200)
+    expect(rateLimit).toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
   })
 
   it('rejects ALIAS without redirect', async () => {

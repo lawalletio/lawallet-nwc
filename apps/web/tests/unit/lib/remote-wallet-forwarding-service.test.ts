@@ -257,6 +257,37 @@ describe('putReceiveAction', () => {
     })
   })
 
+  // While the reconciler holds the action it may be asking the wallet about a
+  // rejected payment; superseding that leg now could pay both destinations.
+  it.each([
+    ['counts', new Date(Date.now() + 60_000), true],
+    ['ignores', null, false]
+  ])(
+    '%s rejected attempts on open legs when the reconciler lease is %s',
+    async (_label, leaseExpiresAt, counted) => {
+      vi.mocked(
+        prismaMock.remoteWalletReceiveAction.findUnique
+      ).mockResolvedValue({
+        id: 'action-1',
+        enabled: false,
+        leaseExpiresAt
+      } as never)
+      vi.mocked(prismaMock.remoteWalletForwardAttempt.count).mockResolvedValue(
+        1
+      )
+
+      await expect(
+        putReceiveAction('wallet-1', 'user-1', input)
+      ).rejects.toMatchObject({ statusCode: 409 })
+
+      const [{ where }] = vi.mocked(prismaMock.remoteWalletForwardAttempt.count)
+        .mock.calls[0] as [{ where: { OR: Array<{ status: unknown }> } }]
+      expect(where.OR.some(clause => clause.status === 'REJECTED')).toBe(
+        counted
+      )
+    }
+  )
+
   it('rejects destination allocations that are not exactly 100 percent', async () => {
     await expect(
       putReceiveAction('wallet-1', 'user-1', {

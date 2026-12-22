@@ -48,6 +48,7 @@ vi.mock('@/lib/silent-payments', () => ({
 
 import { POST } from '@/app/api/invoices/[id]/claim/route'
 import { unpublishBip353 } from '@/lib/silent-payments'
+import { logger } from '@/lib/logger'
 import { getSettings } from '@/lib/settings'
 import { mintCourtesyLncurlWallet } from '@/lib/wallet/lncurl-wallet'
 
@@ -320,6 +321,8 @@ describe('POST /api/invoices/[id]/claim', () => {
       silentPaymentAddress: null,
       bolt12Offer: 'lno1xyz'
     } as any)
+    // Best effort: a DNS provider that is down must not fail the claim.
+    vi.mocked(unpublishBip353).mockRejectedValueOnce(new Error('dns down'))
 
     const req = createNextRequest('/api/invoices/inv-1/claim', {
       method: 'POST',
@@ -345,6 +348,12 @@ describe('POST /api/invoices/[id]/claim', () => {
     )
     // The replaced primary's BIP-353 record goes with it.
     expect(unpublishBip353).toHaveBeenCalledWith('old-name')
+    await vi.waitFor(() =>
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'old-name' }),
+        'BIP-353 record cleanup failed'
+      )
+    )
   })
 
   it('rejects REGISTRATION invoice missing username metadata', async () => {
