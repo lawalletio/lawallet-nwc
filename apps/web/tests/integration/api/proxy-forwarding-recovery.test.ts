@@ -76,6 +76,39 @@ function payment(overrides: Record<string, unknown> = {}) {
   }
 }
 
+const rejected = {
+  id: 'attempt-1',
+  attemptNo: 1,
+  status: 'REJECTED',
+  resolvedAt: null
+}
+
+const newDestination = {
+  callback: 'https://new.example.org/.well-known/lnurlp/bob',
+  minSendable: 1,
+  maxSendable: 100_000_000,
+  commentAllowed: 0,
+  metadata: '[]'
+}
+
+/** What `change_destination` reads again once it holds the row lock. */
+function lockedState(
+  row: { status: string; leaseExpiresAt: Date | null } | null,
+  attempts: unknown[] = []
+) {
+  vi.mocked(prismaMock.$queryRaw).mockResolvedValue((row ? [row] : []) as never)
+  vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue(
+    attempts as never
+  )
+}
+
+function changeDestination() {
+  return request({
+    action: 'change_destination',
+    destination: 'bob@new.example.org'
+  })
+}
+
 function request(body: unknown) {
   return POST(
     createNextRequest(
@@ -145,28 +178,10 @@ describe('POST proxy forwarding recovery', () => {
 
   it('changes only the failed settlement destination and retires its rejected invoice', async () => {
     vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-      payment({
-        attempts: [
-          {
-            id: 'attempt-1',
-            attemptNo: 1,
-            status: 'REJECTED',
-            resolvedAt: null
-          }
-        ]
-      }) as never
+      payment({ attempts: [rejected] }) as never
     )
-    mocks.fetchDestinationMetadata.mockResolvedValue({
-      callback: 'https://new.example.org/.well-known/lnurlp/bob',
-      minSendable: 1,
-      maxSendable: 100_000_000,
-      commentAllowed: 0,
-      metadata: '[]'
-    })
-    vi.mocked(prismaMock.proxyForwardAttempt.update).mockResolvedValue(
-      {} as never
-    )
-    vi.mocked(prismaMock.proxyPayment.update).mockResolvedValue({} as never)
+    mocks.fetchDestinationMetadata.mockResolvedValue(newDestination)
+    lockedState({ status: 'BLOCKED', leaseExpiresAt: null }, [rejected])
 
     const response = await request({
       action: 'change_destination',
@@ -188,14 +203,112 @@ describe('POST proxy forwarding recovery', () => {
     expect(prismaMock.proxyPayment.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'proxy-1' },
-        data: expect.objectContaining({
-          destination: 'bob@new.example.org',
-          leaseOwner: null,
-          leaseExpiresAt: null
-        })
+        data: expect.objectContaining({ destination: 'bob@new.example.org' })
       })
     )
     expect(mocks.reconcileProxyPayments).not.toHaveBeenCalled()
+  })
+
+  describe('destination change against a running reconciler', () => {
+    const live = () => new Date(Date.now() + 60_000)
+    const expired = () => new Date(Date.now() - 60_000)
+
+    beforeEach(() => {
+      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+        payment({ attempts: [rejected] }) as never
+      )
+      mocks.fetchDestinationMetadata.mockResolvedValue(newDestination)
+    })
+
+    it('refuses while a worker holds the lease and writes nothing', async () => {
+      // The owner's read saw no lease: the worker claimed the payment while
+      // the new destination was being resolved.
+      lockedState({ status: 'BLOCKED', leaseExpiresAt: live() }, [rejected])
+
+      const response = await changeDestination()
+
+      expect(response.status).toBe(409)
+      expect(prismaMock.proxyForwardAttempt.update).not.toHaveBeenCalled()
+      expect(prismaMock.proxyPayment.update).not.toHaveBeenCalled()
+      expect(prismaMock.proxyPayment.updateMany).not.toHaveBeenCalled()
+      // The owner is not told the destination changed.
+      expect(mocks.emit).not.toHaveBeenCalled()
+    })
+
+    it('locks the payment row before it reads the lease', async () => {
+      lockedState({ status: 'BLOCKED', leaseExpiresAt: null }, [rejected])
+
+      await assertResponse(await changeDestination(), 200)
+
+      const [sql, id] = vi.mocked(prismaMock.$queryRaw).mock
+        .calls[0] as unknown as [TemplateStringsArray, string]
+      expect(sql.join('?')).toMatch(/FROM "ProxyPayment"[\s\S]*FOR UPDATE/)
+      expect(id).toBe('proxy-1')
+      const order = (fn: unknown) =>
+        vi.mocked(fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+      expect(order(prismaMock.$queryRaw)).toBeLessThan(
+        order(prismaMock.proxyForwardAttempt.findMany)
+      )
+      expect(order(prismaMock.proxyForwardAttempt.findMany)).toBeLessThan(
+        order(prismaMock.proxyPayment.update)
+      )
+    })
+
+    it('proceeds past an expired lease without touching it', async () => {
+      lockedState({ status: 'BLOCKED', leaseExpiresAt: expired() })
+
+      await assertResponse(await changeDestination(), 200)
+
+      const { data } = vi.mocked(prismaMock.proxyPayment.update).mock
+        .calls[0][0] as { data: Record<string, unknown> }
+      expect(data.destination).toBe('bob@new.example.org')
+      expect(data).not.toHaveProperty('leaseOwner')
+      expect(data).not.toHaveProperty('leaseExpiresAt')
+      // No rejected attempt is left under the lock, so none is retired.
+      expect(prismaMock.proxyForwardAttempt.update).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['is no longer blocked', { status: 'FORWARDING', leaseExpiresAt: null }],
+      ['is gone', null]
+    ])('refuses when the payment %s', async (_case, row) => {
+      lockedState(row, [rejected])
+
+      const response = await changeDestination()
+
+      expect(response.status).toBe(409)
+      expect(prismaMock.proxyPayment.update).not.toHaveBeenCalled()
+    })
+
+    it.each(['PENDING', 'UNKNOWN', 'SUCCEEDED'])(
+      'refuses when a worker left a %s attempt since the first read',
+      async status => {
+        lockedState({ status: 'BLOCKED', leaseExpiresAt: null }, [
+          { id: 'attempt-2', attemptNo: 2, status, resolvedAt: null },
+          rejected
+        ])
+
+        const response = await changeDestination()
+
+        expect(response.status).toBe(409)
+        expect(prismaMock.proxyForwardAttempt.update).not.toHaveBeenCalled()
+        expect(prismaMock.proxyPayment.update).not.toHaveBeenCalled()
+      }
+    )
+
+    it('retires the rejected attempt it finds under the lock', async () => {
+      lockedState({ status: 'BLOCKED', leaseExpiresAt: null }, [
+        { ...rejected, id: 'attempt-2', attemptNo: 2 },
+        rejected
+      ])
+
+      await assertResponse(await changeDestination(), 200)
+
+      expect(prismaMock.proxyForwardAttempt.update).toHaveBeenCalledTimes(1)
+      expect(prismaMock.proxyForwardAttempt.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'attempt-2' } })
+      )
+    })
   })
 
   it('refuses a destination change while an outgoing payment is ambiguous', async () => {

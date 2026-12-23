@@ -118,10 +118,40 @@ export const POST = withErrorHandling(
       }
 
       const now = new Date()
-      const latestRejected = payment.attempts.find(
-        attempt => attempt.status === 'REJECTED'
-      )
       await prisma.$transaction(async tx => {
+        // Row lock: the reconciler claims payments with SKIP LOCKED, so it
+        // cannot start on this one between the checks below and our commit.
+        const [locked] = await tx.$queryRaw<
+          Array<{ status: string; leaseExpiresAt: Date | null }>
+        >`
+          SELECT "status"::text AS "status", "leaseExpiresAt"
+            FROM "ProxyPayment"
+           WHERE "id" = ${payment.id}
+             FOR UPDATE
+        `
+        // Everything read before the destination lookup may be stale by now.
+        const attempts = await tx.proxyForwardAttempt.findMany({
+          where: { proxyPaymentId: payment.id },
+          orderBy: { attemptNo: 'desc' },
+          select: { id: true, status: true, resolvedAt: true }
+        })
+        // A worker holding the lease may be about to pay the rejected invoice
+        // again, or asking the wallet what became of it. Re-pointing now would
+        // not stop that money reaching the old destination, so wait.
+        if (
+          locked?.status !== 'BLOCKED' ||
+          (locked.leaseExpiresAt !== null && locked.leaseExpiresAt > now) ||
+          attempts.some(attempt =>
+            ['PENDING', 'UNKNOWN', 'SUCCEEDED'].includes(attempt.status)
+          )
+        ) {
+          throw new ConflictError(
+            'Forwarding is being retried; change the destination once it stops'
+          )
+        }
+        const latestRejected = attempts.find(
+          attempt => attempt.status === 'REJECTED'
+        )
         if (latestRejected) {
           await tx.proxyForwardAttempt.update({
             where: { id: latestRejected.id },
@@ -132,15 +162,15 @@ export const POST = withErrorHandling(
             }
           })
         }
+        // The lease is left alone: it is free or expired here, and it is the
+        // claiming worker's to release.
         await tx.proxyPayment.update({
           where: { id: payment.id },
           data: {
             destination: command.destination,
             destinationMetadata: metadata as unknown as Prisma.InputJsonValue,
             lastError: 'Destination updated. Retry forwarding when ready.',
-            nextRetryAt: new Date(now.getTime() + PROXY_RETRY_INTERVAL_MS),
-            leaseOwner: null,
-            leaseExpiresAt: null
+            nextRetryAt: new Date(now.getTime() + PROXY_RETRY_INTERVAL_MS)
           }
         })
       })
