@@ -45,6 +45,9 @@ function action(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   resetPrismaMock()
+  vi.mocked(prismaMock.remoteWalletForwardAttempt.findMany).mockResolvedValue(
+    []
+  )
   vi.mocked(prismaMock.remoteWalletReceiveAction.findUnique).mockResolvedValue(
     action() as never
   )

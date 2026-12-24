@@ -230,10 +230,17 @@ describe('POST proxy forwarding recovery', () => {
 
   // The wallet may stop saying the payment failed once its invoice expires, so
   // what is known about it has to survive the new destination.
-  it.each(['payment_failed_confirmed', 'INSUFFICIENT_BALANCE'])(
-    'keeps the proof of a %s attempt when the destination changes',
-    async errorCode => {
-      const proven = { ...rejected, errorCode }
+  it.each([
+    ['stored', { unpaidProof: 'CONFIRMED_FAILED' }, 'CONFIRMED_FAILED'],
+    [
+      'only in its code',
+      { errorCode: 'INSUFFICIENT_BALANCE', unpaidProof: null },
+      'REJECTED_BEFORE_SENDING'
+    ]
+  ])(
+    'keeps the proof of an attempt, %s, when the destination changes',
+    async (_case, evidence, unpaidProof) => {
+      const proven = { ...rejected, ...evidence }
       vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
         payment({ attempts: [proven] }) as never
       )
@@ -245,13 +252,14 @@ describe('POST proxy forwarding recovery', () => {
       expect(prismaMock.proxyForwardAttempt.update).toHaveBeenCalledWith({
         where: { id: 'attempt-1' },
         data: expect.objectContaining({
-          errorCode: 'destination_changed_confirmed'
+          errorCode: 'destination_changed',
+          unpaidProof
         })
       })
       expect(
         vi.mocked(prismaMock.proxyForwardAttempt.findMany).mock.calls[0][0]
           ?.select
-      ).toMatchObject({ errorCode: true })
+      ).toMatchObject({ errorCode: true, unpaidProof: true })
     }
   )
 

@@ -127,6 +127,9 @@ function attempt(overrides: Record<string, unknown> = {}) {
     routingFeeMsats: null,
     errorCode: null,
     errorMessage: null,
+    unpaidProof: null,
+    inDoubt: false,
+    walletRecordAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     resolvedAt: null,
@@ -205,7 +208,7 @@ describe('proxy reconciler error paths', () => {
     vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
       count: 1
     })
-    vi.mocked(prismaMock.proxyForwardAttempt.findFirst).mockResolvedValue(null)
+    vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue([])
     vi.mocked(prismaMock.proxyForwardAttempt.create).mockResolvedValue(
       attempt() as never
     )
@@ -433,7 +436,9 @@ describe('proxy reconciler error paths', () => {
           source === 'journal' ? 0 : 1
         )
         expect(attemptWrites()).toEqual([
-          { status: stored, errorCode: status, errorMessage: null }
+          { status: stored, errorCode: status, errorMessage: null },
+          // The wallet has it.
+          ...(status === 'unknown' ? [{ inDoubt: true }] : [])
         ])
         expectReleasedToWait()
       }

@@ -78,6 +78,9 @@ import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { reconcileRemoteWalletForwarding } from '@/lib/remote-wallet-forwarding/reconcile'
 import { ListenerUnavailableError } from '@/lib/wallet/drivers/listener-transport'
 import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
+import * as proxyWebhook from '@/app/api/webhooks/nwc/payment-sent/proxy-forward'
+import * as walletWebhook from '@/app/api/webhooks/nwc/payment-sent/remote-wallet-forward'
+import { putReceiveAction } from '@/lib/remote-wallet-forwarding/service'
 
 const sha256 = (input: string | Buffer) =>
   createHash('sha256').update(input).digest('hex')
@@ -110,22 +113,45 @@ const notFound = () => {
 const unreachable = () => {
   throw new ListenerUnavailableError('Listener bridge request failed')
 }
-const failed = (at?: Date) => () => ({
-  state: 'failed',
+const refused = () => {
+  throw new DriverRemoteError('NWC wallet error (RESTRICTED): no', {
+    code: 'RESTRICTED'
+  })
+}
+const record = (state: string, at?: Date) => () => ({
+  type: 'outgoing',
+  state,
   ...(at ? { created_at: Math.floor(at.getTime() / 1000) } : {})
 })
-const expired = () => ({ type: 'outgoing', state: 'expired' })
+const failed = (at?: Date) => record('failed', at)
+const pending = (at?: Date) => record('pending', at)
+const expired = record('expired')
+const minutesAgo = (minutes: number) =>
+  new Date(Date.now() - minutes * 60 * 1000)
 
 interface Row {
   id: string
   attemptNo: number
   status: string
   errorCode: string | null
+  unpaidProof: string | null
+  inDoubt: boolean
+  paymentHash: string
 }
 interface Forward {
   pass(): Promise<{ completed: number; failed: number }>
+  /** As when the worker that holds it takes longer than its lease. */
+  expireLease(): Promise<unknown>
+  /** The `payment_sent` webhook of the wallet that pays. */
+  webhook(paymentHash: string): Promise<unknown>
   attempts(): Promise<Row[]>
   update(attemptNo: number, data: Record<string, unknown>): Promise<unknown>
+}
+interface WalletForward extends Forward {
+  /** One pass over a new receipt for the same destination. */
+  another(): Promise<{ completed: number; failed: number }>
+  changeDestination(): Promise<unknown>
+  leg(): Promise<{ status: string }>
 }
 
 describe.skipIf(!runDatabaseTests)(
@@ -138,6 +164,11 @@ describe.skipIf(!runDatabaseTests)(
     const preimages = new Map<string, string>()
 
     beforeAll(async () => {
+      await prisma.proxyServiceConfig.upsert({
+        where: { id: 'default' },
+        create: { id: 'default', walletId: 'proxy-wallet' },
+        update: { walletId: 'proxy-wallet' }
+      })
       await prisma.user.create({ data: { id: userId, pubkey: sha256(suffix) } })
       await prisma.lightningAddress.create({
         data: { username, userId, isPrimary: true, mode: 'IDLE' }
@@ -157,6 +188,7 @@ describe.skipIf(!runDatabaseTests)(
       )
       bridge.listenerNwcPayment.mockReset()
       payments = []
+      whileAskingForInvoice = async () => {}
       bridge.listenerNwcPayment.mockImplementation(async (_config, request) => {
         payments.push(request.invoice)
         const answer = answers.shift() ?? paid
@@ -173,6 +205,9 @@ describe.skipIf(!runDatabaseTests)(
         return stored
       })
       requestDestinationInvoice.mockImplementation(async ({ amountMsats }) => {
+        const meanwhile = whileAskingForInvoice
+        whileAskingForInvoice = async () => {}
+        await meanwhile()
         const preimage = sha256(randomUUID())
         const paymentHash = sha256(Buffer.from(preimage, 'hex'))
         preimages.set(paymentHash, preimage)
@@ -187,6 +222,14 @@ describe.skipIf(!runDatabaseTests)(
 
     let payments: string[] = []
     let answers: unknown[] = []
+    let whileAskingForInvoice: () => Promise<unknown> = async () => {}
+    const paymentSent = (walletId: string, paymentHash: string) => ({
+      type: 'payment_sent' as const,
+      eventKey: randomUUID(),
+      walletId,
+      receivedAt: new Date().toISOString(),
+      payment: { paymentHash, preimage: preimages.get(paymentHash) }
+    })
     const walletSays = (lookup: () => unknown) =>
       bridge.listenerNwcRequest.mockImplementation(async () => lookup())
 
@@ -229,6 +272,16 @@ describe.skipIf(!runDatabaseTests)(
           })
           return reconcileProxyPayments({ ids: [paymentId] })
         },
+        expireLease: () =>
+          prisma.proxyPayment.update({
+            where: { id: paymentId },
+            data: { leaseExpiresAt: past() }
+          }),
+        async webhook(paymentHash) {
+          const event = paymentSent('proxy-wallet', paymentHash)
+          const attempt = await proxyWebhook.findAttempt(event as never)
+          return proxyWebhook.settleFromPaymentSent(event as never, attempt!)
+        },
         attempts: () =>
           prisma.proxyForwardAttempt.findMany({
             where: { proxyPaymentId: paymentId },
@@ -242,7 +295,7 @@ describe.skipIf(!runDatabaseTests)(
       }
     }
 
-    async function walletForward(): Promise<Forward> {
+    async function walletForward(): Promise<WalletForward> {
       const id = randomUUID()
       const walletId = `proof-wallet-${id}`
       const receiptId = `proof-receipt-${id}`
@@ -252,7 +305,7 @@ describe.skipIf(!runDatabaseTests)(
           userId,
           name: `Proof ${id}`,
           type: 'NWC',
-          config: {},
+          config: { mode: 'SEND_RECEIVE' },
           status: 'ACTIVE'
         }
       })
@@ -284,33 +337,68 @@ describe.skipIf(!runDatabaseTests)(
           enabledAt: past()
         }
       })
-      await prisma.remoteWalletForwardReceipt.create({
-        data: {
-          id: receiptId,
-          actionId: action.id,
-          revisionId: revision.id,
-          walletId,
-          userId,
-          eventKey: id,
-          sourcePaymentHash: sha256(id),
-          grossAmountMsats: BigInt(100_000),
-          retainedFeeMsats: BigInt(0),
-          targetAmountMsats: BigInt(100_000),
-          sourceSettledAt: new Date(),
-          configRevision: 1
-        }
-      })
+      const receive = (newId: string) =>
+        prisma.remoteWalletForwardReceipt.create({
+          data: {
+            id: newId,
+            actionId: action.id,
+            revisionId: revision.id,
+            walletId,
+            userId,
+            eventKey: newId,
+            sourcePaymentHash: sha256(newId),
+            grossAmountMsats: BigInt(100_000),
+            retainedFeeMsats: BigInt(0),
+            targetAmountMsats: BigInt(100_000),
+            sourceSettledAt: new Date(),
+            configRevision: 1
+          }
+        })
+      const pass = async (id: string) => {
+        await prisma.remoteWalletForwardReceipt.update({
+          where: { id },
+          data: { nextRetryAt: past() }
+        })
+        return reconcileRemoteWalletForwarding({
+          ids: [id],
+          walletIds: [walletId]
+        })
+      }
+      await receive(receiptId)
       const where = { leg: { receiptId } }
       return {
-        async pass() {
+        pass: () => pass(receiptId),
+        async another() {
+          const newId = `proof-receipt-${randomUUID()}`
+          await receive(newId)
+          return pass(newId)
+        },
+        changeDestination: () =>
+          putReceiveAction(walletId, userId, {
+            destinations: [
+              { address: 'carol@destination.example', allocationBps: 10_000 }
+            ]
+          }),
+        leg: () =>
+          prisma.remoteWalletForwardLeg.findFirstOrThrow({
+            where: { receiptId },
+            orderBy: { position: 'asc' }
+          }),
+        async expireLease() {
+          const data = { leaseExpiresAt: past() }
+          await prisma.remoteWalletReceiveAction.update({
+            where: { id: action.id },
+            data
+          })
           await prisma.remoteWalletForwardReceipt.update({
             where: { id: receiptId },
-            data: { nextRetryAt: past() }
+            data
           })
-          return reconcileRemoteWalletForwarding({
-            ids: [receiptId],
-            walletIds: [walletId]
-          })
+        },
+        async webhook(paymentHash) {
+          const event = paymentSent(walletId, paymentHash)
+          const attempt = await walletWebhook.findAttempt(event as never)
+          return walletWebhook.settleFromPaymentSent(event as never, attempt!)
         },
         attempts: () =>
           prisma.remoteWalletForwardAttempt.findMany({
@@ -345,25 +433,31 @@ describe.skipIf(!runDatabaseTests)(
           await forward.update(attemptNo, { expiresAt: past() })
         }
       }
+      /** Status, the wallet's code, the proof and whether it is in doubt. */
       const states = async () =>
-        (await forward.attempts()).map(row => [row.status, row.errorCode])
+        (await forward.attempts()).map(row => [
+          row.status,
+          row.errorCode,
+          row.unpaidProof,
+          row.inDoubt
+        ])
+      const hashes = () => new Set(payments).size
 
       it('keeps a recorded failure through a lookup that fails', async () => {
         answers = [rejected('PAYMENT_FAILED')]
         await pass(failed())
-        expect(await states()).toEqual([
-          ['REJECTED', 'payment_failed_confirmed']
-        ])
+        const proven = [
+          ['REJECTED', 'PAYMENT_FAILED', 'CONFIRMED_FAILED', false]
+        ]
+        expect(await states()).toEqual(proven)
 
         await pass(unreachable)
-        expect(await states()).toEqual([
-          ['REJECTED', 'payment_failed_confirmed']
-        ])
+        expect(await states()).toEqual(proven)
         expect(payments).toHaveLength(1)
 
         await expireInvoice()
         expect(await pass(expired)).toBe(true)
-        expect(new Set(payments).size).toBe(2)
+        expect(hashes()).toBe(2)
       })
 
       it('pays again after a recorded failure and a retry that was never sent', async () => {
@@ -371,62 +465,182 @@ describe.skipIf(!runDatabaseTests)(
         await pass(failed())
         await pass(failed())
         expect(await states()).toEqual([
-          ['REJECTED', 'payment_failed_confirmed'],
-          ['REJECTED', 'payment_not_dispatched']
+          ['REJECTED', 'PAYMENT_FAILED', 'CONFIRMED_FAILED', false],
+          ['REJECTED', 'wallet_not_ready', 'NOT_DISPATCHED', false]
         ])
 
         await expireInvoice()
         expect(await pass(expired)).toBe(true)
-        expect(new Set(payments).size).toBe(2)
+        expect(hashes()).toBe(2)
       })
 
-      it('does not take the proof of a retry for the attempt before it', async () => {
-        answers = [rejected('PAYMENT_FAILED'), rejected('INSUFFICIENT_BALANCE')]
-        await pass(notFound)
-        // Not known to the wallet, so the same invoice may be paid again. For
-        // wallet forwarding that is this invoice too: only the retry's own
-        // answer makes the next one smaller.
-        await pass(notFound)
-        expect(new Set(payments).size).toBe(1)
+      it('holds the attempt before a retry that was never sent, and submits neither', async () => {
+        answers = [rejected('PAYMENT_FAILED'), notStarted]
+        await pass(failed())
+        await pass(failed())
 
-        await expireInvoice()
-        await pass(expired)
-        await pass(expired)
-        expect(payments).toHaveLength(2)
-        expect(await states()).toEqual([
-          ['UNKNOWN', 'PAYMENT_FAILED'],
-          ['REJECTED', 'INSUFFICIENT_BALANCE']
-        ])
-
-        const [preimage] = [...preimages.values()].slice(-1)
-        expect(
-          await pass(() => ({ state: 'settled', preimage, fees_paid: 0 }))
-        ).toBe(true)
-        expect(payments).toHaveLength(2)
-        if (name === 'wallet forwarding') {
-          // An attempt left as unknown blocks the owner's changes.
-          expect((await states()).map(([status]) => status)).toEqual([
-            'REJECTED',
-            'SUCCEEDED'
+        for (let i = 0; i < 2; i++) {
+          await pass(pending())
+          expect(await states()).toEqual([
+            ['UNKNOWN', 'PAYMENT_FAILED', 'CONFIRMED_FAILED', true],
+            ['REJECTED', 'wallet_not_ready', 'NOT_DISPATCHED', false]
           ])
         }
+        // Neither settles the doubt.
+        await pass(refused)
+        await pass(expired)
+        expect(payments).toHaveLength(2)
+
+        expect(await pass(failed())).toBe(true)
+        expect(payments).toHaveLength(3)
+      })
+
+      it.each([
+        ['expired', expired],
+        ['still pending', pending()],
+        ['refused', refused],
+        ['out of reach', unreachable]
+      ])(
+        'holds a rejected payment at once when the lookup is %s',
+        async (_answer, lookup) => {
+          answers = [rejected('PAYMENT_FAILED')]
+          await pass(lookup)
+          expect(await states()).toEqual([
+            ['UNKNOWN', 'PAYMENT_FAILED', null, true]
+          ])
+        }
+      )
+
+      it('does not take a refused lookup for an answer to an earlier doubt', async () => {
+        answers = [rejected('PAYMENT_FAILED')]
+        await pass(pending())
+        await expireInvoice()
+        await pass(expired)
+        await pass(refused)
+        await pass(unreachable)
+        await pass(refused)
+        expect(payments).toHaveLength(1)
+        expect(requestDestinationInvoice).toHaveBeenCalledTimes(1)
+
+        expect(await pass(notFound)).toBe(true)
+        expect(hashes()).toBe(2)
+      })
+
+      it('keeps a doubt when the wallet rejects the payment without sending it', async () => {
+        answers = [unknown]
+        await pass(notFound)
+        await pass(pending())
+        // The listener learns the outcome later.
+        const [{ id }] = await forward.attempts()
+        expect(id).toBeTruthy()
+        bridge.getListenerNwcPayment.mockResolvedValue(rejected('RESTRICTED'))
+        await expireInvoice()
+        await pass(expired)
+        await pass(refused)
+        expect(payments).toHaveLength(1)
+        expect(await states()).toEqual([
+          ['UNKNOWN', 'RESTRICTED', 'REJECTED_BEFORE_SENDING', true]
+        ])
+
+        expect(await pass(notFound)).toBe(true)
+        expect(hashes()).toBe(2)
+      })
+
+      it('remembers on every attempt that the wallet knew no such payment', async () => {
+        answers = [rejected('PAYMENT_FAILED'), rejected('PAYMENT_FAILED')]
+        await pass(notFound)
+        await pass(notFound)
+        const noRecord = ['REJECTED', 'PAYMENT_FAILED', 'NO_RECORD', false]
+        expect(await states()).toEqual([noRecord, noRecord])
+        expect(hashes()).toBe(1)
+
+        // From now on the wallet says nothing useful about that invoice.
+        await expireInvoice()
+        expect(await pass(expired)).toBe(true)
+        expect(hashes()).toBe(2)
       })
 
       it('counts a reported failure only for the attempt it is about', async () => {
         answers = [rejected('PAYMENT_FAILED'), rejected('PAYMENT_FAILED')]
-        const first = new Date(Date.now() - 10 * 60_000)
-        await pass(failed())
-        await forward.update(1, { createdAt: first })
+        // Submitted long after it was created, so its record is the newer one.
+        const first = minutesAgo(0.5)
+        await pass(failed(first))
+        await forward.update(1, { createdAt: minutesAgo(40) })
         await pass(failed(first))
         await pass(failed(first))
         expect(payments).toHaveLength(2)
         expect(await states()).toEqual([
-          ['REJECTED', 'payment_failed_confirmed'],
-          ['UNKNOWN', 'payment_unproven']
+          ['REJECTED', 'PAYMENT_FAILED', 'CONFIRMED_FAILED', false],
+          ['UNKNOWN', 'PAYMENT_FAILED', null, true]
         ])
 
-        expect(await pass(failed(new Date()))).toBe(true)
+        expect(await pass(failed(new Date(Date.now() + 1000)))).toBe(true)
         expect(payments).toHaveLength(3)
+      })
+
+      it('does not guess which attempt a record is about', async () => {
+        answers = [rejected('INSUFFICIENT_BALANCE'), rejected('PAYMENT_FAILED')]
+        await pass(expired)
+        await expectSameInvoice()
+        // Nothing is known of a record of the first one, so this may be it.
+        walletSays(failed(new Date()))
+        bridge.listenerNwcRequest.mockImplementationOnce(async () => expired())
+        for (let i = 0; i < 2; i++) {
+          await forward.pass()
+          expect(payments).toHaveLength(2)
+          expect((await states())[1]).toEqual([
+            'UNKNOWN',
+            'PAYMENT_FAILED',
+            null,
+            true
+          ])
+        }
+      })
+
+      it('asks about every invoice of the forward, not only the last one', async () => {
+        // As earlier versions left them.
+        answers = [rejected('PAYMENT_FAILED'), rejected('INSUFFICIENT_BALANCE')]
+        await pass(failed())
+        await expireInvoice()
+        await pass(expired)
+        expect(hashes()).toBe(2)
+        await forward.update(1, {
+          status: 'EXPIRED',
+          errorCode: 'invoice_expired',
+          unpaidProof: null
+        })
+        await forward.update(2, { unpaidProof: null })
+        bridge.getListenerNwcPayment.mockResolvedValue(null)
+        const [old] = await forward.attempts()
+        const about = (oldAnswer: () => unknown) =>
+          bridge.listenerNwcRequest.mockImplementation(
+            async (_config, { params }) =>
+              params.payment_hash === old.paymentHash ? oldAnswer() : notFound()
+          )
+
+        await expireInvoice()
+        for (const answer of [expired, pending(), unreachable, refused]) {
+          about(answer)
+          await forward.pass()
+          expect(payments).toHaveLength(2)
+          expect((await states())[0]).toEqual([
+            'UNKNOWN',
+            'invoice_expired',
+            null,
+            true
+          ])
+        }
+
+        about(record('settled'))
+        await forward.pass()
+        expect(payments).toHaveLength(2)
+
+        about(() => ({
+          state: 'settled',
+          preimage: preimages.get(old.paymentHash)
+        }))
+        expect((await forward.pass()).completed).toBe(1)
+        expect(payments).toHaveLength(2)
       })
 
       it('finishes when a rejected payment turns out to be settled', async () => {
@@ -439,40 +653,159 @@ describe.skipIf(!runDatabaseTests)(
           }))
         ).toBe(true)
         expect(payments).toHaveLength(1)
-        expect(await states()).toEqual([['SUCCEEDED', null]])
+        expect((await states())[0][0]).toBe('SUCCEEDED')
       })
 
-      it('checks an attempt written off without proof before paying again', async () => {
+      it('does not submit again an attempt the listener may have forgotten', async () => {
         answers = [unknown]
         await pass(expired)
         await forward.update(1, {
-          status: 'EXPIRED',
-          errorCode: 'invoice_expired',
-          expiresAt: past()
+          createdAt: minutesAgo(31 * 24 * 60),
+          expiresAt: past(),
+          inDoubt: false
         })
-
-        await pass(expired)
+        bridge.getListenerNwcPayment.mockResolvedValue(null)
+        await pass(refused)
         expect(payments).toHaveLength(1)
-        expect(await states()).toEqual([['UNKNOWN', 'payment_unproven']])
-
-        expect(await pass(notFound)).toBe(true)
-        expect(new Set(payments).size).toBe(2)
       })
 
-      it.each([
-        'payment_failed_confirmed',
-        'payment_not_dispatched',
-        'invoice_expired_unpaid',
-        'destination_changed',
-        'destination_changed_confirmed'
-      ])('does not store %s when it comes from the wallet', async code => {
-        answers = [rejected(code)]
-        await pass(expired)
-        expect(await states()).toEqual([['REJECTED', 'wallet_error']])
+      it.each(['destination_changed', 'NOT_SENT', 'not-sent'])(
+        'does not take %s from the wallet for one of our own codes',
+        async code => {
+          answers = [rejected(code)]
+          await pass(expired)
+          expect(await states()).toEqual([
+            ['UNKNOWN', 'wallet_error', null, true]
+          ])
+        }
+      )
 
-        await expireInvoice()
+      describe('while the destination is asked for a new invoice', () => {
+        beforeEach(async () => {
+          answers = [rejected('PAYMENT_FAILED')]
+          await pass(failed())
+          await expireInvoice()
+        })
+
+        it('does not pay when a slower worker learns that the last one may settle', async () => {
+          const asked = Promise.withResolvers<void>()
+          const answered = Promise.withResolvers<void>()
+          bridge.listenerNwcRequest
+            .mockImplementation(async () => expired())
+            .mockImplementationOnce(async () => {
+              asked.resolve()
+              await answered.promise
+              return pending()()
+            })
+          const slow = forward.pass()
+          await asked.promise
+          await forward.expireLease()
+          whileAskingForInvoice = () => {
+            answered.resolve()
+            return slow
+          }
+          await forward.pass()
+          expect(requestDestinationInvoice).toHaveBeenCalledTimes(2)
+          expect(payments).toHaveLength(1)
+          expect((await states())[0].slice(2)).toEqual([
+            'CONFIRMED_FAILED',
+            true
+          ])
+        })
+
+        it('does not pay when a doubt is stored in the meantime', async () => {
+          whileAskingForInvoice = () => forward.update(1, { inDoubt: true })
+          await pass(expired)
+          expect(payments).toHaveLength(1)
+        })
+
+        it('pays once when another worker gets there first', async () => {
+          whileAskingForInvoice = async () => {
+            await forward.expireLease()
+            expect((await forward.pass()).completed).toBe(1)
+          }
+          walletSays(expired)
+          await forward.pass()
+          expect(payments).toHaveLength(2)
+          expect((await states()).map(([status]) => status)).toEqual([
+            'EXPIRED',
+            'SUCCEEDED'
+          ])
+        })
+
+        it('completes without paying when the webhook settles the last one', async () => {
+          const [{ paymentHash }] = await forward.attempts()
+          whileAskingForInvoice = () => forward.webhook(paymentHash)
+          expect(await pass(expired)).toBe(true)
+          expect(payments).toHaveLength(1)
+          expect((await states())[0][0]).toBe('SUCCEEDED')
+        })
+      })
+
+      it('completes when the webhook settles an attempt that was held', async () => {
+        answers = [rejected('PAYMENT_FAILED')]
         await pass(expired)
+        const [{ paymentHash }] = await forward.attempts()
+        await forward.webhook(paymentHash)
+        expect(await pass(unreachable)).toBe(true)
         expect(payments).toHaveLength(1)
+      })
+
+      /** The retry of a live invoice; a smaller one is asked for otherwise. */
+      async function expectSameInvoice() {
+        if (name === 'proxy') return
+        await prisma.remoteWalletForwardAttempt.updateMany({
+          where: { id: (await forward.attempts())[0].id },
+          data: { errorCode: 'QUOTA_EXCEEDED' }
+        })
+      }
+    })
+
+    describe('the owner of a wallet and a held payment', () => {
+      let forward: WalletForward
+      beforeEach(async () => {
+        forward = await walletForward()
+        answers = [rejected('PAYMENT_FAILED')]
+      })
+
+      it('cannot change the destination', async () => {
+        walletSays(expired)
+        await forward.pass()
+        expect((await forward.leg()).status).toBe('UNKNOWN')
+        await expect(forward.changeDestination()).rejects.toThrow(
+          'unknown outcome'
+        )
+
+        // Nor before a pass has looked at an attempt that was closed earlier.
+        await forward.update(1, { status: 'EXPIRED', inDoubt: false })
+        await expect(forward.changeDestination()).rejects.toThrow(
+          'unknown outcome'
+        )
+      })
+
+      it('can change it once the payment is ruled out', async () => {
+        walletSays(failed())
+        await forward.pass()
+        await forward.changeDestination()
+        expect((await forward.leg()).status).toBe('SUPERSEDED')
+      })
+
+      it('still has the next receipts forwarded', async () => {
+        walletSays(failed())
+        await forward.pass()
+        answers = [notStarted]
+        await forward.pass()
+        // The retry was never sent; the attempt before it is what waits.
+        walletSays(pending())
+        await forward.pass()
+        expect((await forward.leg()).status).toBe('UNKNOWN')
+
+        expect((await forward.another()).completed).toBe(1)
+        expect(payments).toHaveLength(3)
+
+        walletSays(failed())
+        expect((await forward.pass()).completed).toBe(1)
+        expect(payments).toHaveLength(4)
       })
     })
   }
