@@ -133,7 +133,7 @@ jobs:
       - name: Fail if a test was skipped or a file did not run
         run: |
           jq -e '.numTotalTests > 0 and .numPendingTests == 0 and .numTodoTests == 0' "$RUNNER_TEMP/postgres-tier.json"
-          test "$(jq '.testResults | length' "$RUNNER_TEMP/postgres-tier.json")" -eq "$(git ls-files '*.postgres.test.ts' | wc -l)"
+          diff <(git ls-files '*.postgres.test.ts' | sort) <(jq -r '.testResults[].name' "$RUNNER_TEMP/postgres-tier.json" | sed "s|^$GITHUB_WORKSPACE/||" | sort)
 
   docs:
     name: Docs Drift

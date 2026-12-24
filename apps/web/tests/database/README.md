@@ -20,10 +20,15 @@ export NWC_VAULT_SECRET=ci-nwc-vault-secret-minimum-32-characters
 export JWT_SECRET=ci-build-secret-minimum-32-characters-long
 
 cd apps/web
-npx prisma migrate deploy
+E2E_DATABASE_URL=$DATABASE_URL npx prisma migrate deploy
 npx vitest run tests/database --no-file-parallelism
 ```
 
+- Keep the `E2E_DATABASE_URL=` prefix on the migrate step. `prisma.config.ts`
+  loads `apps/web/.env.local` over the environment, so on a bootstrapped
+  checkout a bare `prisma migrate deploy` migrates your dev database and leaves
+  the throwaway one empty; `E2E_DATABASE_URL` is the one variable that file
+  cannot override.
 - `CARD_PAYMENT_TEST_DATABASE_URL` gates every file except the vault one,
   which reads `NWC_VAULT_TEST_DATABASE_URL`.
 - `--no-file-parallelism` is required: the files share the database and two of
