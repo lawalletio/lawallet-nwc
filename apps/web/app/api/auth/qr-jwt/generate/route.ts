@@ -108,7 +108,9 @@ export const POST = withErrorHandling(async (request: Request) => {
   if (admin.role !== Role.ADMIN) {
     const account = await resolveAccountByPubkey(admin.pubkey)
     if (!account || account.id !== user.id) {
-      throw new AuthorizationError('You can only mint device tokens for yourself')
+      throw new AuthorizationError(
+        'You can only mint device tokens for yourself'
+      )
     }
   }
 

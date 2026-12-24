@@ -54,12 +54,12 @@ describe('remote wallet access', () => {
   it('lets the owner read their own wallet', async () => {
     walletOwnedBy('caller-1')
 
-    await expect(loadViewableRemoteWallet('w1', request)).resolves.toMatchObject(
-      { isOwner: true }
-    )
-    await expect(loadOwnedRemoteWallet('w1', 'caller-1')).resolves.toMatchObject(
-      { id: 'w1' }
-    )
+    await expect(
+      loadViewableRemoteWallet('w1', request)
+    ).resolves.toMatchObject({ isOwner: true })
+    await expect(
+      loadOwnedRemoteWallet('w1', 'caller-1')
+    ).resolves.toMatchObject({ id: 'w1' })
   })
 
   it('hides somebody else’s wallet from a plain user as a 404, not a 403', async () => {
@@ -74,9 +74,12 @@ describe('remote wallet access', () => {
     callerIs('ADMIN')
     walletOwnedBy('other-user')
 
-    await expect(loadViewableRemoteWallet('w1', request)).resolves.toMatchObject(
-      { isOwner: false, wallet: { userId: 'other-user' } }
-    )
+    await expect(
+      loadViewableRemoteWallet('w1', request)
+    ).resolves.toMatchObject({
+      isOwner: false,
+      wallet: { userId: 'other-user' }
+    })
   })
 
   it('still refuses that admin every mutating path', async () => {
@@ -101,14 +104,16 @@ describe('remote wallet access', () => {
     )
 
     callerIs('ADMIN', [Permission.REMOTE_WALLETS_READ])
-    await expect(loadViewableRemoteWallet('w1', request)).resolves.toMatchObject(
-      { isOwner: false }
-    )
+    await expect(
+      loadViewableRemoteWallet('w1', request)
+    ).resolves.toMatchObject({ isOwner: false })
   })
 
   it('404s a wallet that does not exist at all', async () => {
     callerIs('ADMIN')
-    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(null as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      null as never
+    )
 
     await expect(loadViewableRemoteWallet('w1', request)).rejects.toThrow(
       'Wallet not found'

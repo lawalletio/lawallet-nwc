@@ -8,7 +8,8 @@ import { OpenStandardsSection } from '@/components/open-standards-section'
 const toolbox = [
   {
     title: 'SDK & React Hooks',
-    description: 'Nostr-signed TypeScript client + React hooks for your own app',
+    description:
+      'Nostr-signed TypeScript client + React hooks for your own app',
     href: '/docs/sdk',
     icon: 'package',
     badge: 'TypeScript',
