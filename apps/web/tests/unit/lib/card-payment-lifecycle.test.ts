@@ -95,6 +95,22 @@ describe('proof of payment on an attempt that is no longer unresolved', () => {
     expect(rejected[0].data).not.toHaveProperty('errorCode')
   })
 
+  it.each([
+    [2_147_483_648, 2_147_483_647],
+    [1_500.9, 1_500],
+    [-1, 0]
+  ])('stores a fee of %s msats as %s', async (reported, stored) => {
+    await succeedCardPaymentAttempt(
+      { id: 'attempt-1', paymentHash },
+      { preimage: '11'.repeat(32), feesPaidSats: 0, feesPaidMsats: reported },
+      'LISTENER'
+    )
+    expect(
+      vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mock.lastCall?.[0]
+        .data
+    ).toMatchObject({ status: 'SUCCEEDED', feesPaidMsats: stored })
+  })
+
   it('reports no transition when the attempt had already succeeded', async () => {
     vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mockResolvedValue({
       count: 0

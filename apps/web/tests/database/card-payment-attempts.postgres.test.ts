@@ -18,6 +18,7 @@ describe.skipIf(!runDatabaseTests)(
     let claimCardPaymentAttempt: (
       input: ClaimCardPaymentAttemptInput
     ) => Promise<ClaimCardPaymentAttemptResult>
+    const logged = vi.fn()
     const suffix = randomUUID()
     const designId = `card-payment-design-${suffix}`
     const cardId = `card-payment-card-${suffix}`
@@ -30,7 +31,7 @@ describe.skipIf(!runDatabaseTests)(
       vi.doMock('@/lib/prisma', () => ({ prisma }))
       vi.doMock('@/lib/activity-log', () => ({
         ActivityEvent: {},
-        logActivity: { fireAndForget: vi.fn() }
+        logActivity: { fireAndForget: logged }
       }))
       ;({ claimCardPaymentAttempt } =
         await import('@/lib/card-payments/attempts'))
@@ -182,7 +183,14 @@ describe.skipIf(!runDatabaseTests)(
           where: { id: claim.attempt.id }
         })
 
-      await deliver()
+      // Both deliveries read the row while it is still REJECTED, then settle.
+      const reads = await Promise.all([findAttempt(event), findAttempt(event)])
+      expect(reads.map(read => read?.status)).toEqual(['REJECTED', 'REJECTED'])
+      await Promise.all(reads.map(read => settleFromPaymentSent(event, read!)))
+      const raised = logged.mock.calls.filter(
+        ([entry]) => entry.metadata.rejectedAs === 'PAYMENT_FAILED'
+      )
+      expect(raised).toHaveLength(1)
       const settled = await row()
       expect(settled).toMatchObject({
         status: 'SUCCEEDED',
@@ -193,6 +201,39 @@ describe.skipIf(!runDatabaseTests)(
 
       await deliver()
       expect(await row()).toEqual(settled)
+    })
+
+    it('keeps the wallet-error marker, and stores proof with an oversized fee', async () => {
+      const { markCardPaymentUnknown, succeedCardPaymentAttempt } =
+        await import('@/lib/card-payments/lifecycle')
+      const preimage = 'cd'.repeat(32)
+      const claim = await claimCardPaymentAttempt({
+        ...input(6, 'f'),
+        paymentHash: createHash('sha256')
+          .update(Buffer.from(preimage, 'hex'))
+          .digest('hex')
+      })
+      if (claim.outcome !== 'CREATED') throw new Error(claim.outcome)
+      const mark = (code: string) =>
+        markCardPaymentUnknown(claim.attempt.id, code, 'DIRECT')
+
+      // From no code at all, from another code, and never away from it.
+      expect(await mark('PAYMENT_OUTCOME_UNKNOWN')).toBe(true)
+      expect(await mark('WALLET_ERROR_UNPROVEN')).toBe(true)
+      expect(await mark('LISTENER_PAYMENT_PENDING')).toBe(false)
+      expect(
+        await prisma.cardPaymentAttempt.findUniqueOrThrow({
+          where: { id: claim.attempt.id }
+        })
+      ).toMatchObject({ status: 'UNKNOWN', errorCode: 'WALLET_ERROR_UNPROVEN' })
+
+      expect(
+        await succeedCardPaymentAttempt(
+          claim.attempt,
+          { preimage, feesPaidSats: 0, feesPaidMsats: 3_000_000_000 },
+          'DIRECT'
+        )
+      ).toBe(true)
     })
   }
 )

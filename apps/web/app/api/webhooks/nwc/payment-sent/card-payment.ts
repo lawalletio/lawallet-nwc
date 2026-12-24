@@ -70,7 +70,7 @@ export async function settleFromPaymentSent(
   )
   if (!transitioned) return
   if (transitioned === 'after_rejection') {
-    reportSettledAfterRejection(attempt, 'nwc_listener')
+    await reportSettledAfterRejection(attempt, 'nwc_listener')
   }
 
   logger.info(

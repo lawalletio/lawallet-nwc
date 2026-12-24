@@ -8,6 +8,19 @@ import type { PayInvoiceResult } from '@/lib/wallet/drivers'
 
 const UNRESOLVED_STATUSES = ['PENDING', 'UNKNOWN'] as const
 
+/**
+ * `errorCode` of an UNKNOWN attempt whose wallet answered with an error that
+ * does not prove the payment failed. The invoice reached the wallet, so it is
+ * never submitted again and only the wallet is asked from here on. It has to
+ * live on the row: the listener prunes its own copy of the answer, and may be
+ * down or gone when the attempt is resolved.
+ */
+export const WALLET_ERROR_UNPROVEN = 'WALLET_ERROR_UNPROVEN'
+
+// `feesPaidMsats` is a 32-bit column and the wallet picks the number. A fee
+// that does not fit must not stop the proof of payment from being stored.
+const MAX_FEES_MSATS = 2_147_483_647
+
 export function preimageMatchesPaymentHash(
   preimage: string,
   paymentHash: string
@@ -25,11 +38,9 @@ export function preimageMatchesPaymentHash(
  * response, webhook, callback retry and foreground request safe to race.
  *
  * A valid preimage is proof the invoice was paid, so it also settles an attempt
- * that is already REJECTED: a wallet can report a failure and settle
- * afterwards, and a paid attempt left as rejected is a purchase that can be
- * charged again with nothing on record. That case returns `'after_rejection'`
- * (truthy, like any transition) so the caller can raise it with
- * `reportSettledAfterRejection`; the rejection's `errorCode` stays on the row
+ * that is already REJECTED: proof outranks what the wallet reported before.
+ * That case returns `'after_rejection'` (truthy, like any transition) so the
+ * caller can raise it with `reportSettledAfterRejection`; the rejection's `errorCode` stays on the row
  * as the record of what the wallet first said.
  */
 export async function succeedCardPaymentAttempt(
@@ -47,8 +58,13 @@ export async function succeedCardPaymentAttempt(
     status: 'SUCCEEDED' as const,
     transport,
     preimage: result.preimage.toLowerCase(),
-    feesPaidMsats:
-      result.feesPaidMsats ?? Math.max(0, result.feesPaidSats * 1000),
+    feesPaidMsats: Math.min(
+      MAX_FEES_MSATS,
+      Math.max(
+        0,
+        Math.trunc(result.feesPaidMsats ?? result.feesPaidSats * 1000)
+      )
+    ),
     resolvedAt: new Date()
   }
   const updated = await prisma.cardPaymentAttempt.updateMany({
@@ -85,6 +101,11 @@ export async function rejectCardPaymentAttempt(
   return updated.count === 1
 }
 
+/**
+ * Leaves an unresolved attempt UNKNOWN with the reason. Never replaces
+ * `WALLET_ERROR_UNPROVEN`: a slower request that knows less would send the
+ * attempt back to the listener. Returns false then, as for a settled attempt.
+ */
 export async function markCardPaymentUnknown(
   attemptId: string,
   errorCode: string,
@@ -94,7 +115,9 @@ export async function markCardPaymentUnknown(
     where: {
       id: attemptId,
       ...(transport ? { transport } : {}),
-      status: { in: [...UNRESOLVED_STATUSES] }
+      status: { in: [...UNRESOLVED_STATUSES] },
+      // Spelled out because `not` alone never matches a NULL column.
+      OR: [{ errorCode: null }, { errorCode: { not: WALLET_ERROR_UNPROVEN } }]
     },
     data: {
       status: 'UNKNOWN',

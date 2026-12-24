@@ -24,7 +24,8 @@ import {
   preimageMatchesPaymentHash,
   rejectCardPaymentAttempt,
   succeedCardPaymentAttempt,
-  switchCardPaymentAttemptToDirect
+  switchCardPaymentAttemptToDirect,
+  WALLET_ERROR_UNPROVEN
 } from '@/lib/card-payments/lifecycle'
 import { reportSettledAfterRejection } from '@/lib/card-payments/late-proof'
 import {
@@ -48,7 +49,9 @@ import {
 import { nwcWalletCanSend } from '@/lib/wallet/nwc-send-capability'
 import {
   isPreFlightCode,
-  preFlightRejectionCode
+  preFlightRejectionCode,
+  TIMED_OUT,
+  waitAtMost
 } from '@/lib/wallet/payment-outcome'
 import { probeCardBalanceMsats } from '@/lib/card-payments/balance-probe'
 import { derivePrimaryWallet } from '@/lib/wallet/primary-wallet'
@@ -72,6 +75,8 @@ export interface CardPaymentActionCard {
 }
 
 const LISTENER_WAIT_MS = 8000
+// How long a tap waits for the wallet's lookup, which the SDK allows a minute.
+const LOOKUP_WAIT_MS = 4000
 const backgroundReconciliations = new Map<string, Promise<void>>()
 
 /**
@@ -314,7 +319,10 @@ async function resumeAttempt(
   if (attempt.status === 'REJECTED')
     return ludError('Payment was rejected by the wallet')
 
-  if (attempt.transport === 'LISTENER') {
+  if (
+    attempt.transport === 'LISTENER' &&
+    attempt.errorCode !== WALLET_ERROR_UNPROVEN
+  ) {
     const bridge = await resolveListenerBridge()
     let result = await getListenerNwcPayment(bridge, attempt.requestId)
 
@@ -327,6 +335,9 @@ async function resumeAttempt(
       (!result.ok &&
         (result.status === 'pending' || result.status === 'unknown'))
     ) {
+      // An expired invoice is never submitted again: there is nothing left to
+      // pay, and the listener may have pruned what it knew about it.
+      if (invoiceHasExpired(attempt.bolt11)) return askWallet(attempt)
       try {
         result = await listenerNwcPayment(bridge, {
           requestId: attempt.requestId,
@@ -377,25 +388,22 @@ async function resumeAttempt(
         ? ludError('Payment was rejected by the wallet')
         : responseFromCurrentAttempt(attempt.id)
     }
+    // Any other wallet error proves nothing, and the listener has no more to
+    // add: only the wallet can say what happened.
+    const walletAnswered = result.status === 'rejected'
     const transitioned = await markCardPaymentUnknown(
       attempt.id,
-      stableErrorCode(
-        result.error?.walletErrorCode ??
-          result.error?.code ??
-          'LISTENER_PAYMENT_PENDING'
-      ),
+      walletAnswered
+        ? WALLET_ERROR_UNPROVEN
+        : stableErrorCode(result.error?.code ?? 'LISTENER_PAYMENT_PENDING'),
       'LISTENER'
     )
     if (!transitioned) return responseFromCurrentAttempt(attempt.id)
+    if (walletAnswered) return askWallet(attempt)
     // `not_started` is only safe for the first foreground POST. Once an
     // attempt has been pinned to LISTENER, a missing journal can never cause a
     // second transport to publish the invoice.
-    if (result.status !== 'rejected') {
-      return ludError('Payment outcome is still being resolved', true)
-    }
-    // Any other wallet error may have come while the HTLC was still in flight,
-    // and the listener's journal keeps that answer for good: only the wallet
-    // can say what happened. The lookup below asks it and publishes nothing.
+    return ludError('Payment outcome is still being resolved', true)
   }
 
   const inFlight = getInFlightDirectPayment(attempt.requestId)
@@ -407,6 +415,31 @@ async function resumeAttempt(
     }
   }
 
+  return askWallet(attempt)
+}
+
+function invoiceHasExpired(bolt11: string): boolean {
+  try {
+    parseCardPaymentInvoice(bolt11)
+    return false
+  } catch (error) {
+    return error instanceof ExpiredCardPaymentInvoiceError
+  }
+}
+
+/** The wallet's word on an attempt. A slow answer still settles the row. */
+async function askWallet(attempt: CardPaymentAttempt): Promise<NextResponse> {
+  const lookup = settleFromLookup(attempt)
+  const response = await waitAtMost(lookup, LOOKUP_WAIT_MS)
+  if (response !== TIMED_OUT) return response
+  after(lookup)
+  return ludError('Payment outcome is still being resolved', true)
+}
+
+/** Resolves an attempt from `lookup_invoice`. Publishes no payment. */
+async function settleFromLookup(
+  attempt: CardPaymentAttempt
+): Promise<NextResponse> {
   const wallet = await prisma.remoteWallet.findUnique({
     where: { id: attempt.walletId },
     select: { id: true, type: true, config: true }
@@ -475,7 +508,7 @@ async function handleSuccess(
       attempt.transport
     )
     if (transitioned === 'after_rejection') {
-      reportSettledAfterRejection(attempt, 'card_tap')
+      await reportSettledAfterRejection(attempt, 'card_tap')
     }
     if (transitioned) {
       recordSuccess(attempt, walletType, result.transport ?? attempt.transport)
@@ -505,10 +538,8 @@ async function handleDispatchError(
   walletType: RemoteWalletType
 ): Promise<NextResponse> {
   // A wallet's own error reply proves nothing was sent only for the pre-flight
-  // codes: PAYMENT_FAILED, INTERNAL or OTHER may come from a wallet that gave up
-  // while the HTLC was still in flight. Rejecting on those would free the card
-  // for a second tap that pays the same purchase again, so they stay unknown
-  // until a lookup settles them.
+  // codes. Any other is not proof of failure, so the attempt stays open until a
+  // lookup or a `payment_sent` event settles it.
   const ambiguous =
     error instanceof PaymentRejectedError &&
     preFlightRejectionCode(error) === null
@@ -539,9 +570,18 @@ async function handleDispatchError(
       : attempt.transport
   const transitioned = await markCardPaymentUnknown(
     attempt.id,
-    outcomeUnknown ? 'PAYMENT_OUTCOME_UNKNOWN' : 'PAYMENT_DISPATCH_ERROR',
+    ambiguous
+      ? WALLET_ERROR_UNPROVEN
+      : outcomeUnknown
+        ? 'PAYMENT_OUTCOME_UNKNOWN'
+        : 'PAYMENT_DISPATCH_ERROR',
     transport
   )
+  // Most of these are ordinary failures. Asking the wallet now, behind the
+  // answer, lets the terminal's first retry hear "rejected".
+  if (ambiguous && transitioned) {
+    after(settleFromLookup({ ...attempt, transport }))
+  }
   if (outcomeUnknown) {
     // A slow wallet, resolved later by lookup: expected, so a warn log (Sentry
     // Logs) rather than an issue (LAWALLET-WEB-11).

@@ -444,14 +444,20 @@ Responses use one flat contract:
 | `request_conflict`        | 409  | ID belongs to another payload                        | **no**                |
 | `request_not_found` (GET) | 404  | No durable journal row                               | n/a                   |
 
-`rejected` says what the wallet answered, not that nothing was paid: a wallet
-can report `PAYMENT_FAILED` while the HTLC is still in flight and settle
-afterwards. For a card, web closes the attempt only when `walletErrorCode` is
-one that proves nothing was sent (`PRE_FLIGHT_REJECTIONS` in
-`apps/web/lib/wallet/payment-outcome.ts`). Any other error leaves it `UNKNOWN`,
-and the card pays nothing else, until the wallet itself answers a
-`lookup_invoice` or a `payment_sent` event brings the preimage. That lookup
-runs when the same payment is retried or the card is tapped again.
+`rejected` says what the wallet answered. An ambiguous error is not proof of
+failure, so for a card web closes the attempt only when `walletErrorCode` is one
+that proves nothing was sent (`PRE_FLIGHT_REJECTIONS` in
+`apps/web/lib/wallet/payment-outcome.ts`). Any other error leaves it `UNKNOWN`
+with `errorCode` `WALLET_ERROR_UNPROVEN`, and the card pays nothing else. From
+then on web does not ask the listener about that attempt, because its journal
+row is pruned after 30 days and has nothing to add. Web asks the wallet itself
+with `lookup_invoice`, over its own connection: once in the background right
+after the error, and again when the same payment is retried or the card is
+tapped. The attempt is settled by that lookup or by a `payment_sent` event with
+the preimage, also while the listener is down.
+
+An unresolved attempt whose invoice has expired is never posted again. If the
+listener has no final answer for it, web asks the wallet.
 
 Network timeout/reset after POST, an unparseable response, and any unexpected
 listener response are ambiguous from web's perspective: it must keep the

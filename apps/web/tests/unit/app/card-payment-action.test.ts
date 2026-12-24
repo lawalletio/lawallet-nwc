@@ -58,7 +58,8 @@ vi.mock('@/lib/card-payments/lifecycle', () => ({
   rejectCardPaymentAttempt: mocks.reject,
   markCardPaymentUnknown: mocks.markUnknown,
   switchCardPaymentAttemptToDirect: mocks.switchToDirect,
-  preimageMatchesPaymentHash: mocks.preimageMatches
+  preimageMatchesPaymentHash: mocks.preimageMatches,
+  WALLET_ERROR_UNPROVEN: 'WALLET_ERROR_UNPROVEN'
 }))
 
 vi.mock('@/lib/wallet/drivers', async () => {
@@ -264,8 +265,10 @@ describe('card payment callback action', () => {
 
   it('raises a payment that lands on an attempt already rejected, and answers OK', async () => {
     // A lookup rejected the attempt while this payment was still in flight.
-    const existing = attempt({ errorCode: 'LOOKUP_REJECTED' })
+    const existing = attempt()
     mocks.claim.mockResolvedValue({ outcome: 'EXISTING', attempt: existing })
+    // Read again when it is raised: `existing` predates the rejection.
+    mocks.findAttempt.mockResolvedValue({ errorCode: 'LOOKUP_REJECTED' })
     mocks.getInFlight.mockReturnValue(
       Promise.resolve({
         preimage: '01'.repeat(32),
@@ -515,6 +518,11 @@ describe('card payment callback action', () => {
           reason: 'Payment outcome is still being resolved'
         })
         expect(response.headers.get('Retry-After')).toBe('1')
+        expect(mocks.markUnknown).toHaveBeenCalledWith(
+          existing.id,
+          'WALLET_ERROR_UNPROVEN',
+          'LISTENER'
+        )
         expect(mocks.reconcileDirect).toHaveBeenCalledOnce()
         expect(mocks.reject).not.toHaveBeenCalled()
         expect(mocks.driverPay).not.toHaveBeenCalled()
@@ -570,6 +578,94 @@ describe('card payment callback action', () => {
 
       expect(await responseBody(response)).toEqual({ status: 'OK' })
       expect(mocks.reconcileDirect).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('an attempt only the wallet can resolve', () => {
+    const answered = attempt({
+      transport: 'LISTENER',
+      status: 'UNKNOWN',
+      errorCode: 'WALLET_ERROR_UNPROVEN'
+    })
+
+    beforeEach(() => {
+      mocks.claim.mockResolvedValue({ outcome: 'EXISTING', attempt: answered })
+      mocks.findWallet.mockResolvedValue({
+        id: 'wallet-1',
+        type: 'NWC',
+        config: {}
+      })
+    })
+
+    it.each([
+      ['is down or gone', null],
+      [
+        'still answers pending',
+        { ok: false, status: 'pending', requestId: answered.requestId }
+      ]
+    ])(
+      'goes to the wallet without the listener, which %s',
+      async (_, journal) => {
+        mocks.getListenerPayment.mockResolvedValue(journal)
+        mocks.reconcileDirect.mockResolvedValue('rejected')
+
+        const response = await pay(request(), card, 7)
+
+        expect(await responseBody(response)).toMatchObject({
+          reason: 'Payment was rejected by the wallet'
+        })
+        expect(mocks.reject).toHaveBeenCalledWith(
+          answered.id,
+          'LOOKUP_REJECTED',
+          'LISTENER'
+        )
+        expect(mocks.getListenerPayment).not.toHaveBeenCalled()
+        expect(mocks.submitListenerPayment).not.toHaveBeenCalled()
+      }
+    )
+
+    it('never submits an expired invoice again', async () => {
+      const lost = attempt({ transport: 'LISTENER', status: 'UNKNOWN' })
+      mocks.claim.mockResolvedValue({ outcome: 'BUSY', attempt: lost })
+      // The new tap brings a fresh invoice; the old attempt's has expired.
+      mocks.decode.mockImplementation(bolt11 =>
+        decodedInvoice(
+          bolt11 === INVOICE ? { timestamp: NOW_SECONDS - 7_200 } : {}
+        )
+      )
+
+      await pay(request('lnbc-another-invoice'), card, 8)
+      await mocks.after.mock.calls[0][0]
+
+      expect(mocks.getListenerPayment).toHaveBeenCalledOnce()
+      expect(mocks.submitListenerPayment).not.toHaveBeenCalled()
+      expect(mocks.reconcileDirect).toHaveBeenCalledOnce()
+      expect(mocks.reject).not.toHaveBeenCalled()
+    })
+
+    it('answers after four seconds and still settles on the slow lookup', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        let answer!: (value: unknown) => void
+        mocks.reconcileDirect.mockReturnValue(
+          new Promise(resolve => (answer = resolve))
+        )
+        const pending = pay(request(), card, 7)
+        await vi.advanceTimersByTimeAsync(4_000)
+        const response = await pending
+
+        expect(await responseBody(response)).toMatchObject({
+          reason: 'Payment outcome is still being resolved'
+        })
+        expect(response.headers.get('Retry-After')).toBe('1')
+        expect(mocks.reject).not.toHaveBeenCalled()
+
+        answer('rejected')
+        await mocks.after.mock.calls[0][0]
+        expect(mocks.reject).toHaveBeenCalledOnce()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
@@ -870,7 +966,7 @@ describe('card payment callback action', () => {
   })
 
   // The wallet's own error reply only proves nothing left it for the
-  // pre-flight codes; on anything else the HTLC may still be in flight.
+  // pre-flight codes; anything else is not proof of failure.
   it.each(
     (['DIRECT', 'LISTENER'] as const).flatMap(transport =>
       ['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined].map(
@@ -878,10 +974,19 @@ describe('card payment callback action', () => {
       )
     )
   )(
-    'keeps a %s wallet error %s unknown, so the card cannot pay twice',
+    'keeps a %s wallet error %s unknown and asks the wallet in the background',
     async (transport, code) => {
       const created = attempt({ transport })
       mocks.claim.mockResolvedValue({ outcome: 'CREATED', attempt: created })
+      mocks.findWallet.mockResolvedValue({
+        id: 'wallet-1',
+        type: 'NWC',
+        config: {}
+      })
+      let answer!: (value: unknown) => void
+      mocks.reconcileDirect.mockReturnValue(
+        new Promise(resolve => (answer = resolve))
+      )
       mocks.driverPay.mockRejectedValue(
         new PaymentRejectedError('NWC wallet rejected payment', {
           code,
@@ -898,10 +1003,18 @@ describe('card payment callback action', () => {
       expect(mocks.reject).not.toHaveBeenCalled()
       expect(mocks.markUnknown).toHaveBeenCalledWith(
         created.id,
-        'PAYMENT_OUTCOME_UNKNOWN',
+        'WALLET_ERROR_UNPROVEN',
         transport
       )
       expect(mocks.reportError).not.toHaveBeenCalled()
+
+      answer('rejected')
+      await mocks.after.mock.calls[0][0]
+      expect(mocks.reject).toHaveBeenCalledWith(
+        created.id,
+        'LOOKUP_REJECTED',
+        transport
+      )
     }
   )
 

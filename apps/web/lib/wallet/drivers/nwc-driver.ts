@@ -533,6 +533,9 @@ export async function reconcileDirectNwcPayment(
   try {
     const client = await getServerNwcClient(connectionString)
     const tx = await client.lookupInvoice({ payment_hash: paymentHash })
+    // The invoice this wallet issued, not our payment of it: when both sides
+    // share a wallet service, that row says nothing about what we sent.
+    if (tx.type === 'incoming') return null
     if (tx.state === 'failed') return 'rejected'
     if (tx.state !== 'settled' || !tx.preimage) return null
     const actualHash = createHash('sha256')
