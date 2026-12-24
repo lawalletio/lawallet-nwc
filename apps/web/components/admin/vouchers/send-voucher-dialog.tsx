@@ -32,13 +32,7 @@ import {
  * protocol move that takes it back. A one-click send of something that behaves
  * like cash would be the wrong affordance.
  */
-export function SendVoucherDialog({
-  voucher,
-  onSent
-}: {
-  voucher: Voucher
-  onSent?: () => void
-}) {
+export function SendVoucherDialog({ voucher }: { voucher: Voucher }) {
   const [open, setOpen] = React.useState(false)
   const [confirming, setConfirming] = React.useState(false)
   const [address, setAddress] = React.useState('')
@@ -63,7 +57,6 @@ export function SendVoucherDialog({
       })
       toast.success(`Sent to ${address.trim()}`)
       setOpen(false)
-      onSent?.()
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Could not send the voucher'
