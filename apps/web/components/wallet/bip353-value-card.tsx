@@ -4,6 +4,7 @@ import React, { useState } from 'react'
 import { Copy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/components/ui/copy-text'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -98,9 +99,9 @@ export function Bip353ValueCard({
               size="icon"
               aria-label="Copy address"
               className="shrink-0 text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                navigator.clipboard?.writeText(bip353)
-                toast.success('Copied')
+              onClick={async () => {
+                if (await copyText(bip353)) toast.success('Copied')
+                else toast.error('Could not copy')
               }}
             >
               <Copy />
