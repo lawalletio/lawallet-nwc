@@ -476,7 +476,8 @@ function normalizeHostname(raw: string): string {
 export function isPrivateNetworkAddress(raw: string): boolean {
   const ip = raw.toLowerCase()
   if (isIP(ip) === 4) return blockedNetworks.check(ip, 'ipv4')
-  if (isIP(ip) !== 6) return false
+  // Not an address at all: never something to connect to.
+  if (isIP(ip) !== 6) return true
   return (
     blockedNetworks.check(ip, 'ipv6') ||
     embeddedIpv4(ip).some(v4 => blockedNetworks.check(v4, 'ipv4'))

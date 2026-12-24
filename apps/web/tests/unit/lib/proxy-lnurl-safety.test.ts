@@ -50,7 +50,13 @@ describe('proxy LNURL network safety', () => {
     ['2606:4700:4700::1111', false],
     ['2001:4860:4860::8888', false],
     ['93.184.216.34', false],
-    ['not-an-address', false]
+    // Ranges a relay or carrier keeps for itself.
+    ['192.0.0.5', true],
+    ['198.19.255.254', true],
+    ['fdaa::3', true],
+    // Anything that is not an address is refused, not waved through.
+    ['not-an-address', true],
+    ['', true]
   ])('classifies %s as private: %s', (address, expected) => {
     expect(isPrivateNetworkAddress(address)).toBe(expected)
   })
