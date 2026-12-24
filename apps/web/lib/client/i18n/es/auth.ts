@@ -46,6 +46,7 @@ export const auth: typeof En = {
   waitingForSigner: 'Esperando que el firmante se conecte...',
   scanWithSignerPrefix: 'Escanea con tu app firmante (',
   scanWithSignerSuffix: ', Amber, etc.)',
+  loginWithAmber: 'Entrar con Amber',
   bunkerConnectFailed: 'No se pudo conectar al bunker',
   extensionConnectFailed: 'No se pudo conectar con la extensión',
   connecting: 'Conectando...',

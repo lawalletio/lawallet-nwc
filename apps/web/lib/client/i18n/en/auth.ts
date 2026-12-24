@@ -45,6 +45,7 @@ export const auth = {
   waitingForSigner: 'Waiting for signer to connect...',
   scanWithSignerPrefix: 'Scan with your signer app (',
   scanWithSignerSuffix: ', Amber, etc.)',
+  loginWithAmber: 'Log in with Amber',
   bunkerConnectFailed: 'Failed to connect to bunker',
   extensionConnectFailed: 'Failed to connect with extension',
   connecting: 'Connecting...',

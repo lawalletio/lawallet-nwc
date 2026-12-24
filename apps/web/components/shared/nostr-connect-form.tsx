@@ -10,7 +10,8 @@ import {
   QrCode,
   Copy,
   Link,
-  RefreshCw
+  RefreshCw,
+  Smartphone
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
@@ -19,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
+import { useIsMobile } from '@/components/ui/use-mobile'
 import { cn } from '@/lib/utils'
 import {
   useAuth,
@@ -66,6 +68,16 @@ interface NostrConnectFormProps {
    * signer would already have been rehydrated automatically.
    */
   showExtension?: boolean
+  /**
+   * Told while a bunker connection is being finalised, so a host dialog can
+   * hold its own navigation until the sign-in settles.
+   */
+  onBusyChange?: (busy: boolean) => void
+  /**
+   * On mobile, also offer the `nostrconnect://` URI as a link, for a signer
+   * app (Amber) installed on the same device.
+   */
+  signerAppLink?: boolean
 }
 
 function useDefaultLoginHandler(): NostrSignerHandler {
@@ -78,7 +90,9 @@ export function NostrConnectForm({
   submitLabel,
   loadingLabel,
   handleSigner,
-  showExtension = true
+  showExtension = true,
+  onBusyChange,
+  signerAppLink
 }: NostrConnectFormProps) {
   const t = useT()
   submitLabel ??= t.auth.login
@@ -120,6 +134,8 @@ export function NostrConnectForm({
             loadingLabel={loadingLabel}
             onSigner={onSigner}
             primary={!extensionOffered}
+            onBusyChange={onBusyChange}
+            signerAppLink={signerAppLink}
           />
         </TabsContent>
       </Tabs>
@@ -264,18 +280,29 @@ function isValidBunkerUrl(url: string, t: Dict): string | null {
   return null
 }
 
+function useReportBusy(busy: boolean, onBusyChange?: (busy: boolean) => void) {
+  useEffect(() => {
+    onBusyChange?.(busy)
+    return () => onBusyChange?.(false)
+  }, [busy, onBusyChange])
+}
+
 function BunkerForm({
   onSuccess,
   submitLabel,
   loadingLabel,
   onSigner,
-  primary
+  primary,
+  onBusyChange,
+  signerAppLink
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
   primary: boolean
+  onBusyChange?: (busy: boolean) => void
+  signerAppLink?: boolean
 }) {
   const t = useT()
   const [mode, setMode] = useState<'qr' | 'paste'>('qr')
@@ -318,9 +345,15 @@ function BunkerForm({
       </div>
 
       {mode === 'qr' ? (
-        <BunkerQRMode onSuccess={onSuccess} onSigner={onSigner} />
+        <BunkerQRMode
+          onSuccess={onSuccess}
+          onSigner={onSigner}
+          onBusyChange={onBusyChange}
+          signerAppLink={signerAppLink}
+        />
       ) : (
         <BunkerPasteMode
+          onBusyChange={onBusyChange}
           onSuccess={onSuccess}
           submitLabel={submitLabel}
           loadingLabel={loadingLabel}
@@ -336,12 +369,17 @@ function BunkerForm({
 
 function BunkerQRMode({
   onSuccess,
-  onSigner
+  onSigner,
+  onBusyChange,
+  signerAppLink
 }: {
   onSuccess?: () => void
   onSigner: NostrSignerHandler
+  onBusyChange?: (busy: boolean) => void
+  signerAppLink?: boolean
 }) {
   const t = useT()
+  const isMobile = useIsMobile()
   const [uri, setUri] = useState<string | null>(null)
   const [status, setStatus] = useState<
     'generating' | 'waiting' | 'connecting' | 'error'
@@ -394,6 +432,8 @@ function BunkerQRMode({
       abortRef.current?.abort()
     }
   }, [startConnection])
+
+  useReportBusy(status === 'connecting', onBusyChange)
 
   async function handleCopy() {
     if (!uri) return
@@ -452,6 +492,14 @@ function BunkerQRMode({
         <QRCodeSVG value={uri!} size={200} />
       </div>
 
+      {signerAppLink && isMobile && (
+        <Button asChild className="w-full">
+          <a href={uri!}>
+            <Smartphone />
+            {t.auth.loginWithAmber}
+          </a>
+        </Button>
+      )}
       <Button variant="ghost" size="sm" onClick={handleCopy}>
         {copied ? <Check className="animate-pop text-success" /> : <Copy />}
         {copied ? t.common.copied : t.auth.copyUri}
@@ -488,19 +536,22 @@ function BunkerPasteMode({
   submitLabel,
   loadingLabel,
   onSigner,
-  primary
+  primary,
+  onBusyChange
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
   primary: boolean
+  onBusyChange?: (busy: boolean) => void
 }) {
   const t = useT()
   const [bunkerUrl, setBunkerUrl] = useState('')
   const [showUrl, setShowUrl] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useReportBusy(loading, onBusyChange)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
