@@ -262,6 +262,41 @@ describe('card payment callback action', () => {
     expect(mocks.succeed).toHaveBeenCalledTimes(1)
   })
 
+  it('raises a payment that lands on an attempt already rejected, and answers OK', async () => {
+    // A lookup rejected the attempt while this payment was still in flight.
+    const existing = attempt({ errorCode: 'LOOKUP_REJECTED' })
+    mocks.claim.mockResolvedValue({ outcome: 'EXISTING', attempt: existing })
+    mocks.getInFlight.mockReturnValue(
+      Promise.resolve({
+        preimage: '01'.repeat(32),
+        feesPaidSats: 0,
+        feesPaidMsats: 0,
+        transport: 'DIRECT' as const
+      })
+    )
+    mocks.succeed.mockResolvedValue('after_rejection')
+
+    const response = await pay(request(), card, 7)
+
+    expect(await responseBody(response)).toEqual({ status: 'OK' })
+    expect(mocks.reportError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Card payment settled after it was reported rejected'
+      }),
+      'card-pay'
+    )
+    expect(mocks.activity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'ERROR',
+        metadata: expect.objectContaining({
+          requestId: existing.requestId,
+          rejectedAs: 'LOOKUP_REJECTED',
+          source: 'card_tap'
+        })
+      })
+    )
+  })
+
   it('answers a busy tap at once and keeps its reconciliation alive with after()', async () => {
     const busy = attempt({ requestId: 'request-busy' })
     let finish!: (value: unknown) => void

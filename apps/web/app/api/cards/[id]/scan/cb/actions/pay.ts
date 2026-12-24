@@ -26,6 +26,7 @@ import {
   succeedCardPaymentAttempt,
   switchCardPaymentAttemptToDirect
 } from '@/lib/card-payments/lifecycle'
+import { reportSettledAfterRejection } from '@/lib/card-payments/late-proof'
 import {
   resolveCardWallet,
   type RemoteWalletRef
@@ -452,6 +453,9 @@ async function handleSuccess(
       result,
       attempt.transport
     )
+    if (transitioned === 'after_rejection') {
+      reportSettledAfterRejection(attempt, 'card_tap')
+    }
     if (transitioned) {
       recordSuccess(attempt, walletType, result.transport ?? attempt.transport)
     }

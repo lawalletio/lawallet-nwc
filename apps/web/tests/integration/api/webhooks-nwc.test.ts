@@ -884,6 +884,102 @@ describe('POST /api/webhooks/nwc', () => {
     expect(prismaMock.proxyServiceConfig.updateMany).not.toHaveBeenCalled()
   })
 
+  it('settles a card attempt that was already REJECTED when proof arrives, and raises it', async () => {
+    // The wallet said "failed", the merchant was told so, and then the
+    // payment settled anyway. The row must say paid, or the same purchase
+    // can be charged again with nothing on record to show it happened.
+    vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+      id: 'attempt-1',
+      requestId: 'request-1',
+      cardId: 'card-1',
+      counter: 7,
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH,
+      bolt11: 'lnbc1cardinvoice',
+      amountMsats: 21_000,
+      transport: 'LISTENER',
+      status: 'REJECTED',
+      preimage: null,
+      feesPaidMsats: null,
+      errorCode: 'PAYMENT_FAILED',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      resolvedAt: new Date()
+    } as never)
+    // Not unresolved any more, so the first compare-and-set matches nothing.
+    vi.mocked(prismaMock.cardPaymentAttempt.updateMany)
+      .mockResolvedValueOnce({ count: 0 } as never)
+      .mockResolvedValueOnce({ count: 1 } as never)
+
+    const res = await POST(
+      signedRequest({
+        ...paymentReceived,
+        type: 'payment_sent',
+        payment: {
+          ...paymentReceived.payment,
+          paymentHash: SENT_HASH,
+          preimage: SENT_PREIMAGE
+        }
+      })
+    )
+    await assertResponse(res, 200)
+
+    expect(prismaMock.cardPaymentAttempt.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'attempt-1', transport: 'LISTENER', status: 'REJECTED' },
+      data: expect.objectContaining({
+        status: 'SUCCEEDED',
+        preimage: SENT_PREIMAGE,
+        resolvedAt: expect.any(Date)
+      })
+    })
+    // The rejection the wallet gave stays on the row as evidence.
+    expect(
+      vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mock.lastCall?.[0]
+        .data
+    ).not.toHaveProperty('errorCode')
+    expect(reportError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Card payment settled after it was reported rejected'
+      }),
+      'card-pay'
+    )
+    expect(fireAndForgetMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'ERROR',
+        event: 'card.payment',
+        metadata: expect.objectContaining({
+          requestId: 'request-1',
+          rejectedAs: 'PAYMENT_FAILED'
+        })
+      })
+    )
+  })
+
+  it('leaves an already SUCCEEDED card attempt alone', async () => {
+    vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+      id: 'attempt-1',
+      requestId: 'request-1',
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH,
+      transport: 'LISTENER',
+      status: 'SUCCEEDED'
+    } as never)
+
+    const res = await POST(
+      signedRequest({
+        ...paymentReceived,
+        type: 'payment_sent',
+        payment: {
+          ...paymentReceived.payment,
+          paymentHash: SENT_HASH,
+          preimage: SENT_PREIMAGE
+        }
+      })
+    )
+    await assertResponse(res, 200)
+    expect(prismaMock.cardPaymentAttempt.updateMany).not.toHaveBeenCalled()
+  })
+
   describe('preimage / amount mismatches are reported to Sentry', () => {
     const sentWithWrongPreimage = {
       ...paymentReceived,

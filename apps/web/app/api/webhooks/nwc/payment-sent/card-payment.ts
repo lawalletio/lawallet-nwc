@@ -4,6 +4,7 @@ import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
 import { succeedCardPaymentAttempt } from '@/lib/card-payments/lifecycle'
+import { reportSettledAfterRejection } from '@/lib/card-payments/late-proof'
 import { msatsToSats, type PaymentSentEvent } from '../shared'
 
 /** The card payment this wallet made for this hash, whatever its status. */
@@ -18,12 +19,15 @@ export async function findAttempt(event: PaymentSentEvent) {
   })
 }
 
-/** Marks a PENDING or UNKNOWN card payment SUCCEEDED on a valid preimage. */
+/**
+ * Marks a card payment SUCCEEDED on a valid preimage, whatever it was before:
+ * proof of payment outranks a rejection the wallet reported earlier.
+ */
 export async function settleFromPaymentSent(
   event: PaymentSentEvent,
   attempt: NonNullable<Awaited<ReturnType<typeof findAttempt>>>
 ): Promise<void> {
-  if (attempt.status !== 'PENDING' && attempt.status !== 'UNKNOWN') return
+  if (attempt.status === 'SUCCEEDED') return
   const paymentHash = event.payment.paymentHash.toLowerCase()
 
   // A preimage is cryptographic proof that this exact invoice settled. Some
@@ -48,6 +52,9 @@ export async function settleFromPaymentSent(
       attempt.transport
     )
     if (!transitioned) return
+    if (transitioned === 'after_rejection') {
+      reportSettledAfterRejection(attempt, 'nwc_listener')
+    }
 
     logger.info(
       { requestId: attempt.requestId, paymentHash, walletId: event.walletId },
