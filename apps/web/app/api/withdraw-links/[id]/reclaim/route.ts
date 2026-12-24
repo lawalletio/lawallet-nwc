@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { validateParams } from '@/lib/validation/middleware'
 import { idParam } from '@/lib/validation/schemas'
 import { reclaimWithdrawLink } from '@/lib/withdraw-links/manage'
-import { requireAccountId } from '@/lib/withdraw-links/owner'
+import { requireUserId } from '@/lib/auth/account'
 import { toOwnerDto } from '@/lib/withdraw-links/status'
 import { withErrorHandling } from '@/types/server/error-handler'
 
@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
  */
 export const POST = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    const userId = await requireAccountId(request)
+    const userId = await requireUserId(request)
     const { id } = validateParams(await params, idParam)
     return NextResponse.json(toOwnerDto(await reclaimWithdrawLink(id, userId)))
   }
