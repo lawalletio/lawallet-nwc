@@ -127,6 +127,10 @@ Receiving is opt-in per member and off by default, and an instance only accepts 
 
 ## Note on custody
 
-A stored voucher is a **database row**, not bearer value. The instance operator can read every member's coupon codes, members cannot transfer a voucher to somebody else, and your service's database remains the sole authority on whether a coupon has been spent.
+A stored voucher is a **database row**, not bearer value. The instance operator can read every member's coupon codes, a transfer only happens through your service's refresh endpoint (see above), and your service's database remains the sole authority on whether a coupon has been spent.
 
 A future version of the coupons protocol should carry vouchers as **ecash** (Cashu, NIP-60/61): the coupon becomes a blinded bearer token, your CMS acts as the mint, and double-spend protection moves from a status lookup to the mint's spent-proof set. Until that exists, the nonce-in-a-row model is what interoperates with the deployed protocol.
+
+## For developers
+
+How the instance stores, refreshes and transfers vouchers, and how it treats untrusted URLs, is in [`docs/services/VOUCHERS.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/services/VOUCHERS.md).

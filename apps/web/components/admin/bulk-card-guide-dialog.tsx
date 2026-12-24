@@ -3,7 +3,7 @@
 import React from 'react'
 import Link from 'next/link'
 import { Download, ExternalLink, KeyRound, Nfc, ScanLine } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import {
   Dialog,
   DialogContent,

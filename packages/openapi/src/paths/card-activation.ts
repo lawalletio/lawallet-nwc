@@ -182,9 +182,9 @@ registry.registerPath({
   }
 })
 
-// GET /api/cards/{id}/activation-tokens — list active tokens (viewer).
+// GET /api/cards/{id}/activation-tokens — list active tokens (operator).
 registry.registerPath({
-  ...withRole('VIEWER'),
+  ...withRole('OPERATOR'),
   method: 'get',
   path: '/api/cards/{id}/activation-tokens',
   tags: [TAG],

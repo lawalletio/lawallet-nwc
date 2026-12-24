@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { ApiReferenceReact } from '@scalar/api-reference-react'
+import dynamic from 'next/dynamic'
+// Scalar's stylesheet stays with the route so the cascade order is unchanged.
 import '@scalar/api-reference-react/style.css'
 import { Nip98Modal } from './nip98-modal'
 import { ServerSelector, loadStoredServer } from './server-selector'
@@ -9,7 +10,24 @@ import { Nip07Connect, type Nip07Connection } from './nip07-connect'
 import { LawalletLogo } from './lawallet-logo'
 import { createAutoSignFetch } from './auto-sign-fetch'
 import { badgeVariants, type BadgeProps } from '@/components/ui/badge'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
+
+// Scalar is the bulk of this route's JavaScript and only mounts in the
+// browser (its React wrapper renders an empty node and starts in an effect),
+// so it is fetched after the page shell has painted.
+const ApiReferenceReact = dynamic(
+  () => import('@scalar/api-reference-react').then(m => m.ApiReferenceReact),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex min-h-[60dvh] items-center justify-center">
+        <Spinner />
+        <span className="sr-only">Loading the API reference…</span>
+      </div>
+    )
+  }
+)
 
 type RequiredRole = 'PUBLIC' | 'USER' | 'VIEWER' | 'OPERATOR' | 'ADMIN'
 

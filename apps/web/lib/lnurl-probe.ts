@@ -1,7 +1,12 @@
 import { ValidationError } from '@/types/server/errors'
-import { resolveSafeAddress } from '@/lib/proxy/lnurl'
+import {
+  pinnedRequest,
+  resolveSafeAddress,
+  type SafeAddress
+} from '@/lib/proxy/lnurl'
 import { resolveSelfOrigin } from '@/lib/proxy/local-destination'
 import { selfCallHeaders } from '@/lib/proxy/self-call'
+import { logger } from '@/lib/logger'
 
 /**
  * LUD-16 / LUD-21 helpers shared by the invoice route and the settings probe.
@@ -32,6 +37,8 @@ const MINT_TIMEOUT_MS = 12_000
 const MINT_ATTEMPTS = 2
 const RETRY_BACKOFF_MS = 300
 const MAX_REDIRECTS = 3
+// A payRequest may carry a base64 image in its metadata; nothing else is big.
+const MAX_RESPONSE_BYTES = 256 * 1024
 
 export interface Lud16Metadata {
   tag: string
@@ -85,42 +92,69 @@ function fetchWithTimeout(
   }).finally(() => clearTimeout(timer))
 }
 
+/** A refused target is a verdict, not a hiccup: never retried. */
+class UnsafeLnurlTargetError extends Error {}
+
 /**
  * SSRF gate for every outbound LNURL hop. Both the metadata host and the
  * `callback` URL come from users (or from the server they point at), so each
  * one must be HTTPS and resolve only to public addresses — the same rule the
- * forwarding proxy applies. The one exception is this instance's own HTTPS
- * origin (read from settings, never from input), which can legitimately live
- * on a private network such as an Umbrel box behind Tailscale.
+ * forwarding proxy applies. Returns the address that passed, for the socket to
+ * be pinned to.
+ *
+ * The one exception is this instance's own HTTPS origin (read from settings,
+ * never from input), which can legitimately live on a private network such as
+ * an Umbrel box behind Tailscale: it returns null and is fetched unpinned.
  */
-/** A refused target is a verdict, not a hiccup: never retried. */
-class UnsafeLnurlTargetError extends Error {}
-
-async function assertSafeLnurlTarget(url: URL): Promise<void> {
+async function safeLnurlTarget(url: URL): Promise<SafeAddress | null> {
   try {
-    await resolveSafeAddress(url, [])
+    return await resolveSafeAddress(url, [])
   } catch (err) {
     const self = await resolveSelfOrigin().catch(() => null)
-    if (self?.startsWith('https:') && url.origin === self) return
+    if (self?.startsWith('https:') && url.origin === self) return null
     throw new UnsafeLnurlTargetError(
       err instanceof Error ? err.message : String(err)
     )
   }
 }
 
+/** GET on a socket pinned to the checked address, as a `Response`. */
+async function pinnedGet(
+  url: URL,
+  pinned: SafeAddress,
+  timeoutMs: number,
+  headers: Record<string, string>
+): Promise<Response> {
+  const res = await pinnedRequest(url, pinned, {
+    method: 'GET',
+    headers: {
+      accept: 'application/json',
+      'user-agent': 'LaWallet-LNURL/1',
+      ...headers
+    },
+    timeoutMs,
+    maxBytes: MAX_RESPONSE_BYTES,
+    label: 'Lightning address'
+  })
+  const { location } = res.headers
+  // `Response` refuses a body on these statuses.
+  const empty = [204, 205, 304].includes(res.status)
+  return new Response(empty ? null : new Uint8Array(res.body), {
+    status: res.status,
+    headers: location ? { location } : {}
+  })
+}
+
 /**
  * One guarded GET. Redirects are followed by hand so every hop passes
- * {@link assertSafeLnurlTarget} — `fetch`'s own redirect handling would let a
- * public host bounce the request onto a private one.
- *
- * ponytail: check-then-fetch leaves a DNS-rebinding window (fetch resolves the
- * host again). Pin the socket with `createPinnedLookup` from `proxy/lnurl.ts`
- * via an undici dispatcher if that ever matters here.
+ * {@link safeLnurlTarget} and gets its own pinned socket — `fetch`'s own
+ * redirect handling would let a public host bounce the request onto a private
+ * one.
  */
 async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
   let current = new URL(url)
   for (let hop = 0; ; hop++) {
-    await assertSafeLnurlTarget(current)
+    const pinned = await safeLnurlTarget(current)
     // A probe of an address on this instance reaches our own callback from the
     // platform's shared egress address. Prove it is us, so it is not counted
     // against the public per-IP budget every tenant's probes would share —
@@ -130,11 +164,10 @@ async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
     // remote server's metadata, so a proof says "this instance asked", not
     // "a member of this instance chose this path".
     const self = hop === 0 ? await resolveSelfOrigin().catch(() => null) : null
-    const res = await fetchWithTimeout(
-      current.toString(),
-      timeoutMs,
-      current.origin === self ? selfCallHeaders(current) : {}
-    )
+    const headers = current.origin === self ? selfCallHeaders(current) : {}
+    const res = pinned
+      ? await pinnedGet(current, pinned, timeoutMs, headers)
+      : await fetchWithTimeout(current.toString(), timeoutMs, headers)
     const location =
       res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
     if (!location) return res
@@ -166,8 +199,7 @@ function delay(ms: number): Promise<void> {
  * used to abort the whole paid-registration flow, leaving the user stuck on
  * the 402 with no way to pay.
  *
- * Only the last attempt's failure is surfaced, so error messages stay the same
- * shape callers already match on.
+ * Only the last attempt's failure is surfaced.
  */
 async function fetchWithRetry(
   url: string,
@@ -205,8 +237,22 @@ function splitLightningAddress(lightningAddress: string): {
   return { username, domain }
 }
 
+/** Only messages written here reach the caller, never a runtime error's. */
 function probeFailureMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback
+  return err instanceof ValidationError ? err.message : fallback
+}
+
+/**
+ * The remote side picks the host and port of the next request, so the caller
+ * is told only that no answer came: the same words whatever the reason. The
+ * reason goes to the log.
+ */
+function unreachable(what: string, url: string, err: unknown): ValidationError {
+  logger.warn(
+    { err, host: URL.canParse(url) ? new URL(url).host : undefined },
+    `${what} request failed`
+  )
+  return new ValidationError(`${what} is not reachable`)
 }
 
 function assertSendableRange(metadata: Lud16Metadata): void {
@@ -246,9 +292,7 @@ export async function fetchLud16Metadata(
   try {
     res = await fetchWithRetry(metadataUrl, options)
   } catch (err) {
-    throw new ValidationError(
-      `Lightning address is not reachable (${err instanceof Error ? err.message : 'network error'})`
-    )
+    throw unreachable('Lightning address', metadataUrl, err)
   }
 
   if (!res.ok) {
@@ -336,9 +380,7 @@ export async function callLud16Callback(
   try {
     res = await fetchWithRetry(url, fetchOptions)
   } catch (err) {
-    throw new ValidationError(
-      `Lightning address callback failed (${err instanceof Error ? err.message : 'network error'})`
-    )
+    throw unreachable('Lightning address callback', url, err)
   }
   if (!res.ok) {
     // LNURL providers explain themselves in the body even on a non-2xx

@@ -5,8 +5,8 @@ advertises local LUD-12, LUD-21, and NIP-57 support, receives into an
 operator-owned NWC account, retains a fee, and forwards the net amount to the
 configured destination only after the payer invoice settles.
 
-This is separate from the courtesy NWC provisioning service described in
-`NWC-PROXY.md`.
+This is separate from courtesy wallet provisioning through LNCurl, described in
+`apps/docs/content/docs/architecture/nwc-proxy.mdx`.
 
 ## Pipeline
 
