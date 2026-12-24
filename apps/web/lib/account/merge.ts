@@ -10,7 +10,6 @@ import { parseStoredRelays } from '@/lib/nostr/relay-list'
 import { resolveProfiles } from '@/lib/nostr/profile-cache'
 import { reparentAccountResources } from '@/lib/account/reparent'
 import { decryptNsec, encryptNsec } from '@/lib/auth/key-vault'
-import { openManagedKey } from '@/lib/auth/managed-key'
 import { getPublicKeyFromPrivate } from '@/lib/nostr'
 
 /** Label of the hosted identity created when an email is linked. */
@@ -39,7 +38,7 @@ async function disposableHostedKeyPubkey(
   const managed = user?.managedNostrKey
   if (!managed || managed.exportedAt) return null
   const pubkey = getPublicKeyFromPrivate(
-    await openManagedKey(userId, managed.ciphertext)
+    decryptNsec(managed.ciphertext, userId)
   )
   const identity = user.nostrIdentities.find(i => i.pubkey === pubkey)
   return identity &&
@@ -461,7 +460,7 @@ export async function mergeAccounts(params: {
     // ── Delete the empty shell BEFORE settling the primary: its
     // User.pubkey would collide with the survivor's mirror if the chosen
     // main pubkey is the absorbed account's. Everything was re-parented, so
-    // the cascade has nothing left to take.
+    // the cascade only takes poll answers the survivor's own replaced.
     await tx.user.delete({ where: { id: absorbedId } })
 
     // ── Apply the user's conflict choices (clear-then-set under the

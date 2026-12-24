@@ -15,11 +15,12 @@ vi.mock('@/lib/logger', async () =>
   (await import('@/tests/helpers/module-mocks')).loggerMock()
 )
 
+import * as vault from '@/lib/auth/key-vault'
 import { decryptNsec, encryptNsec } from '@/lib/auth/key-vault'
 import {
-  countKeysSealedUnderJwtSecret,
+  countManagedKeys,
   openManagedKey,
-  reportKeysSealedUnderJwtSecret
+  reportManagedKeys
 } from '@/lib/auth/managed-key'
 import { logger } from '@/lib/logger'
 
@@ -83,6 +84,22 @@ describe('openManagedKey', () => {
     )
   })
 
+  it('writes nothing when the new envelope does not open', async () => {
+    const old = sealedUnderJwt()
+    const broken = encryptNsec(KEY, 'someone-else')
+    const seal = vi.spyOn(vault, 'encryptNsec').mockReturnValue(broken)
+    try {
+      expect(await openManagedKey(USER, old)).toBe(KEY)
+    } finally {
+      seal.mockRestore()
+    }
+    expect(updateMany()).not.toHaveBeenCalled()
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: USER }),
+      'key_vault.reseal_failed'
+    )
+  })
+
   it('still returns the key when another request re-sealed it first', async () => {
     updateMany().mockResolvedValue({ count: 0 })
     expect(await openManagedKey(USER, sealedUnderJwt())).toBe(KEY)
@@ -90,45 +107,74 @@ describe('openManagedKey', () => {
   })
 })
 
-describe('keys still sealed under JWT_SECRET', () => {
-  it('counts only those, with KEY_VAULT_SECRET set', async () => {
-    const other = encryptNsec(KEY, 'someone-else')
-    vi.mocked(prismaMock.managedNostrKey.findMany).mockResolvedValue([
+describe('custodied keys at boot', () => {
+  const stored = (...keys: { userId: string; ciphertext: Buffer }[]) =>
+    vi
+      .mocked(prismaMock.managedNostrKey.findMany)
+      .mockResolvedValue(keys as never)
+
+  it('counts the keys under JWT_SECRET apart from the ones nothing opens', async () => {
+    const lost = encryptNsec(KEY, 'someone-else') // bound to another user
+    stored(
       { userId: USER, ciphertext: sealedUnderJwt() },
       { userId: 'user-2', ciphertext: encryptNsec(KEY, 'user-2') },
-      // Opens with neither secret (bound to another user): not counted.
-      { userId: 'user-3', ciphertext: other }
-    ] as never)
-
-    expect(await countKeysSealedUnderJwtSecret()).toBe(1)
+      { userId: 'user-3', ciphertext: lost }
+    )
+    expect(await countManagedKeys()).toEqual({
+      underJwtSecret: 1,
+      unreadable: 1
+    })
   })
 
-  it('counts every key without KEY_VAULT_SECRET', async () => {
+  it('counts every key it opens without KEY_VAULT_SECRET', async () => {
+    const underVault = encryptNsec(KEY, 'user-2')
+    stored(
+      { userId: USER, ciphertext: sealedUnderJwt() },
+      // Re-sealed before KEY_VAULT_SECRET was removed.
+      { userId: 'user-2', ciphertext: underVault }
+    )
     secrets.keyVault = undefined
-    vi.mocked(prismaMock.managedNostrKey.count).mockResolvedValue(7)
-    expect(await countKeysSealedUnderJwtSecret()).toBe(7)
-    expect(prismaMock.managedNostrKey.findMany).not.toHaveBeenCalled()
+    expect(await countManagedKeys()).toEqual({
+      underJwtSecret: 1,
+      unreadable: 1
+    })
   })
 
-  it('warns at boot with the count, and says nothing at zero', async () => {
-    vi.mocked(prismaMock.managedNostrKey.findMany).mockResolvedValue([])
-    await reportKeysSealedUnderJwtSecret()
+  it('says nothing when every key is under KEY_VAULT_SECRET', async () => {
+    stored({ userId: USER, ciphertext: encryptNsec(KEY, USER) })
+    await reportManagedKeys()
     expect(logger.warn).not.toHaveBeenCalled()
+  })
 
-    vi.mocked(prismaMock.managedNostrKey.findMany).mockResolvedValue([
-      { userId: USER, ciphertext: sealedUnderJwt() }
-    ] as never)
-    await reportKeysSealedUnderJwtSecret()
+  it.each([
+    [VAULT, 'still sealed under JWT_SECRET'],
+    [undefined, 'Set KEY_VAULT_SECRET before']
+  ])('warns about keys under JWT_SECRET', async (keyVault, message) => {
+    stored({ userId: USER, ciphertext: sealedUnderJwt() })
+    secrets.keyVault = keyVault
+    await reportManagedKeys()
+    expect(logger.warn).toHaveBeenCalledOnce()
     expect(logger.warn).toHaveBeenCalledWith(
-      { count: 1, keyVaultSecretSet: true },
-      expect.stringContaining('still sealed under JWT_SECRET')
+      { count: 1, keyVaultSecretSet: !!keyVault },
+      expect.stringContaining(message)
     )
   })
 
-  it('never throws at boot', async () => {
+  it('warns when JWT_SECRET changed too early', async () => {
+    stored({ userId: USER, ciphertext: sealedUnderJwt() })
+    secrets.jwt = 'a-rotated-jwt-secret-0123456789abcdef0123456789'
+    await reportManagedKeys()
+    expect(logger.warn).toHaveBeenCalledOnce()
+    expect(logger.warn).toHaveBeenCalledWith(
+      { count: 1, keyVaultSecretSet: true },
+      expect.stringContaining('put the earlier value back')
+    )
+  })
+
+  it('never throws', async () => {
     vi.mocked(prismaMock.managedNostrKey.findMany).mockRejectedValue(
       new Error('database is down')
     )
-    await expect(reportKeysSealedUnderJwtSecret()).resolves.toBeUndefined()
+    await expect(reportManagedKeys()).resolves.toBeUndefined()
   })
 })

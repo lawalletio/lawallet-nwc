@@ -67,7 +67,7 @@ describe.skipIf(!runDatabaseTests)(
       expect(
         info.mock.calls.filter(c => c[1] === 'key_vault.resealed')
       ).toHaveLength(1)
-      expect(await managed.countKeysSealedUnderJwtSecret()).toBe(0)
+      expect((await managed.countManagedKeys()).underJwtSecret).toBe(0)
 
       // The stored key no longer depends on JWT_SECRET.
       const row = await prisma.managedNostrKey.findUniqueOrThrow({
