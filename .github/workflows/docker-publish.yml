@@ -115,8 +115,9 @@ jobs:
           provenance: false
           sbom: false
           outputs: type=image,name=${{ matrix.repository }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=docker-${{ matrix.image }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.image }}-${{ matrix.arch }}
+          # No layer cache: every release bumps the root package.json, which
+          # the first COPY of both Dockerfiles reads, so no cached layer was
+          # ever reused while exporting one took most of the job.
 
       - name: Export digest
         run: |
