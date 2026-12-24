@@ -121,6 +121,38 @@ describe('authenticate', () => {
         AuthenticationError
       )
     })
+
+    it('answers 503, not 401, when the role lookup fails after a valid signature', async () => {
+      vi.mocked(validateNip98).mockResolvedValue({
+        pubkey: PUBKEY,
+        event: {} as any
+      })
+      vi.mocked(prisma.nostrIdentity.findUnique).mockRejectedValue(
+        new Error('db down')
+      )
+
+      const error = await authenticate(mockNostrRequest()).catch(e => e)
+      expect(error).not.toBeInstanceOf(AuthenticationError)
+      expect(error).toMatchObject({
+        statusCode: 503,
+        code: 'SERVICE_UNAVAILABLE'
+      })
+      vi.mocked(prisma.nostrIdentity.findUnique).mockReset()
+    })
+
+    it('keeps a 503 raised inside the NIP-98 validator', async () => {
+      const { ApiError } = await import('@/types/server/errors')
+      vi.mocked(validateNip98).mockRejectedValue(
+        new ApiError('Could not read instance settings', {
+          statusCode: 503,
+          code: 'SERVICE_UNAVAILABLE'
+        })
+      )
+
+      await expect(authenticate(mockNostrRequest())).rejects.toMatchObject({
+        statusCode: 503
+      })
+    })
   })
 
   describe('with JWT (Bearer header)', () => {

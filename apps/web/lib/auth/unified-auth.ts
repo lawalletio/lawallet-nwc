@@ -115,15 +115,27 @@ async function authenticateAnyCredential(
 }
 
 async function authenticateNip98(request: Request): Promise<AuthResult> {
+  let pubkey: string
   try {
-    const { pubkey } = await validateNip98(request)
-    const role = await resolveRole(pubkey)
-    return { pubkey, role, method: 'nip98' }
+    ;({ pubkey } = await validateNip98(request))
   } catch (error) {
+    // An outage inside the validator (settings unreadable) stays a 503.
+    if (error instanceof ApiError && error.statusCode === 503) throw error
     throw new AuthenticationError('Invalid NIP-98 authentication', {
       details: error instanceof Error ? error.message : 'Invalid Nostr auth'
     })
   }
+  // Outside the `try`: the signature is already verified, so a failed role
+  // lookup is an outage (503), not a bad credential (401) — same as the JWT
+  // path below.
+  const role = await resolveRole(pubkey).catch(cause => {
+    throw new ApiError('Could not resolve account role', {
+      statusCode: 503,
+      code: 'SERVICE_UNAVAILABLE',
+      cause
+    })
+  })
+  return { pubkey, role, method: 'nip98' }
 }
 
 async function authenticateJwt(request: Request): Promise<AuthResult> {

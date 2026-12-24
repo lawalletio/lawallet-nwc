@@ -309,6 +309,102 @@ describe('validateNip98', () => {
     }
   )
 
+  describe('production with no public URL configured', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    async function signInAt(
+      host: string,
+      configured: string | null | Error = null
+    ) {
+      const { nip98 } = await import('nostr-tools')
+      vi.mocked(nip98.validateEvent).mockImplementationOnce(
+        async (event, url) =>
+          event.tags.find(tag => tag[0] === 'u')?.[1] === url
+      )
+      const { resolveConfiguredApiUrl } = await import('@/lib/public-url')
+      if (configured instanceof Error) {
+        vi.mocked(resolveConfiguredApiUrl).mockRejectedValueOnce(configured)
+      } else {
+        vi.mocked(resolveConfiguredApiUrl).mockResolvedValueOnce(configured)
+      }
+      const scheme = host.startsWith('a.test') ? 'https' : 'http'
+      const event = createNip98Event({
+        tags: [
+          ['u', `${scheme}://${host}/api/jwt`],
+          ['method', 'GET']
+        ]
+      })
+      return validateNip98(
+        new Request(`${scheme}://${host}/api/jwt`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Nostr ${btoa(JSON.stringify(event))}`,
+            host
+          }
+        })
+      )
+    }
+
+    it('accepts the request host outside production (local dev)', async () => {
+      await expect(signInAt('a.test')).resolves.toMatchObject({
+        pubkey: 'a'.repeat(64)
+      })
+    })
+
+    it('refuses a token for the request host in production', async () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      const { nip98 } = await import('nostr-tools')
+
+      await expect(signInAt('a.test')).rejects.toThrow(
+        /no public URL configured/
+      )
+      expect(nip98.validateEvent).not.toHaveBeenCalled()
+      vi.mocked(nip98.validateEvent).mockReset().mockResolvedValue(true)
+    })
+
+    it('leaves a home-node install its LAN address, and only that', async () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+      const { nip98 } = await import('nostr-tools')
+
+      await expect(signInAt('umbrel.local:2288')).resolves.toMatchObject({
+        pubkey: 'a'.repeat(64)
+      })
+      await expect(signInAt('a.test')).rejects.toThrow(
+        /no public URL configured/
+      )
+      vi.mocked(nip98.validateEvent).mockReset().mockResolvedValue(true)
+    })
+
+    it('accepts the URLs Vercel assigned to the deployment, and no other', async () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'wallet.example.com')
+      vi.stubEnv('VERCEL_URL', 'a.test')
+      const { nip98 } = await import('nostr-tools')
+
+      await expect(signInAt('a.test')).resolves.toMatchObject({
+        pubkey: 'a'.repeat(64)
+      })
+      // `a.test.evil` is named by the request only.
+      await expect(signInAt('a.test.evil')).rejects.toThrow(
+        'Event validation failed'
+      )
+      vi.mocked(nip98.validateEvent).mockReset().mockResolvedValue(true)
+    })
+
+    it('reports unreadable settings as an outage instead of trusting headers', async () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      const { nip98 } = await import('nostr-tools')
+
+      await expect(
+        signInAt('a.test', new Error('db down'))
+      ).rejects.toMatchObject({ statusCode: 503 })
+      vi.mocked(nip98.validateEvent).mockReset().mockResolvedValue(true)
+    })
+  })
+
   describe('NIP98_ALLOW_LAN_ORIGINS (Umbrel opened locally)', () => {
     afterEach(() => {
       vi.unstubAllEnvs()
@@ -347,15 +443,12 @@ describe('validateNip98', () => {
       '10.0.0.5:2288',
       '172.20.0.3:2288',
       'localhost:2288'
-    ])(
-      'accepts a token signed for %s when enabled',
-      async host => {
-        vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
-        await expect(
-          signInAt(`http://${host}/api/jwt`, host)
-        ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
-      }
-    )
+    ])('accepts a token signed for %s when enabled', async host => {
+      vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+      await expect(
+        signInAt(`http://${host}/api/jwt`, host)
+      ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
+    })
 
     it('still accepts the configured endpoint when enabled', async () => {
       vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')

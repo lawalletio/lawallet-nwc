@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto'
 import { nip98, NostrEvent } from 'nostr-tools'
 import { resolveConfiguredApiUrl } from '@/lib/public-url'
-import { isLocalHost } from '@/lib/public-url-utils'
+import {
+  isLocalHost,
+  mayTrustRequestHost,
+  platformOrigins
+} from '@/lib/public-url-utils'
+import { ApiError } from '@/types/server/errors'
 
 /**
  * Server-side NIP-98 token validation.
@@ -69,37 +74,58 @@ function requestOrigins(request: Request): string[] {
  * Candidate public origins for the signed `u` tag.
  *
  * NIP-98 requires the `u` tag to equal the absolute request URL. When the
- * admin has configured `endpoint` (this instance's true public URL) that is
- * the **only** accepted origin: `Host` / `X-Forwarded-*` are client-supplied
- * wherever the app is reachable without a header-rewriting proxy, so trusting
- * them would accept a token the user signed for another site.
+ * operator has configured this instance's true public URL (the `endpoint`
+ * setting, else `PUBLIC_URL`) that is the **only** accepted origin: `Host` /
+ * `X-Forwarded-*` are client-supplied wherever the app is reachable without a
+ * header-rewriting proxy, so trusting them would accept a token the user
+ * signed for another site.
  *
  * The opt-in exception is `NIP98_ALLOW_LAN_ORIGINS=true`, set by the home-node
- * packages (Umbrel): request origins on a LAN host (`umbrel.local:2288`,
- * `192.168.x.x`) are accepted next to the endpoint, so the app keeps working
- * when opened locally after a public domain is configured. Read from
- * `process.env` rather than `getConfig()` because many route tests stub the
- * whole config object.
+ * packages (Umbrel, Start9): request origins on a LAN host
+ * (`umbrel.local:2288`, `192.168.x.x`) are accepted next to the configured
+ * URL, so the app keeps working when opened locally after a public domain is
+ * configured. Read from `process.env` rather than `getConfig()` because many
+ * route tests stub the whole config object.
  *
- * Without a configured endpoint the instance has no other notion of its own
- * URL, so the request headers are used — the fresh-install / local-dev path.
+ * Without a configured URL the instance has no other notion of its own
+ * address. Outside production the request headers are used — the local-dev
+ * path. In production they are not: what is left is the URLs the hosting
+ * platform assigned (`platformOrigins`, Vercel) and the LAN origins of a
+ * home-node install; with neither, the token is refused until `PUBLIC_URL` or
+ * `endpoint` is set.
  */
 async function resolveCandidateOrigins(request: Request): Promise<Set<string>> {
   let configured: string | null = null
   try {
     configured = await resolveConfiguredApiUrl()
-  } catch {
-    // Settings unavailable (e.g. fresh install or unit context) — fall back to
-    // the request headers below.
+  } catch (cause) {
+    // Settings unavailable. Outside production (fresh install, unit context)
+    // the request headers stand in below. In production that would trust a
+    // client-supplied Host for as long as the database is down, so the outage
+    // is reported as one.
+    if (!mayTrustRequestHost()) {
+      throw new ApiError('Could not read instance settings', {
+        statusCode: 503,
+        code: 'SERVICE_UNAVAILABLE',
+        cause
+      })
+    }
   }
 
-  if (!configured) return new Set(requestOrigins(request))
+  if (!configured && mayTrustRequestHost()) {
+    return new Set(requestOrigins(request))
+  }
 
-  const origins = new Set([configured])
+  const origins = new Set(configured ? [configured] : platformOrigins())
   if (process.env.NIP98_ALLOW_LAN_ORIGINS === 'true') {
     for (const origin of requestOrigins(request)) {
       if (isLanHostname(new URL(origin).hostname)) origins.add(origin)
     }
+  }
+  if (origins.size === 0) {
+    throw new Error(
+      'This instance has no public URL configured. Set PUBLIC_URL or the endpoint setting.'
+    )
   }
   return origins
 }

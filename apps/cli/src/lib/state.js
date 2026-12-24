@@ -136,6 +136,10 @@ export async function writeRootEnvFile(repoRoot, state) {
     `OPENAPI_PORT=${state.services.openapi.port}`,
     `OPENAPI_SERVER_URL=${state.app.url}`,
     `NODE_ENV=production`,
+    // The CLI does not know a public address. Until the operator sets
+    // PUBLIC_URL or the `endpoint` setting, Nostr sign-in works on this
+    // machine and its local network only.
+    `NIP98_ALLOW_LAN_ORIGINS=true`,
     `JWT_SECRET=${state.jwtSecret}`,
     // Older install states predate the key vault; omit rather than write an
     // empty value so passkey signup reports "not configured" cleanly.
@@ -162,6 +166,7 @@ export async function writeNativeEnvFile(repoRoot, state) {
       ? [`NWC_VAULT_SECRET="${state.nwcVaultSecret}"`]
       : []),
     'NODE_ENV="production"',
+    'NIP98_ALLOW_LAN_ORIGINS="true"',
     `PORT="${state.app.port}"`
   ].join('\n')
 

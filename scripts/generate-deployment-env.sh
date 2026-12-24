@@ -113,6 +113,13 @@ POSTGRES_PASSWORD=$postgres_password
 # Web authentication
 JWT_SECRET=$jwt_secret
 
+# The address people open this instance at, e.g. https://wallet.example.com.
+# Until this or the \`endpoint\` setting is set, Nostr sign-in and email magic
+# links are refused. For a LAN-only install set NIP98_ALLOW_LAN_ORIGINS=true
+# instead.
+PUBLIC_URL=
+NIP98_ALLOW_LAN_ORIGINS=
+
 # Optional user-key vault. Independent from the NWC vault.
 KEY_VAULT_SECRET=$key_vault_secret
 KEY_VAULT_SECRET_PREVIOUS=
@@ -157,6 +164,10 @@ cat >"$web_file" <<EOF
 DATABASE_URL=REPLACE_WITH_POSTGRES_CONNECTION_STRING
 NODE_ENV=production
 JWT_SECRET=$jwt_secret
+# The https:// address of the web app. Vercel supplies its own; elsewhere,
+# Nostr sign-in and email magic links are refused until this or the
+# \`endpoint\` setting is set.
+PUBLIC_URL=
 KEY_VAULT_SECRET=$key_vault_secret
 KEY_VAULT_SECRET_PREVIOUS=
 NWC_VAULT_SECRET=$nwc_vault_secret

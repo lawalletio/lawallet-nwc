@@ -76,7 +76,8 @@ const UMBREL_PERSISTED_SECRET_CONTRACT = {
     },
     {
       // Without it, Nostr sign-in breaks at umbrel.local:2288 as soon as a
-      // public domain is configured (getumbrel/umbrel-apps#5801).
+      // public domain is configured (getumbrel/umbrel-apps#5801) — and, with
+      // no public URL configured at all, it is the only origin web accepts.
       value: 'NIP98_ALLOW_LAN_ORIGINS: "true"',
       expected: 1,
       label: 'must accept the local Umbrel address for NIP-98 sign-in'
@@ -165,7 +166,8 @@ const START9_SECRET_CONTRACT = [
       },
       {
         // StartOS serves the UI on <name>.local; without this, Nostr sign-in
-        // breaks there once a public endpoint is configured.
+        // breaks there once a public endpoint is configured, and before one
+        // is configured it is the only origin web accepts.
         value: "NIP98_ALLOW_LAN_ORIGINS: 'true'",
         minimum: 1,
         label: 'must accept the LAN address for NIP-98 sign-in'
@@ -271,6 +273,16 @@ for (const [contents, label] of [
     !/\$\{JWT_SECRET:-/.test(contents),
     `${label} must not ship a default JWT_SECRET value`
   )
+  // In production web refuses Nostr sign-in and magic links until it knows
+  // its own address; a Compose file that drops these leaves no way to say it.
+  for (const variable of ['PUBLIC_URL', 'NIP98_ALLOW_LAN_ORIGINS']) {
+    requireOccurrences(
+      contents,
+      `${variable}: \${${variable}:-}`,
+      1,
+      `${label} must pass ${variable} through to web`
+    )
+  }
 }
 
 // The Umbrel package lives in lawalletio/umbrel-app-store and is only ever
@@ -436,6 +448,19 @@ requireOccurrences(
   1,
   'CLI state must write the NWC vault key'
 )
+// The installer knows no public address, so a fresh install can only sign in
+// through the LAN opt-in. Both env files it writes must carry it.
+requireOccurrences(
+  cliState,
+  'NIP98_ALLOW_LAN_ORIGINS=',
+  2,
+  'CLI state must let a fresh install sign in on its local address'
+)
+requireMatch(
+  netlify,
+  /^\s*PUBLIC_URL\s*=/m,
+  'Netlify template must prompt for PUBLIC_URL'
+)
 requireMatch(
   devBootstrap,
   /NWC_VAULT_SECRET:\s*[\s\S]*randomBytes\(48\)/,
@@ -455,6 +480,8 @@ for (const variable of [
   'WEB_ORIGIN',
   'LISTENER_AUTH_SECRET',
   'LISTENER_REQUEST_AUTH_SECRET',
+  'PUBLIC_URL',
+  'NIP98_ALLOW_LAN_ORIGINS',
   // Optional tunables — documented so operators can find their defaults.
   'ZAP_SETTLE_MAX_INTERVAL_MS',
   'DATA_RETENTION_DAYS'

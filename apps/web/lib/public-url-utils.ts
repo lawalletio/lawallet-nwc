@@ -18,6 +18,31 @@ export function isLocalHost(host: string): boolean {
 }
 
 /**
+ * Whether the request's own `Host` may stand in for an unconfigured public
+ * URL. Never in production: the header is client-supplied wherever the app is
+ * reachable without a header-rewriting proxy.
+ */
+export function mayTrustRequestHost(): boolean {
+  return process.env.NODE_ENV !== 'production'
+}
+
+/**
+ * Origins the hosting platform itself assigns to this deployment — on Vercel,
+ * its system variables (production domain, branch alias, deployment URL). The
+ * client cannot set them, so they are as trustworthy as configuration. Empty
+ * on every other host.
+ */
+export function platformOrigins(): string[] {
+  return [
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_URL
+  ]
+    .filter((host): host is string => Boolean(host))
+    .map(host => `https://${host.toLowerCase()}`)
+}
+
+/**
  * Normalizes the configured `domain` into a host string, lowercasing and
  * trimming it. Returns `''` when `domain` is missing.
  */
