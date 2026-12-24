@@ -1,7 +1,5 @@
 import { validateNip98 } from '@/lib/nip98'
-import { AuthenticationError, AuthorizationError } from '@/types/server/errors'
-import { Role, hasRole } from '@/lib/auth/permissions'
-import { resolveRole } from '@/lib/auth/resolve-role'
+import { AuthenticationError } from '@/types/server/errors'
 
 /**
  * Validates NIP-98 authentication only (without checking root permissions)
@@ -17,22 +15,4 @@ export async function validateNip98Auth(request: Request): Promise<string> {
   } catch (error) {
     throw new AuthenticationError()
   }
-}
-
-/**
- * Validates NIP-98 auth and checks that the user has at least the required role.
- * @returns The authenticated pubkey
- */
-export async function validateRoleAuth(
-  request: Request,
-  requiredRole: Role
-): Promise<string> {
-  const pubkey = await validateNip98Auth(request)
-  const role = await resolveRole(pubkey)
-
-  if (!hasRole(role, requiredRole)) {
-    throw new AuthorizationError('Not authorized to access this resource')
-  }
-
-  return pubkey
 }

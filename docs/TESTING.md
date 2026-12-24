@@ -363,7 +363,7 @@ vi.mock('@/lib/logger', () => ({
 Three flavors, all in [auth-helpers.ts](../apps/web/tests/helpers/auth-helpers.ts):
 
 - `mockNip98(pubkey?)` — replaces `validateNip98` with a stub that returns a valid result.
-- `mockAdminAuth(pubkey?)` — replaces both NIP-98 and admin-auth validators.
+- `mockAdminAuth(pubkey?)` — stubs `validateNip98Auth` from `lib/admin-auth`, the helper of the two NIP-98-only routes.
 - `createJwtPayload(overrides)` — builds a payload object for JWT-related assertions.
 
 For route handlers that go through the unified auth chain, mock the function the route calls (`authenticateWithPermission` in most routes, `authenticateWithRole` in some):

@@ -10,9 +10,8 @@ This document explains the JWT flow that currently exists in `lawallet-nwc`.
 The current auth flow works like this:
 
 - **Server-side JWT library** (`lib/jwt.ts`) - Core JWT functions
-- **JWT route helpers** (`lib/jwt-auth.ts`) - Route protection utilities for JWT-only routes
 - **Unified auth helpers** (`lib/auth/unified-auth.ts`) - Accept either NIP-98 or JWT
-- **API endpoints** (`/api/jwt` and `/api/jwt/protected`) - Token creation, validation, and protected examples
+- **API endpoint** (`/api/jwt`) - Token creation and validation
 
 For the other credentials the API accepts (NIP-98 on every request, OAuth tokens for the MCP
 server) and for how passkey and email sign-in end in this same exchange, see
@@ -75,46 +74,7 @@ try {
 
 ### Protecting API routes
 
-#### Option 1: JWT-only protection
-
-```typescript
-import { authenticateJwt } from '@/lib/jwt-auth'
-import { NextRequest, NextResponse } from 'next/server'
-
-export async function GET(request: NextRequest) {
-  const auth = await authenticateJwt(request, {
-    requiredClaims: ['role']
-  })
-
-  return NextResponse.json({
-    userId: auth.payload.userId,
-    role: auth.payload.role
-  })
-}
-```
-
-#### Option 2: Higher-order JWT wrapper
-
-```typescript
-import { withJwtAuth, getUserIdFromRequest } from '@/lib/jwt-auth'
-import { NextResponse } from 'next/server'
-import type { AuthenticatedRequest } from '@/lib/jwt-auth'
-
-async function protectedHandler(request: AuthenticatedRequest) {
-  const userId = getUserIdFromRequest(request)
-
-  return NextResponse.json({
-    message: `Hello user ${userId}`,
-    timestamp: new Date().toISOString()
-  })
-}
-
-export const GET = withJwtAuth(protectedHandler, {
-  requiredClaims: ['role', 'permissions']
-})
-```
-
-#### Option 3: Accept NIP-98 or JWT
+Routes accept either NIP-98 or a JWT through the unified helper:
 
 ```typescript
 import { authenticate } from '@/lib/auth/unified-auth'
@@ -127,31 +87,6 @@ export async function GET(request: Request) {
     role: auth.role,
     method: auth.method
   })
-}
-```
-
-### Working with authenticated JWT requests
-
-```typescript
-import {
-  getUserIdFromRequest,
-  getClaimFromRequest,
-  hasClaim
-} from '@/lib/jwt-auth'
-
-async function handler(request: AuthenticatedRequest) {
-  const userId = getUserIdFromRequest(request)
-  const role = getClaimFromRequest<string>(request, 'role')
-  const permissions = getClaimFromRequest<string[]>(request, 'permissions')
-
-  // hasClaim compares with ===, so it only fits scalar claims
-  if (hasClaim(request, 'role', 'ADMIN')) {
-    // Admin-only logic
-  }
-
-  if (permissions?.includes('cards:write')) {
-    // Write permission logic
-  }
 }
 ```
 
