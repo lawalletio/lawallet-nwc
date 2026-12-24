@@ -206,6 +206,22 @@ describe('NWC card payment transport selection', () => {
     }
   )
 
+  it('keeps a direct payment unknown when its client fails for any other reason', async () => {
+    sdk.constructor.mockImplementationOnce(() => {
+      throw new Error('relay down')
+    })
+    const error = await nwcDriver
+      .payInvoice(
+        CONFIG,
+        { bolt11: INVOICE },
+        operation('b3'.repeat(32), 'DIRECT')
+      )
+      .catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(PaymentOutcomeUnknownError)
+    expect(preFlightRejectionCode(error)).toBeNull()
+  })
+
   it('uses the ready listener exactly once and never constructs a web NWC client', async () => {
     enableListener()
     fetchMock.mockResolvedValueOnce(

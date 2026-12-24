@@ -51,7 +51,8 @@ import {
 
 import {
   resetRelayGuardForTests,
-  type RelayRefusedError
+  type RelayRefusedError,
+  PublicOnlyWebSocket
 } from '@/lib/wallet/relay-guard'
 
 beforeEach(() => {
@@ -189,6 +190,28 @@ describe('getServerNwcClient relay check', () => {
       delete (installed as { constructor?: unknown }).constructor
     }
     expect(built).toEqual([expect.objectContaining({ noProxy: '*' })])
+  })
+
+  it.each(['ws://10.0.0.5', 'ws://[::1]:7777'])(
+    'never dials %s, which needs no lookup',
+    url => {
+      expect(() => new PublicOnlyWebSocket(url)).toThrow('private network')
+    }
+  )
+
+  it('uses the last public addresses when no lookup can be made', async () => {
+    vi.useFakeTimers()
+    const url = nwc('wss://relay.example')
+    const client = await getServerNwcClient(url)
+    await vi.advanceTimersByTimeAsync(60_000)
+    const slow = Array.from({ length: 64 }, (_, i) =>
+      getServerNwcClient(nwc(`wss://slow${i}.example`)).catch(() => {})
+    )
+    const asked = dns.asked
+    expect(await getServerNwcClient(url)).toBe(client)
+    expect(dns.asked).toBe(asked)
+    await vi.advanceTimersByTimeAsync(2000)
+    await Promise.all(slow)
   })
 
   it('asks about a relay once for as long as a passed check is reused', async () => {
