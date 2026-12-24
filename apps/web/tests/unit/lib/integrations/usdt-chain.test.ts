@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
 import {
@@ -47,14 +47,16 @@ function polygon(latest: number, logs: { block: number; usdt: number }[]) {
 }
 
 describe('watchUsdtDeposit', () => {
+  // A first scan is sized from the clock, read after an RPC round trip: with
+  // the real one, a slow machine scans further back than a test expects.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_800_000_000_000 })
+  })
   afterEach(() => {
     vi.useRealTimers()
   })
 
   it('scans from just before the order for USDT transfers into the address', async () => {
-    // The window is computed from the clock after an RPC round trip: freeze
-    // it, or a slow machine scans further back than the test expects.
-    vi.useFakeTimers({ toFake: ['Date'] })
     const calls = polygon(1_000_000, [{ block: 999_990, usdt: 29.3 }])
     // Order placed 60s ago: 2s blocks → ~30 blocks, plus a 2 min margin.
     const watch = await watchUsdtDeposit('polygon', ADDR, Date.now() - 60_000)
