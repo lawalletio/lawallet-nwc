@@ -1,0 +1,54 @@
+name: Changes
+
+# Called by ci.yml and e2e.yml. Says whether a pull request touches anything
+# besides documentation, so the jobs that only exercise code can be skipped on
+# a docs-only pull request. Those jobs run unless this workflow answers
+# `code=false`: a push to main, a manual run, a diff that cannot be computed
+# and a failure of this job all leave them running.
+on:
+  workflow_call:
+    outputs:
+      code:
+        description: "'false' only when every changed file is documentation"
+        value: ${{ jobs.classify.outputs.code }}
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: Classify
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as its merge commit. Its first
+          # parent is the base branch, so two commits are enough to diff.
+          fetch-depth: 2
+      - id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          code=true
+          # --no-renames lists both sides of a move, so moving a source file
+          # into docs/ still counts as a code change.
+          if [ "$EVENT_NAME" = pull_request ] &&
+            git rev-parse -q --verify 'HEAD^2' >/dev/null &&
+            files="$(git diff --name-only --no-renames 'HEAD^1' HEAD)" &&
+            [ -n "$files" ]; then
+            code=false
+            while IFS= read -r file; do
+              case "$file" in
+                # The web app bundles the changelogs and its tests read them.
+                docs/changelogs/* | package.json | */package.json) ;;
+                docs/* | apps/docs/* | .claude/* | .agents/*) continue ;;
+                */*) ;;
+                *.md) continue ;;
+              esac
+              echo "code: $file"
+              code=true
+            done <<<"$files"
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
