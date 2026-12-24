@@ -17,6 +17,7 @@
 [![Release](https://img.shields.io/github/v/release/lawalletio/lawallet-nwc?include_prereleases&sort=semver)](https://github.com/lawalletio/lawallet-nwc/releases)
 [![Last Commit](https://img.shields.io/github/last-commit/lawalletio/lawallet-nwc)](https://github.com/lawalletio/lawallet-nwc/commits/main)
 
+[![Status: Pre-Alpha](https://img.shields.io/badge/status-pre--alpha-FBBF24)](./README.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0%2B-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
 [![Node](https://img.shields.io/badge/node-%E2%89%A524.22-339933?logo=node.js&logoColor=white)](./.nvmrc)
@@ -30,10 +31,9 @@
 
 An open-source platform for creating, managing, and serving Lightning Addresses connected via NWC. Built on a progressive self-custody model — users start receiving payments instantly through address aliasing, then upgrade to NWC and eventually self-hosting at their own pace.
 
-> **Status:** stable releases since v1.0.0 (June 2026). The latest version is on
-> the [releases page](https://github.com/lawalletio/lawallet-nwc/releases). Each
+> **Pre-Alpha** — Do not use real funds. Expect breaking changes. Each
 > release's changelog in [`docs/changelogs/`](./docs/changelogs/) lists what
-> changed under "Breaking changes" or "Heads-up before upgrading". The
+> changed under "Breaking changes" or "Heads-up before upgrading", and the
 > [roadmap](https://docs.lawallet.io/docs/roadmap) says what is built and what
 > is not. The software comes with no warranty ([MIT](./LICENSE)).
 
