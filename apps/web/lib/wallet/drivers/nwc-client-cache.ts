@@ -1,7 +1,10 @@
-import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
 import type { NWCClient as NWCClientT } from '@getalby/sdk'
-import { isPrivateNetworkAddress } from '@/lib/proxy/lnurl'
+import {
+  assertPublicRelays,
+  privateRelaysAllowed,
+  PublicOnlyWebSocket,
+  RelayRefusedError
+} from '@/lib/wallet/relay-guard'
 
 type SdkModule = typeof import('@getalby/sdk')
 
@@ -20,109 +23,6 @@ const clientCreations = new Map<string, Promise<NWCClientT>>()
 function loadSdk(): Promise<SdkModule> {
   if (!sdkPromise) sdkPromise = import('@getalby/sdk')
   return sdkPromise
-}
-
-const RELAY_LOOKUP_TIMEOUT_MS = 5000
-// Real connection strings name one to three relays.
-const MAX_RELAY_HOSTS = 5
-const MAX_PENDING_LOOKUPS = 32
-
-/**
- * Lookups still running, by host. `dns.lookup` cannot be cancelled and runs on
- * a four-thread pool the whole process shares, so a lookup outlives the
- * deadline of whoever asked for it. It stays here until it settles: a retry
- * joins it instead of queueing another, and past the cap a new name is refused
- * rather than piled up behind slow ones.
- *
- * ponytail: one cap for every wallet. Enough slow names from one owner make
- * other new wallets wait for the queue to drain (existing connections are not
- * touched); a per-owner share is the upgrade if that is ever abused.
- */
-const pendingLookups = new Map<string, Promise<string[]>>()
-
-function resolveRelayHost(host: string): Promise<string[]> {
-  if (isIP(host)) return Promise.resolve([host])
-  let found = pendingLookups.get(host)
-  if (!found) {
-    if (pendingLookups.size >= MAX_PENDING_LOOKUPS) {
-      return Promise.reject(new Error('NWC relay lookup is busy'))
-    }
-    found = lookup(host, { all: true })
-      .then(
-        list => list.map(item => item.address),
-        () => []
-      )
-      .finally(() => pendingLookups.delete(host))
-    pendingLookups.set(host, found)
-  }
-  return found
-}
-
-/**
- * A connection string names its own relays, and whoever adds a wallet picks
- * them. Left unchecked, a relay URL on a private network makes this server
- * open a socket (an HTTP upgrade request, path included) to a host only it can
- * reach. Throws when any relay is, or resolves to, a private address, unless
- * the operator runs a relay there (`NWC_ALLOW_PRIVATE_RELAYS=true`).
- *
- * A name that does not resolve passes: there is nothing to connect to. Whoever
- * owns the names also decides how many there are and how slowly they answer,
- * so the work is bounded: at most MAX_RELAY_HOSTS hosts, resolved once each,
- * together, and a check that outlasts the deadline refuses the wallet.
- *
- * ponytail: check-then-connect, the socket resolves the name again. A relay
- * whose DNS answer changes between the two gets through; closing that needs a
- * pinned lookup inside the relay socket, which the SDK does not expose.
- */
-export async function assertPublicRelays(
-  connectionString: string
-): Promise<void> {
-  if (process.env.NWC_ALLOW_PRIVATE_RELAYS?.trim().toLowerCase() === 'true') {
-    return
-  }
-  let relays: string[]
-  try {
-    relays = new URL(connectionString).searchParams.getAll('relay')
-  } catch {
-    return // not a URL: the SDK rejects it with its own message
-  }
-  const hosts = new Set<string>()
-  for (const relay of relays) {
-    try {
-      hosts.add(new URL(relay).hostname.replace(/^\[|\]$/g, ''))
-    } catch {
-      // not a URL: the SDK skips or rejects it
-    }
-  }
-
-  if (hosts.size > MAX_RELAY_HOSTS) {
-    throw new Error(
-      `NWC connection string names more than ${MAX_RELAY_HOSTS} relays.`
-    )
-  }
-
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const refused = await Promise.race([
-    Promise.all(
-      [...hosts].map(host =>
-        resolveRelayHost(host).then(addresses =>
-          addresses.some(isPrivateNetworkAddress) ? host : null
-        )
-      )
-    ).then(found => found.find(Boolean) ?? null),
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error('NWC relay lookup timed out')),
-        RELAY_LOOKUP_TIMEOUT_MS
-      )
-    })
-  ]).finally(() => clearTimeout(timer))
-
-  if (refused) {
-    throw new Error(
-      `NWC relay ${refused} is on a private network. Set NWC_ALLOW_PRIVATE_RELAYS=true if you run a relay there.`
-    )
-  }
 }
 
 /**
@@ -149,6 +49,18 @@ export async function isNip47WalletError(error: unknown): Promise<boolean> {
 export async function getServerNwcClient(
   connectionString: string
 ): Promise<NWCClientT> {
+  // Before every use, cached client or not: a relay name that passed once may
+  // point somewhere else now. A passed check is reused for 30 s.
+  try {
+    await assertPublicRelays(connectionString)
+  } catch (error) {
+    // Sockets already open to a relay that is private now must not stay.
+    if (error instanceof RelayRefusedError && error.reason === 'private') {
+      closeServerNwcClient(connectionString)
+    }
+    throw error
+  }
+
   const cached = clients.get(connectionString)
   if (cached) {
     clients.delete(connectionString)
@@ -159,12 +71,12 @@ export async function getServerNwcClient(
   const pending = clientCreations.get(connectionString)
   if (pending) return pending
 
-  const creation = assertPublicRelays(connectionString)
-    .then(loadSdk)
+  const creation = loadSdk()
     .then(({ NWCClient }) => {
       const existing = clients.get(connectionString)
       if (existing) return existing
       const client = new NWCClient({ nostrWalletConnectUrl: connectionString })
+      if (!privateRelaysAllowed()) pinRelaySockets(client)
       clients.set(connectionString, client)
       if (clients.size > MAX_CACHED_NWC_CLIENTS) {
         closeServerNwcClient(clients.keys().next().value!)
@@ -178,6 +90,28 @@ export async function getServerNwcClient(
     })
   clientCreations.set(connectionString, creation)
   return creation
+}
+
+/**
+ * Makes every relay socket of this client a `PublicOnlyWebSocket`. The SDK
+ * builds its relays itself and takes no option for the socket class, but each
+ * relay goes into `pool.relays` before it connects and opens its socket with
+ * its own `_WebSocket`, so the class is swapped on the way in.
+ *
+ * A pool of another shape is left alone (the check above still runs before
+ * every use). `relay-guard-sdk.test.ts` runs the real SDK and fails when an
+ * upgrade stops this from working.
+ */
+function pinRelaySockets(client: NWCClientT): void {
+  const pool = (client as unknown as { pool?: { relays?: unknown } }).pool
+  if (!(pool?.relays instanceof Map)) return
+  const relays = new Map<string, { _WebSocket: unknown }>()
+  const add = relays.set.bind(relays)
+  relays.set = (url, relay) => {
+    relay._WebSocket = PublicOnlyWebSocket
+    return add(url, relay)
+  }
+  pool.relays = relays
 }
 
 /**
