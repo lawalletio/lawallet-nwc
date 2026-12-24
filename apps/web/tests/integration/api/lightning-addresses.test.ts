@@ -298,14 +298,21 @@ describe('GET /api/lightning-addresses paging', () => {
     expect(listArgs().skip).toBeUndefined()
     expect(listArgs().where.AND).toHaveLength(2)
     expect(listArgs().where.AND[0].OR).toHaveLength(2)
+    // The first sort column bounds the scan: past the primary addresses,
+    // only the others are left.
     expect(listArgs().where.AND[1]).toEqual({
-      OR: [
-        { AND: [{ isPrimary: false }, { createdAt: { lt: CREATED_AT } }] },
+      AND: [
+        { isPrimary: false },
         {
-          AND: [
-            { isPrimary: false },
-            { createdAt: CREATED_AT },
-            { username: { lt: 'bob' } }
+          OR: [
+            { AND: [{ isPrimary: false }, { createdAt: { lt: CREATED_AT } }] },
+            {
+              AND: [
+                { isPrimary: false },
+                { createdAt: CREATED_AT },
+                { username: { lt: 'bob' } }
+              ]
+            }
           ]
         }
       ]
