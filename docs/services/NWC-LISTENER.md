@@ -439,10 +439,19 @@ Responses use one flat contract:
 | ------------------------- | ---- | ---------------------------------------------------- | --------------------- |
 | `succeeded`               | 200  | Verified preimage, terminal success                  | no                    |
 | `pending` / `unknown`     | 202  | NWC publication may have happened; reconcile this ID | **no**                |
-| `rejected`                | 422  | Wallet rejection, terminal                           | **no**                |
+| `rejected`                | 422  | The wallet answered an error; the journal keeps it   | **no**                |
 | `not_started`             | 503  | Listener definitively did not invoke NWC             | **yes**               |
 | `request_conflict`        | 409  | ID belongs to another payload                        | **no**                |
 | `request_not_found` (GET) | 404  | No durable journal row                               | n/a                   |
+
+`rejected` says what the wallet answered, not that nothing was paid: a wallet
+can report `PAYMENT_FAILED` while the HTLC is still in flight and settle
+afterwards. For a card, web closes the attempt only when `walletErrorCode` is
+one that proves nothing was sent (`PRE_FLIGHT_REJECTIONS` in
+`apps/web/lib/wallet/payment-outcome.ts`). Any other error leaves it `UNKNOWN`,
+and the card pays nothing else, until the wallet itself answers a
+`lookup_invoice` or a `payment_sent` event brings the preimage. That lookup
+runs when the same payment is retried or the card is tapped again.
 
 Network timeout/reset after POST, an unparseable response, and any unexpected
 listener response are ambiguous from web's perspective: it must keep the

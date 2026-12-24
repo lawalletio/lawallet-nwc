@@ -46,7 +46,10 @@ import {
   resolveListenerBridge
 } from '@/lib/wallet/drivers/listener-transport'
 import { nwcWalletCanSend } from '@/lib/wallet/nwc-send-capability'
-import { preFlightRejectionCode } from '@/lib/wallet/payment-outcome'
+import {
+  isPreFlightCode,
+  preFlightRejectionCode
+} from '@/lib/wallet/payment-outcome'
 import { probeCardBalanceMsats } from '@/lib/card-payments/balance-probe'
 import { derivePrimaryWallet } from '@/lib/wallet/primary-wallet'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -360,10 +363,13 @@ async function resumeAttempt(
         'NWC'
       )
     }
-    if (result.status === 'rejected') {
+    if (
+      result.status === 'rejected' &&
+      isPreFlightCode(result.error?.walletErrorCode)
+    ) {
       const transitioned = await rejectCardPaymentAttempt(
         attempt.id,
-        stableErrorCode(result.error?.walletErrorCode ?? result.error?.code),
+        stableErrorCode(result.error?.walletErrorCode),
         'LISTENER'
       )
       if (transitioned) recordFailure(attempt, 'NWC', result.error?.message)
@@ -373,15 +379,23 @@ async function resumeAttempt(
     }
     const transitioned = await markCardPaymentUnknown(
       attempt.id,
-      stableErrorCode(result.error?.code ?? 'LISTENER_PAYMENT_PENDING'),
+      stableErrorCode(
+        result.error?.walletErrorCode ??
+          result.error?.code ??
+          'LISTENER_PAYMENT_PENDING'
+      ),
       'LISTENER'
     )
+    if (!transitioned) return responseFromCurrentAttempt(attempt.id)
     // `not_started` is only safe for the first foreground POST. Once an
     // attempt has been pinned to LISTENER, a missing journal can never cause a
     // second transport to publish the invoice.
-    return transitioned
-      ? ludError('Payment outcome is still being resolved', true)
-      : responseFromCurrentAttempt(attempt.id)
+    if (result.status !== 'rejected') {
+      return ludError('Payment outcome is still being resolved', true)
+    }
+    // Any other wallet error may have come while the HTLC was still in flight,
+    // and the listener's journal keeps that answer for good: only the wallet
+    // can say what happened. The lookup below asks it and publishes nothing.
   }
 
   const inFlight = getInFlightDirectPayment(attempt.requestId)
@@ -411,7 +425,7 @@ async function resumeAttempt(
       const transitioned = await rejectCardPaymentAttempt(
         attempt.id,
         'LOOKUP_REJECTED',
-        'DIRECT'
+        attempt.transport
       )
       if (transitioned)
         recordFailure(attempt, wallet.type, 'Wallet lookup rejected payment')
@@ -419,11 +433,18 @@ async function resumeAttempt(
         ? ludError('Payment was rejected by the wallet')
         : responseFromCurrentAttempt(attempt.id)
     }
-    if (result) return handleSuccess(attempt, result, wallet.type)
+    if (result) {
+      return handleSuccess(
+        attempt,
+        // The transport that paid, not the one this lookup went through.
+        { ...result, transport: attempt.transport },
+        wallet.type
+      )
+    }
   } catch (error) {
     logger.warn(
       { err: error, requestId: attempt.requestId },
-      'Direct card payment reconciliation failed'
+      'Card payment lookup failed'
     )
   }
   return ludError('Payment outcome is still being resolved', true)
@@ -490,7 +511,6 @@ async function handleDispatchError(
   // until a lookup settles them.
   const ambiguous =
     error instanceof PaymentRejectedError &&
-    error.transport === 'DIRECT' &&
     preFlightRejectionCode(error) === null
   if (error instanceof PaymentRejectedError && !ambiguous) {
     const transitioned = await rejectCardPaymentAttempt(
@@ -513,10 +533,9 @@ async function handleDispatchError(
 
   const outcomeUnknown =
     ambiguous || error instanceof PaymentOutcomeUnknownError
-  const transport = ambiguous
-    ? 'DIRECT'
-    : error instanceof PaymentOutcomeUnknownError
-      ? error.transport
+  const transport =
+    ambiguous || error instanceof PaymentOutcomeUnknownError
+      ? (error.transport ?? attempt.transport)
       : attempt.transport
   const transitioned = await markCardPaymentUnknown(
     attempt.id,

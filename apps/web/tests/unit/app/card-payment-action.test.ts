@@ -465,6 +465,114 @@ describe('card payment callback action', () => {
     expect(mocks.reconcileDirect).not.toHaveBeenCalled()
   })
 
+  describe('an attempt the listener keeps as rejected', () => {
+    const existing = attempt({ transport: 'LISTENER', status: 'UNKNOWN' })
+    const journalSays = (walletErrorCode?: string) =>
+      mocks.getListenerPayment.mockResolvedValue({
+        ok: false,
+        status: 'rejected',
+        requestId: existing.requestId,
+        error: {
+          code: 'wallet_error',
+          message: 'wallet said no',
+          walletErrorCode
+        }
+      })
+
+    beforeEach(() => {
+      mocks.claim.mockResolvedValue({ outcome: 'EXISTING', attempt: existing })
+      mocks.findWallet.mockResolvedValue({
+        id: 'wallet-1',
+        type: 'NWC',
+        config: {}
+      })
+    })
+
+    it('rejects on a pre-flight code without asking the wallet', async () => {
+      journalSays('INSUFFICIENT_BALANCE')
+
+      const response = await pay(request(), card, 7)
+
+      expect(await responseBody(response)).toMatchObject({
+        reason: 'Payment was rejected by the wallet'
+      })
+      expect(mocks.reject).toHaveBeenCalledWith(
+        existing.id,
+        'INSUFFICIENT_BALANCE',
+        'LISTENER'
+      )
+      expect(mocks.reconcileDirect).not.toHaveBeenCalled()
+    })
+
+    it.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
+      'keeps waiting on %s while the wallet cannot say what happened',
+      async code => {
+        journalSays(code)
+
+        const response = await pay(request(), card, 7)
+
+        expect(await responseBody(response)).toMatchObject({
+          reason: 'Payment outcome is still being resolved'
+        })
+        expect(response.headers.get('Retry-After')).toBe('1')
+        expect(mocks.reconcileDirect).toHaveBeenCalledOnce()
+        expect(mocks.reject).not.toHaveBeenCalled()
+        expect(mocks.driverPay).not.toHaveBeenCalled()
+        expect(mocks.submitListenerPayment).not.toHaveBeenCalled()
+      }
+    )
+
+    it('rejects once the wallet lookup says the payment failed', async () => {
+      journalSays('PAYMENT_FAILED')
+      mocks.reconcileDirect.mockResolvedValue('rejected')
+
+      const response = await pay(request(), card, 7)
+
+      expect(await responseBody(response)).toMatchObject({
+        reason: 'Payment was rejected by the wallet'
+      })
+      expect(mocks.reject).toHaveBeenCalledWith(
+        existing.id,
+        'LOOKUP_REJECTED',
+        'LISTENER'
+      )
+    })
+
+    it('settles once the wallet lookup proves the payment went through', async () => {
+      journalSays('PAYMENT_FAILED')
+      mocks.reconcileDirect.mockResolvedValue({
+        preimage: '03'.repeat(32),
+        feesPaidSats: 0,
+        feesPaidMsats: 0,
+        transport: 'DIRECT'
+      })
+
+      const response = await pay(request(), card, 7)
+
+      expect(await responseBody(response)).toEqual({ status: 'OK' })
+      // The row is matched by transport: the lookup's own would match nothing.
+      expect(mocks.succeed).toHaveBeenCalledWith(
+        existing,
+        expect.objectContaining({
+          preimage: '03'.repeat(32),
+          transport: 'LISTENER'
+        }),
+        'LISTENER'
+      )
+    })
+
+    it('answers from the row when another request settled it first', async () => {
+      journalSays('PAYMENT_FAILED')
+      mocks.markUnknown.mockResolvedValue(false)
+      mocks.findAttempt.mockResolvedValue({ status: 'SUCCEEDED' })
+
+      const response = await pay(request(), card, 7)
+
+      expect(await responseBody(response)).toEqual({ status: 'OK' })
+      expect(mocks.reconcileDirect).not.toHaveBeenCalled()
+    })
+  })
+
   it('resumes a pending DIRECT attempt through lookup_invoice without publishing again', async () => {
     const existing = attempt({ transport: 'DIRECT' })
     mocks.claim.mockResolvedValue({ outcome: 'EXISTING', attempt: existing })
@@ -763,15 +871,21 @@ describe('card payment callback action', () => {
 
   // The wallet's own error reply only proves nothing left it for the
   // pre-flight codes; on anything else the HTLC may still be in flight.
-  it.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
-    'keeps a DIRECT wallet error %s unknown, so the card cannot pay twice',
-    async code => {
-      const created = attempt()
+  it.each(
+    (['DIRECT', 'LISTENER'] as const).flatMap(transport =>
+      ['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined].map(
+        code => [transport, code] as const
+      )
+    )
+  )(
+    'keeps a %s wallet error %s unknown, so the card cannot pay twice',
+    async (transport, code) => {
+      const created = attempt({ transport })
       mocks.claim.mockResolvedValue({ outcome: 'CREATED', attempt: created })
       mocks.driverPay.mockRejectedValue(
         new PaymentRejectedError('NWC wallet rejected payment', {
           code,
-          transport: 'DIRECT'
+          transport
         })
       )
 
@@ -785,35 +899,38 @@ describe('card payment callback action', () => {
       expect(mocks.markUnknown).toHaveBeenCalledWith(
         created.id,
         'PAYMENT_OUTCOME_UNKNOWN',
-        'DIRECT'
+        transport
       )
       expect(mocks.reportError).not.toHaveBeenCalled()
     }
   )
 
-  it('rejects the attempt on a DIRECT pre-flight error', async () => {
-    const created = attempt()
-    mocks.claim.mockResolvedValue({ outcome: 'CREATED', attempt: created })
-    mocks.driverPay.mockRejectedValue(
-      new PaymentRejectedError('NWC wallet rejected payment', {
-        code: 'INSUFFICIENT_BALANCE',
-        transport: 'DIRECT'
+  it.each(['DIRECT', 'LISTENER'] as const)(
+    'rejects the attempt on a %s pre-flight error',
+    async transport => {
+      const created = attempt({ transport })
+      mocks.claim.mockResolvedValue({ outcome: 'CREATED', attempt: created })
+      mocks.driverPay.mockRejectedValue(
+        new PaymentRejectedError('NWC wallet rejected payment', {
+          code: 'INSUFFICIENT_BALANCE',
+          transport
+        })
+      )
+
+      const response = await pay(request(), card, 7)
+
+      expect(await responseBody(response)).toMatchObject({
+        status: 'ERROR',
+        reason: 'Payment was rejected by the wallet'
       })
-    )
-
-    const response = await pay(request(), card, 7)
-
-    expect(await responseBody(response)).toMatchObject({
-      status: 'ERROR',
-      reason: 'Payment was rejected by the wallet'
-    })
-    expect(mocks.reject).toHaveBeenCalledWith(
-      created.id,
-      'INSUFFICIENT_BALANCE',
-      'DIRECT'
-    )
-    expect(mocks.markUnknown).not.toHaveBeenCalled()
-  })
+      expect(mocks.reject).toHaveBeenCalledWith(
+        created.id,
+        'INSUFFICIENT_BALANCE',
+        transport
+      )
+      expect(mocks.markUnknown).not.toHaveBeenCalled()
+    }
+  )
 
   describe('balance read alongside the payment', () => {
     const paid = {
@@ -909,7 +1026,9 @@ describe('card payment callback action', () => {
     ])(
       'waits for the wallet when the balance %s the invoice',
       async (_label, balanceMsats) => {
-        const rejection = new PaymentRejectedError('insufficient balance')
+        const rejection = new PaymentRejectedError('insufficient balance', {
+          code: 'INSUFFICIENT_BALANCE'
+        })
         mocks.driverPay.mockRejectedValue(rejection)
         mocks.probeBalance.mockResolvedValue(balanceMsats)
 

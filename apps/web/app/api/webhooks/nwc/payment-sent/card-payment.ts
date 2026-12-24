@@ -3,7 +3,10 @@ import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
-import { succeedCardPaymentAttempt } from '@/lib/card-payments/lifecycle'
+import {
+  preimageMatchesPaymentHash,
+  succeedCardPaymentAttempt
+} from '@/lib/card-payments/lifecycle'
 import { reportSettledAfterRejection } from '@/lib/card-payments/late-proof'
 import { msatsToSats, type PaymentSentEvent } from '../shared'
 
@@ -41,50 +44,55 @@ export async function settleFromPaymentSent(
     return
   }
 
-  try {
-    const transitioned = await succeedCardPaymentAttempt(
-      attempt,
-      {
-        preimage: event.payment.preimage,
-        feesPaidSats: msatsToSats(event.payment.feesPaidMsats),
-        feesPaidMsats: event.payment.feesPaidMsats ?? 0
-      },
-      attempt.transport
-    )
-    if (!transitioned) return
-    if (transitioned === 'after_rejection') {
-      reportSettledAfterRejection(attempt, 'nwc_listener')
-    }
-
-    logger.info(
-      { requestId: attempt.requestId, paymentHash, walletId: event.walletId },
-      'nwc.webhook_card_payment_succeeded'
-    )
-    eventBus.emit({ type: 'cards:updated', timestamp: Date.now() })
-    logActivity.fireAndForget({
-      category: 'CARD',
-      event: ActivityEvent.CARD_PAYMENT,
-      message: `Card payment of ${Number(attempt.amountMsats) / 1000} sats`,
-      metadata: {
-        cardId: attempt.cardId,
-        requestId: attempt.requestId,
-        walletId: attempt.walletId,
-        amountMsats: Number(attempt.amountMsats),
-        amountSats: Number(attempt.amountMsats) / 1000,
-        status: 'success',
-        transport: attempt.transport,
-        bolt11: attempt.bolt11,
-        paymentHash,
-        source: 'nwc_listener'
-      }
-    })
-  } catch (error) {
-    // Invalid/mismatched preimages never resolve the row. A later lookup can
-    // still provide valid proof without republishing the payment.
+  if (
+    !preimageMatchesPaymentHash(event.payment.preimage, attempt.paymentHash)
+  ) {
+    // Never resolves the row. A later lookup can still provide valid proof
+    // without republishing the payment.
     logger.error(
-      { err: error, requestId: attempt.requestId, paymentHash },
+      { requestId: attempt.requestId, paymentHash },
       'nwc.payment_sent_preimage_mismatch'
     )
-    reportError(error, 'nwc-webhook')
+    reportError('nwc.payment_sent_preimage_mismatch', 'nwc-webhook')
+    return
   }
+
+  // A database error here must reach the listener as a 5xx: it keeps the event
+  // and delivers it again. Answering 200 would lose the only proof.
+  const transitioned = await succeedCardPaymentAttempt(
+    attempt,
+    {
+      preimage: event.payment.preimage,
+      feesPaidSats: msatsToSats(event.payment.feesPaidMsats),
+      feesPaidMsats: event.payment.feesPaidMsats ?? 0
+    },
+    attempt.transport
+  )
+  if (!transitioned) return
+  if (transitioned === 'after_rejection') {
+    reportSettledAfterRejection(attempt, 'nwc_listener')
+  }
+
+  logger.info(
+    { requestId: attempt.requestId, paymentHash, walletId: event.walletId },
+    'nwc.webhook_card_payment_succeeded'
+  )
+  eventBus.emit({ type: 'cards:updated', timestamp: Date.now() })
+  logActivity.fireAndForget({
+    category: 'CARD',
+    event: ActivityEvent.CARD_PAYMENT,
+    message: `Card payment of ${Number(attempt.amountMsats) / 1000} sats`,
+    metadata: {
+      cardId: attempt.cardId,
+      requestId: attempt.requestId,
+      walletId: attempt.walletId,
+      amountMsats: Number(attempt.amountMsats),
+      amountSats: Number(attempt.amountMsats) / 1000,
+      status: 'success',
+      transport: attempt.transport,
+      bolt11: attempt.bolt11,
+      paymentHash,
+      source: 'nwc_listener'
+    }
+  })
 }

@@ -42,9 +42,16 @@ export const PRE_FLIGHT_REJECTIONS: ReadonlySet<string> = new Set([
   'RATE_LIMITED'
 ])
 
+const normalizeCode = (code?: string) =>
+  (code ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, '_')
+
+/** True when a wallet's error code proves nothing was sent. */
+export function isPreFlightCode(code?: string): boolean {
+  return PRE_FLIGHT_REJECTIONS.has(normalizeCode(code))
+}
+
 /** The rejection code when `error` proves nothing was sent, else null. */
 export function preFlightRejectionCode(error: unknown): string | null {
   if (!(error instanceof PaymentRejectedError)) return null
-  const code = (error.code ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, '_')
-  return PRE_FLIGHT_REJECTIONS.has(code) ? code : null
+  return isPreFlightCode(error.code) ? normalizeCode(error.code) : null
 }
