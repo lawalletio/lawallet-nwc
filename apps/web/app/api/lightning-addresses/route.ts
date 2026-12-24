@@ -17,9 +17,44 @@ import {
 } from '@/lib/validation/schemas'
 import { createLightningAddressForUser } from '@/lib/wallet/create-address'
 import { deriveEffectiveNwcMode } from '@/lib/wallet/wallet-address-dto'
+import { defineKeyset, escapeLike } from '@/lib/validation/keyset'
+import { normalizeNostrPubkey } from '@/lib/nostr/profile'
+import type { Prisma } from '@/lib/generated/prisma'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
+
+// `isPrimary` can change between two requests, so the cursor carries it:
+// the next page is the rows after the position, wherever its row went.
+// `username` breaks ties so a page boundary never repeats or skips a row.
+const keyset = defineKeyset('addresses', [
+  { field: 'isPrimary', dir: 'desc', type: 'boolean' },
+  { field: 'createdAt', dir: 'desc', type: 'date' },
+  { field: 'username', dir: 'desc', type: 'string' }
+])
+
+/**
+ * The list's search, literal. It also takes back what the admin list shows
+ * and copies: `name@domain` searches the username by `name` (the domain is
+ * this instance's own), and a whole `npub1…` searches the pubkey by its hex.
+ */
+function searchFilter(q?: string): Prisma.LightningAddressWhereInput {
+  if (!q) return {}
+  const username = (text: string): Prisma.LightningAddressWhereInput => ({
+    username: { contains: escapeLike(text), mode: 'insensitive' }
+  })
+  const pubkey = (text: string): Prisma.LightningAddressWhereInput => ({
+    user: { pubkey: { contains: escapeLike(text), mode: 'insensitive' } }
+  })
+
+  // No username holds an `@`: with nothing before it, `q` matches nothing.
+  const name = q.includes('@') && q.split('@')[0]
+  if (name) return username(name)
+  // An `npub1…` that does not decode is plain text like any other.
+  const npub = q.startsWith('npub1') ? normalizeNostrPubkey(q) : null
+  if (npub) return pubkey(npub.pubkey)
+  return { OR: [username(q), pubkey(q)] }
+}
 
 /**
  * GET /api/lightning-addresses
@@ -31,22 +66,19 @@ export const revalidate = 0
  *
  * Without `limit` the whole list comes back as an array (the original
  * contract, kept for existing clients). With `limit` it is one keyset page,
- * `{ items, nextCursor }`; `q` searches the username and the owner's pubkey.
+ * `{ items, nextCursor }`; `q` searches the username and the owner's pubkey
+ * (see `searchFilter`).
  */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticateWithPermission(request, Permission.ADDRESSES_READ)
 
   const { limit, cursor, q } = validateQuery(request.url, listPageQuerySchema)
 
+  const page = keyset.page<Prisma.LightningAddressWhereInput>({ limit, cursor })
+  const search = searchFilter(q)
+
   const rows = await prisma.lightningAddress.findMany({
-    where: q
-      ? {
-          OR: [
-            { username: { contains: q, mode: 'insensitive' } },
-            { user: { pubkey: { contains: q, mode: 'insensitive' } } }
-          ]
-        }
-      : undefined,
+    where: page.after ? { AND: [search, page.after] } : search,
     // Only what the row below reads — never the wallet's encrypted config
     // beyond the `mode` the capability needs.
     select: {
@@ -73,17 +105,13 @@ export const GET = withErrorHandling(async (request: Request) => {
         }
       }
     },
-    // `username` breaks ties so a page boundary never repeats or skips a row.
-    orderBy: [
-      { isPrimary: 'desc' },
-      { createdAt: 'desc' },
-      { username: 'desc' }
-    ],
-    ...(limit ? { take: limit + 1 } : {}),
-    ...(limit && cursor ? { cursor: { username: cursor }, skip: 1 } : {})
+    orderBy: page.orderBy,
+    take: page.take
   })
   // Cut the look-ahead row first: protocols are resolved per row.
-  const addresses = limit ? rows.slice(0, limit) : rows
+  const { items: addresses, nextCursor } = limit
+    ? keyset.cut(rows, limit)
+    : { items: rows, nextCursor: null }
 
   const protocolContext = createAddressProtocolContext()
   const transformed = await Promise.all(
@@ -115,11 +143,7 @@ export const GET = withErrorHandling(async (request: Request) => {
 
   if (!limit) return NextResponse.json(transformed)
 
-  return NextResponse.json({
-    items: transformed,
-    nextCursor:
-      rows.length > limit ? addresses[addresses.length - 1].username : null
-  })
+  return NextResponse.json({ items: transformed, nextCursor })
 })
 
 /**
