@@ -35,8 +35,13 @@ This is separate from the courtesy NWC provisioning service described in
      resubmission the listener answers with `not_started`.
    - The payment is in flight, settled without a provable preimage, or the
      wallet cannot be asked (busy, timeout, listener down): nothing is paid.
+
    While it waits the payment stays in `FORWARDING` and is checked again on the
-   next pass. Every wait except a plain `pending` is logged as a warning.
+   next pass. A wait that follows a lookup is logged as a warning, unless the
+   wallet answered a plain `pending`. An attempt the listener still reports as
+   pending or unknown, with its invoice not yet expired, waits without a lookup
+   and without a log.
+
 6. A successful NIP-57 payment publishes its kind `9735` receipt. Receipt
    retries never repeat the Lightning payment.
 
