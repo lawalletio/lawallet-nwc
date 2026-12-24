@@ -1,5 +1,5 @@
 import { decode } from 'light-bolt11-decoder'
-import bolt11Codec from 'bolt11'
+import { recoverInvoiceNodeKey } from '@/lib/invoice-signature'
 import { CARD_MIN_WITHDRAWABLE_MSATS } from '@/lib/validation/schemas'
 
 /**
@@ -53,38 +53,43 @@ export function parseExactPaymentInvoice(bolt11: string): {
   expiresAt: number
   descriptionHash: string | null
 } {
-  let decoded: ReturnType<typeof bolt11Codec.decode>
+  let decoded: ReturnType<typeof decode>
   try {
-    // This decoder verifies the checksum/signature and optional payee pubkey
-    // binding; light-bolt11-decoder intentionally does not.
-    decoded = decodeVerifiedInvoice(bolt11)
+    // light-bolt11-decoder checks the checksum and reads the fields; the
+    // signature and the optional payee binding are checked by the recovery.
+    recoverInvoiceNodeKey(bolt11)
+    decoded = decode(bolt11)
   } catch {
     throw new Error('Invalid Lightning invoice')
   }
-  const amountMsats = Number(decoded.millisatoshis)
-  const paymentHash = decoded.tagsObject.payment_hash?.toLowerCase() ?? ''
-  const descriptionHash =
-    decoded.tagsObject.purpose_commit_hash?.toLowerCase() ?? null
+  const field = (name: string): unknown => {
+    const section = decoded.sections.find(s => s.name === name)
+    return section && 'value' in section ? section.value : undefined
+  }
+  const hex = (name: string) => {
+    const value = field(name)
+    return typeof value === 'string' ? value.toLowerCase() : null
+  }
+  const amountMsats = Number(field('amount'))
+  const paymentHash = hex('payment_hash') ?? ''
+  const descriptionHash = hex('description_hash')
   if (!Number.isSafeInteger(amountMsats) || amountMsats <= 0) {
     throw new Error('Lightning invoice must contain a positive exact amount')
   }
   if (!/^[0-9a-f]{64}$/.test(paymentHash)) {
     throw new Error('Lightning invoice payment hash is missing or invalid')
   }
-  const expiresAtSeconds = decoded.timeExpireDate
+  // An invoice without an expiry field has no deadline here and is refused.
+  const expiresAtSeconds = Number(field('timestamp')) + Number(field('expiry'))
   if (!Number.isFinite(expiresAtSeconds)) {
     throw new Error('Lightning invoice expiry is missing or invalid')
   }
   return {
     paymentHash,
     amountMsats,
-    expiresAt: expiresAtSeconds! * 1000,
+    expiresAt: expiresAtSeconds * 1000,
     descriptionHash
   }
-}
-
-function decodeVerifiedInvoice(value: string) {
-  return bolt11Codec.decode(value)
 }
 
 export interface CardPaymentInvoice {

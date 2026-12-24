@@ -1,7 +1,7 @@
-import bolt11 from 'bolt11'
 import { prisma } from '@/lib/prisma'
 import { ValidationError } from '@/types/server/errors'
 import { decodeInvoiceFields, normalizeInvoice } from '@/lib/decode-invoice'
+import { recoverInvoiceNodeKey } from '@/lib/invoice-signature'
 
 const AMBOSS_URL = 'https://api.amboss.space/graphql'
 const AMBOSS_NODE_QUERY = `query($pubkey: String!) {
@@ -33,9 +33,9 @@ const walletSelect = { id: true, name: true, type: true, status: true } as const
  * (throws on a forged/corrupt invoice) and the recovered payee node key.
  */
 export function decodeInvoice(invoice: string) {
-  let payeeNodeKey: string | null
+  let payeeNodeKey: string
   try {
-    payeeNodeKey = bolt11.decode(invoice).payeeNodeKey ?? null
+    payeeNodeKey = recoverInvoiceNodeKey(invoice)
   } catch (err) {
     throw new ValidationError(
       `Invalid Lightning invoice: ${err instanceof Error ? err.message : 'undecodable'}`

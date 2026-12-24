@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import crypto from 'node:crypto'
-import b11 from 'bolt11'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 import {
   ExpiredCardPaymentInvoiceError,
   parseCardPaymentInvoice,
@@ -21,24 +21,12 @@ function makeInvoice({
   expirySeconds?: number | null
   ageSeconds?: number
 } = {}): string {
-  const tags: { tagName: string; data: string | number }[] = [
-    { tagName: 'payment_hash', data: crypto.randomBytes(32).toString('hex') },
-    { tagName: 'payment_secret', data: crypto.randomBytes(32).toString('hex') },
-    { tagName: 'description', data: 'card tap' }
-  ]
-  if (expirySeconds !== null) {
-    tags.push({ tagName: 'expire_time', data: expirySeconds })
-  }
-
-  const encoded = b11.encode({
-    satoshis,
-    timestamp: Math.floor(Date.now() / 1000) - ageSeconds,
-    tags
-  })
-
-  const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
-  if (!paymentRequest) throw new Error('failed to sign test invoice')
-  return paymentRequest
+  return signedInvoice({
+    sats: satoshis,
+    expirySeconds,
+    ageSeconds,
+    description: 'card tap'
+  }).bolt11
 }
 
 describe('parseCardPaymentInvoice', () => {
@@ -139,23 +127,12 @@ describe('parseCardPaymentInvoice', () => {
 
 describe('parseExactPaymentInvoice', () => {
   it('validates a signed msat invoice and extracts its description hash', () => {
-    const paymentHash = crypto.randomBytes(32).toString('hex')
     const descriptionHash = crypto.randomBytes(32).toString('hex')
-    const encoded = b11.encode({
-      millisatoshis: '1001',
-      timestamp: Math.floor(Date.now() / 1000),
-      tags: [
-        { tagName: 'payment_hash', data: paymentHash },
-        {
-          tagName: 'payment_secret',
-          data: crypto.randomBytes(32).toString('hex')
-        },
-        { tagName: 'purpose_commit_hash', data: descriptionHash },
-        { tagName: 'expire_time', data: 600 }
-      ]
+    const { bolt11: paymentRequest, paymentHash } = signedInvoice({
+      msats: '1001',
+      expirySeconds: 600,
+      descriptionHash
     })
-    const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
-    if (!paymentRequest) throw new Error('failed to sign test invoice')
 
     expect(parseExactPaymentInvoice(paymentRequest)).toEqual({
       paymentHash,
