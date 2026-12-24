@@ -163,7 +163,7 @@ registry.registerPath({
 })
 
 registry.registerPath({
-  // Not public: the handler calls `validateAdminAuth` (NIP-98 only, ADMIN),
+  // Not public: the handler calls `validateRoleAuth` (NIP-98 only, ADMIN),
   // so it accepts no Bearer JWT.
   ...withRole('ADMIN'),
   method: 'get',
