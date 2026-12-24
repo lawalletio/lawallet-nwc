@@ -74,7 +74,6 @@ Protected routes use helpers in `lib/auth/unified-auth.ts`:
 
 - `authenticateWithRole(req, Role.OPERATOR)` — requires the minimum `OPERATOR` role. Returns 403 with `AuthorizationError` if the caller does not qualify.
 - `authenticateWithPermission(req, Permission.CARDS_WRITE)` — performs a granular check against the permission map.
-- `validateRoleAuth(req, Role.ADMIN)` — in `lib/admin-auth.ts`; validates NIP-98 only and requires the given role.
 
 Routes that accept both methods (NIP-98 or JWT) use `lib/auth/unified-auth.ts`, which detects the `Authorization` header and applies the appropriate flow before resolving the role.
 

@@ -8,7 +8,6 @@ import {
 import { registry } from '../registry'
 import { responses } from '../responses'
 import { schemas } from '../schemas'
-import { NIP98 } from '../security'
 
 const TAG = 'Card Designs'
 
@@ -26,14 +25,6 @@ const cardDesignSchema = z
     archivedAt: z.string().datetime().nullable()
   })
   .openapi({ description: 'Card design template.' })
-
-/**
- * `/get/{id}` selects a narrower column set than the other read paths — it
- * predates the archive feature and never returns `archivedAt`.
- */
-const cardDesignSummarySchema = cardDesignSchema
-  .omit({ archivedAt: true })
-  .openapi({ description: 'Card design template (without archive state).' })
 
 registry.registerPath({
   ...withRole('OPERATOR'),
@@ -89,25 +80,6 @@ registry.registerPath({
       z.object({ count: z.number().int().nonnegative() })
     ),
     ...commonErrorResponses
-  }
-})
-
-registry.registerPath({
-  // Not public: the handler calls `validateRoleAuth(request, Role.ADMIN)`,
-  // which is NIP-98 only — so unlike
-  // its sibling read paths it accepts no Bearer JWT.
-  ...withRole('ADMIN'),
-  method: 'get',
-  path: '/api/card-designs/get/{id}',
-  tags: [TAG],
-  summary: 'Get a card design by ID (alternate path).',
-  operationId: 'cardDesigns.getById',
-  security: [{ [NIP98]: [] }],
-  request: { params: schemas.IdParam },
-  responses: {
-    200: inlineJsonResponse('Card design.', cardDesignSummarySchema),
-    ...commonErrorResponses,
-    404: responses.notFound
   }
 })
 

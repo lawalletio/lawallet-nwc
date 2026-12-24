@@ -10,7 +10,6 @@ import {
 import { registry } from '../registry'
 import { responses } from '../responses'
 import { schemas } from '../schemas'
-import { NIP98 } from '../security'
 
 const TAG = 'Lightning Addresses'
 
@@ -158,22 +157,6 @@ registry.registerPath({
         .passthrough()
     ),
     404: responses.notFound,
-    ...commonErrorResponses
-  }
-})
-
-registry.registerPath({
-  // Not public: the handler calls `validateRoleAuth` (NIP-98 only, ADMIN),
-  // so it accepts no Bearer JWT.
-  ...withRole('ADMIN'),
-  method: 'get',
-  path: '/api/lightning-addresses/relays',
-  tags: [TAG],
-  summary: 'List relays advertised for the platform.',
-  operationId: 'lightningAddresses.relays',
-  security: [{ [NIP98]: [] }],
-  responses: {
-    200: inlineJsonResponse('Relay list.', z.array(z.string())),
     ...commonErrorResponses
   }
 })
