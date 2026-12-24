@@ -144,7 +144,7 @@ describe('pinnedRequest', () => {
 
     const response = await pinnedRequest(
       new URL('https://public.example/x'),
-      { address: '93.184.216.34', family: 4 },
+      [{ address: '93.184.216.34', family: 4 }],
       {
         method: 'GET',
         headers: {},
@@ -191,7 +191,7 @@ describe('pinnedRequest', () => {
     await expect(
       pinnedRequest(
         new URL('https://public.example/x'),
-        { address: '93.184.216.34', family: 4 },
+        [{ address: '93.184.216.34', family: 4 }],
         {
           method: 'GET',
           headers: {},
@@ -235,7 +235,7 @@ describe('pinnedRequest', () => {
     await expect(
       pinnedRequest(
         new URL('http://public.example/x'),
-        { address: '93.184.216.34', family: 4 },
+        [{ address: '93.184.216.34', family: 4 }],
         {
           method: 'GET',
           headers: {},
@@ -470,5 +470,35 @@ describe('coupon service', () => {
       message: 'Coupon service URL does not resolve',
       statusCode: 503
     })
+  })
+})
+
+describe('voucher services on this machine, in development', () => {
+  it('pins localhost to the loopback address without a lookup', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    answer(
+      { status: 200, body: '{}' },
+      { status: 200, body: JSON.stringify({ tag: 'other' }) }
+    )
+
+    await fetchVoucherStatus({
+      claimUrl: 'http://localhost:4000/claim',
+      nonce: 'nonce'
+    })
+    await deliverVoucher({
+      nonce: 'nonce',
+      voucherEvent: { id: 'event' },
+      address: 'alice@localhost:4000'
+    }).catch(() => {})
+
+    expect(lookupMock).not.toHaveBeenCalled()
+    expect(requestMock).toHaveBeenCalledTimes(2)
+    for (const [, options] of requestMock.mock.calls) {
+      const pinned = vi.fn()
+      options.lookup('localhost', { all: true }, pinned)
+      expect(pinned).toHaveBeenCalledWith(null, [
+        { address: '127.0.0.1', family: 4 }
+      ])
+    }
   })
 })

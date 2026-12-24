@@ -107,7 +107,10 @@ describe('proxy LNURL network safety', () => {
   })
 
   it('returns an address array when Node requests all lookup results', async () => {
-    const lookup = createPinnedLookup({ address: '1.1.1.1', family: 4 })
+    const lookup = createPinnedLookup([
+      { address: '1.1.1.1', family: 4 },
+      { address: '2606:4700::1', family: 6 }
+    ])
 
     const result = await new Promise<{
       address: string | Array<{ address: string; family: number }>
@@ -120,13 +123,16 @@ describe('proxy LNURL network safety', () => {
     })
 
     expect(result).toEqual({
-      address: [{ address: '1.1.1.1', family: 4 }],
+      address: [
+        { address: '1.1.1.1', family: 4 },
+        { address: '2606:4700::1', family: 6 }
+      ],
       family: undefined
     })
   })
 
   it('returns one address for the classic lookup callback', async () => {
-    const lookup = createPinnedLookup({ address: '1.1.1.1', family: 4 })
+    const lookup = createPinnedLookup([{ address: '1.1.1.1', family: 4 }])
 
     const result = await new Promise<{
       address: string | Array<{ address: string; family: number }>

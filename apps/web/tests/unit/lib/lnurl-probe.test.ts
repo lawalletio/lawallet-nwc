@@ -512,7 +512,40 @@ describe('SSRF guard', () => {
 
     const { checks } =
       await probeLightningAddressCapabilities('admin@example.com')
-    expect(checks.lud16.message).toBe('LUD-16 metadata could not be resolved')
+    expect(checks.lud16.message).toBe(
+      'Lightning address did not return valid JSON'
+    )
+  })
+
+  it.each(['<p>inside</p>', 'null', '"text"'])(
+    'says the same when the callback answers %s instead of an object',
+    async body => {
+      mockFetchSequence([
+        () => payRequest('https://example.com/cb'),
+        () => ({ ok: true, text: async () => body })
+      ])
+
+      await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
+        /^Lightning address callback did not return valid JSON$/
+      )
+    }
+  )
+
+  it('refuses an answer with a content-encoding, once, and logs why', async () => {
+    const fetchMock = stubFetch(
+      async () =>
+        ({
+          ok: true,
+          headers: new Headers({ 'content-encoding': 'gzip' }),
+          text: async () => 'gzip bytes'
+        }) as Response
+    )
+
+    await expect(
+      resolveInvoice('admin@example.com', 21, 'probe')
+    ).rejects.toThrow(UNREACHABLE)
+    expect(loggedReason()).toBe('Unrequested content-encoding: gzip')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('refuses a plain-HTTP callback', async () => {
@@ -546,6 +579,14 @@ describe('SSRF guard', () => {
       UNREACHABLE
     )
     expect(loggedReason()).toMatch(/private network/i)
+    // Both the host that was asked for and the hop that failed.
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      {
+        host: 'example.com',
+        err: expect.objectContaining({ failedHost: 'internal.example' })
+      },
+      'Lightning address request failed'
+    )
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 

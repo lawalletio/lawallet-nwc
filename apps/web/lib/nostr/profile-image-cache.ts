@@ -8,6 +8,7 @@ import { prisma } from '@/lib/prisma'
 import { getConfig } from '@/lib/config'
 import type { NostrProfile } from '@/lib/nostr/profile'
 import {
+  isEncoded,
   isPrivateNetworkAddress,
   pinnedRequest,
   type SafeAddress
@@ -19,6 +20,8 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const IMAGE_TIMEOUT_MS = 10_000
 // Image hosts redirect to a CDN; a chain longer than this is not one.
 const MAX_REDIRECTS = 3
+// Across every request of this process: each load can hold MAX_IMAGE_BYTES.
+const MAX_PARALLEL_IMAGES = 6
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -48,32 +51,56 @@ interface PrecacheOptions {
   db?: typeof prisma
 }
 
+let running = 0
+const waiting: (() => void)[] = []
+
+/** Runs `load` once one of the {@link MAX_PARALLEL_IMAGES} slots is free. */
+// ponytail: first come first served, and the queue has no limit of its own
+// (it holds URLs only); share it out per caller if slow hosts ever starve it.
+async function inImageSlot(load: () => Promise<void>): Promise<void> {
+  if (running < MAX_PARALLEL_IMAGES) running++
+  else await new Promise<void>(resolve => waiting.push(resolve))
+  try {
+    await load()
+  } finally {
+    // Hand the slot over, or give it back when nobody waits.
+    const next = waiting.shift()
+    if (next) next()
+    else running--
+  }
+}
+
 export async function precacheProfileImages(
   profile: Pick<NostrProfile, 'npub' | 'picture' | 'banner'>,
   options: PrecacheOptions = {}
 ) {
   const tasks: Promise<void>[] = []
-  if (profile.picture) {
+  const { picture, banner } = profile
+  if (picture) {
     tasks.push(
-      precacheProfileImage(
-        {
-          npub: profile.npub,
-          kind: 'AVATAR',
-          remoteUrl: profile.picture
-        },
-        options
+      inImageSlot(() =>
+        precacheProfileImage(
+          {
+            npub: profile.npub,
+            kind: 'AVATAR',
+            remoteUrl: picture
+          },
+          options
+        )
       )
     )
   }
-  if (profile.banner) {
+  if (banner) {
     tasks.push(
-      precacheProfileImage(
-        {
-          npub: profile.npub,
-          kind: 'COVER',
-          remoteUrl: profile.banner
-        },
-        options
+      inImageSlot(() =>
+        precacheProfileImage(
+          {
+            npub: profile.npub,
+            kind: 'COVER',
+            remoteUrl: banner
+          },
+          options
+        )
       )
     )
   }
@@ -92,6 +119,9 @@ export async function precacheProfileImage(
     const response = await fetchImage(input.remoteUrl)
     if (response.status < 200 || response.status >= 300) {
       throw new Error(`Image fetch failed with ${response.status}`)
+    }
+    if (isEncoded(response.headers)) {
+      throw new Error('Image was sent with a content-encoding')
     }
 
     const contentType = (response.headers['content-type'] ?? '')
@@ -230,7 +260,7 @@ function parseImageUrl(rawUrl: string, base?: URL): URL {
 async function resolveImageHost(
   rawHostname: string,
   timeoutMs: number
-): Promise<SafeAddress> {
+): Promise<SafeAddress[]> {
   const hostname = rawHostname.toLowerCase().replace(/^\[|\]$/g, '')
   const family = isIP(hostname)
   const addresses: SafeAddress[] = family
@@ -251,7 +281,7 @@ async function resolveImageHost(
   ) {
     throw new Error('Private image hosts are not cacheable')
   }
-  return addresses[0]
+  return addresses
 }
 
 function errorMessage(err: unknown): string {

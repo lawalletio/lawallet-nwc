@@ -43,7 +43,7 @@ describe('pinnedRequest on a real socket', () => {
     // `.invalid` never resolves (RFC 6761): only the pin can reach the server.
     const response = await pinnedRequest(
       new URL(`http://pinned.invalid:${port}/x`),
-      { address: '127.0.0.1', family: 4 },
+      [{ address: '127.0.0.1', family: 4 }],
       {
         method: 'GET',
         headers: {},
@@ -69,7 +69,7 @@ describe('pinnedRequest on a real socket', () => {
     const get = (address: string, family: 4 | 6) =>
       pinnedRequest(
         new URL(`http://pinned.invalid:${port}/x`),
-        { address, family },
+        [{ address, family }],
         {
           method: 'GET',
           headers: {},
@@ -83,6 +83,65 @@ describe('pinnedRequest on a real socket', () => {
     // Nothing listens on the IPv6 loopback: this only succeeds by riding the
     // socket the first request left open to the same hostname.
     await expect(get('::1', 6)).rejects.toThrow()
+  })
+
+  it('falls back to the next checked address, and sends the body once', async () => {
+    const bodies: string[] = []
+    const port = await listen(
+      createServer((req, res) => {
+        let body = ''
+        req.on('data', chunk => (body += chunk))
+        req.on('end', () => {
+          bodies.push(body)
+          res.end('ok')
+        })
+      })
+    )
+    const post = (addresses: string[]) =>
+      pinnedRequest(
+        new URL(`http://pinned.invalid:${port}/x`),
+        addresses.map(address => ({
+          address,
+          family: address.includes(':') ? 6 : 4
+        })),
+        {
+          method: 'POST',
+          headers: {},
+          body: 'once',
+          timeoutMs: 5000,
+          maxBytes: 64,
+          label: 'Peer'
+        }
+      )
+
+    // Nothing listens on the IPv6 loopback.
+    await expect(post(['::1', '127.0.0.1'])).resolves.toMatchObject({
+      status: 200
+    })
+    expect(bodies).toEqual(['once'])
+  })
+
+  it('says something when no address can be connected to', async () => {
+    const port = await listen(createServer())
+    await new Promise(resolve => server!.close(resolve))
+    server = undefined
+
+    await expect(
+      pinnedRequest(
+        new URL(`http://pinned.invalid:${port}/x`),
+        [
+          { address: '::1', family: 6 },
+          { address: '127.0.0.1', family: 4 }
+        ],
+        {
+          method: 'GET',
+          headers: {},
+          timeoutMs: 5000,
+          maxBytes: 64,
+          label: 'Peer'
+        }
+      )
+    ).rejects.toThrow('Peer could not be connected to')
   })
 
   it('settles when the peer answers with a protocol switch', async () => {
@@ -100,7 +159,7 @@ describe('pinnedRequest on a real socket', () => {
     await expect(
       pinnedRequest(
         new URL(`http://pinned.invalid:${port}/x`),
-        { address: '127.0.0.1', family: 4 },
+        [{ address: '127.0.0.1', family: 4 }],
         {
           method: 'GET',
           headers: {},
