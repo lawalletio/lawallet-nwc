@@ -87,6 +87,21 @@ describe('a voucher that is being sent', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Refresh all' }))
 
     expect(mocks.refreshVoucher).toHaveBeenCalledWith('voucher-1')
+    expect(mocks.toast.success).not.toHaveBeenCalled()
+    expect(mocks.toast.info).toHaveBeenCalledWith(
+      '1 still being sent and not checked. Try again in a minute.'
+    )
+  })
+
+  it('counts as refreshed in "Refresh all" once the service was asked', async () => {
+    mocks.refreshVoucher.mockResolvedValue({
+      voucher: mocks.voucher,
+      checked: true
+    })
+    render(<VouchersPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh all' }))
+
+    expect(mocks.toast.success).toHaveBeenCalledWith('Statuses refreshed')
   })
 
   it('hides its code and cannot be sent again', () => {

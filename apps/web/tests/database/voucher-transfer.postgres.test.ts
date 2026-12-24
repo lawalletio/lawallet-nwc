@@ -59,6 +59,7 @@ import {
 } from '@/lib/vouchers/status'
 import { claimTransfer } from '@/lib/vouchers/transfer'
 import { TRANSFER_SETTLE_MS } from '@/lib/vouchers/transition'
+import { ValidationError } from '@/types/server/errors'
 import { POST as callback } from '@/app/api/lud16/[username]/cb/route'
 import { POST as sendRoute } from '@/app/api/wallet/vouchers/[id]/send/route'
 import { POST as refreshRoute } from '@/app/api/wallet/vouchers/[id]/refresh/route'
@@ -274,6 +275,20 @@ describe.skipIf(!runDatabaseTests)('voucher transfers (real Postgres)', () => {
       })
     })
 
+    it('gets back at once a voucher that never left, with the coupon service down', async () => {
+      vi.mocked(deliverVoucher).mockRejectedValue(
+        new ValidationError('Recipient does not accept vouchers')
+      )
+      vi.mocked(fetchVoucherStatus).mockRejectedValue(new Error('down'))
+
+      expect((await send()).status).toBe(400)
+      expect(await sent()).toMatchObject({
+        status: 'MINTED',
+        statusCheckedAt: null
+      })
+      expect(fetchVoucherStatus).not.toHaveBeenCalled()
+    })
+
     it('lets one of two concurrent refreshes settle a send', async () => {
       await prisma.voucher.update({
         where: { id: voucherId },
@@ -435,6 +450,46 @@ describe.skipIf(!runDatabaseTests)('voucher transfers (real Postgres)', () => {
       ])
       expect(await received('alice')).toBe(1)
       expect(await received('bob')).toBe(0)
+    })
+
+    it('does not take over an old attempt that completed after the service was asked', async () => {
+      const attempt = await attemptForAlice(longAgo())
+      const preview = held<typeof MINTED>()
+      vi.mocked(fetchVoucherStatus).mockImplementationOnce(preview.call)
+      const bob = deliverTo('bob')
+      await preview.reached
+
+      // Alice's swap was slower than the wait: completing it does not move the
+      // stamp of her attempt.
+      await prisma.voucherTransfer.update({
+        where: { id: attempt.id },
+        data: { completedAt: new Date() }
+      })
+      preview.answer(MINTED)
+
+      expect(await bob).toBe('ERROR')
+      expect(refreshVoucherAtService).not.toHaveBeenCalled()
+      expect(await journal()).toMatchObject({
+        userId: users.alice.id,
+        idempotencyKey: `alice-${nonce}`
+      })
+    })
+
+    it('does not retry an attempt that completed after the row was read', async () => {
+      const before = await attemptForAlice(longAgo())
+      expect(await deliverTo('alice')).toBe('ACCEPTED')
+      const complete = await journal()
+
+      expect(
+        await claimTransfer({
+          existing: before,
+          userId: users.alice.id,
+          servicePubkey,
+          oldNonce: nonce,
+          claimUrl: 'https://cms.test/claim'
+        })
+      ).toBeNull()
+      expect(await journal()).toEqual(complete)
     })
 
     it('does not swap for the first recipient once the row changed hands', async () => {

@@ -186,15 +186,17 @@ never deleted — it is the only record of where the coupon went.
 `minted` from the service means "not swapped yet". While a swap may still be on
 its way it does not mean "never swapped", so both sides wait
 `TRANSFER_SETTLE_MS` (90 seconds, `lib/vouchers/transition.ts`) before they act
-on it. The bound covers a delivery (up to 40 seconds on the sender) plus the
-recipient's own swap (up to 20).
+on it. The worst case is 80 seconds: a delivery (up to 40 on the sender), plus
+the recipient asking for the status before taking over another recipient's
+attempt (up to 20), plus its swap (up to 20).
 
 - **Sender.** Claiming the send stamps `statusCheckedAt`. If the voucher was
-  never posted (`deliverVoucher` threw), `minted` makes it sendable again at
-  once. If it was posted and the recipient refused or did not answer, the row
+  never posted (`deliverVoucher` threw), it is sendable again at once, without
+  asking the service. If it was posted and the recipient refused or did not answer, the row
   stays `TRANSFER_PENDING`, and a status refresh settles it after the wait. The
-  UI offers Refresh on a voucher that is being sent for that reason. Every
-  write compares the stamp, so an answer about one send cannot settle the next.
+  UI offers Refresh on a voucher that is being sent for that reason. Every write
+  that follows a failed send or a status answer compares the stamp, so it cannot
+  settle the next send. An `ACCEPTED` answer is written without comparing.
 - **Recipient.** `claimTransfer` (`lib/vouchers/transfer.ts`) stamps
   `VoucherTransfer.createdAt` before each swap. The same recipient retries
   under the same key. A different recipient on this instance is refused when the
@@ -205,6 +207,12 @@ recipient's own swap (up to 20).
 The wait bounds a LaWallet recipient. Other wallets may take longer to swap. In
 that case the sender can send the voucher again while the first swap is still on
 its way, and the service gives it to whoever swaps first.
+
+A swap can also succeed and its replacement fail to be stored on the
+recipient's instance. The sender sees "Sent" and the recipient has nothing. Only
+a new delivery of the same voucher to the same recipient recovers it, by
+replaying the swap under the stored key, and LaWallet does not send a "Sent"
+voucher again.
 
 ### Receiving is opt-in
 

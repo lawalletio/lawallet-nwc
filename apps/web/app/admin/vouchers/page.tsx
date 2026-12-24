@@ -103,20 +103,28 @@ export default function VouchersPage() {
 
   async function handleRefreshAll() {
     setRefreshingAll(true)
+    let beingSent = 0
     try {
       // Sequential on purpose: each one is an outbound request to somebody
       // else's service, and the server-side rate limiter would reject a burst.
       for (const voucher of refreshable) {
         setRefreshing(voucher.id, true)
         try {
-          await refreshVoucher(voucher.id)
+          const { voucher: updated, checked } = await refreshVoucher(voucher.id)
+          if (!checked && updated.status === 'TRANSFER_PENDING') beingSent++
         } catch {
           // One unreachable service shouldn't abort the rest.
         } finally {
           setRefreshing(voucher.id, false)
         }
       }
-      toast.success('Statuses refreshed')
+      if (beingSent > 0) {
+        toast.info(
+          `${beingSent} still being sent and not checked. Try again in a minute.`
+        )
+      } else {
+        toast.success('Statuses refreshed')
+      }
     } finally {
       setRefreshingAll(false)
     }

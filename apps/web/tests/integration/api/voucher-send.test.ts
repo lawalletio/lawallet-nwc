@@ -33,6 +33,9 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { deliverVoucher } from '@/lib/vouchers/deliver'
 import { fetchVoucherStatus } from '@/lib/vouchers/status'
+import { logActivity } from '@/lib/activity-log'
+import { logger } from '@/lib/logger'
+import { ValidationError } from '@/types/server/errors'
 
 const ADDRESS = 'alice@wallet.example'
 const MINTED = { status: 'MINTED' as const, claimedAt: null, expiresAt: null }
@@ -157,7 +160,10 @@ describe('POST /api/wallet/vouchers/[id]/send', () => {
     // Delivery failed and the service is unreachable, so we do not know
     // whether the nonce was burned. Defaulting back to MINTED here would let
     // it be sent a second time.
-    vi.mocked(deliverVoucher).mockRejectedValue(new Error('network'))
+    vi.mocked(deliverVoucher).mockResolvedValue({
+      status: 'UNKNOWN',
+      reason: 'network'
+    })
     vi.mocked(fetchVoucherStatus).mockRejectedValue(new Error('unreachable'))
 
     const response = await send()
@@ -173,24 +179,73 @@ describe('POST /api/wallet/vouchers/[id]/send', () => {
     )
   })
 
-  it('re-arms the voucher when it never left and the service says it is ours', async () => {
+  it('releases a voucher that never left without asking the coupon service', async () => {
     // `deliverVoucher` throws only before it posts the voucher.
+    const checkedAt = new Date('2026-01-02T00:00:00Z')
+    vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
+      voucherRow({ statusCheckedAt: checkedAt }) as any
+    )
     vi.mocked(deliverVoucher).mockRejectedValue(new Error('no such host'))
-    vi.mocked(fetchVoucherStatus).mockResolvedValue(MINTED)
 
     const response = await send()
     expect(response.status).toBe(503)
+    expect((await response.json()).error.message).toBe(
+      'Could not reach the recipient'
+    )
+    expect(fetchVoucherStatus).not.toHaveBeenCalled()
 
-    const [claim, settle] = vi
+    const [claim, release] = vi
       .mocked(prismaMock.voucher.updateMany)
       .mock.calls.map(call => call[0] as any)
-    expect(settle.data.status).toBe('MINTED')
-    // Only this send's own attempt, never a terminal state or a later send.
-    expect(settle.where).toEqual({
-      id: 'voucher-1',
-      status: 'TRANSFER_PENDING',
-      statusCheckedAt: claim.data.statusCheckedAt
+    expect(release).toEqual({
+      // Only this send's own attempt, never a terminal state or a later send.
+      where: {
+        id: 'voucher-1',
+        status: 'TRANSFER_PENDING',
+        statusCheckedAt: claim.data.statusCheckedAt
+      },
+      data: { status: 'MINTED', statusCheckedAt: checkedAt }
     })
+  })
+
+  it('tells the sender that the recipient does not accept vouchers', async () => {
+    vi.mocked(deliverVoucher).mockRejectedValue(
+      new ValidationError('Recipient does not accept vouchers')
+    )
+
+    const response = await send()
+    expect(response.status).toBe(400)
+    expect((await response.json()).error.message).toBe(
+      'Recipient does not accept vouchers'
+    )
+  })
+
+  it("shows the recipient's refusal to the sender but writes it to no log", async () => {
+    // A recipient holds the code by then, and could answer with it.
+    const { nonce } = voucherRow()
+    vi.mocked(deliverVoucher).mockResolvedValue({
+      status: 'ERROR',
+      reason: `no thanks ${nonce}`
+    })
+    vi.mocked(fetchVoucherStatus).mockResolvedValue(MINTED)
+
+    const response = await send()
+    expect((await response.json()).error).toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+      message: expect.stringContaining('no thanks')
+    })
+
+    const logged = [
+      ...vi.mocked(logger.warn).mock.calls,
+      ...vi.mocked(logger.error).mock.calls,
+      ...vi.mocked(logActivity.fireAndForget).mock.calls
+    ].flat()
+    expect(logged).toContainEqual(expect.objectContaining({ outcome: 'ERROR' }))
+    expect(
+      logged.map(entry =>
+        entry instanceof Error ? entry.message : JSON.stringify(entry)
+      )
+    ).not.toContainEqual(expect.stringContaining('no thanks'))
   })
 
   it.each([
@@ -214,10 +269,16 @@ describe('POST /api/wallet/vouchers/[id]/send', () => {
       expect(response.status).toBe(503)
       expect((await response.json()).error.message).toContain(message)
 
-      const statuses = vi
+      const [claim, settle] = vi
         .mocked(prismaMock.voucher.updateMany)
-        .mock.calls.map(call => (call[0] as any).data.status)
-      expect(statuses).toEqual(['TRANSFER_PENDING', 'TRANSFER_PENDING'])
+        .mock.calls.map(call => call[0] as any)
+      expect(claim.data.status).toBe('TRANSFER_PENDING')
+      expect(settle.data.status).toBe('TRANSFER_PENDING')
+      expect(settle.where).toEqual({
+        id: 'voucher-1',
+        status: 'TRANSFER_PENDING',
+        statusCheckedAt: claim.data.statusCheckedAt
+      })
     }
   )
 

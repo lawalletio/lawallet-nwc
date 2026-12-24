@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
+import { buildErrorResponse } from '@/types/server/api-response'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
+  ApiError,
   ConflictError,
   NotFoundError,
   ServiceUnavailableError,
@@ -93,26 +95,30 @@ export const POST = withErrorHandling(
         comment: body.comment
       })
     } catch (err) {
-      // The voucher was never posted, so `minted` from the service is enough
-      // to make it sendable again.
-      await settleFromService({ ...voucher, sentAt, posted: false })
+      // The voucher was never posted, so nobody can be swapping it: this send
+      // just ends, whether or not the coupon service answers.
+      await prisma.voucher.updateMany({
+        where: {
+          id: voucher.id,
+          status: 'TRANSFER_PENDING',
+          statusCheckedAt: sentAt
+        },
+        data: { status: 'MINTED', statusCheckedAt: voucher.statusCheckedAt }
+      })
       eventBus.emit({ type: 'vouchers:updated', timestamp: Date.now() })
       logger.warn(
         { voucherId: voucher.id, err: String(err) },
         'Voucher delivery failed'
       )
-      throw err instanceof ServiceUnavailableError
+      // An ApiError carries our own words, such as "does not accept vouchers".
+      throw err instanceof ApiError
         ? err
         : new ServiceUnavailableError('Could not reach the recipient')
     }
 
     if (outcome.status !== 'ACCEPTED') {
       // Neither a refusal nor silence proves we still hold it. Ask the service.
-      const settled = await settleFromService({
-        ...voucher,
-        sentAt,
-        posted: true
-      })
+      const settled = await settleFromService({ ...voucher, sentAt })
       eventBus.emit({ type: 'vouchers:updated', timestamp: Date.now() })
       logger.warn(
         {
@@ -124,16 +130,25 @@ export const POST = withErrorHandling(
         },
         'Voucher delivery was not accepted'
       )
-      const answer =
-        outcome.status === 'ERROR'
-          ? `Recipient refused the voucher: ${outcome.reason}`
-          : 'The recipient did not confirm the voucher'
-      throw new ServiceUnavailableError(
+      const next =
         settled === 'TRANSFERRED'
-          ? `${answer}. The coupon has already moved`
+          ? '. The coupon has already moved'
           : settled === 'TRANSFER_PENDING'
-            ? `${answer}. It may still arrive: refresh its status in ${TRANSFER_SETTLE_MS / 1000} seconds before sending it again`
-            : answer
+            ? `. It may still arrive: refresh its status in ${TRANSFER_SETTLE_MS / 1000} seconds before sending it again`
+            : ''
+      if (outcome.status === 'ERROR') {
+        // Answered, not thrown: a thrown error is written to the log and the
+        // activity log, and the recipient wrote this text knowing the code.
+        return NextResponse.json(
+          buildErrorResponse(
+            `Recipient refused the voucher: ${outcome.reason}${next}`,
+            'SERVICE_UNAVAILABLE'
+          ),
+          { status: 503 }
+        )
+      }
+      throw new ServiceUnavailableError(
+        `The recipient did not confirm the voucher${next}`
       )
     }
 
@@ -153,22 +168,19 @@ export const POST = withErrorHandling(
 )
 
 /**
- * Ask the coupon service what actually happened and write that down.
+ * Ask the coupon service what happened to a posted voucher and write that down.
  *
- * Used on every unhappy path, because the recipient's answer is not evidence:
- * only the service knows whether the nonce is still live. Without a final answer
+ * Used whenever the recipient did not accept, because that is not evidence: only the service knows whether the nonce is still live. Without a final answer
  * the row stays TRANSFER_PENDING, and a later refresh settles it.
  *
- * Every write is conditioned on this send's own stamp, so it can only settle
- * the attempt it asked about.
+ * The write is conditioned on this send's own stamp, so it can only settle the
+ * attempt it asked about.
  */
 async function settleFromService(send: {
   id: string
   claimUrl: string
   nonce: string
   sentAt: Date
-  /** Whether the voucher left this server, so the recipient may be swapping it. */
-  posted: boolean
 }): Promise<VoucherStatus> {
   // Stay pending unless the service says otherwise. Defaulting to MINTED on an
   // ambiguous answer would re-open a nonce that may already have been burned
@@ -178,7 +190,7 @@ async function settleFromService(send: {
   try {
     const report = await fetchVoucherStatus(send)
     // `minted` right after posting it only means "not swapped yet".
-    if (report.status && !(send.posted && report.status === 'MINTED')) {
+    if (report.status && report.status !== 'MINTED') {
       status = nextVoucherStatus('TRANSFER_PENDING', report.status)
     }
   } catch {

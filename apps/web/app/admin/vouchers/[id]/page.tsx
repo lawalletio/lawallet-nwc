@@ -129,7 +129,7 @@ export default function VoucherDetailPage() {
 
             <div className="flex flex-wrap items-center gap-2 border-t pt-6 lw-hairline">
               {canSend(voucher) ? (
-                <SendVoucherDialog voucher={voucher} onSent={refetch} />
+                <SendVoucherDialog voucher={voucher} />
               ) : null}
               {canRefresh(voucher.status) ? (
                 <Button
