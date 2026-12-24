@@ -326,6 +326,21 @@ async function resumeAttempt(
     const bridge = await resolveListenerBridge()
     let result = await getListenerNwcPayment(bridge, attempt.requestId)
 
+    // `not_started` in the journal is final: listener never dispatches this
+    // request id again, so close the attempt and free the card. Only for this
+    // read; an answer to the submit below may be built without any contact with
+    // listener. The transport filter leaves an attempt that is DIRECT alone.
+    if (result && !result.ok && result.status === 'not_started') {
+      const closed = await rejectCardPaymentAttempt(
+        attempt.id,
+        'NOT_STARTED',
+        'LISTENER'
+      )
+      if (!closed) return responseFromCurrentAttempt(attempt.id)
+      recordFailure(attempt, 'NWC', 'Payment was not sent to the wallet')
+      return ludError('Payment was not sent')
+    }
+
     // The process can stop after the web attempt is committed but before its
     // first listener POST. GET then has no journal row to return. Re-submit
     // the identical operation so listener can either create it or join its
@@ -338,6 +353,14 @@ async function resumeAttempt(
       // An expired invoice is never submitted again: there is nothing left to
       // pay, and the listener may have pruned what it knew about it.
       if (invoiceHasExpired(attempt.bolt11)) return askWallet(attempt)
+      // Pin the attempt to LISTENER before submitting: the switch to DIRECT
+      // needs a PENDING row, so an attempt keeps one transport.
+      const pinned = await markCardPaymentUnknown(
+        attempt.id,
+        'LISTENER_PAYMENT_PENDING',
+        'LISTENER'
+      )
+      if (!pinned) return responseFromCurrentAttempt(attempt.id)
       try {
         result = await listenerNwcPayment(bridge, {
           requestId: attempt.requestId,
