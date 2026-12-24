@@ -9,9 +9,12 @@ import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { createNewUser } from '@/lib/user'
-import { validateBody } from '@/lib/validation/middleware'
+import { validateBody, validateQuery } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
-import { provisionLightningAddressSchema } from '@/lib/validation/schemas'
+import {
+  listPageQuerySchema,
+  provisionLightningAddressSchema
+} from '@/lib/validation/schemas'
 import { createLightningAddressForUser } from '@/lib/wallet/create-address'
 import { deriveEffectiveNwcMode } from '@/lib/wallet/wallet-address-dto'
 
@@ -25,11 +28,25 @@ export const revalidate = 0
  * across all users. Each row carries the per-address fields plus the
  * effective `nwcMode` (derived from the bound or default RemoteWallet) so
  * the admin UI doesn't have to re-derive it.
+ *
+ * Without `limit` the whole list comes back as an array (the original
+ * contract, kept for existing clients). With `limit` it is one keyset page,
+ * `{ items, nextCursor }`; `q` searches the username and the owner's pubkey.
  */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticateWithPermission(request, Permission.ADDRESSES_READ)
 
-  const addresses = await prisma.lightningAddress.findMany({
+  const { limit, cursor, q } = validateQuery(request.url, listPageQuerySchema)
+
+  const rows = await prisma.lightningAddress.findMany({
+    where: q
+      ? {
+          OR: [
+            { username: { contains: q, mode: 'insensitive' } },
+            { user: { pubkey: { contains: q, mode: 'insensitive' } } }
+          ]
+        }
+      : undefined,
     // Only what the row below reads — never the wallet's encrypted config
     // beyond the `mode` the capability needs.
     select: {
@@ -56,8 +73,17 @@ export const GET = withErrorHandling(async (request: Request) => {
         }
       }
     },
-    orderBy: [{ isPrimary: 'desc' }, { createdAt: 'desc' }]
+    // `username` breaks ties so a page boundary never repeats or skips a row.
+    orderBy: [
+      { isPrimary: 'desc' },
+      { createdAt: 'desc' },
+      { username: 'desc' }
+    ],
+    ...(limit ? { take: limit + 1 } : {}),
+    ...(limit && cursor ? { cursor: { username: cursor }, skip: 1 } : {})
   })
+  // Cut the look-ahead row first: protocols are resolved per row.
+  const addresses = limit ? rows.slice(0, limit) : rows
 
   const protocolContext = createAddressProtocolContext()
   const transformed = await Promise.all(
@@ -87,7 +113,13 @@ export const GET = withErrorHandling(async (request: Request) => {
     }))
   )
 
-  return NextResponse.json(transformed)
+  if (!limit) return NextResponse.json(transformed)
+
+  return NextResponse.json({
+    items: transformed,
+    nextCursor:
+      rows.length > limit ? addresses[addresses.length - 1].username : null
+  })
 })
 
 /**

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+
+type PageParams = { limit: number; cursor: string | null; q: string }
+type Page = { items: unknown[]; nextCursor: string | null }
 
 const mocks = vi.hoisted(() => ({
   role: 'USER' as 'ADMIN' | 'USER',
@@ -10,10 +13,13 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn()
   },
   all: {
-    data: [] as unknown[],
+    data: { items: [], nextCursor: null } as Page,
     loading: false,
     refetch: vi.fn()
-  }
+  },
+  pageCalls: [] as { params: PageParams; enabled: boolean }[],
+  /** When set, the admin list answers per request instead of with `all`. */
+  page: null as ((params: PageParams) => Page) | null
 }))
 
 vi.mock('next/navigation', () => ({
@@ -41,7 +47,10 @@ vi.mock('@/lib/client/hooks/use-wallet-addresses', () => ({
 }))
 
 vi.mock('@/lib/client/hooks/use-addresses', () => ({
-  useAddresses: () => mocks.all
+  useAddressesPage: (params: PageParams, enabled = true) => {
+    mocks.pageCalls.push({ params, enabled })
+    return mocks.page ? { ...mocks.all, data: mocks.page(params) } : mocks.all
+  }
 }))
 
 vi.mock('@/components/admin/auth-context', () => ({
@@ -74,7 +83,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.role = 'USER'
   mocks.mine = { data: [], loading: false, refetch: vi.fn() }
-  mocks.all = { data: [], loading: false, refetch: vi.fn() }
+  mocks.all = {
+    data: { items: [], nextCursor: null },
+    loading: false,
+    refetch: vi.fn()
+  }
+  mocks.pageCalls.length = 0
+  mocks.page = null
 })
 
 describe('AdminAddressesPage filler rows', () => {
@@ -98,7 +113,6 @@ describe('AdminAddressesPage filler rows', () => {
 
   it('spans the empty-state cell across all 5 columns in admin view', async () => {
     mocks.role = 'ADMIN'
-    mocks.all.data = []
 
     const { container } = render(<AdminAddressesPage />)
 
@@ -120,5 +134,91 @@ describe('AdminAddressesPage filler rows', () => {
     expect(container.querySelector('.animate-spin')).toBeTruthy()
     expect(headerColumnCount(container)).toBe(5)
     expect(fillerColSpan(container)).toBe('5')
+  })
+})
+
+describe('AdminAddressesPage all-users paging', () => {
+  function address(username: string) {
+    return {
+      username,
+      pubkey: 'a'.repeat(64),
+      mode: 'IDLE',
+      redirect: null,
+      remoteWalletId: null,
+      remoteWalletName: null,
+      isPrimary: false,
+      nwcMode: 'NONE',
+      bip353: false,
+      createdAt: '2026-01-02T03:04:05.000Z',
+      updatedAt: '2026-01-02T03:04:05.000Z'
+    }
+  }
+
+  const lastCall = () => mocks.pageCalls.at(-1)!
+  const shown = (username: string) =>
+    document.querySelector(`a[href="/admin/addresses/${username}"]`) !== null
+
+  beforeEach(() => {
+    mocks.role = 'ADMIN'
+    mocks.page = ({ cursor }) =>
+      cursor === 'alice'
+        ? { items: [address('bob')], nextCursor: null }
+        : { items: [address('alice')], nextCursor: 'alice' }
+  })
+
+  it('never asks for the admin list as a plain user', () => {
+    mocks.role = 'USER'
+    render(<AdminAddressesPage />)
+
+    expect(mocks.pageCalls.length).toBeGreaterThan(0)
+    expect(mocks.pageCalls.every(call => !call.enabled)).toBe(true)
+    expect(screen.queryByLabelText('Search addresses')).toBeNull()
+  })
+
+  it('asks the server for one page, moves by cursor and comes back', async () => {
+    render(<AdminAddressesPage />)
+    expect(lastCall()).toEqual({
+      params: { limit: 10, cursor: null, q: '' },
+      enabled: true
+    })
+
+    await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+    expect(shown('alice')).toBe(true)
+
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+    expect(lastCall().params.cursor).toBe('alice')
+    expect(shown('bob')).toBe(true)
+    expect(shown('alice')).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: /previous/i }))
+    expect(lastCall().params.cursor).toBeNull()
+    expect(shown('alice')).toBe(true)
+  })
+
+  it('sends the search to the server and restarts from the first page', async () => {
+    render(<AdminAddressesPage />)
+    await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+    expect(lastCall().params.cursor).toBe('alice')
+
+    await userEvent.type(screen.getByLabelText('Search addresses'), 'ali')
+
+    // The cursor of the old search is dropped at once; the query follows
+    // after the typing pause.
+    expect(lastCall().params.cursor).toBeNull()
+    await waitFor(() => expect(lastCall().params.q).toBe('ali'))
+    expect(lastCall().params.cursor).toBeNull()
+  })
+
+  it('says so when a search matches nothing', async () => {
+    mocks.page = () => ({ items: [], nextCursor: null })
+    render(<AdminAddressesPage />)
+    await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+
+    await userEvent.type(screen.getByLabelText('Search addresses'), 'zzz')
+
+    await waitFor(() =>
+      expect(screen.getByText('No addresses match your search.')).toBeTruthy()
+    )
   })
 })

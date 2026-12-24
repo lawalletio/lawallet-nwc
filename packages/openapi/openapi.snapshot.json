@@ -9910,6 +9910,7 @@
         ],
         "summary": "List lightning addresses.",
         "operationId": "lightningAddresses.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. `q` searches the username and the owner pubkey, case-insensitively. Primary addresses come first, then the newest.",
         "security": [
           {
             "BearerJWT": []
@@ -9918,15 +9919,46 @@
             "NIP98": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Addresses.",
+            "description": "Addresses: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -9950,10 +9982,47 @@
                         "additionalProperties": {},
                         "description": "Lightning address record."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "username": {
+                                "type": "string"
+                              },
+                              "pubkey": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "domain": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "username"
+                            ],
+                            "additionalProperties": {},
+                            "description": "Lightning address record."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
                     }
-                  },
-                  "required": [
-                    "data"
                   ]
                 }
               }

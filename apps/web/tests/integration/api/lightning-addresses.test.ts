@@ -52,6 +52,16 @@ vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
 
+// The real resolver, wrapped so a test can count the rows it ran for.
+vi.mock('@/lib/wallet/address-protocols', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@/lib/wallet/address-protocols')>()
+  return {
+    ...actual,
+    resolveAddressProtocols: vi.fn(actual.resolveAddressProtocols)
+  }
+})
+
 vi.mock('@/mocks/lightning-address', () => ({
   mockLightningAddressData: [
     {
@@ -79,6 +89,7 @@ import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { createNewUser } from '@/lib/user'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { createLightningAddressForUser } from '@/lib/wallet/create-address'
+import { resolveAddressProtocols } from '@/lib/wallet/address-protocols'
 import { AuthorizationError, ConflictError } from '@/types/server/errors'
 
 beforeEach(() => {
@@ -210,6 +221,124 @@ describe('GET /api/lightning-addresses', () => {
     const res = await ListGet(req)
 
     expect(res.status).toBeGreaterThanOrEqual(400)
+  })
+})
+
+describe('GET /api/lightning-addresses paging', () => {
+  function row(username: string) {
+    return {
+      username,
+      createdAt: new Date('2026-01-02T03:04:05.000Z'),
+      updatedAt: new Date('2026-01-02T03:04:05.000Z'),
+      mode: 'IDLE',
+      redirect: null,
+      remoteWalletId: null,
+      isPrimary: false,
+      aliasProtocols: null,
+      silentPaymentAddress: null,
+      bolt12Offer: null,
+      remoteWallet: null,
+      user: {
+        id: `user-${username}`,
+        pubkey: 'a'.repeat(64),
+        nostrIdentities: []
+      }
+    }
+  }
+
+  const listArgs = () =>
+    vi.mocked(prismaMock.lightningAddress.findMany).mock.calls[0][0] as any
+
+  it('answers the whole list, unbounded, when no limit is sent', async () => {
+    vi.mocked(prismaMock.lightningAddress.findMany).mockResolvedValue([
+      row('alice'),
+      row('bob')
+    ] as any)
+
+    const body = (await assertResponse(
+      await ListGet(createNextRequest('/api/lightning-addresses')),
+      200
+    )) as { username: string }[]
+
+    expect(listArgs().take).toBeUndefined()
+    expect(listArgs().cursor).toBeUndefined()
+    expect(listArgs().where).toBeUndefined()
+    expect(body.map(a => a.username)).toEqual(['alice', 'bob'])
+    expect(resolveAddressProtocols).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers one page and the cursor of the next when a limit is sent', async () => {
+    // One row more than asked for: the proof that another page exists.
+    vi.mocked(prismaMock.lightningAddress.findMany).mockResolvedValue([
+      row('alice'),
+      row('bob'),
+      row('carol')
+    ] as any)
+
+    const body = (await assertResponse(
+      await ListGet(createNextRequest('/api/lightning-addresses?limit=2')),
+      200
+    )) as { items: { username: string }[]; nextCursor: string | null }
+
+    expect(listArgs().take).toBe(3)
+    expect(listArgs().cursor).toBeUndefined()
+    expect(listArgs().orderBy).toEqual([
+      { isPrimary: 'desc' },
+      { createdAt: 'desc' },
+      { username: 'desc' }
+    ])
+    expect(body.items.map(a => a.username)).toEqual(['alice', 'bob'])
+    expect(body.nextCursor).toBe('bob')
+    // The look-ahead row is cut before the per-row protocol work.
+    expect(resolveAddressProtocols).toHaveBeenCalledTimes(2)
+  })
+
+  it('continues after the cursor and ends with a null cursor', async () => {
+    vi.mocked(prismaMock.lightningAddress.findMany).mockResolvedValue([
+      row('carol')
+    ] as any)
+
+    const body = await assertResponse(
+      await ListGet(
+        createNextRequest('/api/lightning-addresses?limit=2&cursor=bob')
+      ),
+      200
+    )
+
+    expect(listArgs().cursor).toEqual({ username: 'bob' })
+    expect(listArgs().skip).toBe(1)
+    expect(body).toMatchObject({
+      items: [{ username: 'carol' }],
+      nextCursor: null
+    })
+  })
+
+  it('searches username and owner pubkey on the server', async () => {
+    vi.mocked(prismaMock.lightningAddress.findMany).mockResolvedValue([] as any)
+
+    await assertResponse(
+      await ListGet(
+        createNextRequest('/api/lightning-addresses?limit=10&q=%20Ali%20')
+      ),
+      200
+    )
+
+    expect(listArgs().where).toEqual({
+      OR: [
+        { username: { contains: 'Ali', mode: 'insensitive' } },
+        { user: { pubkey: { contains: 'Ali', mode: 'insensitive' } } }
+      ]
+    })
+  })
+
+  it.each(['0', '101', 'abc'])('rejects limit=%s', async limit => {
+    await assertResponse(
+      await ListGet(
+        createNextRequest(`/api/lightning-addresses?limit=${limit}`)
+      ),
+      400
+    )
+    expect(prismaMock.lightningAddress.findMany).not.toHaveBeenCalled()
   })
 })
 

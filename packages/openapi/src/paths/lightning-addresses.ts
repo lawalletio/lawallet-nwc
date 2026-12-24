@@ -30,11 +30,24 @@ registry.registerPath({
   tags: [TAG],
   summary: 'List lightning addresses.',
   operationId: 'lightningAddresses.list',
+  description:
+    'Without `limit` the whole list is returned as an array. With `limit` the ' +
+    'response is one page, `{ items, nextCursor }`: pass `nextCursor` back as ' +
+    '`cursor` for the next page; `null` means there is none. `q` searches the ' +
+    'username and the owner pubkey, case-insensitively. Primary addresses ' +
+    'come first, then the newest.',
   security: protectedSecurity,
+  request: { query: schemas.ListPageQuery },
   responses: {
     200: inlineJsonResponse(
-      'Addresses.',
-      z.object({ data: z.array(addressSchema) })
+      'Addresses: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(addressSchema),
+        z.object({
+          items: z.array(addressSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
     ),
     ...commonErrorResponses
   }
