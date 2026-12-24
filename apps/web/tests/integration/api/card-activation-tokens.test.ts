@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { AuthorizationError } from '@/types/server/errors'
+import { AuthenticationError, AuthorizationError } from '@/types/server/errors'
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
@@ -46,8 +46,10 @@ import {
   type AuthResult
 } from '@/lib/auth/unified-auth'
 import { Permission, Role } from '@/lib/auth/permissions'
+import { logActivity } from '@/lib/activity-log'
 
 const ADMIN_PUBKEY = 'a'.repeat(64)
+const logged = vi.spyOn(logActivity, 'fireAndForget')
 
 beforeEach(() => {
   resetPrismaMock()
@@ -78,6 +80,11 @@ function mockCaller(caller: Pick<AuthResult, 'role' | 'scopes'>) {
       return auth
     }
   )
+}
+
+/** Metadata of every activity entry the request wrote. */
+function loggedMetadata() {
+  return logged.mock.calls.map(([entry]) => entry.metadata)
 }
 
 function mockAuthReject() {
@@ -121,6 +128,7 @@ describe('POST /api/cards/[id]/activation-tokens', () => {
       })
     )
     expect(prismaMock.cardActivationToken.create).toHaveBeenCalled()
+    expect(loggedMetadata()).toEqual([{ cardId: 'card1', qrKind: 'ONE_TIME' }])
   })
 
   it('rejects FOREVER QRs as not yet supported (400)', async () => {
@@ -198,6 +206,20 @@ describe('GET /api/cards/[id]/activation-tokens', () => {
 
     expect(body).toHaveLength(1)
     expect(body[0].tokenId).toBe('live')
+  })
+
+  it('answers 401 without credentials', async () => {
+    vi.mocked(authenticateWithPermission).mockRejectedValue(
+      new AuthenticationError('Authentication required')
+    )
+
+    const res = await ListTokens(
+      createNextRequest('/api/cards/card1/activation-tokens'),
+      createParamsPromise({ id: 'card1' })
+    )
+
+    expect(res.status).toBe(401)
+    expect(prismaMock.cardActivationToken.findMany).not.toHaveBeenCalled()
   })
 
   it('asks only for activation tokens', async () => {
@@ -290,6 +312,7 @@ describe('POST /api/cards/[id]/rescue', () => {
         }
       })
     )
+    expect(loggedMetadata()).toEqual([{ cardId: 'card1' }])
   })
 
   it('returns 404 when the card does not exist', async () => {

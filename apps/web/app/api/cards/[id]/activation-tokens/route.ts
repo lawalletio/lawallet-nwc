@@ -104,7 +104,7 @@ export const POST = withErrorHandling(
       event: ActivityEvent.CARD_ACTIVATION_TOKEN_ISSUED,
       message: `Activation QR issued for card ${id} (${qrKind})`,
       userId: issuer?.id ?? undefined,
-      metadata: { cardId: id, tokenId: token.id, qrKind }
+      metadata: { cardId: id, qrKind }
     })
 
     return NextResponse.json(
