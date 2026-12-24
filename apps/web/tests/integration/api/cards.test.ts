@@ -282,9 +282,14 @@ describe('GET /api/cards paging', () => {
       AND: [
         { designId: 'd1' },
         {
-          OR: [
-            { AND: [{ createdAt: { lt: createdAt } }] },
-            { AND: [{ createdAt }, { id: { lt: 'c2' } }] }
+          AND: [
+            { createdAt: { lte: createdAt } },
+            {
+              OR: [
+                { AND: [{ createdAt: { lt: createdAt } }] },
+                { AND: [{ createdAt }, { id: { lt: 'c2' } }] }
+              ]
+            }
           ]
         }
       ]

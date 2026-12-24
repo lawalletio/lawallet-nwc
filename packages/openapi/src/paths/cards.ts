@@ -124,12 +124,13 @@ registry.registerPath({
     'opaque and holds a position in the order (newest first), not a row: the ' +
     'next page is right whether or not the last row still exists or still ' +
     'matches the filters. A `cursor` without `limit`, or one this list did ' +
-    'not issue, is a 400. Cards are never reordered, so a walk neither ' +
-    'repeats nor skips a card that exists and matches throughout it; a card ' +
-    'created during it is not shown. `q` searches the card id, the owner ' +
-    'pubkey and the owner’s primary lightning address, case-insensitively ' +
-    'and literally (`%` and `_` are not wildcards). `paired`, `used` and ' +
-    '`designId` filter either shape.',
+    'not issue, is a 400. It is not signed and grants nothing: the same ' +
+    'permission check and filters apply whatever it holds. Cards are never ' +
+    'reordered, so a walk neither repeats nor skips a card that exists and ' +
+    'matches throughout it; a card created during it is not shown. `q` ' +
+    'searches the card id, the owner pubkey and the owner’s primary ' +
+    'lightning address, case-insensitively and literally (`%` and `_` are ' +
+    'not wildcards). `paired`, `used` and `designId` filter either shape.',
   security: protectedSecurity,
   request: { query: schemas.CardListQuery },
   responses: {
