@@ -5,10 +5,7 @@ import { requireUserId } from '@/lib/auth/account'
 import { toRemoteWalletDto } from '@/lib/remote-wallets/dto'
 import { fromWireCustody } from '@/lib/remote-wallets/custody'
 import { withErrorHandling } from '@/types/server/error-handler'
-import {
-  ConflictError,
-  ValidationError
-} from '@/types/server/errors'
+import { ConflictError, ValidationError } from '@/types/server/errors'
 import {
   createRemoteWalletSchema,
   remoteWalletListQuerySchema
