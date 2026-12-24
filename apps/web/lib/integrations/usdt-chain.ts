@@ -146,7 +146,8 @@ export async function watchUsdtDeposit(
     scannedTo: Math.max(to, prev?.scannedTo ?? 0),
     txs,
     confirmations: deposits.length ? Math.max(0, latest - newest + 1) : 0,
-    caughtUp: to >= latest
+    // A node behind the last check has not seen the newest blocks.
+    caughtUp: to >= latest && latest >= (prev?.scannedTo ?? 0)
   }
 }
 

@@ -64,7 +64,7 @@ beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
   vi.mocked(authenticate).mockResolvedValue({
-    // Its own caller per test: cancels are limited per account.
+    // Its own caller per test: cancels are limited per signed-in key.
     pubkey: randomBytes(32).toString('hex'),
     role: 'USER',
     method: 'jwt'
@@ -286,7 +286,7 @@ describe('POST /api/wallet/swaps/[id]/cancel', () => {
     }
   )
 
-  it('stops asking the provider when the same account keeps trying', async () => {
+  it('stops asking the provider when the same key keeps trying', async () => {
     swapStore(swapRow())
     provider.status.mockResolvedValue({
       status: 'PENDING',

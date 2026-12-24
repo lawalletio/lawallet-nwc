@@ -117,6 +117,17 @@ describe('watchUsdtDeposit', () => {
     expect(watch.caughtUp).toBe(false)
   })
 
+  it('has not caught up when the node is behind the last check', async () => {
+    polygon(999_990, [])
+    const watch = await watchUsdtDeposit('polygon', ADDR, 0, {
+      scannedTo: 1_000_000,
+      txs: [],
+      confirmations: 0,
+      caughtUp: true
+    })
+    expect(watch).toMatchObject({ scannedTo: 1_000_000, caughtUp: false })
+  })
+
   it('throws on an RPC error so the caller keeps the old watch', async () => {
     server.use(
       http.post(POLYGON, () =>

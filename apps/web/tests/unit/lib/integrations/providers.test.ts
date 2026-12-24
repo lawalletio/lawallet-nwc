@@ -515,31 +515,69 @@ describe('Wapu status (order deposit)', () => {
     })
   })
 
+  const depositAndTransfer = (status: string) =>
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({ tentatives: [] })
+      ),
+      http.get(`${WAPU}/transactions/my_transactions`, () =>
+        HttpResponse.json([
+          { transaction_id: 'dep-1', type: 'deposit', status },
+          {
+            transaction_id: 'fiat-1',
+            type: 'fiat_transfer',
+            status: 'Completed',
+            payment_amount: 50_000,
+            payment_currency: 'ARS',
+            created_at: '2026-11-13 01:55:00'
+          }
+        ])
+      )
+    )
+
+  it.each([
+    ['Pending', 'PENDING'],
+    ['Expired', 'EXPIRED']
+  ])(
+    'takes no transfer for an order whose deposit is "%s"',
+    async (depositStatus, status) => {
+      depositAndTransfer(depositStatus)
+      const s = await wapuProvider('k').status(swap)
+      expect(s.status).toBe(status)
+      expect(s.paid).toBeFalsy()
+      expect(s.externalId).toBeUndefined()
+      expect(s.receiptUrl).toBeUndefined()
+    }
+  )
+
+  it('does not read as unpaid an executed order whose transfer is not listed yet', async () => {
+    deposit('Pending')
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({
+          tentatives: [
+            {
+              funding_transaction_id: 'dep-1',
+              executed_transaction_id: 'fiat-9'
+            }
+          ]
+        })
+      )
+    )
+    expect(await wapuProvider('k').status(swap)).toMatchObject({
+      status: 'PENDING',
+      payin: 'unknown'
+    })
+  })
+
   // Tells the caller what is left if another order has the same transfer.
   it.each([
-    ['Pending', true],
+    ['PROCESSING', true],
     ['Completed', false]
   ])(
     'with a transfer matched by amount and a deposit "%s", paid rests on the match: %s',
     async (status, paidByMatch) => {
-      server.use(
-        http.get(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
-          HttpResponse.json({ tentatives: [] })
-        ),
-        http.get(`${WAPU}/transactions/my_transactions`, () =>
-          HttpResponse.json([
-            { transaction_id: 'dep-1', type: 'deposit', status },
-            {
-              transaction_id: 'fiat-1',
-              type: 'fiat_transfer',
-              status: 'Completed',
-              payment_amount: 50_000,
-              payment_currency: 'ARS',
-              created_at: '2026-11-13 01:55:00'
-            }
-          ])
-        )
-      )
+      depositAndTransfer(status)
       expect(await wapuProvider('k').status(swap)).toMatchObject({
         externalId: 'fiat-1',
         paid: true,

@@ -8,9 +8,11 @@ import {
   it,
   vi
 } from 'vitest'
+import { http, HttpResponse } from 'msw'
 import type { Swap } from '@/lib/generated/prisma'
 import { createPrismaClient } from '@/lib/create-prisma-client'
 import { signedInvoice } from '@/tests/helpers/bolt11'
+import { server } from '@/tests/mocks/server'
 
 const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
@@ -35,6 +37,8 @@ describe.skipIf(!runDatabaseTests)(
     /** Runs once, right after the locked order was read and before its write. */
     let afterRead: (() => Promise<unknown>) | undefined
     const providerOff = new Set<string>()
+    /** Runs the real Wapu client instead of `status`. */
+    let realWapu = false
 
     const newOrder = (data: Partial<Swap> = {}) =>
       prisma.swap.create({
@@ -110,8 +114,12 @@ describe.skipIf(!runDatabaseTests)(
           values: { wapu_api_key: 'k' }
         }))
       }))
+      const wapu = await vi.importActual<
+        typeof import('@/lib/integrations/wapu')
+      >('@/lib/integrations/wapu')
       vi.doMock('@/lib/integrations/wapu', () => ({
-        wapuProvider: () => ({ status }),
+        wapuProvider: (...args: Parameters<typeof wapu.wapuProvider>) =>
+          realWapu ? wapu.wapuProvider(...args) : { status },
         quoteUsdt: vi.fn()
       }))
       vi.doMock('@/lib/integrations/usdt-chain', async original => ({
@@ -138,6 +146,7 @@ describe.skipIf(!runDatabaseTests)(
       beforeLock = undefined
       afterRead = undefined
       providerOff.clear()
+      realWapu = false
     })
 
     it('refuses the cancel and keeps the proof when the order is paid while the provider is asked', async () => {
@@ -399,6 +408,87 @@ describe.skipIf(!runDatabaseTests)(
         await swaps.reconcilePendingSwaps()
 
         expect((await stored(live.id)).status).toBe('COMPLETED')
+      })
+    })
+
+    describe('two orders for the same amount, of which one was paid', () => {
+      let unpaid: Swap
+      let paid: Swap
+
+      beforeEach(async () => {
+        await prisma.swap.deleteMany({ where: { userId } })
+        realWapu = true
+        const lapsed = new Date(Date.now() - 60_000)
+        // First in the pass: the one checked longest ago.
+        unpaid = await newOrder({
+          expiresAt: lapsed,
+          updatedAt: new Date(Date.now() - 120_000)
+        })
+        paid = await newOrder({ expiresAt: lapsed })
+        server.use(
+          http.get('*/transactions/direct-fiat/tentatives', () =>
+            HttpResponse.json({ tentatives: [] })
+          ),
+          http.get('*/transactions/my_transactions', () =>
+            HttpResponse.json([
+              {
+                transaction_id: unpaid.externalId,
+                type: 'deposit',
+                status: 'Pending'
+              },
+              {
+                transaction_id: paid.externalId,
+                type: 'deposit',
+                status: 'Completed'
+              },
+              {
+                transaction_id: `fiat-${paid.id}`,
+                type: 'fiat_transfer',
+                status: 'Completed',
+                payment_amount: 20_000,
+                payment_currency: 'ARS',
+                created_at: new Date().toISOString(),
+                receipt_image_url: 'https://receipts.example/1'
+              }
+            ])
+          )
+        )
+      })
+
+      it('gives the transfer to the paid one', async () => {
+        await swaps.reconcilePendingSwaps()
+
+        expect(await stored(unpaid.id)).toMatchObject({
+          status: 'PENDING',
+          paidAt: null,
+          externalId: unpaid.externalId,
+          receiptUrl: null
+        })
+        expect(await stored(paid.id)).toMatchObject({
+          status: 'COMPLETED',
+          paidAt: expect.any(Date),
+          externalId: `fiat-${paid.id}`,
+          receiptUrl: 'https://receipts.example/1'
+        })
+      })
+
+      it('leaves the unpaid one canceled when it was canceled during the pass', async () => {
+        beforeLock = async () => {
+          beforeLock = undefined
+          await prisma.swap.update({
+            where: { id: unpaid.id },
+            data: { status: 'CANCELED' }
+          })
+        }
+
+        await swaps.reconcilePendingSwaps()
+
+        expect(await stored(unpaid.id)).toMatchObject({
+          status: 'CANCELED',
+          paidAt: null,
+          receiptUrl: null
+        })
+        expect((await stored(paid.id)).status).toBe('COMPLETED')
       })
     })
   }

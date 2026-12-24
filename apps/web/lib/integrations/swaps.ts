@@ -592,7 +592,10 @@ export async function markSwapPaid(
   emitSwapsUpdated(swap.userId)
   const paid = await prisma.swap.findUniqueOrThrow({ where: { id: swap.id } })
   if (recorded.count && needsReview(paid)) {
-    flagForReview(paid, `Cash-out paid, but ${paid.provider} reports it failed`)
+    flagForReview(
+      paid,
+      `Cash-out paid, but its status at ${paid.provider} is "${paid.providerStatus}"`
+    )
   }
   return paid
 }

@@ -847,21 +847,30 @@ describe('an order the provider fails after it was paid', () => {
     warned()
   })
 
-  it('tells the operator, once, when the proof arrives afterwards', async () => {
-    const preimage = 'ab'.repeat(32)
-    vi.mocked(extractPaymentHash).mockReturnValue(
-      createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex')
-    )
-    const failed = { ...swap, status: 'FAILED' }
-    swapStore(failed)
-    expect(await markSwapPaid(failed, preimage)).toMatchObject({
-      status: 'FAILED',
-      paidAt: expect.any(Date)
-    })
-    // A repeated proof, read before the first one was stored.
-    await markSwapPaid(failed, preimage)
-    warned()
-  })
+  it.each([
+    { status: 'FAILED', providerStatus: 'Canceled' },
+    { status: 'PENDING', providerStatus: 'Expired' }
+  ])(
+    'tells the operator, once, when the proof arrives and the provider says $providerStatus',
+    async state => {
+      const preimage = 'ab'.repeat(32)
+      vi.mocked(extractPaymentHash).mockReturnValue(
+        createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex')
+      )
+      const unproven = { ...swap, ...state }
+      swapStore(unproven)
+      expect(await markSwapPaid(unproven, preimage)).toMatchObject({
+        status: state.status,
+        paidAt: expect.any(Date)
+      })
+      // A repeated proof, read before the first one was stored.
+      await markSwapPaid(unproven, preimage)
+      warned()
+      expect(vi.mocked(logActivity).mock.calls[0][0].message).toContain(
+        `is "${state.providerStatus}"`
+      )
+    }
+  )
 })
 
 describe('a transfer already recorded on another order', () => {
