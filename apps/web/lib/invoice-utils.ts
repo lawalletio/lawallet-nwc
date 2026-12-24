@@ -72,6 +72,7 @@ export function parseExactPaymentInvoice(bolt11: string): {
   }
   const amountMsats = Number(field('amount'))
   const paymentHash = hex('payment_hash') ?? ''
+  // The first of a repeated field, as LND and Core Lightning read it.
   const descriptionHash = hex('description_hash')
   if (!Number.isSafeInteger(amountMsats) || amountMsats <= 0) {
     throw new Error('Lightning invoice must contain a positive exact amount')
@@ -79,17 +80,15 @@ export function parseExactPaymentInvoice(bolt11: string): {
   if (!/^[0-9a-f]{64}$/.test(paymentHash)) {
     throw new Error('Lightning invoice payment hash is missing or invalid')
   }
-  // An invoice without an expiry field has no deadline here and is refused.
-  const expiresAtSeconds = Number(field('timestamp')) + Number(field('expiry'))
-  if (!Number.isFinite(expiresAtSeconds)) {
+  // An invoice without an expiry field has no deadline here and is refused,
+  // and so is a deadline past the last instant a Date can hold (8.64e15 ms):
+  // every caller stores or prints it as one.
+  const expiresAt =
+    (Number(field('timestamp')) + Number(field('expiry'))) * 1000
+  if (!Number.isFinite(expiresAt) || expiresAt > 8.64e15) {
     throw new Error('Lightning invoice expiry is missing or invalid')
   }
-  return {
-    paymentHash,
-    amountMsats,
-    expiresAt: expiresAtSeconds * 1000,
-    descriptionHash
-  }
+  return { paymentHash, amountMsats, expiresAt, descriptionHash }
 }
 
 export interface CardPaymentInvoice {

@@ -80,6 +80,12 @@ describe('validateClaimInvoice', () => {
     expect(testnet.startsWith('lntb')).toBe(true)
     expect(regtest.startsWith('lnbcrt')).toBe(true)
     expect(validateClaimInvoice(regtest, 1000).bolt11).toBe(regtest)
+    // Signet (`lntbs`) is not testnet (`lntb`): no network here settles it.
+    expect(
+      rejection(() =>
+        validateClaimInvoice(signedInvoice({ network: 'signet' }).bolt11, 1000)
+      )
+    ).toBe('WRONG_NETWORK')
 
     vi.stubEnv('NODE_ENV', 'production')
     expect(rejection(() => validateClaimInvoice(testnet, 1000))).toBe(

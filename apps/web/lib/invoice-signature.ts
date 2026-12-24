@@ -21,6 +21,8 @@ export function recoverInvoiceNodeKey(invoice: string): string {
   )
   // The last 104 words are r (32 bytes), s (32) and the recovery id (1).
   const signature = bech32.fromWords(words.slice(-104))
+  // A shorter data part would leave the recovery id undefined, which reads as 0.
+  if (signature.length !== 65) throw new Error('Invoice signature is missing')
   // What was signed: the prefix, then the data before the signature with zero
   // bits appended up to a whole byte.
   const signed = Uint8Array.from([

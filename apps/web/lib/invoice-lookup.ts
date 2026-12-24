@@ -33,15 +33,15 @@ const walletSelect = { id: true, name: true, type: true, status: true } as const
  * (throws on a forged/corrupt invoice) and the recovered payee node key.
  */
 export function decodeInvoice(invoice: string) {
-  let payeeNodeKey: string
+  // Whatever either step throws on a malformed invoice is the caller's 400.
   try {
-    payeeNodeKey = recoverInvoiceNodeKey(invoice)
+    const payeeNodeKey = recoverInvoiceNodeKey(invoice)
+    return { ...decodeInvoiceFields(invoice), payeeNodeKey }
   } catch (err) {
     throw new ValidationError(
       `Invalid Lightning invoice: ${err instanceof Error ? err.message : 'undecodable'}`
     )
   }
-  return { ...decodeInvoiceFields(invoice), payeeNodeKey }
 }
 
 function flattenUser(

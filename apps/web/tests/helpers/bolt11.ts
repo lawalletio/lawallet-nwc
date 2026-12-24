@@ -2,7 +2,12 @@ import crypto from 'node:crypto'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bech32, utils } from '@scure/base'
 
-const NETWORKS = { bitcoin: 'bc', testnet: 'tb', regtest: 'bcrt' } as const
+const NETWORKS = {
+  bitcoin: 'bc',
+  testnet: 'tb',
+  signet: 'tbs',
+  regtest: 'bcrt'
+} as const
 const TAGS = {
   payment_hash: 1,
   expiry: 6,
