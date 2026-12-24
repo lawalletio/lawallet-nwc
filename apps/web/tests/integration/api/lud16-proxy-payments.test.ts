@@ -14,6 +14,10 @@ vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   withRequestLogging: (fn: unknown) => fn
 }))
+vi.mock('next/server', async importActual => ({
+  ...(await importActual<typeof import('next/server')>()),
+  after: vi.fn()
+}))
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
 vi.mock('@/lib/auth/unified-auth', () => ({
   authenticateWithPermission: vi.fn()
@@ -76,6 +80,23 @@ describe('POST /api/settings/lud16-proxy/payments/[id]/retry', () => {
       expect.anything(),
       Permission.SETTINGS_WRITE
     )
+  })
+
+  it('has the wallet asked again about an expired payment', async () => {
+    vi.mocked(prismaMock.proxyPayment.updateMany)
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 })
+
+    const res = await POST(
+      createNextRequest(RETRY, { method: 'POST' }),
+      createParamsPromise({ id: 'pay-1' })
+    )
+
+    expect(res.status).toBe(200)
+    expect(prismaMock.proxyPayment.updateMany).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({ id: 'pay-1', status: 'EXPIRED' }),
+      data: expect.objectContaining({ status: 'PENDING_INBOUND' })
+    })
   })
 
   it('refuses a caller without it before touching the payment', async () => {

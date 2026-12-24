@@ -14,7 +14,16 @@ export const POST = withErrorHandling(
     await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
     const { id } = await params
     if (!id) throw new ValidationError('Payment id is required')
-    const updated = await prisma.proxyPayment.updateMany({
+    const unleased = {
+      OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: new Date() } }]
+    }
+    const data = {
+      nextRetryAt: new Date(),
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      lastError: null
+    }
+    let updated = await prisma.proxyPayment.updateMany({
       where: {
         id,
         status: {
@@ -26,20 +35,23 @@ export const POST = withErrorHandling(
             'BLOCKED'
           ]
         },
-        OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: new Date() } }]
+        ...unleased
       },
-      data: {
-        nextRetryAt: new Date(),
-        leaseOwner: null,
-        leaseExpiresAt: null,
-        lastError: null
-      }
+      data
     })
+    if (updated.count === 0) {
+      // An expired payment goes back to the first stage, where the wallet is
+      // asked again whether the payer paid. Unpaid, it expires again.
+      updated = await prisma.proxyPayment.updateMany({
+        where: { id, status: 'EXPIRED', ...unleased },
+        data: { ...data, status: 'PENDING_INBOUND' }
+      })
+    }
     if (updated.count === 0) {
       const exists = await prisma.proxyPayment.findUnique({ where: { id } })
       if (!exists) throw new NotFoundError('Proxy payment not found')
       throw new ValidationError(
-        'Payment is completed, expired, or currently being reconciled'
+        'Payment is completed or currently being reconciled'
       )
     }
     after(async () => {

@@ -16,7 +16,10 @@ This is separate from the courtesy NWC provisioning service described in
    any canonical zap request, and asks the proxy NWC account for the
    payer-facing invoice.
 3. A signed listener webhook marks that source invoice paid and wakes the web
-   reconciler without waiting for forwarding.
+   reconciler without waiting for forwarding. A source invoice the wallet does
+   not report as settled expires with its payment. A webhook that proves the
+   payment later puts it back in the queue, and an administrator can have the
+   wallet asked again with a retry.
 4. The reconciler claims the row with `FOR UPDATE SKIP LOCKED`, moves it to
    `FORWARDING`, requests the exact net destination invoice, persists it, and
    submits it through the listener's idempotent payment journal.

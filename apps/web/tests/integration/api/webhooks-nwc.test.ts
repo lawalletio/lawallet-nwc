@@ -443,7 +443,7 @@ describe('POST /api/webhooks/nwc', () => {
     })
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'inv-1', status: 'PENDING' },
+        where: { id: 'inv-1', status: { in: ['PENDING', 'EXPIRED'] } },
         data: expect.objectContaining({ status: 'PAID' })
       })
     )
@@ -451,7 +451,7 @@ describe('POST /api/webhooks/nwc', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           id: 'proxy-payment-1',
-          status: { in: ['PENDING_INBOUND', 'BLOCKED'] }
+          status: { in: ['PENDING_INBOUND', 'BLOCKED', 'EXPIRED'] }
         }),
         data: { status: 'READY_TO_FORWARD' }
       })

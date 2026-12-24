@@ -244,6 +244,113 @@ describe('proxy reconciler', () => {
     expect(requestDestinationInvoice).toHaveBeenCalledOnce()
   })
 
+  describe('a source invoice past its expiry', () => {
+    const expirable = (status = 'PENDING_INBOUND') =>
+      payment({
+        status,
+        sourcePaidAt: null,
+        invoice: {
+          ...payment().invoice,
+          status: 'PENDING',
+          paidAt: null,
+          expiresAt: new Date(Date.now() - 1_000)
+        }
+      }) as never
+    const expiry = () =>
+      vi
+        .mocked(prismaMock.proxyPayment.updateMany)
+        .mock.calls.find(([args]) => args.data.status === 'EXPIRED')
+
+    it('expires only a payment nobody recorded as paid meanwhile', async () => {
+      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+        expirable()
+      )
+      listenerNwcRequest.mockResolvedValue({ state: 'expired' })
+
+      await reconcileProxyPayments({ workerId: 'worker-from-claim' })
+
+      expect(expiry()?.[0].where).toEqual({
+        id: 'payment-1',
+        status: 'PENDING_INBOUND',
+        sourcePaidAt: null
+      })
+    })
+
+    it('expires when the wallet no longer knows the invoice', async () => {
+      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+        expirable()
+      )
+      listenerNwcRequest.mockRejectedValue(
+        new DriverRemoteError('not found', { code: 'NOT_FOUND' })
+      )
+
+      const result = await reconcileProxyPayments({
+        workerId: 'worker-from-claim'
+      })
+
+      expect(result.failed).toBe(0)
+      expect(expiry()).toBeDefined()
+    })
+
+    it('stays open when the wallet cannot answer', async () => {
+      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+        expirable()
+      )
+      listenerNwcRequest.mockRejectedValue(
+        new ListenerUnavailableError('listener down')
+      )
+
+      const result = await reconcileProxyPayments({
+        workerId: 'worker-from-claim'
+      })
+
+      expect(result.failed).toBe(1)
+      expect(expiry()).toBeUndefined()
+    })
+  })
+
+  it('completes a payment already sent for less than the shortfall now allowed', async () => {
+    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+      payment({
+        destinationAmountMsats: BigInt(19_900),
+        attempts: [
+          attempt({
+            status: 'SUCCEEDED',
+            amountMsats: BigInt(12_000),
+            preimage
+          })
+        ]
+      }) as never
+    )
+
+    const result = await reconcileProxyPayments({
+      workerId: 'worker-from-claim'
+    })
+
+    expect(result.completed).toBe(1)
+    expect(listenerNwcPayment).not.toHaveBeenCalled()
+  })
+
+  it('refuses to complete with an attempt above the destination amount', async () => {
+    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+      payment({
+        attempts: [
+          attempt({
+            status: 'SUCCEEDED',
+            amountMsats: BigInt(99_501),
+            preimage
+          })
+        ]
+      }) as never
+    )
+
+    const result = await reconcileProxyPayments({
+      workerId: 'worker-from-claim'
+    })
+
+    expect(result.failed).toBe(1)
+  })
+
   it('requests and pays the destination invoice only after source settlement', async () => {
     vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
       payment() as never

@@ -62,6 +62,21 @@ describe('deferred proxy money', () => {
     ).toBe(false)
   })
 
+  it.each([
+    // requested, lowest accepted: a tenth, or the sub-sat part if larger
+    [20_000, 18_000],
+    [9_950, 8_955],
+    [1_990, 1_000],
+    [1_000, 900],
+    [995, 896],
+    [1, 1]
+  ])('bounds the shortfall on a request of %i msats', (requested, lowest) => {
+    expect(isDestinationInvoiceAmountAcceptable(requested, lowest)).toBe(true)
+    expect(isDestinationInvoiceAmountAcceptable(requested, lowest - 1)).toBe(
+      false
+    )
+  })
+
   it('never accepts a destination invoice above the requested amount', () => {
     expect(isDestinationInvoiceAmountAcceptable(100_000, 100_001)).toBe(false)
     expect(isDestinationInvoiceAmountAcceptable(100_000, 0)).toBe(false)
