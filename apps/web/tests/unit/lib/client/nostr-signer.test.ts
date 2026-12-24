@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => {
     onclose?: () => void
   } = {}
   const decrypt = { plaintext: '' }
-  return { close, state, decrypt }
+  const poolClose = vi.fn()
+  return { close, state, decrypt, poolClose }
 })
 
 vi.mock('nostr-tools', async importOriginal => {
@@ -30,6 +31,13 @@ vi.mock('nostr-tools', async importOriginal => {
         mocks.state.onevent = handlers.onevent
         mocks.state.onclose = handlers.onclose
         return { close: mocks.close }
+      }
+      // The signer never acknowledges: a connect stays pending.
+      publish() {
+        return [new Promise(() => {})]
+      }
+      close(relays: string[]) {
+        mocks.poolClose(relays)
       }
     }
   }
@@ -50,7 +58,10 @@ vi.mock('nostr-tools/nip44', async importOriginal => {
   }
 })
 
-import { createNostrConnectSigner } from '@/lib/client/nostr-signer'
+import {
+  createBunkerSigner,
+  createNostrConnectSigner
+} from '@/lib/client/nostr-signer'
 
 async function startConnect(opts: { timeout: number; signal: AbortSignal }) {
   let uri = ''
@@ -171,5 +182,53 @@ describe('createNostrConnectSigner', () => {
     await expect(pending).rejects.toThrow(
       'Subscription closed before connection was established'
     )
+  })
+})
+
+describe('createBunkerSigner', () => {
+  const BUNKER_URL = `bunker://${'ab'.repeat(32)}?relay=wss://relay.test`
+
+  beforeEach(() => {
+    mocks.close.mockReset()
+    mocks.poolClose.mockReset()
+    mocks.state.onevent = undefined
+  })
+
+  it('stops connecting when aborted, and closes the relay connections', async () => {
+    const controller = new AbortController()
+    const started = Date.now()
+    const pending = createBunkerSigner(BUNKER_URL, {
+      timeout: 5_000,
+      signal: controller.signal
+    })
+    await vi.waitFor(() =>
+      expect(mocks.state.onevent).toEqual(expect.any(Function))
+    )
+
+    controller.abort()
+
+    await expect(pending).rejects.toThrow('Connection aborted')
+    expect(Date.now() - started).toBeLessThan(1_000)
+    expect(mocks.close).toHaveBeenCalled()
+    expect(mocks.poolClose).toHaveBeenCalledWith(['wss://relay.test'])
+  })
+
+  it('opens nothing when it was aborted before the relay client loaded', async () => {
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(
+      createBunkerSigner(BUNKER_URL, { signal: controller.signal })
+    ).rejects.toThrow('Connection aborted')
+    // Let the connect that was already started run on.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mocks.state.onevent).toBeUndefined()
+  })
+
+  it('closes the relay connections when the signer never answers', async () => {
+    await expect(
+      createBunkerSigner(BUNKER_URL, { timeout: 40 })
+    ).rejects.toThrow('Bunker connection timed out')
+    expect(mocks.poolClose).toHaveBeenCalledWith(['wss://relay.test'])
   })
 })

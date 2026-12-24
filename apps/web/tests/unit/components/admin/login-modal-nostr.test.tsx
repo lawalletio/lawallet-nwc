@@ -40,7 +40,7 @@ import { AnalyticsEvent } from '@/lib/analytics/events'
 const SECRET_HEX = 'a'.repeat(64)
 
 function renderNostrStep() {
-  render(
+  return render(
     <LoginStepContent
       step="nostr"
       onStepChange={vi.fn()}
@@ -151,7 +151,8 @@ describe('admin login modal, Nostr step', () => {
       undefined
     ])
     expect(createBunkerSigner).toHaveBeenCalledWith(bunkerUrl, {
-      timeout: 30_000
+      timeout: 30_000,
+      signal: expect.any(AbortSignal)
     })
     expect(mocks.trackEvent).toHaveBeenCalledWith(
       AnalyticsEvent.LOGIN_STARTED,
@@ -171,7 +172,8 @@ describe('admin login modal, Nostr step', () => {
 
     await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
     expect(createBunkerSigner).toHaveBeenCalledWith(bunkerUrl, {
-      timeout: 30_000
+      timeout: 30_000,
+      signal: expect.any(AbortSignal)
     })
   })
 
@@ -311,6 +313,54 @@ describe('admin login modal, Nostr step', () => {
       method: 'bunker',
       flow: 'paste'
     })
+  })
+
+  it('refuses a bunker URL whose relay is not wss, before connecting', async () => {
+    renderNostrStep()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /bunker/i }))
+    await user.click(screen.getByRole('button', { name: /paste url/i }))
+    await user.type(
+      screen.getByLabelText('Bunker URL'),
+      `bunker://${'b'.repeat(64)}?relay=ws://relay.example`
+    )
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /relays must use wss/i
+    )
+    expect(createBunkerSigner).not.toHaveBeenCalled()
+  })
+
+  it('drops a pasted bunker connection when the form goes away before it is made', async () => {
+    let connected: (signer: unknown) => void = () => {}
+    vi.mocked(createBunkerSigner).mockReturnValue(
+      new Promise(resolve => {
+        connected = resolve
+      }) as never
+    )
+    const { unmount } = renderNostrStep()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /bunker/i }))
+    await user.click(screen.getByRole('button', { name: /paste url/i }))
+    await user.type(
+      screen.getByLabelText('Bunker URL'),
+      `bunker://${'b'.repeat(64)}?relay=wss://relay.example`
+    )
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    const { signal } = vi.mocked(createBunkerSigner).mock.calls[0][1]!
+
+    // The dialog is closed while the signer is still being reached.
+    unmount()
+    expect(signal!.aborted).toBe(true)
+
+    // Even if the connection lands anyway, nothing is done with it.
+    await act(async () => connected(mocks.signer))
+    expect(mocks.login).not.toHaveBeenCalled()
+    expect(mocks.trackEvent).not.toHaveBeenCalledWith(
+      AnalyticsEvent.LOGIN_FAILED,
+      expect.anything()
+    )
   })
 
   it('names the key field and its show/hide button, and announces an error', async () => {

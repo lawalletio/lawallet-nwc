@@ -37,6 +37,7 @@ import {
   hasBrowserExtension
 } from '@/lib/client/nostr-signer'
 import { useT, type Dict } from '@/lib/client/i18n'
+import { isBunkerRelayUrl } from '@/lib/nostr'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
@@ -342,6 +343,9 @@ function isValidBunkerUrl(url: string, t: Dict): string | null {
     const params = new URLSearchParams(withoutScheme.split('?')[1] || '')
     if (!params.get('relay')) {
       return t.auth.bunkerNoRelay
+    }
+    if (!params.getAll('relay').every(isBunkerRelayUrl)) {
+      return t.auth.bunkerBadRelay
     }
   } catch {
     return t.auth.bunkerBadFormat
@@ -649,6 +653,11 @@ function BunkerPasteMode({
   const [error, setError] = useState<string | null>(null)
   useReportBusy(loading, onBusyChange)
 
+  // Leaving the form (a closed dialog, another tab) ends a connection that is
+  // still being made: nothing is signed in, stored or linked afterwards.
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => abortRef.current?.abort(), [])
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
@@ -660,10 +669,16 @@ function BunkerPasteMode({
       return
     }
 
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoading(true)
     onAttempt?.('started', 'bunker', 'paste')
     try {
-      const signer = await createBunkerSigner(url, { timeout: 30_000 })
+      const signer = await createBunkerSigner(url, {
+        timeout: 30_000,
+        signal: controller.signal
+      })
+      if (controller.signal.aborted) return
       await withTimeout(
         onSigner(signer, 'bunker', persistSecret ? { secret: url } : undefined),
         BUNKER_SIGN_TIMEOUT_MS,
@@ -671,6 +686,7 @@ function BunkerPasteMode({
       )
       onSuccess?.()
     } catch (err) {
+      if (controller.signal.aborted) return
       onAttempt?.('failed', 'bunker', 'paste')
       const message =
         err instanceof Error ? err.message : t.auth.bunkerConnectFailed

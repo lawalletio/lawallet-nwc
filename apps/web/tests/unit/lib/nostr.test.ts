@@ -5,7 +5,8 @@ import {
   hexToNsec,
   nsecToHex,
   validateNsec,
-  parseBunkerUrl
+  parseBunkerUrl,
+  isBunkerRelayUrl
 } from '@/lib/nostr'
 
 describe('generatePrivateKey', () => {
@@ -111,5 +112,30 @@ describe('parseBunkerUrl', () => {
 
   it('throws for invalid URL format', () => {
     expect(() => parseBunkerUrl('not-a-url')).toThrow()
+  })
+
+  it.each([
+    ['wss://relay.example.com', true],
+    ['wss://relay.example.com:7777/path', true],
+    ['ws://localhost:7777', true],
+    ['ws://127.0.0.1:7777', true],
+    ['ws://[::1]:7777', true],
+    // Clear text to another host, and what the relay client turns into it.
+    ['ws://relay.example.com', false],
+    ['ws://192.168.1.10:7777', false],
+    ['http://relay.example.com', false],
+    ['https://relay.example.com', false],
+    ['relay.example.com', false],
+    ['', false]
+  ])('relay %s allowed: %s', (relay, allowed) => {
+    expect(isBunkerRelayUrl(relay)).toBe(allowed)
+    const url = `bunker://${'d'.repeat(64)}?relay=${encodeURIComponent(relay)}`
+    if (allowed) expect(parseBunkerUrl(url).relays).toEqual([relay])
+    else expect(() => parseBunkerUrl(url)).toThrow('Invalid bunker URL')
+  })
+
+  it('refuses a URL with one relay it would not connect to among good ones', () => {
+    const url = `bunker://${'d'.repeat(64)}?relay=wss://r1.com&relay=ws://r2.com`
+    expect(() => parseBunkerUrl(url)).toThrow('Invalid bunker URL')
   })
 })
