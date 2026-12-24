@@ -4,6 +4,7 @@ import { withSpan } from '@/lib/observability/timing'
 import { logger } from '@/lib/logger'
 import {
   DriverRemoteError,
+  NOT_SENT,
   PaymentOutcomeUnknownError,
   PaymentRejectedError
 } from './errors'
@@ -14,7 +15,11 @@ import {
   ListenerUnavailableError,
   resolveListenerBridge
 } from './listener-transport'
-import { getServerNwcClient, isNip47WalletError } from './nwc-client-cache'
+import {
+  getServerNwcClient,
+  isNip47NetworkError,
+  isNip47WalletError
+} from './nwc-client-cache'
 import type {
   LookupPaymentResult,
   BalanceResult,
@@ -370,6 +375,7 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
       config.connectionString,
       input.paymentHash
     )
+    if (!found) return { state: 'unknown' }
     if (typeof found === 'string') return { state: found }
     return {
       state: 'settled',
@@ -478,6 +484,16 @@ async function executeDirectPayInvoice(
         transport: 'DIRECT'
       })
     }
+    if (await isNip47NetworkError(err)) {
+      throw new PaymentRejectedError(
+        'NWC relay unreachable, nothing was sent',
+        {
+          cause: err,
+          code: NOT_SENT,
+          transport: 'DIRECT'
+        }
+      )
+    }
     throw new PaymentOutcomeUnknownError(
       'Direct NWC payment outcome is unknown',
       'DIRECT',
@@ -529,24 +545,41 @@ export async function reconcileDirectNwcPayment(
   connectionString: string,
   paymentHash: string
 ): Promise<PayInvoiceResult | 'rejected' | null> {
+  const found = await lookupDirectNwcPayment(connectionString, paymentHash)
+  return found === 'recorded' ? null : found
+}
+
+/**
+ * As `reconcileDirectNwcPayment`, but tells apart a wallet that has a record of
+ * the payment without a proven end (`'recorded'`) and one that has none or did
+ * not answer (null).
+ */
+export async function lookupDirectNwcPayment(
+  connectionString: string,
+  paymentHash: string
+): Promise<PayInvoiceResult | 'rejected' | 'recorded' | null> {
   const found = await lookupOwnPayment(connectionString, paymentHash)
   if (found === 'failed') return 'rejected'
-  return typeof found === 'string' ? null : found
+  return typeof found === 'string' ? 'recorded' : found
 }
 
 /**
  * The payment if the wallet proves it settled, else the state it reports. A
- * `settled` without valid proof is not a result: it counts as in flight.
+ * `settled` without valid proof is not a result: it counts as in flight. Null
+ * when the wallet gives no answer about it.
  */
 async function lookupOwnPayment(
   connectionString: string,
   paymentHash: string
 ): Promise<
-  PayInvoiceResult | Exclude<LookupPaymentResult['state'], 'settled'>
+  PayInvoiceResult | Exclude<LookupPaymentResult['state'], 'settled'> | null
 > {
   try {
     const client = await getServerNwcClient(connectionString)
     const tx = await client.lookupInvoice({ payment_hash: paymentHash })
+    // The invoice this wallet issued, not our payment of it: when both sides
+    // share a wallet service, that row says nothing about what we sent.
+    if (tx.type === 'incoming') return null
     if (tx.state === 'failed') return 'failed'
     if (tx.state !== 'settled') {
       // Not trusted to be one of the SDK's states: it is the wallet's text.
@@ -565,7 +598,7 @@ async function lookupOwnPayment(
       transport: 'DIRECT'
     }
   } catch {
-    return 'unknown'
+    return null
   }
 }
 
