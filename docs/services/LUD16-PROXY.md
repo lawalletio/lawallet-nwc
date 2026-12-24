@@ -29,10 +29,11 @@ This is separate from courtesy wallet provisioning through LNCurl, described in
    - The wallet rules it out (`failed` or `NOT_FOUND`): the same invoice is
      retried, or a new one is requested if it has expired.
    - The wallet only says the invoice expired (`expired`): that is no proof that
-     the payment failed. A new invoice is requested only if the attempt was
-     already known not to have been paid: the wallet refused it before sending
-     anything (`PRE_FLIGHT_REJECTIONS`), or an earlier lookup answered `failed`.
-     Otherwise the payment waits.
+     the payment failed. A new invoice is requested only if every attempt on
+     the expired one was already known not to have been paid: the wallet refused
+     it before sending anything (`PRE_FLIGHT_REJECTIONS`), the listener never
+     sent it, or an earlier lookup answered `failed`. Otherwise the payment
+     waits.
    - The wallet answers, but not about this payment (it refuses the lookup or
      does not support it, or returns the unpaid invoice it issued itself): a
      failure the wallet reported itself stands and is retried. An attempt whose
@@ -51,7 +52,9 @@ This is separate from courtesy wallet provisioning through LNCurl, described in
    (`payment_failed_confirmed`): right after a rejection that proves nothing by
    itself, and on every pass over an unknown attempt whose invoice can still be
    paid. On such an attempt only `failed` or a settlement counts, since the
-   request may not have reached the wallet yet. An attempt the listener is still
+   request may not have reached the wallet yet. When several attempts used the
+   same invoice, `failed` counts for the last one only if the date the wallet
+   gives for the payment is closer to it than to the one before. An attempt the listener is still
    waiting on (`pending`) is not looked up until its invoice expires.
 
 6. A successful NIP-57 payment publishes its kind `9735` receipt. Receipt
