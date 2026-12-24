@@ -315,7 +315,7 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 pnpm --filter @lawallet-nwc/web test:ui          # Vitest UI
 pnpm --filter @lawallet-nwc/web test:coverage
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts   # single file
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts   # single file
 ```
 
 ### Build caching (Turborepo)
@@ -361,10 +361,10 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 
 # Single file
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
 
 # Filter by test name
-pnpm --filter @lawallet-nwc/web test -- -t "validates NIP-98"
+pnpm --filter @lawallet-nwc/web exec vitest run -t "validates NIP-98"
 
 # With coverage report (writes to apps/web/coverage/)
 pnpm --filter @lawallet-nwc/web test:coverage
@@ -452,7 +452,10 @@ Next.js App Router params.
    - Note anything reviewers should look at carefully (auth, schema, public APIs).
 6. **CI must be green.** The [CI workflow](./.github/workflows/ci.yml) runs
    `lint`, `typecheck`, `test` (with coverage), and `build`. The `test` and
-   `build` jobs gate the PR.
+   `build` jobs gate the PR. "Skipped" on Test, Test (Postgres), Build,
+   Playwright and Benchmarks is expected only when `Changes / Classify`
+   printed `code=false`, which happens for a pull request into `main` that
+   changes nothing but documentation.
 7. **Request review.** Address feedback in additional commits — we squash on
    merge, so don't worry about a tidy commit history.
 

@@ -74,15 +74,14 @@ jobs:
       # event carries a release — the input Sentry needs for release health.
       #
       # With SENTRY_AUTH_TOKEN the image build uploads the bundle's source map
-      # to Sentry (a BuildKit secret, never stored in a layer) and Node's own
-      # stack-trace mapping is switched off (NODE_OPTIONS=): Sentry pairs a
-      # frame with an uploaded map only while it still points at the bundle.
-      # Without the secret the image is built exactly as before.
+      # to Sentry under that release (a BuildKit secret, never stored in a
+      # layer) and ships the image without the map. Without the secret the
+      # image is built exactly as before.
       - name: fly deploy
         run: |
           sentry_args=()
           if [ -n "$SENTRY_AUTH_TOKEN" ]; then
-            sentry_args=(--build-secret "SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN" --build-arg NODE_OPTIONS=)
+            sentry_args=(--build-secret "SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN")
           fi
           flyctl deploy --config apps/listener/fly.toml --app lawallet-listener --ha=false --build-arg SENTRY_RELEASE=${{ github.sha }} "${sentry_args[@]}"
         env:

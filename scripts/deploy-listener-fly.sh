@@ -231,11 +231,11 @@ if [[ "$do_deploy" == "1" ]]; then
   # track release health. Harmless when Sentry is not configured.
   release="$(git rev-parse HEAD 2>/dev/null || true)"
   # With SENTRY_AUTH_TOKEN exported, the image build uploads the bundle's
-  # source map to Sentry and Node's own stack-trace mapping is switched off,
-  # as in .github/workflows/fly-listener.yml. Unset: built exactly as before.
+  # source map to Sentry under that release and ships without the map, as in
+  # .github/workflows/fly-listener.yml. Unset: built exactly as before.
   sentry_args=()
   if [[ -n "${SENTRY_AUTH_TOKEN:-}" ]]; then
-    sentry_args=(--build-secret "SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN" --build-arg NODE_OPTIONS=)
+    sentry_args=(--build-secret "SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN")
   fi
   fly deploy --config apps/listener/fly.toml --app "$app" --ha=false \
     --build-arg "SENTRY_RELEASE=$release" ${sentry_args[@]+"${sentry_args[@]}"}

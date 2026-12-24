@@ -176,6 +176,34 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
       // silent; there is no server custody to fall back to anymore.
       expect(localStorage.getItem(SECRET_KEY)).toBe(DERIVED_SECRET)
     })
+
+    it('drops payment destinations left by a different account, and keeps its own', async () => {
+      const DESTINATIONS = 'lawallet-payment-destinations'
+      const OWNER = 'lawallet-payment-destinations-owner'
+      const signIn = async () => {
+        const view = renderProvider()
+        await waitFor(() =>
+          expect(screen.getByTestId('status')).toHaveTextContent(
+            'unauthenticated'
+          )
+        )
+        await act(async () => {
+          await held.ctx!.login(STUB_SIGNER, 'nsec')
+        })
+        view.unmount()
+      }
+
+      localStorage.setItem(DESTINATIONS, '{"hash":{"address":"a@b.co"}}')
+      localStorage.setItem(OWNER, 'e'.repeat(64))
+      await signIn()
+      expect(localStorage.getItem(DESTINATIONS)).toBeNull()
+      expect(localStorage.getItem(OWNER)).toBe(PUBKEY)
+
+      localStorage.removeItem(JWT_KEY)
+      localStorage.setItem(DESTINATIONS, '{"hash":{"address":"a@b.co"}}')
+      await signIn()
+      expect(localStorage.getItem(DESTINATIONS)).toContain('a@b.co')
+    })
   })
 
   describe('reload restore', () => {
@@ -288,7 +316,8 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
       expect(localStorage.getItem(JWT_KEY)).toBeNull()
       expect(localStorage.getItem(METHOD_KEY)).toBeNull()
       expect(localStorage.getItem(SECRET_KEY)).toBeNull()
-      expect(mocks.clearSessionCaches).toHaveBeenCalledOnce()
+      // No argument: an explicit sign-out keeps nothing.
+      expect(mocks.clearSessionCaches.mock.calls).toEqual([[]])
       expect(mocks.closeAllNwcClients).toHaveBeenCalledOnce()
     })
   })
@@ -405,6 +434,11 @@ describe('AuthProvider visibility recheck', () => {
     expect(localStorage.getItem(JWT_KEY)).toBeNull()
     expect(localStorage.getItem(METHOD_KEY)).toBe('bunker')
     expect(localStorage.getItem(SECRET_KEY)).toBe('bunker://relay.example')
+    // The session expired, the account did not leave: what exists only on
+    // this device stays.
+    expect(mocks.clearSessionCaches).toHaveBeenCalledWith({
+      keepPaymentDestinations: true
+    })
   })
 
   it('keeps a JWT when validation is aborted before the server answers', async () => {
