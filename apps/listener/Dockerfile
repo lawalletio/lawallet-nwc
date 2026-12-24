@@ -33,7 +33,12 @@ COPY --from=deps /app/apps/listener/node_modules ./apps/listener/node_modules
 COPY --from=deps /app/packages/shared/node_modules ./packages/shared/node_modules
 COPY apps/listener ./apps/listener
 COPY packages/shared ./packages/shared
-RUN pnpm --filter=@lawallet-nwc/listener build
+# tsup stamps a Sentry debug ID into the bundle. When the builder supplies the
+# SENTRY_AUTH_TOKEN BuildKit secret it also uploads the bundle's source map;
+# the secret is mounted for this step only and never lands in a layer.
+RUN --mount=type=secret,id=SENTRY_AUTH_TOKEN \
+    SENTRY_AUTH_TOKEN="$(cat /run/secrets/SENTRY_AUTH_TOKEN 2>/dev/null || true)" \
+    pnpm --filter=@lawallet-nwc/listener build
 
 # ── runner: minimal runtime (node + prod deps + dist bundle) ───────────
 FROM node:24-trixie-slim AS runner
@@ -65,6 +70,11 @@ ENV SENTRY_RELEASE=$SENTRY_RELEASE
 EXPOSE 4100
 
 WORKDIR /app/apps/listener
-# --enable-source-maps: tsup emits .map files into dist (copied above) — gives
-# mapped stack traces in logs and Sentry with no CI upload step.
-CMD ["node", "--enable-source-maps", "dist/index.js"]
+# --enable-source-maps: tsup emits .map files into dist (copied above), so Node
+# maps stack traces itself, in logs and in Sentry, with no upload.
+# A build that uploads the map to Sentry (SENTRY_AUTH_TOKEN secret above) passes
+# --build-arg NODE_OPTIONS= to switch that off: Sentry pairs a frame with an
+# uploaded map only while the frame still points at dist/index.js.
+ARG NODE_OPTIONS="--enable-source-maps"
+ENV NODE_OPTIONS=$NODE_OPTIONS
+CMD ["node", "dist/index.js"]
