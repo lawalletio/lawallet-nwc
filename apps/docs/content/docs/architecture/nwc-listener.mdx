@@ -91,8 +91,10 @@ signed with `HMAC-SHA256(LISTENER_AUTH_SECRET, "<timestamp>.<body>")`. The web
 app rejects a timestamp more than 5 minutes off, and answers `404` while the
 integration is disabled in Settings.
 
-Deliveries are idempotent and are retried until the web app accepts them, so a
-web outage of any length loses no payment event.
+Deliveries are idempotent and are retried, with no cap on attempts, until the
+web app accepts them or the event is pruned: the listener deletes events older
+than `EVENT_RETENTION_DAYS` (30 by default) whether or not they were delivered.
+A web outage shorter than that loses no payment event.
 
 ## Request, response and webhook shapes
 
@@ -108,8 +110,10 @@ is maintained in one place:
 The pairing is configured in **Admin → Settings → NWC Services** (listener
 URL, shared secret, enable toggle; stored in the Settings table), with the
 `LISTENER_URL` and `LISTENER_AUTH_SECRET` environment variables as deployment
-defaults. Settings values override the environment, and the toggle can force
-the integration off either way. **Test connection** on that tab calls the
+defaults. Settings values override the environment, with one exception: when
+`LISTENER_REQUEST_AUTH_SECRET` is set in the environment, the web app signs its
+requests to the listener with it even if a secret is stored in Settings. The
+toggle can force the integration off either way. **Test connection** on that tab calls the
 listener and tells a wrong secret apart from an unreachable host.
 
 Deployments configured through the environment may also set

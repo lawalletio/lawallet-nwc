@@ -85,7 +85,9 @@ only enforce baselines generated on the CI runner image.
 ## CI
 
 `.github/workflows/e2e.yml` runs on every pull request and every push to
-`main`: chromium against a postgres:15 service, then it uploads
+`main`, except that a pull request into `main` which changes nothing but
+documentation skips both of its jobs ("Skipped" is then the expected result).
+It runs chromium against a postgres:15 service, then it uploads
 `apps/web/playwright-report/` and `apps/web/e2e-results/` as the
 `playwright-report` artifact, also when the run fails. A second job in the
 same workflow runs the benchmarks for reference. When the suite grows past a

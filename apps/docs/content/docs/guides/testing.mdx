@@ -68,14 +68,17 @@ PW_ALL_BROWSERS=1 pnpm e2e    # also Firefox and WebKit; the default is Chromium
 ## Coverage
 
 Coverage is measured over the whole web app. The floors are set under
-`coverage.thresholds` in `apps/web/vitest.config.ts`: one for the whole app
-and a higher one for each of `app/api/**`, the server side of `lib/`,
-`lib/client/**` and `components/**`. Read the numbers there. A pull request
+`coverage.thresholds` in `apps/web/vitest.config.ts`: one for the whole app,
+a higher one for each of `app/api/**`, the server side of `lib/` and
+`lib/client/**`, and for `components/**` its own, lower one. Read the numbers there. A pull request
 fails CI when coverage falls under any of them.
 
 ## Continuous integration
 
-Every pull request and every push to `main` runs two workflows:
+Every pull request and every push to `main` runs two workflows. A pull
+request into `main` that changes nothing but documentation is the exception:
+it skips the tests, the Postgres tier, the build, the Playwright suite and the
+benchmarks, and still runs lint, the type check and the drift check.
 
 - **CI** (`.github/workflows/ci.yml`): lint, type check, tests with coverage,
   the Postgres tier against a PostgreSQL service container, a documentation

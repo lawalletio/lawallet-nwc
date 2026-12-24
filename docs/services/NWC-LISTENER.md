@@ -525,12 +525,15 @@ it is an internal machine-to-machine contract.
 
 Delivery: up to `WEBHOOK_MAX_ATTEMPTS` (default 5) inline attempts with
 backoff (1s→2min); 2xx = delivered, 4xx≠429 = failed-for-now, 5xx/429/network
-= retry. **Payment webhooks are never dropped.** Anything not delivered inline
+= retry. Anything not delivered inline
 is persisted `failed` with a `webhook_next_attempt_at` gate and picked up by a
 sweep every 5 minutes — one attempt per event per sweep, with exponential
 backoff (2min→1h cap) per event. There is **no attempt cap**: a payment
-webhook keeps retrying until apps/web accepts it, so an arbitrarily long web
-outage heals with zero data loss and no DLQ.
+webhook keeps retrying until apps/web accepts it or the event is pruned.
+`pruneEvents()` (`store.ts`) deletes events older than `EVENT_RETENTION_DAYS`
+(30 by default) whatever their delivery status, so a web outage shorter than
+that heals with no data loss and no DLQ, and a longer one loses the events
+that aged out.
 
 Observability: `/status` `counters.webhooksPending` is a live gauge of
 currently-undelivered webhooks (0 = fully caught up). When the oldest
@@ -594,9 +597,11 @@ resolves the EFFECTIVE config on every use:
 - URL/secret: the DB value wins when set (empty = unset), else the
   `LISTENER_*` env var.
 - The stored secret remains a compatibility shared credential for both
-  directions. When no stored secret overrides it, env-managed deployments may
-  use `LISTENER_REQUEST_AUTH_SECRET` for web→listener HTTP while retaining
-  `LISTENER_AUTH_SECRET` for listener→web webhook HMAC.
+  directions, with one exception to "the DB value wins": when
+  `LISTENER_REQUEST_AUTH_SECRET` is set in the environment, web→listener HTTP
+  uses it even if a secret is stored (`lib/listener-config.ts`). The
+  listener→web webhook HMAC still uses the stored secret, else
+  `LISTENER_AUTH_SECRET`.
 - `listener_enabled` row `'true'` → on (iff url+secret resolve); `'false'`
   → force-off even over env; **no row** → _env-auto_: on iff both env vars
   exist. Docker Compose supplies them only when the optional listener profile

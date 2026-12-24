@@ -284,7 +284,7 @@ E2E_DATABASE_URL=$DATABASE_URL npx prisma migrate deploy
 npx vitest run tests/database --no-file-parallelism
 ```
 
-All five variables are needed. The two `*_TEST_DATABASE_URL` variables switch the files on. `DATABASE_URL` is what the route handlers under test connect with: two files call real handlers, and without it they fail to connect. `NWC_VAULT_SECRET` is the key the vault test encrypts with, and `JWT_SECRET` is required by the app config; any value of 32 characters or more works for either. Keep the `E2E_DATABASE_URL=` prefix on the migrate step: `prisma.config.ts` loads the checkout's env files over the environment, so a bare `prisma migrate deploy` migrates your dev database and leaves the throwaway one empty. `apps/web/tests/database/README.md` has the same recipe.
+The first four variables are needed. The two `*_TEST_DATABASE_URL` variables switch the files on. `DATABASE_URL` is what the route handlers under test connect with: two files call real handlers, and without it they fail to connect. `NWC_VAULT_SECRET` is the key the vault test encrypts with; any value of 32 characters or more works. `JWT_SECRET` is the exception: the tier passes without it today, since no file in it mints a token. It is in the recipe because CI sets it and a route that signs a session token needs it. The app config accepts its absence and refuses a value shorter than 32 characters. Keep the `E2E_DATABASE_URL=` prefix on the migrate step: `prisma.config.ts` loads the checkout's env files over the environment, so a bare `prisma migrate deploy` migrates your dev database and leaves the throwaway one empty. `apps/web/tests/database/README.md` has the same recipe.
 
 In CI this tier has its own job, `Test (Postgres)`: it starts a PostgreSQL service with a database named `lawallet_test`, applies the migrations, runs the folder as above, and fails if any test was skipped. The plain `Test` job does not set the variables, so the tier is skipped there.
 
@@ -423,7 +423,7 @@ const admin = createAdminUserFixture({ pubkey: 'a'.repeat(64) })
 
 Coverage is measured over the whole web app: `app/`, `components/`, `lib/`, `plugins/`, `types/` and the root `*.ts` files, tested or not. Generated code, the vendored shadcn primitives, the translation tables and the plugin template are left out. `apps/web/vitest.config.ts` has the exact `include` and `exclude` lists.
 
-The same file enforces the floors, under `coverage.thresholds`: one for the whole app and a higher one for each of `app/api/**`, the server side of `lib/`, `lib/client/**` and `components/**`. Read the numbers there; they are not repeated here because they move. They are a ratchet, not a target: a full run with `COVERAGE_RATCHET=1` raises them when coverage has gone up, and nothing lowers them.
+The same file enforces the floors, under `coverage.thresholds`: one for the whole app, a higher one for each of `app/api/**`, the server side of `lib/` and `lib/client/**`, and for `components/**` its own, lower one. Read the numbers there; they are not repeated here because they move. They are a ratchet, not a target: a full run with `COVERAGE_RATCHET=1` raises them when coverage has gone up, and nothing lowers them.
 
 **A PR fails CI if coverage falls under any floor.** Run `pnpm --filter @lawallet-nwc/web test:coverage` locally before opening a PR that touches lib or API code. If you intentionally lower coverage (e.g. removing a tested module), call it out in the PR description.
 

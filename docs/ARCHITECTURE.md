@@ -138,7 +138,7 @@ the account's primary key.
 
 | Credential         | Header                             | Verified by                                          | Accepted on                                                                                              |
 | ------------------ | ---------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| NIP-98 event       | `Authorization: Nostr <base64>`    | `lib/nip98.ts`                                       | Every authenticated route                                                                                |
+| NIP-98 event       | `Authorization: Nostr <base64>`    | `lib/nip98.ts`                                       | Authenticated routes, except the two that take a Bearer token only: `/api/mcp` and `GET /api/jwt`        |
 | Session JWT        | `Authorization: Bearer <jwt>`      | `lib/jwt.ts`, `lib/auth/unified-auth.ts`             | Authenticated routes, except the two that take NIP-98 only: `POST /api/jwt` and `POST /api/admin/assign` |
 | Device token       | `Authorization: Bearer <jwt>`      | `lib/auth/unified-auth.ts`                           | Permission-gated routes only                                                                             |
 | OAuth access token | `Authorization: Bearer lwat_…`     | `lib/oauth/access-token.ts`                          | `/api/mcp` only                                                                                          |
@@ -339,11 +339,12 @@ binding.
   a `CardPaymentAttempt` for that counter (`lib/card-payments/attempts.ts`)
   and pays the presented invoice through the wallet driver
   (`scan/cb/actions/pay.ts`).
-- **Keys**: read endpoints never return keys. Only
-  `GET /api/cards/[id]/write` and `GET /api/cards/[id]/wipe` do, against a
+- **Keys**: read endpoints never return keys. Three calls do: card creation
+  (`POST /api/cards` answers with the new card's k0 to k4), and
+  `GET /api/cards/[id]/write` and `GET /api/cards/[id]/wipe`, against a
   single-use token from `POST /api/cards/[id]/write-token`
   (`lib/card-write-token.ts`); `wipe` also accepts a `cards:write` credential.
-  Both unpair the card.
+  `write` and `wipe` unpair the card.
 - **Activation**: `CardActivationToken` rows back the activation QR an end
   user scans to pair a card with their account
   (`app/api/activation-tokens/**`, `lib/card-activation.ts`).
@@ -395,9 +396,11 @@ Each NIP-47 notification becomes an HMAC-signed `POST /api/webhooks/nwc`
 (`webhook.ts`). The signature is HMAC-SHA256 over `<timestamp>.<body>`, and
 web rejects a timestamp more than 5 minutes off. Payload types are
 `payment_received`, `payment_sent`, `listener_error` and `wallet_dead`.
-Deliveries are deduplicated by a derived key and retried until web accepts
-them; after downtime the listener replays what it missed
-(`nwc/catchup.ts`).
+Deliveries are deduplicated by a derived key and retried, with no attempt
+cap, until web accepts them or the event is pruned: events older than
+`EVENT_RETENTION_DAYS` (30 by default) are deleted whatever their delivery
+status (`pruneEvents()` in `store.ts`). After downtime the listener replays
+what it missed (`nwc/catchup.ts`).
 
 The listener also drives web's background work, signed the same way:
 
@@ -425,7 +428,9 @@ secret.
 
 The pairing (URL, secret, on/off) is resolved by `getListenerConfig()`
 (`lib/listener-config.ts`): Settings values win over the `LISTENER_URL` and
-`LISTENER_AUTH_SECRET` environment variables.
+`LISTENER_AUTH_SECRET` environment variables. One exception:
+`LISTENER_REQUEST_AUTH_SECRET`, when set, signs web-to-listener requests even
+if a secret is stored in Settings.
 
 ## MCP server and OAuth
 

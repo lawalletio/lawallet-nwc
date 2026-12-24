@@ -246,8 +246,9 @@ expirations, and to cut a device off early let the token lapse and mint a fresh 
 
 ### POST /api/auth/qr-jwt/generate
 
-Mint a device token. **Admin only** — authenticates via NIP-98 **or** the dashboard's Bearer JWT,
-and is rate-limited per admin.
+Mint a device token. **Operators and admins** — an operator can mint only for themselves, an admin
+for any user. Authenticates via NIP-98 **or** the dashboard's Bearer JWT, and is rate-limited per
+caller.
 
 **Headers:**
 
@@ -336,36 +337,37 @@ do**:
   the user's.
 - The check is **fail-closed**: a malformed `scopes` claim, or one containing only unknown strings,
   resolves to an empty set and denies all permission-gated access.
-- **Role-gated** routes (`authenticateWithRole`) still use the target user's role. For example
-  `POST /api/cards` requires `ADMIN`, so a device token only provisions cards when its target user
-  is an admin.
+- **Role-gated** routes (`authenticateWithRole`) refuse a device token with `403`, whatever the
+  target user's role. A device token only works on permission-gated routes: `POST /api/cards`, for
+  example, needs the `cards:write` scope and nothing else.
 - Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `scopes` claim and are
   unaffected — they resolve permissions from the full role→permission map as before.
 
 ### Instance scoping (`apiUrl`)
 
 A device token also carries an `apiUrl` claim — the base URL of the instance that minted it. It is
-resolved from the **`endpoint`** setting, falling back to the **request host** when `endpoint` is
-unset (so a local dev instance binds to its own `http://localhost:<port>`). It is **not** the
+taken from the **`endpoint`** setting. Set `endpoint` before minting: while it is unset, minting
+falls back to the request host, but verification does not, and every device token is refused with
+`401`. It is **not** the
 lightning-address `domain`: an instance served at `http://localhost:55067` may advertise a public
 address domain of `lacrypta.ar` for LUD-16, but the device must call the former. It serves two
 purposes:
 
 - **Discovery** — the card app decodes the token (the claim is readable without the secret) to learn
   which API base to call, so a single scanned QR is enough to point the device at the right instance.
-- **Binding** — on every Bearer request, `authenticateJwt` (`lib/auth/unified-auth.ts`) resolves the
-  serving instance's URL and compares it to the token's `apiUrl`. A device token whose `apiUrl` is
-  **missing or doesn't match** is rejected with `401` — a token minted for one instance can't be
-  replayed against another. The comparison is normalized (trimmed, trailing slash dropped,
+- **Binding** — on every Bearer request, `authenticateJwt` (`lib/auth/unified-auth.ts`) reads the
+  `endpoint` setting and compares it to the token's `apiUrl`. A device token whose `apiUrl` is
+  **missing or doesn't match**, or any device token while `endpoint` is unset, is rejected with
+  `401` — a token minted for one instance can't be replayed against another. The comparison is normalized (trimmed, trailing slash dropped,
   case-insensitive on the host).
 
 Only device tokens carry `apiUrl`; session JWTs (no `kind: 'device'` claim) and NIP-98 requests skip
 this check entirely.
 
 <Callout type="warn">
-  Changing the instance's `endpoint` setting (or, when it's unset, the host the
-  instance is served on) invalidates **every** previously issued device token,
-  since their `apiUrl` no longer matches — re-mint afterwards.
+  Changing the instance's `endpoint` setting invalidates **every** previously
+  issued device token, since their `apiUrl` no longer matches — re-mint
+  afterwards. Clearing it makes every device token fail until it is set again.
 </Callout>
 
 <Callout type="warn">
