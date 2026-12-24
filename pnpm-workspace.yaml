@@ -136,6 +136,11 @@ overrides:
   # Reached via apps/docs > fumadocs-mdx and the vitest toolchain.
   vite@>=8.3.0 <8.3.3: 8.3.8
   ws: 8.23.0
+  # GHSA-mc5p-3gj7-h877 (high, 2026-12): es-toolkit `compat` `template`
+  # compiles attacker-controlled options into executable source; patched in
+  # 1.53.1. Reached via apps/web > recharts, whose caret range accepts it.
+  # Range-scoped so it retires once the lockfile moves past the window.
+  es-toolkit@<1.53.1: 1.54.0
   # GHSA-5p4m-2wfm-xmqj (high): quadratic CPU in !!omap resolution on js-yaml
   # 3.x/4.x; the CVE-2026-59870 fix was only shipped as 4.3.1. Reached via
   # apps/docs > fumadocs-mdx.
