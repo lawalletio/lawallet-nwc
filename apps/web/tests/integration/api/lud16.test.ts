@@ -60,7 +60,9 @@ const { fetchDestinationPayRequest, fetchDestinationMetadata } = vi.hoisted(
 )
 vi.mock('@/lib/proxy/lnurl', () => ({
   fetchDestinationPayRequest,
-  fetchDestinationMetadata
+  fetchDestinationMetadata,
+  // The NWC client cache checks each relay's address before connecting.
+  isPrivateNetworkAddress: () => false
 }))
 
 const getActiveProxyConfigMock = vi.hoisted(() => vi.fn())

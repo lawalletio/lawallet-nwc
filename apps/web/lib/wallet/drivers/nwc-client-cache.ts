@@ -1,4 +1,7 @@
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import type { NWCClient as NWCClientT } from '@getalby/sdk'
+import { isPrivateNetworkAddress } from '@/lib/proxy/lnurl'
 
 type SdkModule = typeof import('@getalby/sdk')
 
@@ -17,6 +20,52 @@ const clientCreations = new Map<string, Promise<NWCClientT>>()
 function loadSdk(): Promise<SdkModule> {
   if (!sdkPromise) sdkPromise = import('@getalby/sdk')
   return sdkPromise
+}
+
+/**
+ * A connection string names its own relays, and whoever adds a wallet picks
+ * them. Left unchecked, a relay URL on a private network makes this server
+ * open a socket (an HTTP upgrade request, path included) to a host only it can
+ * reach. Throws when any relay is, or resolves to, a private address, unless
+ * the operator runs a relay there (`NWC_ALLOW_PRIVATE_RELAYS=true`).
+ *
+ * A name that does not resolve passes: there is nothing to connect to.
+ *
+ * ponytail: check-then-connect, the socket resolves the name again. A relay
+ * whose DNS answer changes between the two gets through; closing that needs a
+ * pinned lookup inside the relay socket, which the SDK does not expose.
+ */
+export async function assertPublicRelays(
+  connectionString: string
+): Promise<void> {
+  if (process.env.NWC_ALLOW_PRIVATE_RELAYS?.trim().toLowerCase() === 'true') {
+    return
+  }
+  let relays: string[]
+  try {
+    relays = new URL(connectionString).searchParams.getAll('relay')
+  } catch {
+    return // not a URL: the SDK rejects it with its own message
+  }
+  for (const relay of relays) {
+    let host: string
+    try {
+      host = new URL(relay).hostname.replace(/^\[|\]$/g, '')
+    } catch {
+      continue
+    }
+    const addresses = isIP(host)
+      ? [host]
+      : await lookup(host, { all: true }).then(
+          found => found.map(item => item.address),
+          () => []
+        )
+    if (addresses.some(isPrivateNetworkAddress)) {
+      throw new Error(
+        `NWC relay ${host} is on a private network. Set NWC_ALLOW_PRIVATE_RELAYS=true if you run a relay there.`
+      )
+    }
+  }
 }
 
 /**
@@ -53,7 +102,8 @@ export async function getServerNwcClient(
   const pending = clientCreations.get(connectionString)
   if (pending) return pending
 
-  const creation = loadSdk()
+  const creation = assertPublicRelays(connectionString)
+    .then(loadSdk)
     .then(({ NWCClient }) => {
       const existing = clients.get(connectionString)
       if (existing) return existing

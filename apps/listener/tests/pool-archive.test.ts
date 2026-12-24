@@ -267,3 +267,42 @@ describe('NwcPool — warmup-stuck wallets reach the archive path', () => {
     await pool.closeAll()
   })
 })
+
+describe('NwcPool — relay check', () => {
+  beforeEach(() => {
+    control.warmupError = null
+    control.connects = 0
+  })
+
+  it('never opens a client for a wallet whose relays are refused', async () => {
+    const checkRelays = vi.fn(async () => {
+      throw new Error('NWC relay 10.0.0.5 is on a private network')
+    })
+    const onWalletError = vi.fn()
+    const pool = new NwcPool({
+      log,
+      onNotification: vi.fn(),
+      onWalletError,
+      checkRelays
+    })
+    await pool.reconcile([wallet])
+    await vi.waitFor(() => expect(onWalletError).toHaveBeenCalled())
+
+    expect(checkRelays).toHaveBeenCalledWith(wallet.connectionString)
+    expect(control.connects).toBe(0)
+    expect(pool.livenessSnapshot()[0]).toMatchObject({ state: 'error' })
+
+    await pool.closeAll()
+  })
+
+  it('connects once the check passes', async () => {
+    const pool = new NwcPool({
+      log,
+      onNotification: vi.fn(),
+      checkRelays: vi.fn(async () => {})
+    })
+    await pool.reconcile([wallet])
+    await vi.waitFor(() => expect(control.connects).toBe(1))
+    await pool.closeAll()
+  })
+})

@@ -40,6 +40,10 @@ services:
       # Use one stable value on both web and listener. The signer nsec itself is
       # entered through Admin Settings and is never an environment variable.
       NWC_VAULT_SECRET: ${NWC_VAULT_SECRET:-}
+      # A wallet names its own relays. Set to true only if you run an NWC relay
+      # on a private network (localhost, a LAN or Docker address); otherwise
+      # such relays are refused.
+      NWC_ALLOW_PRIVATE_RELAYS: ${NWC_ALLOW_PRIVATE_RELAYS:-}
       NODE_ENV: production
       PORT: 2288
       # Next standalone binds to $HOSTNAME; Docker defaults it to the container
@@ -85,6 +89,10 @@ services:
       LISTENER_AUTH_SECRET: ${LISTENER_AUTH_SECRET:-}
       LISTENER_REQUEST_AUTH_SECRET: ${LISTENER_REQUEST_AUTH_SECRET:-${LISTENER_AUTH_SECRET:-}}
       NWC_VAULT_SECRET: ${NWC_VAULT_SECRET:-}
+      # A wallet names its own relays. Set to true only if you run an NWC relay
+      # on a private network (localhost, a LAN or Docker address); otherwise
+      # such relays are refused.
+      NWC_ALLOW_PRIVATE_RELAYS: ${NWC_ALLOW_PRIVATE_RELAYS:-}
       WEB_ORIGIN: http://web:2288
       NODE_ENV: production
       # Optional Sentry error reporting. Leave unset to disable entirely.

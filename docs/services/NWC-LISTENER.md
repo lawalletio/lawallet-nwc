@@ -578,6 +578,7 @@ Upgrading into a release that adds one never means editing a deployment —
 | `RELAY_COOLDOWN_MAX_MS`         | Per-relay-host cooldown ceiling                                                                | `300000`                             |
 | `RELAY_MAX_SUBS_PER_SOCKET`     | REQs per shared relay socket before another socket to that relay is opened                     | `100`                                |
 | `CONNECT_STAGGER_MS`            | Minimum gap between wallet connect starts (0 disables)                                         | `200`                                |
+| `NWC_ALLOW_PRIVATE_RELAYS`      | Connect to relays on a private network (loopback, RFC 1918, link-local); web reads it too      | `false`                              |
 | `WEBHOOK_MAX_ATTEMPTS`          | Inline delivery attempts                                                                       | `5`                                  |
 | `EVENT_RETENTION_DAYS`          | Dedup/feed retention (values below 2 are raised to 2)                                          | `30`                                 |
 | `CATCHUP_ENABLED`               | Missed-event recovery on/off                                                                   | `true`                               |

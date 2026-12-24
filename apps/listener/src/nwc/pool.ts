@@ -119,6 +119,11 @@ export interface NwcPoolDeps {
   connectStaggerMs?: number
   /** REQs per shared relay socket before spilling to another (env RELAY_MAX_SUBS_PER_SOCKET). */
   relayMaxSubsPerSocket?: number
+  /**
+   * Runs before every connect and throws to refuse the wallet's relays
+   * (`assertPublicRelays`, unless env NWC_ALLOW_PRIVATE_RELAYS).
+   */
+  checkRelays?: (connectionString: string) => Promise<void>
   onNotification: (
     wallet: DesiredWallet,
     notification: Nip47Notification
@@ -707,6 +712,8 @@ export class NwcPool {
     let client: NWCClient | null = null
 
     try {
+      await this.deps.checkRelays?.(conn.wallet.connectionString)
+      if (conn.generation !== generation) return
       client = new NWCClient({
         nostrWalletConnectUrl: conn.wallet.connectionString
       })

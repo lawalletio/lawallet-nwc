@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// The NWC client cache resolves each relay before connecting; a real lookup
+// would not finish under this file's fake timers.
+vi.mock('node:dns/promises', () => ({ lookup: async () => [] }))
+
 interface TestListenerConfig {
   enabled: boolean
   url: string | null
