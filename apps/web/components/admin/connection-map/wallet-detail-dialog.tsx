@@ -16,7 +16,7 @@ import {
   X,
   Zap
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'

@@ -9,7 +9,7 @@ import {
   ShieldAlert,
   Trash2
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import {
   Dialog,
