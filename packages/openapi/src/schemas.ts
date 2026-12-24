@@ -36,6 +36,7 @@ import {
   idParam,
   jwtRequestSchema,
   qrJwtGenerateSchema,
+  qrJwtRevokeSchema,
   lightningAddressModeSchema,
   lud16CallbackQuerySchema,
   lud16UsernameParam,
@@ -363,6 +364,10 @@ export const schemas = {
   QrJwtGenerateRequest: registry.register(
     'QrJwtGenerateRequest',
     qrJwtGenerateSchema
+  ),
+  QrJwtRevokeRequest: registry.register(
+    'QrJwtRevokeRequest',
+    qrJwtRevokeSchema
   ),
 
   // ── Passkeys ──────────────────────────────────────────────────────────

@@ -17,6 +17,8 @@ export interface GenerateDeviceTokenInput {
 export interface GenerateDeviceTokenResult {
   /** The signed JWT — render as a QR and/or copy to the clipboard. */
   jwt: string
+  /** Token id — what an admin passes to the revoke endpoint. */
+  jti: string
   /** Effective expiry the server applied (unit string or seconds). */
   expiresIn: string | number
   /** The scopes baked into the token (validated + de-duped server-side). */

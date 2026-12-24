@@ -1364,6 +1364,18 @@
           "permissions"
         ]
       },
+      "QrJwtRevokeRequest": {
+        "type": "object",
+        "properties": {
+          "jti": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "jti"
+        ]
+      },
       "PasskeyRegistrationOptionsRequest": {
         "type": "object",
         "properties": {
@@ -3200,7 +3212,7 @@
           "Auth"
         ],
         "summary": "Mint a scoped device token (QR login)",
-        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a stateless JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. No session record, no revocation — validation is signature + exp + apiUrl only. Lifetimes have a 1-minute floor but no maximum, so prefer short expirations. Granted permissions must be a subset of the caller's RBAC.",
+        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. Lifetimes run from 1 minute to 30 days. Granted permissions must be a subset of the caller's RBAC, and on every request the token keeps only the scopes its issuer still holds. The returned `jti` revokes the token through `/api/auth/qr-jwt/revoke`. Tokens minted before `jti` existed are refused and must be issued again.",
         "operationId": "auth.qrJwt.generate",
         "security": [
           {
@@ -3229,6 +3241,10 @@
                   "properties": {
                     "jwt": {
                       "type": "string"
+                    },
+                    "jti": {
+                      "type": "string",
+                      "description": "Token id; pass it to the revoke endpoint."
                     },
                     "expiresIn": {
                       "anyOf": [
@@ -3279,6 +3295,7 @@
                   },
                   "required": [
                     "jwt",
+                    "jti",
                     "expiresIn",
                     "scopes",
                     "apiUrl",
@@ -3320,6 +3337,111 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/qr-jwt/revoke": {
+      "post": {
+        "x-required-role": "ADMIN",
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revoke a device token",
+        "description": "Revokes a device token by the `jti` its mint returned (also in the mint's activity-log entry). The token is refused from the next request on. Idempotent: issued tokens are not recorded, so an unknown `jti` answers the same as a known one.",
+        "operationId": "auth.qrJwt.revoke",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QrJwtRevokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device token revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "jti": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revoked",
+                    "jti"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
             "content": {
               "application/json": {
                 "schema": {

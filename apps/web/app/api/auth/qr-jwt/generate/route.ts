@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithRole } from '@/lib/auth/unified-auth'
@@ -32,23 +33,24 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 /**
- * `POST /api/auth/qr-jwt/generate` — mint a stateless device token (B.0).
+ * `POST /api/auth/qr-jwt/generate` — mint a device token (B.0).
  *
  * ADMIN picks any target user; OPERATOR may only mint for their own account
  * (e.g. to provision cards from `card-installer`). The caller picks a permission
  * subset and an expiration; we sign a JWT that the third-party card apps (`card-installer`,
- * `card-manager`) scan from an on-screen QR. There is no session record
- * and no revocation surface — validation is signature + `exp` only. There is no
- * maximum lifetime (only a 1-minute floor via `normalizeDeviceTokenExpiry`), so
- * prefer the shortest expiration that fits the device.
+ * `card-manager`) scan from an on-screen QR. The lifetime is between 1 minute
+ * and 30 days (`normalizeDeviceTokenExpiry`). The response carries the token's
+ * `jti`, which `POST /api/auth/qr-jwt/revoke` takes to kill it early.
  *
- * The granted `permissions` must be a subset of the admin's own RBAC; the
- * token's `scopes` claim then narrows every permission-gated route to exactly
- * that set. The token authenticates *as the target user* (its `pubkey` + role),
+ * The granted `permissions` must be a subset of the caller's own RBAC; the
+ * token's `scopes` claim then narrows every permission-gated route to at most
+ * that set, re-checked against the caller's permissions on every request, so
+ * a demoted issuer's tokens shrink with them. The token authenticates *as the
+ * target user* (its `pubkey` + role),
  * so role-gated routes still respect that user's role — scopes only constrain
  * permission-gated routes.
  *
- * Body: `{ userId, permissions: string[], expiresIn: string }` → `{ jwt, … }`.
+ * Body: `{ userId, permissions: string[], expiresIn: string }` → `{ jwt, jti, … }`.
  */
 export const POST = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
@@ -108,7 +110,9 @@ export const POST = withErrorHandling(async (request: Request) => {
   if (admin.role !== Role.ADMIN) {
     const account = await resolveAccountByPubkey(admin.pubkey)
     if (!account || account.id !== user.id) {
-      throw new AuthorizationError('You can only mint device tokens for yourself')
+      throw new AuthorizationError(
+        'You can only mint device tokens for yourself'
+      )
     }
   }
 
@@ -120,11 +124,14 @@ export const POST = withErrorHandling(async (request: Request) => {
   // to the request host so a local dev instance binds to its own URL.
   const apiUrl = await resolveApiUrl(request)
 
+  const jti = randomUUID()
   const jwt = mintDeviceToken({
     pubkey: user.pubkey,
     userId: user.id,
     role: user.role as Role,
     scopes,
+    jti,
+    issuer: admin.pubkey,
     expiresIn,
     apiUrl,
     secret: config.jwt.secret
@@ -136,6 +143,7 @@ export const POST = withErrorHandling(async (request: Request) => {
     message: `Device token issued for ${user.pubkey.slice(0, 8)}… (${scopes.length} scope${scopes.length === 1 ? '' : 's'})`,
     userId: user.id,
     metadata: {
+      jti,
       issuedBy: admin.pubkey,
       targetPubkey: user.pubkey,
       scopes,
@@ -145,6 +153,7 @@ export const POST = withErrorHandling(async (request: Request) => {
 
   return NextResponse.json({
     jwt,
+    jti,
     expiresIn,
     scopes,
     apiUrl,

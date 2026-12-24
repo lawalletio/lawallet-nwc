@@ -244,9 +244,11 @@ few more.
 | `sub`    | string     | Target user's DB id (for auditing)                                                                                                                     |
 | `scopes` | string[]   | Delegated permission subset — **authoritative** for permission-gated routes (see [Scopes](#scopes-and-how-they-are-enforced))                          |
 | `apiUrl` | string     | Platform base URL the token is bound to, e.g. `https://app.example.com` — enforced on every request (see [Instance scoping](#instance-scoping-apiurl)) |
+| `jti`    | string     | Token id — what [revocation](#post-apiauthqr-jwtrevoke) names                                                                                          |
+| `issuer` | string     | Hex pubkey of the account that minted the token — its current permissions cap `scopes` on every request                                                |
 
-Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `kind`, `sub`, `scopes`, or
-`apiUrl`.
+Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `kind`, `sub`, `scopes`,
+`apiUrl`, `jti`, or `issuer`.
 
 ## How tokens expire
 
@@ -268,9 +270,10 @@ request → verify signature → now < exp ? → allow : 401
 ### Expiry is not revocation
 
 Because validation is signature + `exp` only and nothing is stored server-side, there is no way to
-invalidate **one specific** token early. To cut access before `exp` you either let the token lapse
-on its own (so keep lifetimes short) or rotate `JWT_SECRET`, which invalidates **every** token at
-once.
+invalidate **one specific** session token early. To cut access before `exp` you either let the
+token lapse on its own (so keep lifetimes short) or rotate `JWT_SECRET`, which invalidates **every**
+token at once. [Device tokens](#device-tokens-qr-login) are the exception: each carries a `jti`
+that an admin can [revoke](#post-apiauthqr-jwtrevoke).
 
 ### Session tokens refresh; device tokens don't
 
@@ -282,13 +285,20 @@ generates a new QR.
 
 ## Device Tokens (QR login)
 
-Device tokens are **stateless, scoped JWTs** an admin mints for the third-party card apps
+Device tokens are **scoped JWTs** an admin mints for the third-party card apps
 (`card-installer`, `card-manager`). The admin generates one from the dashboard, renders it
 as a QR, and the card app scans it to authenticate — no shared password, no per-device account.
 
-They follow the [stateless expiry model above](#how-tokens-expire): validation is signature + `exp`
-only, with **no revocation**. Lifetimes have a **1-minute floor but no maximum** — prefer short
-expirations, and to cut a device off early let the token lapse and mint a fresh one.
+They expire like any other token ([expiry model above](#how-tokens-expire)), and on top of that
+every request checks that the token's `jti` has not been [revoked](#post-apiauthqr-jwtrevoke) and
+drops any scope its issuer no longer holds. Lifetimes run from **1 minute to 30 days** — prefer
+short expirations.
+
+<Callout type="warn">
+  Device tokens minted before `jti` and `issuer` existed carry neither claim, so
+  they can be neither revoked nor capped. They are refused with `401` — mint a
+  new one from the dashboard.
+</Callout>
 
 ### Generating a token (admin UI)
 
@@ -326,13 +336,14 @@ Authorization: Bearer <admin-jwt>      # or: Nostr <base64-encoded-nip98-event>
 - `permissions` — scopes to grant. Must be a **subset of the calling admin's** permissions; unknown
   strings return `400`, and granting a permission the caller lacks returns `403`.
 - `expiresIn` — a `ms`-style duration (`8h`, `7d`) or a plain number of **seconds**. Anything below
-  the **1-minute** floor is rejected; there is no upper bound.
+  the **1-minute** floor or above **30 days** is rejected.
 
 **Response:**
 
 ```json
 {
   "jwt": "eyJhbGciOiJIUzI1NiIs...",
+  "jti": "3f2b1c9e-8a47-4d5e-9b61-0c2d4e6f8a10",
   "expiresIn": "8h",
   "scopes": ["cards:read", "cards:write", "ntags:write"],
   "apiUrl": "https://app.example.com",
@@ -389,8 +400,10 @@ do**:
 - On **permission-gated** routes (`authenticateWithPermission`), the effective permission set is the
   `scopes` array — it **overrides** the role→permission map. A token scoped to `cards:read` cannot
   write cards even if the target user's role normally could; conversely the admin can delegate a
-  capability beyond the user's base role, because `scopes` is a subset of the **admin's** RBAC, not
+  capability beyond the user's base role, because `scopes` is a subset of the **issuer's** RBAC, not
   the user's.
+- That subset is re-checked on **every request** against the issuer's current role: a scope the
+  issuer no longer holds is dropped, so demoting an operator shrinks the tokens they minted.
 - The check is **fail-closed**: a malformed `scopes` claim, or one containing only unknown strings,
   resolves to an empty set and denies all permission-gated access.
 - **Role-gated** routes (`authenticateWithRole`) still use the target user's role. For example
@@ -425,10 +438,22 @@ this check entirely.
   since their `apiUrl` no longer matches — re-mint afterwards.
 </Callout>
 
+### POST /api/auth/qr-jwt/revoke
+
+Revoke a device token before it expires. **Admin only**. The body is the `jti` the mint returned
+(it is also in the mint's activity-log entry):
+
+```json
+{ "jti": "3f2b1c9e-8a47-4d5e-9b61-0c2d4e6f8a10" }
+```
+
+The token is refused from the next request on. The call is idempotent, and since issued tokens are
+not recorded an unknown `jti` answers the same as a known one: `{ "revoked": true, "jti": "…" }`.
+
 <Callout type="warn">
-  Device tokens cannot be revoked before `exp`. Grant only the scopes the device
-  needs, prefer the shortest workable expiration, and regenerate to change
-  access — previously issued tokens stay valid until they expire.
+  Grant only the scopes the device needs and prefer the shortest workable
+  expiration. Regenerating a token does not cancel the previous one — revoke it
+  by its `jti`, or it stays valid until it expires.
 </Callout>
 
 ## Frontend Note

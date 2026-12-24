@@ -56,7 +56,8 @@ The JWT embeds the role when it is issued, but that claim is only a hint: sessio
 
 **Device tokens** (`kind: 'device'`) follow stricter rules:
 
-- Their `scopes` claim is the authoritative permission set — an explicit subset of the minting admin's permissions. A token with no usable `scopes` claim gets no permissions, never the role's full map.
+- Their `scopes` claim is the authoritative permission set — an explicit subset of the issuer's permissions, re-checked against the issuer's current role on every request, so a scope the issuer lost is dropped. A token with no usable `scopes` claim gets no permissions, never the role's full map.
+- Each carries a `jti` an admin can revoke (`POST /api/auth/qr-jwt/revoke`); a revoked token, or one minted before `jti` existed, is refused.
 - Their role is the **lower** of the minted claim and the owner's current DB role, so a demoted owner's token can't carry the old role.
 - They only reach **permission-gated** routes (`authenticateWithPermission`, or a handler that opts in with `authenticate(request, { allowDeviceToken: true })` and checks every branch with `authHasPermission`). Role gates (`authenticateWithRole` — backups, polls) and owner-scoped routes (wallet secrets, account changes, `requireUserId`) refuse them with `403`, and a device token never counts as the resource owner.
 

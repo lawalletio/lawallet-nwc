@@ -913,6 +913,11 @@ export const qrJwtGenerateSchema = z.object({
   expiresIn: deviceTokenExpiresIn.default('8h')
 })
 
+/** Body for `POST /api/auth/qr-jwt/revoke` — the `jti` the mint returned. */
+export const qrJwtRevokeSchema = z.object({
+  jti: z.string().uuid('Token id must be a UUID')
+})
+
 // ── Backup & Restore ─────────────────────────────────────────────────────────
 //
 // Contract shared by the export/analyze/import routes and the admin wizard.

@@ -211,6 +211,10 @@ export function DeviceTokensTab() {
                 {String(result.expiresIn)}
               </dd>
             </div>
+            <div className="grid grid-cols-[100px_1fr] gap-3 border-b py-3 lw-hairline">
+              <dt className="text-muted-foreground">Token ID</dt>
+              <dd className="break-all font-mono text-xs">{result.jti}</dd>
+            </div>
             <div className="grid grid-cols-[100px_1fr] gap-3 py-3">
               <dt className="text-muted-foreground">Scopes</dt>
               <dd className="flex flex-wrap gap-1.5">
@@ -234,8 +238,8 @@ export function DeviceTokensTab() {
             <ShieldAlert className="size-4" aria-hidden />
             <p>
               Anyone holding this token can act as the selected user, with the
-              scopes above, until it expires. It can&apos;t be revoked — keep it
-              private and prefer short expirations.
+              scopes above, until it expires or an admin revokes it by its token
+              ID — keep it private and prefer short expirations.
             </p>
           </Alert>
 

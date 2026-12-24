@@ -104,6 +104,7 @@ describe('POST /api/auth/qr-jwt/generate', () => {
     const body: any = await assertResponse(res, 200)
 
     expect(body.jwt).toBe('signed.device.jwt')
+    expect(body.jti).toMatch(/^[0-9a-f-]{36}$/)
     expect(body.expiresIn).toBe('8h')
     expect(body.scopes).toEqual(['cards:read', 'cards:write'])
     expect(body.apiUrl).toBe('https://app.example.com')
@@ -120,6 +121,9 @@ describe('POST /api/auth/qr-jwt/generate', () => {
         pubkey: TARGET_PUBKEY,
         role: 'OPERATOR',
         scopes: ['cards:read', 'cards:write'],
+        // what a revocation names, and whose permissions cap the scopes
+        jti: body.jti,
+        issuer: ADMIN_PUBKEY,
         sub: 'user_123',
         kind: 'device',
         apiUrl: 'https://app.example.com'
@@ -270,38 +274,28 @@ describe('POST /api/auth/qr-jwt/generate', () => {
     expect(res.status).toBe(400)
   })
 
-  it('accepts a long expiration (no maximum) but still enforces the 1-minute floor', async () => {
-    asAdmin()
-    configEnabled()
-    targetUser()
+  it.each([
+    ['30d', 200],
+    ['31d', 400],
+    ['5w', 400],
+    ['30s', 400]
+  ])(
+    'bounds the lifetime between 1 minute and 30 days: %s → %i',
+    async (expiresIn, status) => {
+      asAdmin()
+      configEnabled()
+      targetUser()
 
-    // A long lifetime now succeeds — there is no upper bound.
-    const longReq = createNextRequest('/api/auth/qr-jwt/generate', {
-      method: 'POST',
-      headers: { authorization: 'Bearer admin-jwt' },
-      body: {
-        userId: 'user_123',
-        permissions: ['cards:read'],
-        expiresIn: '365d'
-      }
-    })
-    const longRes = await POST(longReq)
-    const longBody: any = await assertResponse(longRes, 200)
-    expect(longBody.expiresIn).toBe('365d')
-
-    // A sub-minute lifetime is still rejected.
-    const shortReq = createNextRequest('/api/auth/qr-jwt/generate', {
-      method: 'POST',
-      headers: { authorization: 'Bearer admin-jwt' },
-      body: {
-        userId: 'user_123',
-        permissions: ['cards:read'],
-        expiresIn: '30s'
-      }
-    })
-    const shortRes = await POST(shortReq)
-    expect(shortRes.status).toBe(400)
-  })
+      const res = await POST(
+        createNextRequest('/api/auth/qr-jwt/generate', {
+          method: 'POST',
+          headers: { authorization: 'Bearer admin-jwt' },
+          body: { userId: 'user_123', permissions: ['cards:read'], expiresIn }
+        })
+      )
+      expect(res.status).toBe(status)
+    }
+  )
 
   it('returns 404 when the target user does not exist', async () => {
     asAdmin()
