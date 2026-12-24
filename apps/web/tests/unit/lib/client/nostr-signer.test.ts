@@ -125,6 +125,25 @@ describe('createNostrConnectSigner', () => {
     expect(mocks.close).toHaveBeenCalled()
   })
 
+  it('does not connect again when aborted while the answer is decrypted', async () => {
+    const controller = new AbortController()
+    const { uri, pending } = await startConnect({
+      timeout: 5_000,
+      signal: controller.signal
+    })
+    const rejected = expect(pending).rejects.toThrow('Connection aborted')
+    const subscribed = mocks.state.onevent
+    const secret = new URL(uri).searchParams.get('secret')
+    mocks.decrypt.plaintext = JSON.stringify({ result: secret })
+
+    const answered = subscribed!({ content: '', pubkey: 'ab'.repeat(32) })
+    controller.abort()
+
+    await rejected
+    await answered
+    expect(mocks.state.onevent).toBe(subscribed)
+  })
+
   it('rejects immediately when the signal is already aborted', async () => {
     const controller = new AbortController()
     controller.abort()
