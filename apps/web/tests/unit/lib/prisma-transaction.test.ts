@@ -146,22 +146,23 @@ describe('safeTransaction', () => {
       $transaction: vi.fn().mockResolvedValue({ success: true })
     }
 
-    const result = await safeTransaction(
-      mockPrisma as any,
-      async () => ({ success: true })
-    )
+    const result = await safeTransaction(mockPrisma as any, async () => ({
+      success: true
+    }))
 
     expect(result).toEqual({ success: true })
   })
 
   it('wraps timeout errors', async () => {
     const mockPrisma = {
-      $transaction: vi.fn().mockRejectedValue(
-        new Error(
-          'Transaction already closed: A query cannot be executed on an expired transaction. ' +
-            'The timeout for this transaction was 120000 ms, however 150000 ms passed since the start of the transaction.'
+      $transaction: vi
+        .fn()
+        .mockRejectedValue(
+          new Error(
+            'Transaction already closed: A query cannot be executed on an expired transaction. ' +
+              'The timeout for this transaction was 120000 ms, however 150000 ms passed since the start of the transaction.'
+          )
         )
-      )
     }
 
     await expect(
@@ -171,9 +172,11 @@ describe('safeTransaction', () => {
 
   it('wraps connection errors', async () => {
     const mockPrisma = {
-      $transaction: vi.fn().mockRejectedValue(
-        new Error("Can't reach database server at `localhost:5432`")
-      )
+      $transaction: vi
+        .fn()
+        .mockRejectedValue(
+          new Error("Can't reach database server at `localhost:5432`")
+        )
     }
 
     await expect(
@@ -197,15 +200,14 @@ describe('safeTransaction', () => {
       $transaction: vi.fn().mockResolvedValue({})
     }
 
-    await safeTransaction(
-      mockPrisma as any,
-      async () => ({}),
-      { timeout: 30000, maxWait: 5000 }
-    )
+    await safeTransaction(mockPrisma as any, async () => ({}), {
+      timeout: 30000,
+      maxWait: 5000
+    })
 
-    expect(mockPrisma.$transaction).toHaveBeenCalledWith(
-      expect.any(Function),
-      { timeout: 30000, maxWait: 5000 }
-    )
+    expect(mockPrisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30000,
+      maxWait: 5000
+    })
   })
 })
