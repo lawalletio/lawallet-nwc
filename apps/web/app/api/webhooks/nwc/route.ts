@@ -156,17 +156,27 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
       break
     case 'payment_sent':
       {
-        // One round of lookups for the four things a wallet's outgoing payment
-        // can settle, then each in turn: the proxy forward, the withdraw-link
-        // claim and the card payment are alternatives, in that order.
-        const [forwardAttempt, proxyAttempt, claim, cardAttempt] =
-          await Promise.all([
-            remoteWalletForward.findAttempt(event),
-            proxyForward.findAttempt(event),
-            withdrawLink.findClaim(event),
-            cardPayment.findAttempt(event)
-          ])
+        // The four things a wallet's outgoing payment can settle. Their
+        // lookups all start now, but each is awaited only at its turn, in the
+        // order they used to run: a lookup that fails stops what comes after
+        // it and nothing that comes before. The proxy forward, the
+        // withdraw-link claim and the card payment are alternatives, in that
+        // order.
+        const forwardLookup = remoteWalletForward.findAttempt(event)
+        const proxyLookup = proxyForward.findAttempt(event)
+        const claimLookup = withdrawLink.findClaim(event)
+        const cardLookup = cardPayment.findAttempt(event)
+        // A rejection nobody gets to await must not be reported as unhandled.
+        for (const lookup of [
+          forwardLookup,
+          proxyLookup,
+          claimLookup,
+          cardLookup
+        ]) {
+          lookup.catch(() => {})
+        }
 
+        const forwardAttempt = await forwardLookup
         if (forwardAttempt) {
           const receiptId = await remoteWalletForward.settleFromPaymentSent(
             event,
@@ -182,14 +192,21 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
           metadata: webhookLogMetadata(event)
         })
 
+        const proxyAttempt = await proxyLookup
         const proxy = proxyAttempt
           ? await proxyForward.settleFromPaymentSent(event, proxyAttempt)
           : null
         if (proxy?.handled) {
           if (proxy.proxyPaymentId) settlementIds.push(proxy.proxyPaymentId)
-        } else if (claim) {
+          break
+        }
+        const claim = await claimLookup
+        if (claim) {
           await withdrawLink.settleFromPaymentSent(event, claim)
-        } else if (cardAttempt) {
+          break
+        }
+        const cardAttempt = await cardLookup
+        if (cardAttempt) {
           await cardPayment.settleFromPaymentSent(event, cardAttempt)
         }
       }

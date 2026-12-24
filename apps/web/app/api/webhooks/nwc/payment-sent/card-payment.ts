@@ -7,7 +7,7 @@ import { succeedCardPaymentAttempt } from '@/lib/card-payments/lifecycle'
 import { msatsToSats, type PaymentSentEvent } from '../shared'
 
 /** The card payment this wallet made for this hash, whatever its status. */
-export function findAttempt(event: PaymentSentEvent) {
+export async function findAttempt(event: PaymentSentEvent) {
   return prisma.cardPaymentAttempt.findUnique({
     where: {
       walletId_paymentHash: {
