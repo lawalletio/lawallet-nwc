@@ -13,8 +13,9 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn()
   },
   all: {
-    data: { items: [], nextCursor: null } as Page,
+    data: { items: [], nextCursor: null } as Page | undefined,
     loading: false,
+    error: null as Error | null,
     refetch: vi.fn()
   },
   pageCalls: [] as { params: PageParams; enabled: boolean }[],
@@ -86,6 +87,7 @@ beforeEach(() => {
   mocks.all = {
     data: { items: [], nextCursor: null },
     loading: false,
+    error: null,
     refetch: vi.fn()
   }
   mocks.pageCalls.length = 0
@@ -235,21 +237,45 @@ describe('AdminAddressesPage all-users paging', () => {
     expect(screen.getByText('No more addresses.')).toBeTruthy()
     expect(screen.queryByText('No Lightning addresses exist yet.')).toBeNull()
     // The way back stays on screen.
-    expect(screen.getByRole('button', { name: /previous/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /previous/i })).toHaveAttribute(
+      'aria-disabled',
+      'false'
+    )
   })
+
+  it.each(['', 'zzz'])(
+    'shows a failed request as an error with a retry (search "%s")',
+    async search => {
+      mocks.page = null
+      mocks.all = { ...mocks.all, data: undefined, error: new Error('500') }
+      render(<AdminAddressesPage />)
+      await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+      if (search) {
+        await userEvent.type(screen.getByLabelText('Search addresses'), search)
+        await waitFor(() => expect(lastCall().params.q).toBe(search))
+      }
+
+      expect(screen.getByText('Couldn’t load the addresses')).toBeTruthy()
+      expect(screen.queryByText(/No addresses match|exist yet/)).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: /retry/i }))
+      expect(mocks.all.refetch).toHaveBeenCalledOnce()
+    }
+  )
 
   it('keeps Next off until the typed search is the one on screen', async () => {
     render(<AdminAddressesPage />)
     await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
     const next = () => screen.getByRole('button', { name: /next/i })
-    expect(next()).toBeEnabled()
+    expect(next()).toHaveAttribute('aria-disabled', 'false')
 
     await userEvent.type(screen.getByLabelText('Search addresses'), 'ali')
 
     // The list and its cursor still belong to the previous search.
     expect(lastCall().params.q).toBe('')
-    expect(next()).toBeDisabled()
-    await waitFor(() => expect(next()).toBeEnabled())
+    expect(next()).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() =>
+      expect(next()).toHaveAttribute('aria-disabled', 'false')
+    )
     expect(lastCall().params.q).toBe('ali')
   })
 })
