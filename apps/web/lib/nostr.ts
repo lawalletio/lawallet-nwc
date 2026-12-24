@@ -79,7 +79,9 @@ export function privateKeyToHex(key: string): string {
  */
 export function parseBunkerUrl(url: string) {
   const u = new URL(url)
-  const remoteUserPubkey = u.hostname // hex
+  // Lower-case: relays match the signer's replies by this exact string, and
+  // `hostname` keeps the case it was typed in for a scheme like `bunker:`.
+  const remoteUserPubkey = u.hostname.toLowerCase()
   const relays = u.searchParams.getAll('relay')
   const secret = u.searchParams.get('secret') ?? undefined
   if (!remoteUserPubkey || relays.length === 0) {
