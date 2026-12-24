@@ -741,10 +741,10 @@ Pino-based structured logging with AsyncLocalStorage for request ID correlation.
 
 ### JWT
 
-| Method | Path                 | Auth   | Purpose                     |
-| ------ | -------------------- | ------ | --------------------------- |
-| POST   | `/api/jwt`           | NIP-98 | Exchange NIP-98 for JWT     |
-| GET    | `/api/jwt`           | Bearer | Validate JWT, return claims |
+| Method | Path       | Auth   | Purpose                     |
+| ------ | ---------- | ------ | --------------------------- |
+| POST   | `/api/jwt` | NIP-98 | Exchange NIP-98 for JWT     |
+| GET    | `/api/jwt` | Bearer | Validate JWT, return claims |
 
 ### Cards
 
@@ -768,20 +768,20 @@ Pino-based structured logging with AsyncLocalStorage for request ID correlation.
 
 ### Card Designs
 
-| Method | Path                         | Auth | Purpose                      |
-| ------ | ---------------------------- | ---- | ---------------------------- |
-| GET    | `/api/card-designs/list`     | Auth | List all designs             |
-| POST   | `/api/card-designs/import`   | Auth | Import design from image URL |
-| GET    | `/api/card-designs/count`    | Auth | Design count                 |
+| Method | Path                       | Auth | Purpose                      |
+| ------ | -------------------------- | ---- | ---------------------------- |
+| GET    | `/api/card-designs/list`   | Auth | List all designs             |
+| POST   | `/api/card-designs/import` | Auth | Import design from image URL |
+| GET    | `/api/card-designs/count`  | Auth | Design count                 |
 
 ### Lightning Addresses
 
-| Method | Path                              | Auth   | Purpose                     |
-| ------ | --------------------------------- | ------ | --------------------------- |
-| GET    | `/api/lightning-addresses`        | Auth   | List user addresses         |
-| POST   | `/api/lightning-addresses`        | Auth   | Create new address          |
-| GET    | `/api/lightning-addresses/check`  | Auth   | Check username availability |
-| GET    | `/api/lightning-addresses/counts` | Auth   | Address statistics          |
+| Method | Path                              | Auth | Purpose                     |
+| ------ | --------------------------------- | ---- | --------------------------- |
+| GET    | `/api/lightning-addresses`        | Auth | List user addresses         |
+| POST   | `/api/lightning-addresses`        | Auth | Create new address          |
+| GET    | `/api/lightning-addresses/check`  | Auth | Check username availability |
+| GET    | `/api/lightning-addresses/counts` | Auth | Address statistics          |
 
 ### LUD-16
 
