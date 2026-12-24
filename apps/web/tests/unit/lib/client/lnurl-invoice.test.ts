@@ -107,7 +107,19 @@ describe('requestLnurlInvoice', () => {
     })
 
     await expect(requestLnurlInvoice(LNURLP_URL, 21, 'thanks')).rejects.toThrow(
-      'Recipient callback returned 400'
+      'amount too small'
+    )
+  })
+
+  it('reports the status when a refusal carries no reason', async () => {
+    stubFetch(async (input: RequestInfo | URL) =>
+      String(input).startsWith(CALLBACK)
+        ? new Response('Bad gateway', { status: 502 })
+        : jsonResponse(metadata())
+    )
+
+    await expect(requestLnurlInvoice(LNURLP_URL, 100)).rejects.toThrow(
+      'Recipient callback returned 502'
     )
   })
 })

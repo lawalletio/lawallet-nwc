@@ -17,6 +17,12 @@ import { remoteHopHeaders, selfCallHeaders } from './self-call'
 const MAX_RESPONSE_BYTES = 64 * 1024
 const FETCH_TIMEOUT_MS = 7000
 const MAX_REDIRECTS = 3
+// Room for one SYN retransmit before the next address is tried.
+const CONNECT_ATTEMPT_TIMEOUT_MS = 2000
+const MAX_CONNECT_ADDRESSES = 4
+// What `Content-Encoding` can really mean. Some servers put a charset or
+// another label there on a plain body.
+const CONTENT_CODINGS = ['gzip', 'x-gzip', 'deflate', 'br', 'zstd', 'compress']
 const blockedNetworks = new BlockList()
 for (const [network, prefix] of [
   ['0.0.0.0', 8],
@@ -24,21 +30,33 @@ for (const [network, prefix] of [
   ['100.64.0.0', 10],
   ['127.0.0.0', 8],
   ['169.254.0.0', 16],
+  // Azure's platform endpoint: a public number, answered inside the host.
+  ['168.63.129.16', 32],
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
-  ['224.0.0.0', 4]
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4]
 ] as const) {
   blockedNetworks.addSubnet(network, prefix, 'ipv4')
 }
+// IPv6 is the other way round: only global unicast, and the well-known NAT64
+// prefix an IPv6-only network reaches IPv4 hosts through, is public at all.
+const publicIpv6 = new BlockList()
+publicIpv6.addSubnet('2000::', 3, 'ipv6')
+publicIpv6.addSubnet('64:ff9b::', 96, 'ipv6')
+// Inside global unicast: benchmarking, ORCHID (two) and documentation (two).
 for (const [network, prefix] of [
-  ['::', 128],
-  ['::1', 128],
-  ['fc00::', 7],
-  ['fe80::', 10],
-  ['ff00::', 8],
-  ['2001:db8::', 32]
+  ['2001:2::', 48],
+  ['2001:10::', 28],
+  ['2001:20::', 28],
+  ['2001:db8::', 32],
+  ['3fff::', 20]
 ] as const) {
   blockedNetworks.addSubnet(network, prefix, 'ipv6')
 }
@@ -242,13 +260,13 @@ interface SafeResponse {
 
 /**
  * Resolve once, reject every private answer, then pin the HTTPS socket to the
- * checked address. This closes the classic resolve-check-fetch DNS rebinding
+ * checked addresses. This closes the classic resolve-check-fetch DNS rebinding
  * gap while preserving TLS hostname validation and SNI for the original host.
  */
 export async function resolveSafeAddress(
   url: URL,
   blockedHosts: string[]
-): Promise<SafeAddress> {
+): Promise<SafeAddress[]> {
   if (url.protocol !== 'https:' || !url.hostname) {
     throw new Error('Destination LNURL must use HTTPS')
   }
@@ -278,7 +296,7 @@ export async function resolveSafeAddress(
   ) {
     throw new Error('Destination LNURL resolves to a private network')
   }
-  return addresses[0]
+  return addresses
 }
 
 /**
@@ -341,13 +359,17 @@ async function safeHttpsGet(
 
 /**
  * The outbound client for a host that came from user input. The socket is
- * pinned to `pinned`, the address the caller resolved and checked, so the
- * hostname is never resolved a second time; redirects are not followed; the
- * response is cut off at `maxBytes`. TLS still validates the original host.
+ * pinned to `pinned`, the addresses the caller resolved and checked, so the
+ * hostname is never resolved a second time and no socket is reused; redirects
+ * are not followed; the response is cut off at `maxBytes`. TLS still validates
+ * the original host.
+ *
+ * Node tries the first four addresses in turn until one connects. Nothing is
+ * sent before that, so a POST reaches one of them at most.
  */
 export function pinnedRequest(
   url: URL,
-  pinned: SafeAddress,
+  pinned: SafeAddress[],
   options: {
     method: 'GET' | 'POST'
     headers: OutgoingHttpHeaders
@@ -364,9 +386,15 @@ export function pinnedRequest(
       url,
       {
         method: options.method,
-        headers: options.headers,
+        // The body is taken as it arrives, so it must not be compressed.
+        headers: { 'accept-encoding': 'identity', ...options.headers },
         signal: AbortSignal.timeout(options.timeoutMs),
-        lookup: createPinnedLookup(pinned)
+        lookup: createPinnedLookup(pinned),
+        // An option of `net.connect` that the request types leave out.
+        ...{ autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS },
+        // The shared agent keeps sockets by hostname: a request pinned to a
+        // new address could ride a socket opened to an old one.
+        agent: false
       },
       response => {
         const tooLarge = new Error(`${options.label} response is too large`)
@@ -398,23 +426,49 @@ export function pinnedRequest(
         response.once('error', reject)
       }
     )
-    request.once('error', reject)
+    // When every address fails, Node's AggregateError has an empty message.
+    request.once('error', (error: NodeJS.ErrnoException) =>
+      reject(
+        error.message
+          ? error
+          : new Error(
+              `${options.label} could not be connected to (${error.code})`,
+              { cause: error }
+            )
+      )
+    )
+    // A `101` ends the request with neither a response nor an error, and stops
+    // the timeout with it. After a normal answer this changes nothing.
+    request.once('close', () =>
+      reject(new Error(`${options.label} closed without a response`))
+    )
     request.end(options.body)
   })
 }
 
 /**
- * Pin the request to the address that passed the SSRF checks. Recent Node
- * versions may ask custom lookup functions for every address (`all: true`)
- * when auto-family selection is enabled; that callback must receive an array.
+ * Whether the peer compressed a body it was asked not to. {@link pinnedRequest}
+ * hands the bytes over as they came, so they would be read as something else.
  */
-export function createPinnedLookup(pinned: SafeAddress): LookupFunction {
+export function isEncoded(headers: IncomingHttpHeaders): boolean {
+  return (headers['content-encoding'] ?? '')
+    .toLowerCase()
+    .split(',')
+    .some(coding => CONTENT_CODINGS.includes(coding.trim()))
+}
+
+/**
+ * Pin the request to the addresses that passed the SSRF checks. Node asks
+ * custom lookup functions for every address (`all: true`) when auto-family
+ * selection is enabled, its default; that callback must receive an array.
+ */
+export function createPinnedLookup(pinned: SafeAddress[]): LookupFunction {
   return (_hostname, options, callback) => {
     if (options.all) {
-      callback(null, [pinned])
+      callback(null, pinned.slice(0, MAX_CONNECT_ADDRESSES))
       return
     }
-    callback(null, pinned.address, pinned.family)
+    callback(null, pinned[0].address, pinned[0].family)
   }
 }
 
@@ -462,17 +516,47 @@ function normalizeHostname(raw: string): string {
 
 export function isPrivateNetworkAddress(raw: string): boolean {
   const ip = raw.toLowerCase()
-  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1]
-  const mappedHex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
-  const mappedFromHex = mappedHex
-    ? [
-        parseInt(mappedHex[1], 16) >> 8,
-        parseInt(mappedHex[1], 16) & 0xff,
-        parseInt(mappedHex[2], 16) >> 8,
-        parseInt(mappedHex[2], 16) & 0xff
-      ].join('.')
-    : null
-  const v4 = mapped ?? mappedFromHex ?? (isIP(ip) === 4 ? ip : null)
-  if (v4) return blockedNetworks.check(v4, 'ipv4')
-  return isIP(ip) === 6 && blockedNetworks.check(ip, 'ipv6')
+  if (isIP(ip) === 4) return blockedNetworks.check(ip, 'ipv4')
+  // Not an address at all, or one that only means something on this host
+  // (`fe80::1%en0`): never something to connect to.
+  if (isIP(ip) !== 6 || ip.includes('%')) return true
+  return (
+    !publicIpv6.check(ip, 'ipv6') ||
+    blockedNetworks.check(ip, 'ipv6') ||
+    embeddedIpv4(ip).some(v4 => blockedNetworks.check(v4, 'ipv4'))
+  )
+}
+
+/**
+ * The IPv4 addresses a public IPv6 address stands for. A translator or tunnel
+ * delivers the packet to that IPv4 address, so it has to pass the IPv4 rules.
+ */
+function embeddedIpv4(ip: string): string[] {
+  // The URL parser writes every form, dotted quads included, as hextets.
+  const [head, tail] = new URL(`http://[${ip}]`).hostname
+    .slice(1, -1)
+    .split('::')
+  const left = head.split(':')
+  const right = tail ? tail.split(':') : []
+  const zeros = tail === undefined ? 0 : 8 - left.length - right.length
+  const g = [...left, ...Array(zeros).fill('0'), ...right].map(part =>
+    parseInt(part, 16)
+  )
+  const v4 = (hi: number, lo: number) =>
+    [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff].join('.')
+
+  const found: string[] = []
+  // NAT64, 64:ff9b::/96: the last 32 bits.
+  if (g[0] === 0x64) found.push(v4(g[6], g[7]))
+  // 6to4, 2002::/16: right after the prefix.
+  if (g[0] === 0x2002) found.push(v4(g[1], g[2]))
+  // Teredo, 2001::/32: the server, then the client with its bits flipped.
+  if (g[0] === 0x2001 && g[1] === 0) {
+    found.push(v4(g[2], g[3]), v4(g[6] ^ 0xffff, g[7] ^ 0xffff))
+  }
+  // ISATAP, an interface id of [02]00:5efe:a.b.c.d under any prefix.
+  if ((g[4] === 0 || g[4] === 0x200) && g[5] === 0x5efe) {
+    found.push(v4(g[6], g[7]))
+  }
+  return found
 }
