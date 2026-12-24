@@ -14,9 +14,8 @@ const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
 const runDatabaseTests = !!databaseUrl && /(?:_e2e|_test)$/.test(databaseName)
 
-// Two callbacks for the same tap race for one row, so the payment action, the
-// driver and the listener submit are the real ones on the real Postgres. Only
-// the network (`fetch`) and the SDK client are stubbed.
+// The payment action, the driver and the listener submit are the real ones on
+// the real Postgres. Only the network (`fetch`) and the SDK client are stubbed.
 const mocks = vi.hoisted(() => ({
   decode: vi.fn(),
   payInvoice: vi.fn()
@@ -79,7 +78,7 @@ function signal() {
 }
 
 describe.skipIf(!runDatabaseTests)(
-  'a card callback repeated while the first one is still submitting (real Postgres)',
+  'a card payment attempt keeps one transport (real Postgres)',
   () => {
     const suffix = randomUUID()
     const cardId = `race-card-${suffix}`
@@ -169,8 +168,8 @@ describe.skipIf(!runDatabaseTests)(
       prisma.cardPaymentAttempt.findFirstOrThrow({ where: { cardId } })
 
     /**
-     * A listener the first POST never reaches (it fails once `release` fires)
-     * and that accepts any later one.
+     * The first POST gets no connection once `release` fires; later ones are
+     * accepted. The journal has no row for the request.
      */
     function stubListener() {
       const firstPost = signal()
@@ -204,7 +203,7 @@ describe.skipIf(!runDatabaseTests)(
       return { firstPost, release, journalRead, answerJournal, accepted }
     }
 
-    it('leaves the payment to the listener once the repeat submitted it', async () => {
+    it('stays with the listener after a repeated callback', async () => {
       const listener = stubListener()
       listener.answerJournal.fire()
 
@@ -223,12 +222,11 @@ describe.skipIf(!runDatabaseTests)(
       })
     }, 20_000)
 
-    it('does not submit the repeat once the first one went direct', async () => {
+    it('stays direct after a repeated callback', async () => {
       const listener = stubListener()
 
       const first = callback()
       await listener.firstPost.fired
-      // The repeat has read the attempt as LISTENER and is asking the journal.
       const repeat = callback()
       await listener.journalRead.fired
       listener.release.fire()
@@ -243,6 +241,172 @@ describe.skipIf(!runDatabaseTests)(
       expect(await attempt()).toMatchObject({
         status: 'SUCCEEDED',
         transport: 'DIRECT'
+      })
+    }, 20_000)
+
+    /** The listener could not start the payment, and its journal says so. */
+    const notStarted = (requestId: string) =>
+      Response.json(
+        {
+          ok: false,
+          status: 'not_started',
+          requestId,
+          error: { code: 'wallet_not_ready', message: 'Wallet not connected' }
+        },
+        { status: 503 }
+      )
+    const requestIdOf = (url: URL, init?: RequestInit): string =>
+      init?.method === 'POST'
+        ? JSON.parse(String(init.body)).requestId
+        : String(url).split('/').at(-1)!
+
+    it('closes a payment the listener never started: both callbacks got that answer', async () => {
+      const posts = [signal(), signal()]
+      const release = signal()
+      let posted = 0
+      let journaled = false
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: URL, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            posts[posted++].fire()
+            await release.fired
+            journaled = true
+          } else if (!journaled) {
+            return new Response('{}', { status: 404 })
+          }
+          return notStarted(requestIdOf(url, init))
+        })
+      )
+
+      const first = callback()
+      await posts[0].fired
+      const repeat = callback()
+      await posts[1].fired
+      release.fire()
+      expect(await first).toMatchObject({ status: 'ERROR' })
+      expect(await repeat).toMatchObject({ status: 'ERROR' })
+
+      expect(await callback()).toMatchObject({
+        status: 'ERROR',
+        reason: 'Payment was not sent'
+      })
+      expect(mocks.payInvoice).not.toHaveBeenCalled()
+      expect(await attempt()).toMatchObject({
+        status: 'REJECTED',
+        transport: 'LISTENER',
+        errorCode: 'NOT_STARTED'
+      })
+    }, 20_000)
+
+    it('closes a payment the listener never started: the repeat reads it first', async () => {
+      const firstPost = signal()
+      const release = signal()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: URL, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            firstPost.fire()
+            await release.fired
+          }
+          return notStarted(requestIdOf(url, init))
+        })
+      )
+
+      const first = callback()
+      await firstPost.fired
+      expect(await callback()).toMatchObject({
+        status: 'ERROR',
+        reason: 'Payment was not sent'
+      })
+      release.fire()
+      expect(await first).toMatchObject({ status: 'ERROR' })
+
+      expect(mocks.payInvoice).not.toHaveBeenCalled()
+      expect(await attempt()).toMatchObject({
+        status: 'REJECTED',
+        transport: 'LISTENER',
+        errorCode: 'NOT_STARTED'
+      })
+    }, 20_000)
+
+    it('does not close a payment that is already direct', async () => {
+      const journalRead = signal()
+      const answerJournal = signal()
+      const firstPost = signal()
+      const release = signal()
+      const paying = signal()
+      const settle = signal()
+      const settled = await mocks.payInvoice()
+      mocks.payInvoice.mockClear()
+      mocks.payInvoice.mockImplementation(async () => {
+        paying.fire()
+        await settle.fired
+        return settled
+      })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: URL, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            firstPost.fire()
+            await release.fired
+          } else {
+            journalRead.fire()
+            await answerJournal.fired
+          }
+          return notStarted(requestIdOf(url, init))
+        })
+      )
+
+      const first = callback()
+      await firstPost.fired
+      const repeat = callback()
+      await journalRead.fired
+      release.fire()
+      await paying.fired
+      answerJournal.fire()
+
+      expect(await repeat).toMatchObject({ status: 'ERROR' })
+      expect(await attempt()).toMatchObject({
+        status: 'PENDING',
+        transport: 'DIRECT'
+      })
+      settle.fire()
+      expect(await first).toEqual({ status: 'OK' })
+      expect(mocks.payInvoice).toHaveBeenCalledOnce()
+      expect(await attempt()).toMatchObject({
+        status: 'SUCCEEDED',
+        transport: 'DIRECT'
+      })
+    }, 20_000)
+
+    it('does not close a payment when the listener cannot be reached', async () => {
+      const failure = (code: string) =>
+        new TypeError('fetch failed', {
+          cause: Object.assign(new Error(code), { code })
+        })
+      // Accepted, then the connection dropped: the outcome is not known.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          throw failure('ECONNRESET')
+        })
+      )
+      await callback()
+
+      // Now there is no connection at all, for the read and for the submit.
+      resetListenerPaymentCircuit()
+      const unreachable = vi.fn(async () => {
+        throw failure('ECONNREFUSED')
+      })
+      vi.stubGlobal('fetch', unreachable)
+      expect(await callback()).toMatchObject({ status: 'ERROR' })
+
+      expect(unreachable).toHaveBeenCalledTimes(2)
+      expect(mocks.payInvoice).not.toHaveBeenCalled()
+      expect(await attempt()).toMatchObject({
+        status: 'UNKNOWN',
+        transport: 'LISTENER'
       })
     }, 20_000)
   }

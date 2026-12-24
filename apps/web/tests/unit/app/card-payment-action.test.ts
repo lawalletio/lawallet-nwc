@@ -391,7 +391,7 @@ describe('card payment callback action', () => {
     expect(mocks.reconcileDirect).not.toHaveBeenCalled()
   })
 
-  it('does not resubmit to the listener an attempt that is no longer pinned to it', async () => {
+  it('submits to the listener only an attempt that is still assigned to it', async () => {
     mocks.claim.mockResolvedValue({
       outcome: 'EXISTING',
       attempt: attempt({ transport: 'LISTENER' })

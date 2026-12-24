@@ -96,8 +96,7 @@ export async function markCardPaymentUnknown(
 
 /**
  * Persist listener's explicit not_started hand-off before direct NWC runs.
- * PENDING only: an attempt that is already UNKNOWN has been submitted to the
- * listener again by a repeated callback.
+ * PENDING only: an UNKNOWN attempt stays with the transport it has.
  */
 export async function switchCardPaymentAttemptToDirect(
   attemptId: string
