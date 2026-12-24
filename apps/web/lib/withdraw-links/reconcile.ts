@@ -11,7 +11,7 @@ import {
 } from './lifecycle'
 import { loadSourceWallet } from './source-wallet'
 
-/** Gap between lookups of one claim, so a polling page can't hammer a wallet. */
+/** Gap after a lookup of one claim, so a polling page can't hammer a wallet. */
 export const RECONCILE_INTERVAL_MS = 15_000
 /**
  * Wait before the first lookup: the claim request may still be waiting on the
@@ -92,9 +92,15 @@ export async function reconcileWithdrawLink(
 ): Promise<WithdrawLink> {
   if (link.status !== 'PENDING' || !link.paymentHash) return link
   const now = new Date()
+  // Counted from the end of this lookup's wait, so the next one does not start
+  // while this one can still answer.
+  const lookupMark = new Date(
+    now.getTime() + lookupWaitMs + RECONCILE_INTERVAL_MS
+  )
   try {
-    // Throttle marker, claimed atomically: one lookup per interval per link,
-    // however many pages poll.
+    // Throttle marker, claimed atomically: one lookup at a time per link,
+    // however many pages poll. It also tells this lookup from a later one
+    // (`evenIfNotDue`): only the last to start may note a failure or release.
     const { count } = await prisma.withdrawLink.updateMany({
       where: {
         id: link.id,
@@ -107,9 +113,7 @@ export async function reconcileWithdrawLink(
               OR: [{ nextReconcileAt: null }, { nextReconcileAt: { lte: now } }]
             })
       },
-      data: {
-        nextReconcileAt: new Date(now.getTime() + RECONCILE_INTERVAL_MS)
-      }
+      data: { nextReconcileAt: lookupMark }
     })
     if (count === 0) return link
 
@@ -131,15 +135,19 @@ export async function reconcileWithdrawLink(
       })
     } else if (found.state === 'failed') {
       if (failureIsFinal(link, now)) {
-        await releaseClaim(link, 'PAYMENT_FAILED')
+        await releaseClaim(link, 'PAYMENT_FAILED', { lookupMark })
       } else {
-        await noteUnresolved(link, { reason: WALLET_REPORTS_FAILED })
+        await noteUnresolved(link, {
+          reason: WALLET_REPORTS_FAILED,
+          lookupMark
+        })
       }
     } else if (found.state === 'expired') {
       // About the invoice, not the payment. What counts is whether this
       // wallet reported a failure before, and nothing since contradicts it.
       if (failureIsFinal(link, now)) {
         await releaseClaim(link, 'PAYMENT_FAILED', {
+          lookupMark,
           onlyIfNoted: WALLET_REPORTS_FAILED
         })
       }

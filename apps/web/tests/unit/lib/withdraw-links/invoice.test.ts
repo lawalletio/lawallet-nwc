@@ -74,9 +74,18 @@ describe('validateClaimInvoice', () => {
   })
 
   it('takes the final timeout every known wallet asks for, and refuses one above the cap', () => {
-    const blocks = (n?: number) => signedInvoice({ finalCltvBlocks: n })
-    // None given, Core Lightning, LND, Phoenix, Electrum, and the cap itself.
-    for (const n of [undefined, 18, 80, 144, 147, MAX_FINAL_CLTV_BLOCKS]) {
+    const blocks = (n?: number | number[] | null) =>
+      signedInvoice({ finalCltvBlocks: n })
+    // None given, the encoder's own, Core Lightning, LND, Phoenix, Electrum, and the cap itself.
+    for (const n of [
+      null,
+      undefined,
+      18,
+      80,
+      144,
+      147,
+      MAX_FINAL_CLTV_BLOCKS
+    ]) {
       const inv = blocks(n)
       expect(validateClaimInvoice(inv.bolt11, 1000).paymentHash).toBe(
         inv.paymentHash
@@ -90,6 +99,15 @@ describe('validateClaimInvoice', () => {
       validateClaimInvoice(over.bolt11, 1000, { repeatOf: over.paymentHash })
         .paymentHash
     ).toBe(over.paymentHash)
+    // Wallets disagree on which of several counts, so none may be above it.
+    for (const several of [
+      [MAX_FINAL_CLTV_BLOCKS + 1, 18],
+      [18, MAX_FINAL_CLTV_BLOCKS + 1]
+    ]) {
+      expect(
+        rejection(() => validateClaimInvoice(blocks(several).bolt11, 1000))
+      ).toBe('INVALID_INVOICE')
+    }
   })
 
   it('rejects expired invoices and ones with under 30s left', () => {

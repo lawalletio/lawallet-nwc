@@ -33,8 +33,11 @@ export function signedInvoice({
   msats?: string
   expirySeconds?: number
   ageSeconds?: number
-  /** `min_final_cltv_expiry`; the tag is left out by default. */
-  finalCltvBlocks?: number
+  /**
+   * `min_final_cltv_expiry`, one tag per value. Left alone, the encoder writes
+   * its own; `null` signs an invoice without the tag.
+   */
+  finalCltvBlocks?: number | number[] | null
   network?: keyof typeof NETWORKS
 } = {}) {
   const preimage = crypto.randomBytes(32)
@@ -45,23 +48,40 @@ export function signedInvoice({
       : sats === null
         ? {}
         : { satoshis: sats }
-  const encoded = b11.encode({
-    ...amount,
-    ...(NETWORKS[network] ? { network: NETWORKS[network] } : {}),
-    timestamp: Math.floor(Date.now() / 1000) - ageSeconds,
-    tags: [
-      { tagName: 'payment_hash', data: paymentHash },
-      {
-        tagName: 'payment_secret',
-        data: crypto.randomBytes(32).toString('hex')
-      },
-      { tagName: 'description', data: 'withdraw link test' },
-      { tagName: 'expire_time', data: expirySeconds },
-      ...(finalCltvBlocks === undefined
-        ? []
-        : [{ tagName: 'min_final_cltv_expiry', data: finalCltvBlocks }])
-    ]
-  } as Parameters<typeof b11.encode>[0])
+  const encoded = b11.encode(
+    {
+      ...amount,
+      ...(NETWORKS[network] ? { network: NETWORKS[network] } : {}),
+      timestamp: Math.floor(Date.now() / 1000) - ageSeconds,
+      tags: [
+        { tagName: 'payment_hash', data: paymentHash },
+        {
+          tagName: 'payment_secret',
+          data: crypto.randomBytes(32).toString('hex')
+        },
+        { tagName: 'description', data: 'withdraw link test' },
+        { tagName: 'expire_time', data: expirySeconds },
+        ...[finalCltvBlocks ?? []].flat().map(data => ({
+          tagName: 'min_final_cltv_expiry',
+          data
+        })),
+        // Without its defaults the encoder wants this one spelled out.
+        ...(finalCltvBlocks === null
+          ? [
+              {
+                tagName: 'feature_bits',
+                data: {
+                  word_length: 4,
+                  var_onion_optin: { required: false, supported: true },
+                  payment_secret: { required: false, supported: true }
+                }
+              }
+            ]
+          : [])
+      ]
+    } as Parameters<typeof b11.encode>[0],
+    finalCltvBlocks !== null
+  )
   const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
   if (!paymentRequest) throw new Error('failed to sign test invoice')
   return {

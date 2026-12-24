@@ -14,6 +14,7 @@ export async function findClaim(event: PaymentSentEvent) {
     where: { paymentHash },
     select: {
       attempt: true,
+      notSent: true,
       link: {
         select: { id: true, userId: true, walletId: true, paymentHash: true }
       }
@@ -25,8 +26,10 @@ export async function findClaim(event: PaymentSentEvent) {
     userId: attempt.link.userId,
     paymentHash,
     attempt: attempt.attempt,
-    /** The link let go of this claim, because its payment was said to fail. */
-    released: attempt.link.paymentHash !== paymentHash
+    /** The link let go of this claim. */
+    released: attempt.link.paymentHash !== paymentHash,
+    /** The wallet refused it before it sent anything. */
+    notSent: attempt.notSent
   }
 }
 

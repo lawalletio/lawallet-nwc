@@ -5,6 +5,7 @@ import { eventBus } from '@/lib/events/event-bus'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
 import { prisma } from '@/lib/prisma'
+import { isPreFlightCode } from '@/lib/wallet/payment-outcome'
 
 /**
  * Every transition out of PENDING is guarded on `status = PENDING` and the
@@ -221,17 +222,20 @@ async function settleLateProof(
  * exactly once, by that one, and it is settled instead of freed. The link's
  * lock makes a proof that is being recorded right now count.
  *
- * `onlyIfNoted`: the release rests on this `lastError`, so it must still be on
- * the row when the release is written.
+ * `lookupMark`: the `nextReconcileAt` that the lookup behind this release put
+ * on the row. A later lookup replaces it, and then its answer counts, not this
+ * one. `onlyIfNoted`: the release rests on this `lastError`. Both must still be
+ * on the row when the release is written.
  */
 export async function releaseClaim(
   link: Claimed,
   reason: string,
-  { onlyIfNoted }: { onlyIfNoted?: string } = {}
+  { lookupMark, onlyIfNoted }: { lookupMark?: Date; onlyIfNoted?: string } = {}
 ): Promise<boolean> {
   if (!link.paymentHash) return false
   const claim = {
     ...ownAttempt(link),
+    ...(lookupMark ? { nextReconcileAt: lookupMark } : {}),
     ...(onlyIfNoted ? { lastError: onlyIfNoted } : {})
   }
   const outcome = await prisma.$transaction(async tx => {
@@ -251,6 +255,12 @@ export async function releaseClaim(
       }
     })
     if (released.count === 1) {
+      if (isPreFlightCode(reason)) {
+        await tx.withdrawLinkAttempt.updateMany({
+          where: { paymentHash: link.paymentHash!, linkId: link.id },
+          data: { notSent: true }
+        })
+      }
       const { expiresAt, revokedAt } = await tx.withdrawLink.findUniqueOrThrow({
         where: { id: link.id },
         select: { expiresAt: true, revokedAt: true }
@@ -308,13 +318,14 @@ export async function releaseClaim(
  * Records why a PENDING claim's outcome is still open, for the owner.
  *
  * `WALLET_REPORTS_FAILED` is more than a label: a release may need it later,
- * when the wallet no longer repeats it. So the other reasons name what they
- * may replace.
+ * when the wallet no longer repeats it. So it carries the mark of the lookup
+ * that saw it (see `releaseClaim`), and the other reasons name what they may
+ * replace.
  */
 export async function noteUnresolved(
   link: Claimed,
   note:
-    | { reason: typeof WALLET_REPORTS_FAILED }
+    | { reason: typeof WALLET_REPORTS_FAILED; lookupMark: Date }
     | { reason: string; replaces: string | null }
 ): Promise<void> {
   if (!link.paymentHash) return
@@ -322,7 +333,9 @@ export async function noteUnresolved(
     .updateMany({
       where: {
         ...ownAttempt(link),
-        ...('replaces' in note ? { lastError: note.replaces } : {})
+        ...('replaces' in note
+          ? { lastError: note.replaces }
+          : { nextReconcileAt: note.lookupMark })
       },
       data: { lastError: note.reason }
     })

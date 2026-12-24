@@ -1652,18 +1652,23 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
   })
 
   it.each([
-    ['UNKNOWN', null, 'the card'],
-    ['SUCCEEDED', null, 'the card'],
-    ['REJECTED', 'LOOKUP_REJECTED', 'the card'],
-    ['REJECTED', 'PAYMENT_FAILED', 'the card'],
-    ['REJECTED', null, 'the card'],
-    ['REJECTED', 'NOT_STARTED', 'the link'],
-    ['REJECTED', 'INSUFFICIENT_BALANCE', 'the link']
+    ['UNKNOWN', null, false, 'the card and the link'],
+    ['UNKNOWN', null, true, 'the card'],
+    ['SUCCEEDED', null, false, 'the link'],
+    ['SUCCEEDED', null, true, 'nobody'],
+    ['REJECTED', 'LOOKUP_REJECTED', false, 'the card and the link'],
+    ['REJECTED', 'LOOKUP_REJECTED', true, 'the card'],
+    ['REJECTED', 'PAYMENT_FAILED', true, 'the card'],
+    ['REJECTED', null, true, 'the card'],
+    ['REJECTED', 'NOT_STARTED', false, 'the link'],
+    ['REJECTED', 'NOT_STARTED', true, 'the link'],
+    ['REJECTED', 'INSUFFICIENT_BALANCE', true, 'the link']
   ])(
-    'gives the proof of an invoice a link let go of and a card then tried (%s, %s) to %s',
-    async (status, errorCode, owner) => {
+    'one invoice, a card attempt (%s, %s) and a released claim (not sent: %s): the proof is written to %s',
+    async (status, errorCode, notSent, owner) => {
       vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue({
         ...ledgerRow,
+        notSent,
         link: { ...ledgerRow.link, paymentHash: null }
       } as never)
       vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
@@ -1680,9 +1685,14 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
 
       await assertResponse(await POST(signedRequest(sent)), 200)
 
-      expect(
-        vi.mocked(prismaMock.withdrawLink.updateMany).mock.calls.length > 0
-      ).toBe(owner === 'the link')
+      const written = [
+        prismaMock.cardPaymentAttempt.updateMany,
+        prismaMock.withdrawLink.updateMany
+      ].map(write => vi.mocked(write).mock.calls.length > 0)
+      expect(written).toEqual([
+        owner.includes('the card'),
+        owner.includes('the link')
+      ])
     }
   )
 

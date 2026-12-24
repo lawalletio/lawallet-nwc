@@ -38,7 +38,9 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
     row: createWithdrawLinkFixture(overrides) as unknown as WithdrawLink,
     attemptedHashes: new Set<string>(),
     /** Ledger rows that carry a preimage, by payment hash. */
-    paidAttempts: new Map<string, { preimage: string; paidAt: Date }>()
+    paidAttempts: new Map<string, { preimage: string; paidAt: Date }>(),
+    /** Hashes whose claim the wallet refused before it sent anything. */
+    notSent: new Set<string>()
   }
   const hasPaid = () => store.paidAttempts.size > 0
   vi.mocked(prismaMock.withdrawLinkAttempt.updateMany).mockImplementation(
@@ -47,8 +49,12 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
       data
     }: {
       where: { paymentHash: string }
-      data: { preimage: string; paidAt: Date }
+      data: { preimage: string; paidAt: Date } | { notSent: true }
     }) => {
+      if ('notSent' in data) {
+        store.notSent.add(where.paymentHash)
+        return { count: 1 }
+      }
       if (
         !store.attemptedHashes.has(where.paymentHash) ||
         store.paidAttempts.has(where.paymentHash)

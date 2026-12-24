@@ -63,6 +63,10 @@ describe('reconcileWithdrawLink', () => {
       {},
       { paymentHash: inv.paymentHash }
     )
+    // A wallet that may no longer pay can still say what became of a payment.
+    expect(loadSourceWallet).toHaveBeenCalledWith(store.row.walletId, {
+      requireSend: false
+    })
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
@@ -136,10 +140,13 @@ describe('reconcileWithdrawLink', () => {
     it.each([
       [80, 24],
       [144, 36],
-      [288, 72]
+      [288, 72],
+      // Wallets disagree on which of several counts.
+      [[288, 18], 72],
+      [[18, 288], 72]
     ])(
       'waits for the %s blocks its invoice asks for: %s hours',
-      async (finalCltvBlocks, hours) => {
+      async (finalCltvBlocks: number | number[], hours: number) => {
         const slow = signedInvoice({ ageSeconds: 90 * 3600, finalCltvBlocks })
         const store = oldClaim({
           paymentHash: slow.paymentHash,
@@ -152,6 +159,44 @@ describe('reconcileWithdrawLink', () => {
         store.row = { ...store.row, claimedAt: ago(hours * HOUR + 1_000) }
         await lookups(store, 'failed')
         expect(store.row.status).toBe('ACTIVE')
+      }
+    )
+
+    it.each([
+      ['release', {}, 'ACTIVE'],
+      ['note', { claimedAt: ago(HOUR) }, 'PENDING']
+    ])(
+      'cannot %s once a later lookup of the same claim has started',
+      async (_what, overrides, alone) => {
+        const store = oldClaim(overrides)
+        let answer!: (found: { state: string }) => void
+        driver.lookupPayment.mockReturnValueOnce(
+          new Promise(resolve => {
+            answer = resolve
+          })
+        )
+        const first = reconcileWithdrawLink(store.row)
+        await vi.waitFor(() =>
+          expect(driver.lookupPayment).toHaveBeenCalledTimes(1)
+        )
+        // The mark is a time in milliseconds.
+        await new Promise(resolve => setTimeout(resolve, 2))
+        driver.lookupPayment.mockResolvedValueOnce({ state: 'pending' })
+        await reconcileWithdrawLink(store.row, { evenIfNotDue: true })
+        answer({ state: 'failed' })
+        await first
+        expect(store.row).toMatchObject({
+          status: 'PENDING',
+          paymentHash: dead.paymentHash,
+          lastError: null
+        })
+
+        // The same answer counts when no other lookup overlaps it.
+        await lookups(store, 'failed')
+        expect(store.row.status).toBe(alone)
+        expect(store.row.lastError).toBe(
+          alone === 'ACTIVE' ? 'PAYMENT_FAILED' : 'WALLET_REPORTS_FAILED'
+        )
       }
     )
 
@@ -233,9 +278,13 @@ describe('reconcileWithdrawLink', () => {
   it('leaves an unresolved payment PENDING and throttles the next lookup', async () => {
     const store = pendingStore()
     driver.lookupPayment.mockResolvedValue({ state: 'pending' })
-    await reconcileWithdrawLink(store.row)
+    const before = Date.now()
+    await reconcileWithdrawLink(store.row, { lookupWaitMs: 20_000 })
     expect(store.row.status).toBe('PENDING')
-    expect(store.row.nextReconcileAt!.getTime()).toBeGreaterThan(Date.now())
+    // Not while this lookup can still answer, and 15 seconds more.
+    expect(store.row.nextReconcileAt!.getTime()).toBeGreaterThanOrEqual(
+      before + 35_000
+    )
 
     await reconcileWithdrawLink(store.row)
     expect(driver.lookupPayment).toHaveBeenCalledTimes(1)

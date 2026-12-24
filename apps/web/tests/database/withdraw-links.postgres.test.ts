@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   afterAll,
   beforeAll,
@@ -8,6 +8,7 @@ import {
   it,
   vi
 } from 'vitest'
+import { NextRequest } from 'next/server'
 import { PrismaClient, type WithdrawLink } from '@/lib/generated/prisma'
 import { createPrismaClient } from '@/lib/create-prisma-client'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -15,6 +16,8 @@ import { signedInvoice } from '@/tests/helpers/bolt11'
 const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
 const runDatabaseTests = !!databaseUrl && /(?:_e2e|_test)$/.test(databaseName)
+
+const LISTENER_SECRET = 'listener-shared-secret-0123456789abcdef!'
 
 describe.skipIf(!runDatabaseTests)(
   'single-use withdraw link claims against PostgreSQL',
@@ -25,8 +28,11 @@ describe.skipIf(!runDatabaseTests)(
     let reconcileDueWithdrawLinks: typeof import('@/lib/withdraw-links/reconcile').reconcileDueWithdrawLinks
     const lookupPayment = vi.fn()
     let lifecycle: typeof import('@/lib/withdraw-links/lifecycle')
+    let webhook: typeof import('@/app/api/webhooks/nwc/route').POST
     const reportError = vi.fn()
     const userId = `withdraw-link-user-${randomUUID()}`
+    const cardId = `withdraw-link-card-${randomUUID()}`
+    const designId = `withdraw-link-design-${randomUUID()}`
     // The wallet answers slowly, so every racer reaches the gate while the
     // first payment is still in flight.
     const payInvoice = vi.fn(
@@ -63,7 +69,13 @@ describe.skipIf(!runDatabaseTests)(
       vi.resetModules()
       vi.doMock('@/lib/prisma', () => ({ prisma }))
       vi.doMock('@/lib/logger', () => ({
-        logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
+        logger: {
+          info: vi.fn(),
+          warn: vi.fn(),
+          error: vi.fn(),
+          debug: vi.fn()
+        },
+        withRequestLogging: (handler: unknown) => handler
       }))
       vi.doMock('@/lib/observability/report', () => ({ reportError }))
       vi.doMock('@/lib/events/event-bus', () => ({
@@ -72,6 +84,18 @@ describe.skipIf(!runDatabaseTests)(
       vi.doMock('@/lib/activity-log', () => ({
         logActivity: { fireAndForget: vi.fn() },
         ActivityEvent: new Proxy({}, { get: (_, key) => key })
+      }))
+      vi.doMock('next/server', async importActual => ({
+        ...(await importActual<typeof import('next/server')>()),
+        after: vi.fn()
+      }))
+      vi.doMock('@/lib/listener-config', () => ({
+        getListenerConfig: vi.fn(async () => ({
+          enabled: true,
+          url: null,
+          secret: LISTENER_SECRET,
+          requestTimeoutMs: 10_000
+        }))
       }))
       vi.doMock('@/lib/withdraw-links/source-wallet', () => ({
         loadSourceWallet: vi.fn(async () => ({
@@ -85,14 +109,25 @@ describe.skipIf(!runDatabaseTests)(
       ;({ reconcileDueWithdrawLinks } =
         await import('@/lib/withdraw-links/reconcile'))
       lifecycle = await import('@/lib/withdraw-links/lifecycle')
+      ;({ POST: webhook } = await import('@/app/api/webhooks/nwc/route'))
       await prisma.user.create({
         data: { id: userId, pubkey: randomBytes(32).toString('hex') }
       })
+      await prisma.cardDesign.create({
+        data: {
+          id: designId,
+          imageUrl: 'https://example.test/card.png',
+          description: 'Withdraw link test'
+        }
+      })
+      await prisma.card.create({ data: { id: cardId, designId } })
     })
 
     afterAll(async () => {
       if (!databaseUrl || !runDatabaseTests || !prisma) return
       await prisma.withdrawLink.deleteMany({ where: { userId } })
+      await prisma.card.deleteMany({ where: { id: cardId } })
+      await prisma.cardDesign.deleteMany({ where: { id: designId } })
       await prisma.user.deleteMany({ where: { id: userId } })
       await prisma.$disconnect()
       vi.resetModules()
@@ -404,6 +439,174 @@ describe.skipIf(!runDatabaseTests)(
         status: 'PAID',
         paymentHash: first.inv.paymentHash,
         preimage: first.inv.preimage
+      })
+    })
+
+    it('settles a link when the proof lands while its second claim is being released', async () => {
+      const link = await newLink()
+      const first = await claimInFlight(link.id)
+      await lifecycle.releaseClaim(first.claim, 'PAYMENT_FAILED')
+      await claimInFlight(link.id)
+
+      // The release has looked for a proof, found none and written the link,
+      // but not committed yet.
+      let proof!: Promise<boolean>
+      await prisma.$transaction(
+        async tx => {
+          await tx.$queryRaw`SELECT 1 FROM "WithdrawLink" WHERE id = ${link.id} FOR UPDATE`
+          await tx.withdrawLink.update({
+            where: { id: link.id },
+            data: { status: 'ACTIVE', paymentHash: null, bolt11: null }
+          })
+          proof = lifecycle.markPaid(first.claim, {
+            preimage: first.inv.preimage
+          })
+          // It waits, or (without the lock) misses the release and is done.
+          await Promise.race([
+            proof,
+            vi.waitFor(async () => expect(await waiting()).toBe(1))
+          ])
+        },
+        { timeout: 10_000 }
+      )
+      await proof
+
+      expect(
+        await prisma.withdrawLink.findUniqueOrThrow({ where: { id: link.id } })
+      ).toMatchObject({ status: 'PAID', paymentHash: first.inv.paymentHash })
+    })
+
+    describe('one invoice, sent by a link and tried by a card of its wallet', () => {
+      let counter = 0
+      /** The card's own attempt at the invoice, which did not say it was paid. */
+      const cardTries = (
+        inv: ReturnType<typeof signedInvoice>,
+        data: { status: 'UNKNOWN' | 'REJECTED'; errorCode?: string }
+      ) =>
+        prisma.cardPaymentAttempt.create({
+          data: {
+            requestId: randomUUID(),
+            cardId,
+            counter: ++counter,
+            walletId: 'source-wallet',
+            paymentHash: inv.paymentHash,
+            bolt11: inv.bolt11,
+            amountMsats: BigInt(1_000_000),
+            transport: 'DIRECT',
+            ...data
+          }
+        })
+
+      /** The listener reporting, through the route, that the invoice was paid. */
+      async function deliverProof(inv: ReturnType<typeof signedInvoice>) {
+        const body = JSON.stringify({
+          type: 'payment_sent',
+          eventKey: `event-${inv.paymentHash}`,
+          walletId: 'source-wallet',
+          receivedAt: Date.now(),
+          payment: {
+            paymentHash: inv.paymentHash,
+            preimage: inv.preimage,
+            amountMsats: 1_000_000,
+            feesPaidMsats: 0,
+            settledAt: Math.floor(Date.now() / 1000),
+            transaction: { amount: 1_000_000 }
+          }
+        })
+        const timestamp = String(Date.now())
+        const signature = createHmac('sha256', LISTENER_SECRET)
+          .update(`${timestamp}.${body}`)
+          .digest('hex')
+        const response = await webhook(
+          new NextRequest('http://localhost:3000/api/webhooks/nwc', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-lawallet-timestamp': timestamp,
+              'x-lawallet-signature': `sha256=${signature}`
+            },
+            body
+          })
+        )
+        return response.status
+      }
+
+      const rows = async (linkId: string, attemptId: string) => ({
+        link: await prisma.withdrawLink.findUniqueOrThrow({
+          where: { id: linkId }
+        }),
+        card: await prisma.cardPaymentAttempt.findUniqueOrThrow({
+          where: { id: attemptId }
+        })
+      })
+
+      it.each([
+        { status: 'UNKNOWN' as const },
+        { status: 'REJECTED' as const, errorCode: 'LOOKUP_REJECTED' }
+      ])(
+        'settles both when the link had sent it, and never pays the link again ($status)',
+        async attempt => {
+          const link = await newLink()
+          const { claim, inv } = await claimInFlight(link.id)
+          const tried = await cardTries(inv, attempt)
+          await lifecycle.releaseClaim(claim, 'PAYMENT_FAILED')
+
+          // The card is settled, then the link's write fails: not lost.
+          vi.spyOn(prisma, '$transaction').mockRejectedValueOnce(
+            new Error('connection lost')
+          )
+          expect(await deliverProof(inv)).toBe(500)
+          expect(await rows(link.id, tried.id)).toMatchObject({
+            card: { status: 'SUCCEEDED' },
+            link: { status: 'ACTIVE' }
+          })
+          vi.mocked(prisma.$transaction).mockRestore()
+
+          expect(await deliverProof(inv)).toBe(200)
+          const settled = await rows(link.id, tried.id)
+          expect(settled).toMatchObject({
+            card: { status: 'SUCCEEDED', preimage: inv.preimage },
+            link: { status: 'PAID', paymentHash: inv.paymentHash }
+          })
+          await expect(
+            claimWithdrawLink(settled.link, invoice())
+          ).rejects.toMatchObject({ reason: 'ALREADY_CLAIMED' })
+          expect(payInvoice).not.toHaveBeenCalled()
+        }
+      )
+
+      it('settles only the card when the wallet had refused the link before sending', async () => {
+        const link = await newLink()
+        const { claim, inv } = await claimInFlight(link.id)
+        await lifecycle.releaseClaim(claim, 'INSUFFICIENT_BALANCE')
+        const tried = await cardTries(inv, { status: 'UNKNOWN' })
+
+        expect(await deliverProof(inv)).toBe(200)
+
+        const settled = await rows(link.id, tried.id)
+        expect(settled).toMatchObject({
+          card: { status: 'SUCCEEDED' },
+          link: { status: 'ACTIVE', paymentHash: null }
+        })
+        // The link still has its money to give.
+        await expect(claimWithdrawLink(settled.link, invoice())).resolves.toBe(
+          'PAID'
+        )
+      })
+
+      it('goes by how this claim ended, not a later one', async () => {
+        const link = await newLink()
+        const first = await claimInFlight(link.id)
+        await lifecycle.releaseClaim(first.claim, 'PAYMENT_FAILED')
+        const second = await claimInFlight(link.id)
+        await lifecycle.releaseClaim(second.claim, 'INSUFFICIENT_BALANCE')
+        const tried = await cardTries(first.inv, { status: 'UNKNOWN' })
+
+        expect(await deliverProof(first.inv)).toBe(200)
+        expect(await rows(link.id, tried.id)).toMatchObject({
+          card: { status: 'SUCCEEDED' },
+          link: { status: 'PAID', paymentHash: first.inv.paymentHash }
+        })
       })
     })
 
