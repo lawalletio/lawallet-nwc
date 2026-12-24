@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { NotFoundError } from '@/types/server/errors'
 import { toCredentialSummary } from '@/lib/auth/passkey'
 
 export const runtime = 'nodejs'
@@ -19,17 +17,14 @@ export const dynamic = 'force-dynamic'
  * `passkeyCredentialListResponseSchema`.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  const auth = await authenticate(request)
-
-  const user = await resolveAccountByPubkey(auth.pubkey)
-  if (!user) throw new NotFoundError('User not found')
+  const userId = await requireUserId(request)
 
   const [credentials, managed] = await Promise.all([
     prisma.passkeyCredential.findMany({
-      where: { userId: user.id },
+      where: { userId },
       orderBy: { createdAt: 'asc' }
     }),
-    prisma.managedNostrKey.findUnique({ where: { userId: user.id } })
+    prisma.managedNostrKey.findUnique({ where: { userId } })
   ])
 
   return NextResponse.json({
