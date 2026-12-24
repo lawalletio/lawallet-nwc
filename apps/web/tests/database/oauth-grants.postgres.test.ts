@@ -148,7 +148,8 @@ describe.skipIf(!runDatabaseTests)('OAuth grants against PostgreSQL', () => {
 
     const { code, exchange } = await authorize(client.client_id, {
       scopes: ['read', 'write', 'spend'],
-      spendLimitSats: 5000
+      spendLimitSats: 5000,
+      walletIds: null
     })
     const tokens = await exchange()
 
@@ -181,7 +182,8 @@ describe.skipIf(!runDatabaseTests)('OAuth grants against PostgreSQL', () => {
       userId,
       pubkey,
       scopes: ['read', 'write', 'spend'],
-      spendLimitSats: 5000
+      spendLimitSats: 5000,
+      walletIds: null
     })
     await expect(
       oauth.verifyAccessToken(tokens.access_token, OTHER_RESOURCE)
@@ -393,6 +395,7 @@ describe.skipIf(!runDatabaseTests)('OAuth grants against PostgreSQL', () => {
         clientName: 'Active',
         scopes: ['read', 'write'],
         spendLimitSats: null,
+        wallets: null,
         createdAt: grant.createdAt.toISOString(),
         lastUsedAt: null
       }
