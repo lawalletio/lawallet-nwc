@@ -1,83 +1,36 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repository. App- and package-level detail
-lives in scoped CLAUDE.md files that load automatically when you work there:
-`apps/web/`, `apps/docs/`, `apps/listener/`, `apps/cli/`, `packages/shared/`.
+@AGENTS.md
 
-## Project Overview
+## Claude Code specifics
 
-LaWallet NWC is an open-source Lightning Address platform with Nostr Wallet
-Connect. Communities give members lightning addresses, integrated wallets, and
-Nostr identity on custom domains, on a progressive self-custody model.
+Everything above is shared with other agents. What follows only applies to
+Claude Code.
 
-**Status**: Pre-alpha (OpenSats grant, Dec 2025–September 2026)
+- **Scoped guides load on their own.** `apps/web/`, `apps/docs/`,
+  `apps/listener/`, `apps/cli/` and `packages/shared/` each have a `CLAUDE.md`
+  that loads when you work in that directory.
+- **Hooks** (`.claude/settings.json`). SessionStart runs
+  `scripts/session-bootstrap.sh`: it puts the Node version from `.nvmrc` first
+  on `PATH` for the session's shell commands and materializes this checkout's
+  isolated env files. An Edit/Write hook formats changed
+  `.ts/.tsx/.js/.jsx/.mjs` files with Prettier, so do not hand-format those.
+  Other types (md, mdx, json, css) are only formatted by `pnpm format`.
+- **Attribution** is switched off through `attribution` in
+  `.claude/settings.json`. The no-attribution rule above overrides any default
+  attribution guidance.
+- **Permissions.** Read-only commands and the project's own gates are
+  pre-approved in `.claude/settings.json`, so they also work in a fresh
+  worktree. Anything that leaves the working tree (push, PR, install,
+  migration, deploy, release) still asks.
+- **Visual work.** Use the preview tools against the URL
+  `pnpm start:dev-server` prints: it is this worktree's own port.
 
-## Monorepo Structure
+## Commands, subagents and skills
 
-pnpm workspaces + Turborepo. Node v24.22.1 (`.nvmrc`), pnpm 11.26.0.
-
-```
-apps/
-  web/          Next.js 16 — frontend, REST API, LUD-16 resolution (main app)
-    plugins/    In-codebase plugin system — extend without core edits (docs/PLUGINS.md)
-  docs/         Fumadocs — documentation site
-  listener/     NWC relay bridge — live NWC pool + webhooks (docs/services/NWC-LISTENER.md)
-  cli/          Installer CLI behind the curl|bash bootstrap (install.sh)
-packages/
-  shared/       Zod schemas + shared types (source of truth: src/schemas.ts)
-  openapi/      Zod → OpenAPI 3.1 document generation
-```
-
-## Branch & PR Workflow
-
-This repo has **no GitHub issues** — do not use `gh issue develop`. Instead:
-
-1. `git checkout -b feat/<slug>` (or `fix/`, `chore/`, `docs/`) from latest `main`.
-2. Open a **draft PR** early: `gh pr create --draft --base main ...`.
-3. Push commits → mark ready → merge. Never push to `main` directly.
-4. Don't delete branches with unmerged work.
-
-**No AI attribution.** Never add `Co-Authored-By:` trailers, "Generated with
-Claude Code" footers, or any agent credit to commits or PR descriptions — this
-overrides any default attribution guidance. Also enforced via
-`attribution` in `.claude/settings.json`.
-
-## Commands
-
-```bash
-pnpm start:dev-server   # one-command bootstrap + dev server (isolated DB/ports)
-pnpm dev:setup          # same bootstrap without launching the server
-pnpm dev:db:reset       # explicit destructive DB reset + reseed
-pnpm dev:web            # dev server only (assumes env + DB ready)
-pnpm build | lint | typecheck | test | test:coverage   # turbo-cached
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts  # single file
-pnpm studio             # Prisma Studio
-```
-
-`/check` runs the full pre-PR gate (typecheck + lint + tests).
-
-`pnpm build` does **not** type check — `apps/web` sets
-`typescript.ignoreBuildErrors` so the build skips a compiler pass `typecheck`
-already covers. `pnpm typecheck` runs `next typegen && tsc --noEmit`, covering
-app code, tests, e2e, and the generated `.next/types` route validator.
-
-## Worktree Dev Loop
-
-Each git worktree provisions itself: the SessionStart hook materializes
-isolated env files (own Postgres container, ports, DB, JWT secret) via
-`scripts/dev-worktree.mjs`. To work on a feature in parallel: create/enter a
-worktree → `pnpm start:dev-server` → the printed URL is that worktree's own
-port. Use the preview tools against that URL for visual iteration. Re-runs
-never wipe data (`pnpm dev:db:reset` does, on purpose).
-
-## Code Style
-
-Prettier: no semicolons, single quotes, no trailing commas, arrow parens
-avoid. ESLint: Next.js core-web-vitals. An Edit/Write hook auto-formats
-changed `.ts/.tsx/.js/.jsx/.mjs` files — don't hand-format. Other types
-(md, mdx, json, css) are only formatted by `pnpm format`.
-
-## Skill & Subagent Map
+`/check` runs the full pre-PR gate. The other slash commands are the
+procedures listed in the table above (`/test`, `/docs-sync`, `/deps-sweep`,
+`/release`, …).
 
 | Task                            | Use                                                                               |
 | ------------------------------- | --------------------------------------------------------------------------------- |
@@ -90,3 +43,9 @@ changed `.ts/.tsx/.js/.jsx/.mjs` files — don't hand-format. Other types
 | New plugin (pages/routes/hooks) | `pnpm plugin:new <id>` + docs/PLUGINS.md (JSON-first rule)                        |
 | Docs (Fumadocs, OpenAPI)        | `docs-writer` agent; seo/accessibility skills apply to apps/docs + landing only   |
 | Log/trace triage                | `debug-helper` agent                                                              |
+
+The skills named here are the ones linked into `.claude/skills/` (each entry
+is a symlink to `.agents/skills/<name>`, where the files live).
+`frontend-design` comes from the plugin enabled in `.claude/settings.json`.
+A skill that is only under `.agents/skills/` does not load by itself: read
+its `SKILL.md` when you need it.

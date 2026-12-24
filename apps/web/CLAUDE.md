@@ -150,6 +150,8 @@ service worker serves logos and icons cache-first at fixed URLs.
   beforeEach (`mockReset` + re-applied `$transaction`)
 - **Logger gotcha**: `lib/logger.ts` calls `getConfig()` at module load — mock
   config BEFORE importing anything that imports the logger
+- Config/env tests: `vi.resetModules()` + a dynamic `import()` to bust the
+  module cache
 - App Router params: `createParamsPromise()` from route-helpers
 - Coverage gates: statements 60 / branches 70 / functions 70 / lines 60
 

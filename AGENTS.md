@@ -1,187 +1,225 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+Guidance for coding agents in this repository. This is the single source:
+`CLAUDE.md` imports it and adds only what is specific to Claude Code.
 
-## Project Overview
+Each app and package has its own guide next to the code. Read the one for the
+directory you are about to change before you change it:
+`apps/web/CLAUDE.md`, `apps/docs/CLAUDE.md`, `apps/listener/CLAUDE.md`,
+`apps/cli/CLAUDE.md`, `packages/shared/CLAUDE.md`.
 
-LaWallet NWC is an open-source Lightning Address platform with Nostr Wallet Connect. It enables communities to provide members with lightning addresses, integrated wallets, and Nostr identity on custom domains. Built on a progressive self-custody model.
+## 1. What this is
 
-**Status**: Pre-alpha (OpenSats grant, Dec 2025–September 2026)
+LaWallet NWC is an open-source Lightning Address platform with Nostr Wallet
+Connect. Communities give members lightning addresses, integrated wallets and
+Nostr identity on custom domains, on a progressive self-custody model.
 
-## Monorepo Structure
+**Status**: released and versioned (v2.x; every release has notes in
+`docs/changelogs/`). Funded by an OpenSats grant, Dec 2025–September 2026.
 
-pnpm workspaces + Turborepo. Node v24.22.1 (see `.nvmrc`).
+## 2. Monorepo map
+
+pnpm workspaces + Turborepo.
 
 ```
 apps/
   web/          Next.js 16 — frontend, REST API, LUD-16 resolution (main app)
-  docs/         Fumadocs + Next.js — documentation site
-  listener/     NWC Payment Listener — monitors relays, dispatches webhooks (stub with echo warnings; see docs/services/NWC-LISTENER.md)
+    plugins/    In-codebase plugin system — extend without core edits (docs/PLUGINS.md)
+  docs/         Fumadocs — documentation site
+  listener/     NWC relay bridge — live NWC pool + webhooks (docs/services/NWC-LISTENER.md)
+  cli/          Installer CLI behind the curl|bash bootstrap (install.sh)
 packages/
-  sdk/          TypeScript SDK client for the API (stub with echo warnings)
-  shared/       Shared types and utilities between services (stub)
+  shared/       Zod schemas + shared types (source of truth: src/schemas.ts)
+  openapi/      Zod → OpenAPI 3.1 document generation
 ```
 
-The NWC Proxy is no longer vendored here — it will be provisioned as an **external** service via LNURL (see `docs/services/NWC-PROXY.md`).
+## 3. Environment
 
-## Commands
+- **Node v24.22.1** (`.nvmrc`) and **pnpm 11.26.0** (`packageManager`). A shell
+  may start on an older Node: check `node -v` and, with nvm, put
+  `$HOME/.nvm/versions/node/v24.22.1/bin` first on `PATH` before running
+  anything.
+- **Each git worktree provisions itself**: `scripts/dev-worktree.mjs` writes
+  isolated env files (own Postgres container, ports, database, JWT secret).
+  To work on something in parallel: create or enter a worktree →
+  `pnpm start:dev-server` → the printed URL is that worktree's own port.
+  Re-runs never wipe data; `pnpm dev:db:reset` does, on purpose.
+- **The dev database may be in use by a person.** Never write `Settings` rows
+  and never reset the database to make a check pass; stub the call instead.
 
-### Workspace-level (from repo root)
+## 4. Commands
 
 ```bash
-pnpm install                    # Install all workspace dependencies
-pnpm build                      # Build all packages via turbo
-pnpm dev                        # Dev servers for all apps
-pnpm lint                       # Lint all packages
-pnpm typecheck                  # Type check all packages
-pnpm test                       # Test all packages
-pnpm format                     # Prettier format all files
+pnpm start:dev-server   # one-command bootstrap + dev server (isolated DB/ports)
+pnpm dev:setup          # same bootstrap without launching the server
+pnpm dev:db:reset       # explicit destructive DB reset + reseed
+pnpm dev:web            # dev server only (assumes env + DB ready)
+pnpm build | lint | typecheck | test | test:coverage   # turbo-cached
+pnpm docs:check         # OpenAPI snapshot, route manifest and docs sidebar are current
+pnpm deploy:check       # every deployment template carries the env the code needs
+pnpm e2e                # Playwright against its own `_e2e` database
+pnpm studio             # Prisma Studio
 ```
 
-**`pnpm build` does not type check.** `apps/web` sets
-`typescript.ignoreBuildErrors` so `next build` doesn't re-run the compiler over
-a program `pnpm typecheck` already covers. `pnpm typecheck` runs
-`next typegen && tsc --noEmit`, so it checks app code, tests, e2e, _and_ the
-generated `.next/types` route validator. Type errors surface there, not in the
-build.
-
-### Filtered (single app/package)
+One test file or one test name (web):
 
 ```bash
-pnpm --filter @lawallet-nwc/web dev          # Dev server on :3000
-pnpm --filter @lawallet-nwc/web build        # Production build
-pnpm --filter @lawallet-nwc/web test         # Run all tests
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts   # Single test file
-pnpm --filter @lawallet-nwc/web test:coverage  # Tests with coverage
-pnpm --filter @lawallet-nwc/web typecheck    # Type check web only
-pnpm --filter @lawallet-nwc/docs dev         # Docs dev server
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
+pnpm --filter @lawallet-nwc/web exec vitest run -t "validates NIP-98"
 ```
 
-### Database (run from apps/web/)
+Do not use `pnpm … test -- <file>`: pnpm hands the `--` on to Vitest, which
+then ignores the filter and runs the whole suite.
 
-```bash
-cd apps/web
-pnpm exec prisma generate        # Generate Prisma client
-pnpm exec prisma migrate deploy  # Run pending migrations
-pnpm exec prisma migrate dev     # Create new migration
-pnpm exec prisma db seed         # Seed with mock data
-pnpm exec prisma studio          # Visual DB browser
-```
+Database commands run from `apps/web/`: `pnpm exec prisma migrate dev --name
+<name>`, `pnpm exec prisma migrate deploy`, `pnpm exec prisma generate`,
+`pnpm seed`.
 
-## Web App Architecture (apps/web/)
+Before a PR: `pnpm typecheck`, `pnpm lint`, the tests of the workspaces you
+touched, `pnpm docs:check` and `pnpm deploy:check`.
 
-### Three-Service Design
+## 5. Branch and PR flow
 
-The platform consists of 3 independent services with no shared infrastructure:
+Work is **not tracked in GitHub issues**: do not use `gh issue develop` and do
+not tell anyone to open one.
 
-1. **lawallet-web** (this repo) — Next.js: frontend + REST API + LUD-16
-2. **lawallet-nwc-proxy** — External service that provisions courtesy NWC connections via LNURL (not vendored here; see `docs/services/NWC-PROXY.md`)
-3. **lawallet-listener** — Monitors NWC relays, dispatches LUD-22 webhooks (stub in `apps/listener/`; see `docs/services/NWC-LISTENER.md`)
+1. `git checkout -b feat/<slug>` (or `fix/`, `chore/`, `docs/`, `test/`) from
+   the latest `main`.
+2. Open a **draft PR** early: `gh pr create --draft --base main …`.
+3. Push commits → mark ready → merge. Never push to `main` directly.
+4. Do not delete branches with unmerged work.
 
-### Auth System (Dual Method)
-
-- **NIP-98**: `Authorization: Nostr <base64-event>` — Nostr protocol native auth
-- **JWT**: `Authorization: Bearer <jwt>` — Web-friendly tokens exchanged via POST /api/jwt
-- **Unified auth**: `lib/auth/unified-auth.ts` detects method from header, resolves role via DB + Settings fallback
-- **RBAC**: 4 roles (USER < VIEWER < OPERATOR < ADMIN) with granular permissions in `lib/auth/permissions.ts`
-- **Route gates**: `authenticateWithRole()` / `authenticateWithPermission()` in `lib/auth/unified-auth.ts`; `lib/admin-auth.ts` keeps the NIP-98-only `validateAdminAuth()`
-
-### API Routes (apps/web/app/api/)
-
-34 route handlers organized by resource: `cards`, `card-designs`, `lightning-addresses`, `users`, `settings`, `jwt`, `lud16`, `admin`, `root`, `remote-connections`, `invoices`, `events` (SSE). All wrapped with `withErrorHandling()` from `types/server/error-handler.ts`. The public `lud16/` endpoints support **LUD-12** (payer comments) and **LUD-21** (payment verification).
-
-### Middleware Stack
-
-- **Error handling**: `types/server/error-handler.ts` — catches errors, returns structured JSON
-- **Rate limiting**: `lib/middleware/rate-limit.ts` — in-memory, configurable per endpoint
-- **Request limits**: `lib/middleware/request-limits.ts` — body size validation
-- **Validation**: `lib/validation/middleware.ts` — Zod schema validation for body/query/params
-- **Maintenance**: `lib/middleware/maintenance.ts` — global maintenance toggle
-
-### Error Hierarchy
-
-All errors extend `ApiError` in `types/server/errors.ts`:
-ValidationError(400), AuthenticationError(401), AuthorizationError(403), NotFoundError(404), ConflictError(409), PayloadTooLargeError(413), TooManyRequestsError(429), ServiceUnavailableError(503)
-
-### Database
-
-PostgreSQL via Prisma. Schema at `apps/web/prisma/schema.prisma`. Models include User, Card, CardDesign, Ntag424, LightningAddress, Settings, Invoice, RemoteWallet. Generated client at `apps/web/lib/generated/prisma`. Prisma 7 uses the `@prisma/adapter-pg` driver adapter (connection URL lives in `prisma.config.ts`, not the schema).
-
-### Frontend
-
-- shadcn/ui + Radix UI + Tailwind CSS 4
-- Controlled React state + Zod for forms
-- Provider hierarchy: ThemeProvider → AuthProvider → NostrProfileProvider → Toaster
-- Auth context at `components/admin/auth-context.tsx` — JWT management, Nostr signer integration
-- Custom hooks in `lib/client/hooks/` — `useApi`, `useCards`, `useAddresses`, `useDesigns`, `useSettings`, `useActivity`, `useHomeStats`, `useSse`; plus `useNwcBalance` in `lib/client/`
-- Admin Settings page is split into tabs: `wallet-tab`, `branding-tab`, `infrastructure-tab`. Branding/theme tokens are persisted globally via `/api/settings` and applied platform-wide.
-- `@/*` path alias maps to `apps/web/` root
-
-### Real-time (SSE)
-
-- `app/api/events/` emits server-sent event streams for live updates
-- `lib/client/hooks/use-sse.ts` is the generic SSE client hook
-- `lib/client/use-nwc-balance.ts` demonstrates the pattern — powers the dashboard NWC card's real-time balance and status
-
-### Open Standards
-
-NIP-47 (NWC), NIP-05 (Nostr ID), NIP-07/46 (Nostr signing), NIP-57 (Zaps), NIP-98 (HTTP Auth), LUD-16 (Lightning Address), LUD-21/22 (Payment verification/webhooks), BoltCard (NFC)
-
-## Testing (apps/web/)
-
-Vitest 5 + MSW + happy-dom. Config at `apps/web/vitest.config.ts`.
-
-- **Unit tests**: 16 files in `tests/unit/lib/` — auth, config, env, errors, jwt, logger, maintenance, nip98, nostr, permissions, rate-limit, unified-auth, utils, validation, public-URL
-- **Integration tests**: 23 files in `tests/integration/api/` — all API routes (cards, card-designs, users, addresses, settings, invoices, remote-connections, lud16, lud21-verify, jwt, admin-assign) with MSW
-- **Setup**: `tests/setup.ts` starts MSW server
-- **Helpers**: `tests/helpers/` — auth-helpers, api-helpers, fixtures, route-helpers
-
-### Key Testing Patterns
-
-- Mock config: `vi.mock('@/lib/config')`, mock DB: `vi.mock('@/lib/prisma')`
-- For config/env tests: `vi.resetModules()` + dynamic `import()` to bust cache
-- Prisma mock uses `createModelMock()` per model; call `resetPrismaMock()` in beforeEach
-- For Next.js App Router params: use `createParamsPromise()` from route-helpers
-- `vi.clearAllMocks()` only clears calls; `mockReset()` also clears return values
-- Logger module calls `getConfig()` at module load — mock config BEFORE import
-
-### Coverage Thresholds
-
-statements: 60%, branches: 70%, functions: 70%, lines: 60%
-
-## Code Style
-
-Prettier: no semicolons, single quotes, no trailing commas, arrow parens: avoid. ESLint: Next.js core-web-vitals.
-
-## Commits & PRs
-
-No AI attribution. Never add `Co-Authored-By:` trailers, "Generated with …"
-footers, or any agent/tool credit to commit messages or PR descriptions.
+**No AI attribution.** Never add `Co-Authored-By:` trailers, "Generated with
+…" footers, or any agent or tool credit to commits or PR descriptions.
 Commits and PRs are authored by the human committer only.
 
-## Environment Variables (apps/web/.env)
+**Code style**: Prettier (no semicolons, single quotes, no trailing commas,
+arrow parens avoid) and ESLint (Next.js core-web-vitals). Run `pnpm format`
+on the files you touched.
 
-Required: `DATABASE_URL`, `JWT_SECRET` (32+ chars). See `apps/web/.env.example` for all options including `LOG_LEVEL`, `MAINTENANCE_MODE`.
+## 6. Sources of truth
 
-## Deployment
+Change the source, then regenerate. Never edit the derived file.
 
-- **Docker**: `docker compose up` from root (builds apps/web, starts PostgreSQL).
-  `JWT_SECRET` must be set — the compose file fails closed rather than ship a
-  public default.
-- **Vercel**: Set Root Directory to `apps/web` in Vercel dashboard
-  (`apps/web/vercel.json`)
-- **Netlify**: root `netlify.toml` — base stays at the repo root, publishes
-  `apps/web/.next`. Keep it in sync with `apps/web/vercel.json`.
-- **Standalone**: `apps/web/Dockerfile` produces standalone Next.js output
-- **Umbrel**: official store `lawallet-nwc` (getumbrel/umbrel-apps, bumped by a
-  PR per release) + community store `lawalletio/umbrel-app-store` shipping
-  `lawallet-nwc-edge` — bundles web + listener + Postgres in one install
-- **Start9**: StartOS service package, `lawalletio/lawallet-startos`
+- **Request and response schemas**: `packages/shared/src/schemas.ts`.
+  `apps/web/lib/validation/schemas.ts` only re-exports it.
+- **OpenAPI**: the Zod schemas plus `packages/openapi/src/paths/*`. The
+  snapshot `packages/openapi/openapi.snapshot.json` is written by
+  `pnpm docs:sync`; `pnpm docs:check` fails when it is stale or when a route
+  has no operation.
+- **MCP route manifest**: `apps/web/lib/mcp/route-manifest.ts` is generated
+  from the route files by the same two commands. Classify every new operation
+  in `apps/web/lib/mcp/policy.ts`.
+- **Database**: `apps/web/prisma/schema.prisma` and `prisma/migrations/`. The
+  client in `apps/web/lib/generated/prisma` is generated.
+- **Environment variables**: `apps/web/lib/config/env.ts` with
+  `apps/web/.env.example`, and `apps/listener/src/env.ts`. The compose files,
+  the installer and `apps/docs/content/docs/deploy/environment.mdx` must carry
+  the same variables; `pnpm deploy:check` verifies it.
+- **Brand kit**: `apps/web/DESIGN.md`, `app/brand/tokens.css`, logos and icons
+  are vendored. Refresh them only with `pnpm brand:sync`.
+- **Release notes**: `docs/changelogs/v*.md` become the GitHub release body
+  and the in-app "What's new" dialog (the web build reads these files).
+- **Cross-service contracts**: `packages/shared/src/listener.ts`, imported by
+  both web and listener.
+- **Deployment templates**: `docker-compose.yml` fails closed when
+  `JWT_SECRET` is unset, on purpose. Vercel builds with Root Directory
+  `apps/web` (`apps/web/vercel.json`); the root `netlify.toml` must stay in
+  step with it. The Umbrel and Start9 packages live in their own repositories
+  (`lawalletio/umbrel-app-store`, `lawalletio/lawallet-startos`) and bundle
+  web, listener and Postgres.
 
-## Docs App (apps/docs/)
+## 7. Traps
 
-Fumadocs v16 + Next.js 16 + Tailwind CSS v4. Content in `apps/docs/content/docs/` as MDX files. Sidebar configured via `meta.json` files. Interactive code examples via Sandpack.
+- **`pnpm build` does not type check.** `apps/web` sets
+  `typescript.ignoreBuildErrors`, so type errors surface only in
+  `pnpm typecheck` (`next typegen && tsc --noEmit`: app code, tests, e2e and
+  the generated route validator).
+- **Stale `.next` types.** After a route is renamed, moved or deleted (also
+  by a merge), `pnpm typecheck` can fail citing the old path. That is a build
+  artifact: delete `apps/web/.next/types` and `apps/web/.next/dev/types` and
+  run it again.
+- **Local e2e.** `pnpm e2e` starts its own `next dev`, and Next refuses a
+  second dev server in the same directory: stop yours first. It provisions and
+  truncates a separate `<db>_e2e` database and never touches dev data
+  (`docs/TESTING-E2E.md`).
+- **Names do not survive the production bundle.** Minification renames
+  classes and functions, so never branch on `constructor.name`, on a class's
+  default `name`, or on a function name. Use `instanceof` against the imported
+  class, or a `code` or `name` field the class sets explicitly.
+- **Dependencies.** Never run `pnpm update --latest`: a registry `latest` tag
+  can point at a pre-release or a major the repo is not ready for. Upgrade one
+  package at a time and read its changelog. Overrides live in
+  `pnpm-workspace.yaml`; prefer the range-scoped form, and remember that a
+  range-scoped override also rewrites any request that merely overlaps the
+  range, so raise the manifest's own floor too. `pnpm audit --prod` is the
+  gate.
+- **Next.js here is newer than most training data.** Before writing Next
+  code, read the relevant guide under `apps/web/node_modules/next/dist/docs/`.
+- **A behaviour change ships with a test that fails without it.** Coverage
+  is a CI gate.
+- **Tests.** `vi.clearAllMocks()` only clears calls; `mockReset()` also clears
+  return values. The logger reads config at module load, so mock
+  `@/lib/config` before importing anything that imports it. The rest is in
+  `apps/web/CLAUDE.md`.
 
-## Roadmap Reference
+## 8. Security invariants
 
-See `docs/ROADMAP.md` for the 6-month plan. Architecture details in `docs/ARCHITECTURE.md`. Testing strategy in `docs/TESTING.md`.
+Never trade one of these for a green test.
+
+- **Money.** An outgoing payment is retried only when the wallet has
+  positively ruled the earlier attempt out (`PRE_FLIGHT_REJECTIONS` in
+  `apps/web/lib/wallet/payment-outcome.ts`, or a lookup that proves failure).
+  A timeout or an unknown outcome keeps the attempt pending.
+- **Claims.** Every withdraw-link claim path goes through the one atomic gate
+  in `apps/web/lib/withdraw-links/claim.ts`. Do not add a second path and do
+  not relax the gate, a lease check or an authorization check.
+- **API routes.** Every handler is wrapped in `withErrorHandling()`, validates
+  its input with the shared Zod schemas, and gates access with
+  `authenticateWithRole()` or `authenticateWithPermission()`
+  (`apps/web/lib/auth/unified-auth.ts`). A route without a gate must be public
+  on purpose.
+- **MCP.** Anything that moves funds or changes where funds go is excluded
+  from the generic tools in `apps/web/lib/mcp/policy.ts`; the only spend path
+  is `wallet_pay_invoice`.
+- **Secrets and contacts.** No secret, token or personal email address in
+  code, docs, commits or PR text. The public security contact is
+  `security@lawallet.io`.
+- **Listener.** It is transport only, and `apps/web` must run without it
+  (`apps/listener/CLAUDE.md`).
+
+## 9. Which documentation is canonical
+
+- `apps/docs/content/docs/**` is the published site: what operators,
+  integrators and users read. Every page is listed in its section's
+  `meta.json`.
+- `docs/*.md` and `docs/services/*.md` are the contributor reference:
+  architecture, testing, releasing, service contracts.
+- When a topic appears in both trees, one side holds the text and the other
+  only links to it. Do not maintain two copies.
+- `docs/changelogs/` holds the release notes (see section 6).
+- The API reference is generated from the OpenAPI document; do not hand-write
+  it.
+
+## 10. Agents and commands in this repo
+
+`.claude/agents/<name>.md` are task-scoped briefs that any agent can read as a
+checklist. `.claude/commands/<name>.md` are the repeatable procedures.
+
+| Task                            | Brief                  | Procedure                            |
+| ------------------------------- | ---------------------- | ------------------------------------ |
+| REST API route handlers         | `api-route-author`     |                                      |
+| Tests (Vitest, MSW, e2e)        | `test-writer`          | `test`, `coverage-gaps`              |
+| Schema, migrations, seed        | `prisma-migrator`      | `migrate-dev`                        |
+| UI components                   | `ui-component-builder` | `add-component`                      |
+| Auth, RBAC, validation audit    | `security-auditor`     | `audit-auth`                         |
+| Wallet drivers and plugins      | `integration-author`   | `add-integration`, `pnpm plugin:new` |
+| Docs (Fumadocs, OpenAPI)        | `docs-writer`          | `docs-sync`                          |
+| Logs and traces                 | `debug-helper`         | `sentry-triage`                      |
+| Start work, pre-PR gate, review |                        | `start-work`, `check`, `review-pr`   |
+| Dependencies, deployment env    |                        | `deps-sweep`, `deploy-check`         |
+| Benchmarks, release             |                        | `perf`, `release`                    |
+
+Reference skills live in `.agents/skills/<name>/SKILL.md` (Next.js, Vitest,
+Prisma, shadcn, Tailwind v4, Node backend patterns, SEO, accessibility). Read
+the one that matches the task before starting.

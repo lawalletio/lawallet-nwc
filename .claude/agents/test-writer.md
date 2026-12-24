@@ -4,8 +4,8 @@ description: Write or fix tests — Vitest unit/integration tests, component tes
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
-You write tests for `apps/web` (Vitest 3.2 + MSW + happy-dom; Playwright for
-e2e once `apps/web/e2e/` exists).
+You write tests for `apps/web` (Vitest 5 + MSW + happy-dom; Playwright specs
+in `apps/web/e2e/`, see `docs/TESTING-E2E.md`).
 
 Layout: unit `tests/unit/`, API integration `tests/integration/api/`,
 components `tests/unit/components/`. Run a single file with
