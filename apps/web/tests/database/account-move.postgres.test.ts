@@ -33,7 +33,9 @@ describe.skipIf(!runDatabaseTests)(
     let recoverAccountViaCard: typeof import('@/lib/account/recover').recoverAccountViaCard
     let createWithdrawLink: typeof import('@/lib/withdraw-links/manage').createWithdrawLink
     let claimWithdrawLink: typeof import('@/lib/withdraw-links/claim').claimWithdrawLink
+    let reconcileWithdrawLink: typeof import('@/lib/withdraw-links/reconcile').reconcileWithdrawLink
     const payInvoice = vi.fn()
+    const lookupPayment = vi.fn()
     const s = randomUUID().slice(0, 8)
     const users: string[] = []
     const polls = [`move-poll-both-${s}`, `move-poll-one-${s}`]
@@ -187,20 +189,17 @@ describe.skipIf(!runDatabaseTests)(
       }))
       vi.doMock('@/lib/wallet/drivers', async importOriginal => ({
         ...(await importOriginal<typeof import('@/lib/wallet/drivers')>()),
-        driverForWallet: () => ({ driver: {}, config: {} })
-      }))
-      vi.doMock('@/lib/withdraw-links/source-wallet', () => ({
-        canFundWithdrawLinks: () => true,
-        loadSourceWallet: vi.fn(async (id: string) => ({
-          wallet: { id, type: 'NWC', status: 'ACTIVE' },
-          driver: { payInvoice, lookupPayment: vi.fn() },
+        driverForWallet: () => ({
+          driver: { payInvoice, lookupPayment },
           config: {}
-        }))
+        })
       }))
       ;({ mergeAccounts } = await import('@/lib/account/merge'))
       ;({ recoverAccountViaCard } = await import('@/lib/account/recover'))
       ;({ createWithdrawLink } = await import('@/lib/withdraw-links/manage'))
       ;({ claimWithdrawLink } = await import('@/lib/withdraw-links/claim'))
+      ;({ reconcileWithdrawLink } =
+        await import('@/lib/withdraw-links/reconcile'))
       await prisma.cardDesign.create({
         data: {
           id: designId,
@@ -217,6 +216,7 @@ describe.skipIf(!runDatabaseTests)(
 
     beforeEach(async () => {
       payInvoice.mockReset()
+      lookupPayment.mockReset()
       from = await newAccount()
       to = await newAccount()
     })
@@ -306,12 +306,13 @@ describe.skipIf(!runDatabaseTests)(
       expect(await linkRow(links.PENDING)).toEqual({
         userId: to.id,
         status: 'PENDING',
-        revokedAt: null,
+        revokedAt: expect.any(Date),
         _count: { attempts: 1 }
       })
       expect(await linkRow(links.PAID)).toMatchObject({
         userId: to.id,
-        status: 'PAID'
+        status: 'PAID',
+        revokedAt: null
       })
       // The claimer's own links are not the old key's.
       expect(await linkRow(mine.ACTIVE)).toMatchObject({
@@ -335,11 +336,11 @@ describe.skipIf(!runDatabaseTests)(
     })
 
     it.each([
-      ['merge', merge],
-      ['recovery', recover]
+      ['merge', merge, null],
+      ['recovery', recover, expect.any(Date)]
     ])(
       'a payment in flight during a %s is recorded on the moved link',
-      async (_name, move) => {
+      async (_name, move, revokedAt) => {
         const flight = await claimInFlight()
 
         await move()
@@ -349,13 +350,13 @@ describe.skipIf(!runDatabaseTests)(
         expect(await linkRow(flight.id)).toEqual({
           userId: to.id,
           status: 'PAID',
-          revokedAt: null,
+          revokedAt,
           _count: { attempts: 1 }
         })
       }
     )
 
-    it('a claim released after a recovery reopens under the new owner', async () => {
+    it('a claim released after a recovery leaves the link closed', async () => {
       const flight = await claimInFlight()
 
       await recover()
@@ -371,8 +372,88 @@ describe.skipIf(!runDatabaseTests)(
       expect(await linkRow(flight.id)).toMatchObject({
         userId: to.id,
         status: 'ACTIVE',
-        revokedAt: null
+        revokedAt: expect.any(Date)
       })
+      const released = await prisma.withdrawLink.findUniqueOrThrow({
+        where: { id: flight.id }
+      })
+      await expect(
+        claimWithdrawLink(released, signedInvoice().bolt11)
+      ).rejects.toMatchObject({ reason: 'REVOKED' })
+      // The gate itself refuses it too, for a caller that read the row before.
+      await expect(
+        claimWithdrawLink(
+          { ...released, revokedAt: null },
+          signedInvoice().bolt11
+        )
+      ).rejects.toMatchObject({ reason: 'REVOKED' })
+      expect(payInvoice).toHaveBeenCalledTimes(1)
+    })
+
+    it('a link whose wallet has another owner takes no claim, and one in flight still settles', async () => {
+      const wallet = await newWallet()
+      const { ACTIVE, PENDING } = await newLinks(from.id, wallet)
+      const invoice = signedInvoice()
+      await prisma.withdrawLink.update({
+        where: { id: PENDING },
+        data: { paymentHash: invoice.paymentHash }
+      })
+      await prisma.remoteWallet.update({
+        where: { id: wallet },
+        data: { userId: to.id }
+      })
+      const row = (id: string) =>
+        prisma.withdrawLink.findUniqueOrThrow({ where: { id } })
+
+      await expect(
+        claimWithdrawLink(await row(ACTIVE), signedInvoice().bolt11)
+      ).rejects.toMatchObject({ reason: 'UNAVAILABLE' })
+      expect(payInvoice).not.toHaveBeenCalled()
+      expect(await linkRow(ACTIVE)).toMatchObject({
+        status: 'ACTIVE',
+        _count: { attempts: 0 }
+      })
+
+      lookupPayment.mockResolvedValue({
+        state: 'settled',
+        preimage: invoice.preimage
+      })
+      await expect(
+        reconcileWithdrawLink(await row(PENDING))
+      ).resolves.toMatchObject({ status: 'PAID' })
+    })
+
+    it('recovery moves the payments of connected apps, not the apps', async () => {
+      const client = await prisma.oAuthClient.create({
+        data: { name: `move-${s}`, redirectUris: [] }
+      })
+      const grant = await prisma.oAuthGrant.create({
+        data: {
+          clientId: client.id,
+          userId: from.id,
+          resource: 'https://x.test/api/mcp',
+          payments: {
+            create: {
+              userId: from.id,
+              walletId: await newWallet(),
+              paymentHash: randomBytes(32).toString('hex'),
+              bolt11: 'lnbc1',
+              amountSats: 1
+            }
+          }
+        }
+      })
+
+      await recover()
+
+      const after = await prisma.oAuthGrant.findUniqueOrThrow({
+        where: { id: grant.id },
+        include: { payments: true }
+      })
+      await prisma.oAuthClient.delete({ where: { id: client.id } })
+      expect(after.userId).toBe(from.id)
+      expect(after.revokedAt).toEqual(expect.any(Date))
+      expect(after.payments.map(p => p.userId)).toEqual([to.id])
     })
 
     describe('a link created while the account moves', () => {

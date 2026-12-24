@@ -31,9 +31,13 @@ ACTIVE ──claim gate──▶ PENDING ──preimage verified──▶ PAID  
 `EXPIRED` is **derived**: an `ACTIVE` row with `expiresAt <= now`. No cron
 ever flips state, so a claim can't lose a race with an expiry job.
 
-Links follow the account: a merge moves them as they are, and a recovery with
-a card revokes the `ACTIVE` ones and moves the rest. A claim in flight settles
-by link id, so it lands on the moved link.
+Links follow the account. A merge moves them as they are. A recovery with a
+card revokes the `ACTIVE` ones and sets `revokedAt` on the `PENDING` ones: a
+claim in flight still settles, by link id, but if the wallet releases it the
+link reads as `REVOKED` and takes no new claim.
+
+A new claim is paid only while the link and its wallet have the same owner.
+The lookup of a payment already sent does not depend on the owner.
 
 ### The gate
 

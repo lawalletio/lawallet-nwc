@@ -367,7 +367,7 @@ export async function recoverAccountViaCard(params: {
       },
       // Unclaimed withdraw links were handed out by the old key, like its QRs
       // and connected apps below. A claim in flight is left to settle.
-      revokeActiveLinks: true
+      revokeLinks: true
     })
 
     // The snapshot predates the move, but reparenting can demote the
@@ -446,6 +446,12 @@ export async function recoverAccountViaCard(params: {
     await tx.oAuthGrant.updateMany({
       where: { userId: fromId, revokedAt: null },
       data: { revokedAt: new Date() }
+    })
+    // What those apps paid is history of the wallets that moved. After the
+    // grants, the order a new payment locks them in.
+    await tx.mcpPayment.updateMany({
+      where: { userId: fromId },
+      data: { userId: claimerId }
     })
 
     const recovery = await tx.accountRecovery.create({

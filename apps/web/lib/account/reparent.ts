@@ -44,8 +44,11 @@ export interface ReparentParams {
     hasPrimaryAddress: boolean
     wallets: { id: string; name: string }[]
   }
-  /** Revoke the unclaimed withdraw links instead of keeping them claimable. */
-  revokeActiveLinks?: boolean
+  /**
+   * Close the withdraw links to new claims instead of keeping them claimable.
+   * A claim in flight still settles.
+   */
+  revokeLinks?: boolean
 }
 
 export interface ReparentResult {
@@ -73,7 +76,7 @@ export interface ReparentResult {
  */
 export async function reparentAccountResources(
   tx: Tx,
-  { fromId, toId, target, incoming, revokeActiveLinks = false }: ReparentParams
+  { fromId, toId, target, incoming, revokeLinks = false }: ReparentParams
 ): Promise<ReparentResult> {
   if (target.hasPrimaryAddress) {
     await tx.lightningAddress.updateMany({
@@ -175,11 +178,12 @@ export async function reparentAccountResources(
   // After the wallets: moving those locks out `createWithdrawLink`, so no link
   // can appear on the old account from here on. One statement, so a claim that
   // changes a link's state meanwhile cannot slip between revoke and move.
-  if (revokeActiveLinks) {
+  // `revokedAt` on a PENDING link keeps the gate shut if its claim is released.
+  if (revokeLinks) {
     await tx.$executeRaw`
       UPDATE "WithdrawLink"
          SET "userId" = ${toId},
-             "revokedAt" = CASE WHEN "status" = 'ACTIVE'
+             "revokedAt" = CASE WHEN "status" IN ('ACTIVE', 'PENDING')
                                 THEN NOW() AT TIME ZONE 'UTC'
                                 ELSE "revokedAt" END,
              "status" = CASE WHEN "status" = 'ACTIVE'
