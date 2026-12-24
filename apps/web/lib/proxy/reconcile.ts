@@ -516,6 +516,13 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   return false
 }
 
+interface SourceLookup {
+  state?: string
+  preimage?: string
+  settled_at?: number
+  amount?: number
+}
+
 async function reconcileSourceInvoice(
   payment: PaymentWithAttempts,
   connectionString: string
@@ -524,16 +531,11 @@ async function reconcileSourceInvoice(
   // now may not be the one that received it, so it is asked like any other.
   const alreadyPaid = payment.invoice.status === 'PAID'
   const bridge = await getListenerConfig()
-  const tx = await listenerNwcRequest<{
-    state?: string
-    preimage?: string
-    settled_at?: number
-    amount?: number
-  }>(bridge, {
+  const tx = await listenerNwcRequest<SourceLookup>(bridge, {
     connectionString,
     method: 'lookup_invoice',
     params: { payment_hash: payment.invoice.paymentHash }
-  }).catch(async (error: unknown) => {
+  }).catch(async (error: unknown): Promise<SourceLookup | null> => {
     // Already found unpaid, and asked about again by an administrator. Left
     // open it would hold the proxy credential in place, which may be the very
     // thing to replace.

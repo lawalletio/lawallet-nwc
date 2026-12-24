@@ -22883,7 +22883,7 @@
           "LUD-16 Proxy"
         ],
         "summary": "Wake reconciliation for one proxy payment.",
-        "description": "Clears retry timing for an eligible, unleased payment and schedules reconciliation. An expired payment is checked with the proxy wallet again, in case the payer did pay. It does not bypass worker leases or create a competing destination invoice.",
+        "description": "Clears retry timing for an eligible, unleased payment and schedules reconciliation. An expired payment is checked with the proxy wallet again, in case the payer did pay. Refused with 409 while no readable proxy credential is stored. It does not bypass worker leases or create a competing destination invoice.",
         "operationId": "lud16Proxy.payments.retry",
         "security": [
           {
@@ -22962,6 +22962,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
