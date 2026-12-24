@@ -57,8 +57,9 @@ The pay call gets a bounded wait (20 s). What happens next:
 - **Success**: the preimage is verified against the hash (`markPaid`), then PAID.
 - **Pre-flight rejection** (`PRE_FLIGHT_REJECTIONS`: insufficient balance,
   quota, restricted, unauthorized, not implemented, rate limited): the wallet
-  refused before sending anything. The claim is released and the link is
-  claimable again.
+  refused before sending anything. `NOT_SENT` is ours: no relay of the wallet
+  could be reached, so it never got the request. Either way the claim is
+  released and the link is claimable again.
 - **Anything else** (timeout, `PAYMENT_FAILED`, transport error, preimage
   mismatch, process restart): the row stays **PENDING**. LNbits shipped the
   opposite rule as a double-spend
