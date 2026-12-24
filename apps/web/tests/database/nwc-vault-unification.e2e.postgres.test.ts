@@ -23,6 +23,18 @@ vi.mock('@/lib/listener-config', async importActual => ({
   getListenerConfig
 }))
 
+// The code under test imports the shared `@/lib/prisma` client, which connects
+// to DATABASE_URL. Bind it to the guarded URL instead, so neither it nor this
+// file can write anywhere but a disposable `_test` / `_e2e` database, whatever
+// DATABASE_URL points at. Skipped runs never touch the placeholder.
+vi.mock('@/lib/prisma', async () => {
+  const url = process.env.NWC_VAULT_TEST_DATABASE_URL
+  const name = url ? new URL(url).pathname.slice(1) : ''
+  if (!url || !/(?:_e2e|_test)$/.test(name)) return { prisma: {} }
+  const { createPrismaClient } = await import('@/lib/create-prisma-client')
+  return { prisma: createPrismaClient(url) }
+})
+
 import { prisma } from '@/lib/prisma'
 import {
   getZapReceiptCapability,
