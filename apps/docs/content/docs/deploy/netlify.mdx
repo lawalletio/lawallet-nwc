@@ -159,12 +159,12 @@ it.
 Add these under **Site configuration → Environment variables**. A redeploy
 picks them up.
 
-| Variable                                    | Purpose                                                                                                                                       |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `KEY_VAULT_SECRET`                          | Encrypts server-custodied Nostr keys for passkey accounts. Required for passkey login — back it up, losing it makes those keys unrecoverable. |
-| `NEXT_PUBLIC_LAWALLET_LANDING_URL`          | Where `/` redirects. Defaults to `https://lawallet.io`.                                                                                       |
-| `UPSTASH_REDIS_URL` / `UPSTASH_REDIS_TOKEN` | Shared rate-limit state. Netlify Functions are horizontally scaled, so the default in-memory limiter counts per instance.                     |
-| `LISTENER_URL` / `LISTENER_AUTH_SECRET`     | Point the web app at an NWC listener.                                                                                                         |
+| Variable                                    | Purpose                                                                                                                                                           |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KEY_VAULT_SECRET`                          | Encrypts the Nostr keys the server holds for email-login accounts. Set it before turning email login on and back it up: losing it makes those keys unrecoverable. |
+| `NEXT_PUBLIC_LAWALLET_LANDING_URL`          | Where `/` redirects. Defaults to `https://lawallet.io`.                                                                                                           |
+| `UPSTASH_REDIS_URL` / `UPSTASH_REDIS_TOKEN` | Shared rate-limit state. Netlify Functions are horizontally scaled, so the default in-memory limiter counts per instance.                                         |
+| `LISTENER_URL` / `LISTENER_AUTH_SECRET`     | Point the web app at an NWC listener.                                                                                                                             |
 
 The full list lives in
 [`apps/web/.env.example`](https://github.com/lawalletio/lawallet-nwc/blob/main/apps/web/.env.example).

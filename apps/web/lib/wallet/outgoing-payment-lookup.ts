@@ -17,14 +17,13 @@ export type OutgoingPaymentLookup =
    * - `IN_FLIGHT`: in flight, or reported settled without a preimage that
    *   proves it.
    * - `UNCHECKED`: the wallet could not be asked, so the payment may yet settle.
-   * - `NO_EVIDENCE`: the wallet answered, but not about this payment. Enough to
-   *   let the wallet's own rejection stand, never to write off a payment whose
-   *   outcome is unknown.
+   * - `NO_EVIDENCE`: the wallet answered, but not about this payment.
    * - `EXPIRED`: the invoice expired. A wallet can answer this for any payment
    *   that has not settled, in flight or failed, so it says neither.
    * - `NOT_PAID`: the wallet rules the payment out. `state` is `failed` when it
-   *   said so, absent when it knows no such payment. `createdAt` is the wallet's
-   *   own date for the payment it reports (ms).
+   *   said so, absent when it knows no such payment.
+   *
+   * `createdAt` is the wallet's own date for the payment it reports (ms).
    */
   | {
       outcome:
@@ -38,7 +37,7 @@ export type OutgoingPaymentLookup =
  * Ask the source wallet what became of an outgoing payment. A wallet can
  * report a failure for a payment whose HTLC is still in flight or has settled,
  * and an HTLC can outlive its invoice, so a payment whose outcome is unknown is
- * paid again only when `ruleOutPayment` says so.
+ * paid again only when `reviewForward` says so.
  */
 export async function lookupOutgoingPayment(
   bridge: ResolvedListenerConfig,
@@ -75,12 +74,13 @@ export async function lookupOutgoingPayment(
       ? { outcome: 'NOT_PAID' }
       : { outcome: 'NO_EVIDENCE', error }
   }
+  // An `incoming` record dates the invoice, not a payment of it.
+  const recorded =
+    tx?.created_at && tx.type !== 'incoming'
+      ? { createdAt: tx.created_at * 1000 }
+      : {}
   if (tx?.state === 'failed') {
-    return {
-      outcome: 'NOT_PAID',
-      state: 'failed',
-      ...(tx.created_at ? { createdAt: tx.created_at * 1000 } : {})
-    }
+    return { outcome: 'NOT_PAID', state: 'failed', ...recorded }
   }
   // `incoming` is the invoice itself, when the source wallet also issued it.
   // `accepted` is a hold invoice with the funds locked. Otherwise, unpaid, it
@@ -98,7 +98,7 @@ export async function lookupOutgoingPayment(
     !tx?.preimage ||
     !preimageMatchesPaymentHash(tx.preimage, paymentHash)
   ) {
-    return { outcome: 'IN_FLIGHT', state: tx?.state }
+    return { outcome: 'IN_FLIGHT', state: tx?.state, ...recorded }
   }
   return {
     outcome: 'SETTLED',
@@ -108,55 +108,31 @@ export async function lookupOutgoingPayment(
 }
 
 /**
- * Error codes we write ourselves on an attempt. All but `DESTINATION_CHANGED`
- * prove that it was not paid:
+ * When a forward may be paid again. The proxy and wallet forwarding share this.
  *
- * - `CONFIRMED_FAILED`: a lookup answered `failed`. The wallet may stop saying
- *   so once the invoice expires.
- * - `NOT_DISPATCHED`: the listener never handed it to the wallet.
- * - `EXPIRED_UNPAID`: ruled out, and then its invoice expired.
- * - `DESTINATION_CHANGED(_CONFIRMED)`: the destination was changed afterwards.
+ * Each attempt stores its own evidence:
+ *
+ * - `unpaidProof`, why no money left with it. Never removed.
+ *   - `NOT_DISPATCHED`: the listener never handed it to the wallet.
+ *   - `REJECTED_BEFORE_SENDING`: the wallet's code is a pre-flight rejection.
+ *   - `NO_RECORD`: the wallet answered it, and later knew no such payment.
+ *   - `CONFIRMED_FAILED`: a lookup answered `failed`, about this attempt.
+ * - `inDoubt`, that it may still settle: the wallet said `pending`, whatever
+ *   the attempt's proof; or, on an attempt without one, it said `expired` or
+ *   could not say. Only `failed` or "no such payment" removes it.
+ *
+ * An attempt is ruled out when it has a proof and no doubt. Retries of one
+ * invoice share its payment hash, and a payment hash is ruled out when every
+ * attempt with it is. **A forward is paid, on the same invoice or on a new one,
+ * only when every payment hash it has used is ruled out.** Until then what is
+ * not ruled out is `UNKNOWN`, in the same pass: nothing pays it again, and its
+ * owner cannot re-point the money.
  */
-export const CONFIRMED_FAILED = 'payment_failed_confirmed'
-export const NOT_DISPATCHED = 'payment_not_dispatched'
-export const EXPIRED_UNPAID = 'invoice_expired_unpaid'
-export const DESTINATION_CHANGED = 'destination_changed'
-export const DESTINATION_CHANGED_CONFIRMED = 'destination_changed_confirmed'
-
-const OWN_PROOFS = new Set<string>([
-  CONFIRMED_FAILED,
-  NOT_DISPATCHED,
-  EXPIRED_UNPAID,
-  DESTINATION_CHANGED_CONFIRMED
-])
-
-/** Whether a rejected attempt's own error code proves no money left. */
-export function provesNotPaid(errorCode: string | null | undefined): boolean {
-  return OWN_PROOFS.has(errorCode ?? '') || asPreFlightCode(errorCode) !== null
-}
-
-/** The owner changed the destination after this attempt. */
-export function isSuperseded(errorCode: string | null | undefined): boolean {
-  return (
-    errorCode === DESTINATION_CHANGED ||
-    errorCode === DESTINATION_CHANGED_CONFIRMED
-  )
-}
-
-/**
- * The wallet's own code when the listener passed one on, else the listener's.
- * A wallet that answers with one of our own codes does not get to use it.
- */
-export function paymentErrorCode(result: {
-  error?: { code: string; walletErrorCode?: string }
-}): string | null {
-  const walletCode = result.error?.walletErrorCode
-  return walletCode &&
-    walletCode !== DESTINATION_CHANGED &&
-    !OWN_PROOFS.has(walletCode)
-    ? walletCode
-    : (result.error?.code ?? null)
-}
+export type UnpaidProof =
+  | 'NOT_DISPATCHED'
+  | 'REJECTED_BEFORE_SENDING'
+  | 'NO_RECORD'
+  | 'CONFIRMED_FAILED'
 
 /** The fields the proxy's and wallet forwarding's attempts have in common. */
 export interface PaymentAttempt {
@@ -165,54 +141,140 @@ export interface PaymentAttempt {
   paymentHash: string
   status: string
   errorCode: string | null
+  unpaidProof: string | null
+  inDoubt: boolean
+  walletRecordAt: Date | null
   createdAt: Date
 }
 
 type AttemptStatus = 'PENDING' | 'UNKNOWN' | 'REJECTED' | 'EXPIRED'
 
-/** `prisma.proxyForwardAttempt` or `prisma.remoteWalletForwardAttempt`. */
-export interface AttemptTable {
-  findMany(args: {
-    where: { paymentHash: string; id: { not: string } }
-  }): PromiseLike<PaymentAttempt[]>
-  updateMany(args: {
-    where: { id: { in: string[] }; status: { in: AttemptStatus[] } }
-    data: {
-      status: 'REJECTED' | 'UNKNOWN'
-      errorCode?: string
-      errorMessage?: string
-      resolvedAt: Date | null
-    }
-  }): PromiseLike<{ count: number }>
+interface AttemptData {
+  status?: 'REJECTED' | 'UNKNOWN'
+  errorCode?: string
+  errorMessage?: string
+  unpaidProof?: UnpaidProof
+  inDoubt?: boolean
+  walletRecordAt?: Date
+  resolvedAt?: Date | null
 }
 
+interface AttemptFilter {
+  id?: { notIn: string[] }
+  paymentHash?: { in: string[] }
+  proxyPaymentId?: string
+  legId?: { in: string[] }
+}
+
+/** `prisma.proxyForwardAttempt` or `prisma.remoteWalletForwardAttempt`. */
+export interface AttemptTable<A extends PaymentAttempt> {
+  findMany(args: { where: AttemptFilter }): PromiseLike<A[]>
+  updateMany(args: {
+    where: { id: string; status: { in: AttemptStatus[] } }
+    data: AttemptData
+  }): PromiseLike<unknown>
+}
+
+/** Every status a settlement can still replace. */
 const UNSETTLED: AttemptStatus[] = ['PENDING', 'UNKNOWN', 'REJECTED', 'EXPIRED']
+
+/** Marks an attempt whose destination the owner changed afterwards. */
+export const DESTINATION_CHANGED = 'destination_changed'
+
+/** The owner changed the destination after this attempt. */
+export function isSuperseded(attempt: { errorCode: string | null }): boolean {
+  return attempt.errorCode === DESTINATION_CHANGED
+}
+
+/** An attempt's proof. Rows older than the column may carry it in the code. */
+export function unpaidProof(
+  attempt: Pick<PaymentAttempt, 'status' | 'errorCode' | 'unpaidProof'>
+): UnpaidProof | null {
+  if (attempt.unpaidProof) return attempt.unpaidProof as UnpaidProof
+  return isClosed(attempt) && asPreFlightCode(attempt.errorCode) !== null
+    ? 'REJECTED_BEFORE_SENDING'
+    : null
+}
+
+/** Whether no money left, or can still leave, with this attempt. */
+export function isRuledOut(attempt: PaymentAttempt): boolean {
+  return isClosed(attempt) && unpaidProof(attempt) !== null && !attempt.inDoubt
+}
+
+function isClosed(attempt: Pick<PaymentAttempt, 'status'>): boolean {
+  return attempt.status === 'REJECTED' || attempt.status === 'EXPIRED'
+}
 
 /** `NWC_REQUEST_RETENTION_DAYS` in the listener. */
 const JOURNAL_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 
-/**
- * The error code for an attempt the listener's journal closed without paying.
- * The journal is written before anything is sent, so `not_started` means this
- * request never was, unless an older entry may have been pruned since.
- */
-export function journalErrorCode(
-  journal: {
-    status: string
-    error?: { code: string; walletErrorCode?: string }
-  },
-  attempt: Pick<PaymentAttempt, 'createdAt'>
-): string {
-  return journal.status === 'not_started' &&
-    Date.now() - attempt.createdAt.getTime() < JOURNAL_RETENTION_MS
-    ? NOT_DISPATCHED
-    : (paymentErrorCode(journal) ?? journal.status)
+/** The listener's journal still holds this attempt if it was ever submitted. */
+function inJournalRetention(attempt: Pick<PaymentAttempt, 'createdAt'>) {
+  return Date.now() - attempt.createdAt.getTime() < JOURNAL_RETENTION_MS
 }
 
 /**
- * Codes that may hide a better one in the journal: written over the wallet's,
- * or before the journal had an entry.
+ * Whether an attempt with no journal entry may be submitted with its own
+ * request id. Not one the wallet may have, nor one old enough for the listener
+ * to have forgotten it.
  */
+export function maySubmitAgain(attempt: PaymentAttempt): boolean {
+  return !attempt.inDoubt && inJournalRetention(attempt)
+}
+
+interface PaymentFailure {
+  status: string
+  error?: { code: string; message?: string; walletErrorCode?: string }
+}
+
+/**
+ * The wallet's own code when the listener passed one on, else the listener's.
+ * A wallet does not get to use our own codes: `NOT_SENT` says that this process
+ * never published a request, which no wallet can know.
+ */
+export function paymentErrorCode(result: PaymentFailure): string | null {
+  const walletCode = result.error?.walletErrorCode
+  return walletCode &&
+    walletCode !== DESTINATION_CHANGED &&
+    walletCode.toUpperCase().replace(/[^A-Z0-9_]/g, '_') !== 'NOT_SENT'
+    ? walletCode
+    : (result.error?.code ?? null)
+}
+
+/**
+ * What to store on a rejected attempt. `neverSent`: `not_started` is about the
+ * attempt itself, not only about its last submission.
+ */
+export function rejection(result: PaymentFailure, neverSent: boolean) {
+  const errorCode = paymentErrorCode(result) ?? result.status
+  const proof: UnpaidProof | null =
+    neverSent && result.status === 'not_started'
+      ? 'NOT_DISPATCHED'
+      : asPreFlightCode(errorCode)
+        ? 'REJECTED_BEFORE_SENDING'
+        : null
+  return {
+    status: 'REJECTED' as const,
+    errorCode,
+    errorMessage: result.error?.message ?? null,
+    resolvedAt: new Date(),
+    ...(proof ? { unpaidProof: proof } : {})
+  }
+}
+
+/**
+ * The same, from the listener's journal. It is written before anything is
+ * sent, so `not_started` there means the attempt never was, unless an older
+ * entry may have been pruned since.
+ */
+export function journalRejection(
+  journal: PaymentFailure,
+  attempt: Pick<PaymentAttempt, 'createdAt'>
+) {
+  return rejection(journal, inJournalRetention(attempt))
+}
+
+/** Codes written over a better one, or before the journal had an entry. */
 const JOURNAL_MAY_KNOW = new Set([
   'invoice_expired',
   'wallet_error',
@@ -221,117 +283,70 @@ const JOURNAL_MAY_KNOW = new Set([
   DESTINATION_CHANGED
 ])
 
-function isProven(attempt: PaymentAttempt): boolean {
-  return (
-    (attempt.status === 'REJECTED' || attempt.status === 'EXPIRED') &&
-    provesNotPaid(attempt.errorCode)
+/** How far apart the wallet's clock and ours may be. */
+const CLOCK_SKEW_MS = 60_000
+
+/**
+ * The attempt the wallet's record is about, when several used the invoice.
+ * An attempt is created right before it is sent, and only once the ones before
+ * it are over, so a record is about the latest attempt when it is newer than
+ * that attempt and is not a record already seen for an earlier one. Null when
+ * it cannot be told: then it says nothing about any of them.
+ */
+function recordedAttempt<A extends PaymentAttempt>(
+  newestFirst: A[],
+  recordedAt: number | undefined
+): A | null {
+  const [latest, ...earlier] = newestFirst
+  if (!latest || earlier.length === 0) return latest ?? null
+  if (recordedAt === undefined) return null
+  const sinceCreated = recordedAt - latest.createdAt.getTime()
+  if (
+    sinceCreated < -CLOCK_SKEW_MS ||
+    earlier.some(row => (row.walletRecordAt?.getTime() ?? 0) >= recordedAt)
+  ) {
+    return recordedAttempt(earlier, recordedAt)
+  }
+  // Too close to call, unless the record of each earlier one is known.
+  const told = earlier.every(
+    row => row.walletRecordAt !== null || row.unpaidProof === 'NO_RECORD'
   )
+  return told || sinceCreated > CLOCK_SKEW_MS ? latest : null
 }
 
-/**
- * The attempt a wallet's `failed` is about. Every retry of one invoice shares
- * its payment hash, so the answer can be about an earlier one: it counts for
- * the latest attempt only when that is the only one sent, or when the wallet
- * dates the payment closer to it than to the one before.
- */
-function failedAttempt(
-  attempts: PaymentAttempt[],
-  reportedAt: number | undefined
-): PaymentAttempt | null {
-  const [latest, earlier] = attempts
-    .filter(attempt => attempt.errorCode !== NOT_DISPATCHED)
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-  if (!latest || !earlier) return latest ?? null
-  return reportedAt !== undefined &&
-    reportedAt * 2 > latest.createdAt.getTime() + earlier.createdAt.getTime()
-    ? latest
-    : null
-}
-
-/**
- * Whether a payment that `lookup` did not find settled may be paid again, on
- * the same invoice or on another one. A payment hash is ruled out only when
- * every attempt on it is, by its own proof or by what the wallet answers:
- *
- * - it knows no such payment: all of them are.
- * - `failed`: the attempt it is about is, and that is recorded.
- * - it cannot tell (`NO_EVIDENCE`): the ones it rejected itself are.
- * - `expired`: none is. Each needs its own proof.
- *
- * `attempt` is the latest one. `unproven` lists those without a proof of their
- * own, which a payment can have and still be ruled out.
- */
-export async function ruleOutPayment(
-  table: AttemptTable,
-  bridge: ResolvedListenerConfig,
-  attempt: PaymentAttempt,
-  lookup: OutgoingPaymentLookup
-): Promise<{ ruledOut: boolean; unproven: PaymentAttempt[] }> {
-  const attempts = [
-    attempt,
-    ...(await table.findMany({
-      where: { paymentHash: attempt.paymentHash, id: { not: attempt.id } }
-    }))
-  ].map(row => ({ ...row }))
-
-  if (lookup.outcome === 'NOT_PAID' && lookup.state !== 'failed') {
-    // Nothing is left to wait for: an earlier attempt held as unknown would
-    // keep its owner from ever changing the destination.
-    const held = attempts.filter(
-      row => row.id !== attempt.id && row.status === 'UNKNOWN'
-    )
-    if (held.length > 0) {
-      await table.updateMany({
-        where: {
-          id: { in: held.map(row => row.id) },
-          status: { in: UNSETTLED }
-        },
-        data: { status: 'REJECTED', resolvedAt: new Date() }
-      })
-    }
-    return { ruledOut: true, unproven: attempts.filter(row => !isProven(row)) }
-  }
-
-  if (lookup.outcome !== 'UNCHECKED') {
-    await Promise.all(
-      attempts
-        .filter(
-          row =>
-            row.status !== 'SUCCEEDED' &&
-            JOURNAL_MAY_KNOW.has(row.errorCode ?? '')
-        )
-        .map(row => recoverErrorCode(table, bridge, row))
-    )
-  }
-  if (lookup.outcome === 'NOT_PAID') {
-    const failed = failedAttempt(attempts, lookup.createdAt)
-    if (failed && !isProven(failed)) {
-      await reject(
-        table,
-        failed,
-        failed.errorCode === DESTINATION_CHANGED
-          ? DESTINATION_CHANGED_CONFIRMED
-          : CONFIRMED_FAILED
-      )
-    }
-  }
-  const unproven = attempts.filter(row => !isProven(row))
-  return {
-    ruledOut:
-      lookup.outcome === 'NO_EVIDENCE'
-        ? unproven.every(row => row.status === 'REJECTED')
-        : (lookup.outcome === 'NOT_PAID' || lookup.outcome === 'EXPIRED') &&
-          unproven.length === 0,
-    unproven
-  }
-}
-
-async function recoverErrorCode(
-  table: AttemptTable,
-  bridge: ResolvedListenerConfig,
-  attempt: PaymentAttempt
+/** Updates a row and its copy, unless a settlement got there first. */
+async function store(
+  table: AttemptTable<PaymentAttempt>,
+  row: PaymentAttempt,
+  data: AttemptData
 ): Promise<void> {
-  const journal = await getListenerNwcPayment(bridge, attempt.requestId)
+  const changed = Object.entries(data).some(
+    ([key, value]) =>
+      key !== 'resolvedAt' && row[key as keyof PaymentAttempt] !== value
+  )
+  if (!changed) return
+  await table.updateMany({
+    where: { id: row.id, status: { in: UNSETTLED } },
+    data
+  })
+  Object.assign(row, data)
+}
+
+/** Takes what the listener's journal still knows about a closed attempt. */
+async function readJournal(
+  table: AttemptTable<PaymentAttempt>,
+  bridge: ResolvedListenerConfig,
+  row: PaymentAttempt
+): Promise<void> {
+  if (
+    !row.errorCode ||
+    !JOURNAL_MAY_KNOW.has(row.errorCode) ||
+    row.unpaidProof ||
+    row.status === 'SUCCEEDED'
+  ) {
+    return
+  }
+  const journal = await getListenerNwcPayment(bridge, row.requestId)
   if (
     !journal ||
     journal.ok ||
@@ -339,78 +354,218 @@ async function recoverErrorCode(
   ) {
     return
   }
-  let errorCode = journalErrorCode(journal, attempt)
-  if (attempt.errorCode === DESTINATION_CHANGED) {
-    if (!provesNotPaid(errorCode)) return
-    errorCode = DESTINATION_CHANGED_CONFIRMED
-  }
-  if (attempt.status === 'REJECTED' && attempt.errorCode === errorCode) return
-  await reject(table, attempt, errorCode)
-}
-
-async function reject(
-  table: AttemptTable,
-  attempt: PaymentAttempt,
-  errorCode: string
-): Promise<void> {
-  await table.updateMany({
-    where: { id: { in: [attempt.id] }, status: { in: UNSETTLED } },
-    data: { status: 'REJECTED', errorCode, resolvedAt: new Date() }
+  const { errorCode, unpaidProof: proof } = journalRejection(journal, row)
+  await store(table, row, {
+    ...(isSuperseded(row) ? {} : { errorCode }),
+    ...(proof ? { unpaidProof: proof } : {})
   })
-  attempt.status = 'REJECTED'
-  attempt.errorCode = errorCode
 }
 
 /**
- * A rejected payment that is not ruled out waits as `UNKNOWN`: the next pass
- * re-reads it from there, and an owner cannot re-point money whose attempt is
- * unknown. An attempt with its own proof keeps it, unless the wallet now says
- * the payment is in flight. So does a superseded one, whose marker has to
- * survive. Returns the reason to show, and whether `attempt` itself waits.
+ * Stores what one lookup says about every attempt with its payment hash.
+ * `asked` is an attempt whose outcome is still unknown, when the lookup is made
+ * for one: "no such payment" is about it too.
  */
-export async function holdRejectedPayment(
-  table: AttemptTable,
-  attempt: PaymentAttempt,
-  unproven: PaymentAttempt[],
-  lookup: OutgoingPaymentLookup
-): Promise<{ reason: string; waits: boolean }> {
-  const [errorCode, reason] =
-    lookup.outcome === 'UNCHECKED'
-      ? [
-          'lookup_failed',
-          'Rejected payment could not be checked with the source wallet'
-        ]
-      : lookup.outcome === 'IN_FLIGHT'
-        ? ['payment_in_flight', 'Rejected payment is still in flight']
-        : [
-            'payment_unproven',
-            'The source wallet cannot say whether the rejected payment failed'
-          ]
-  const held = unproven.filter(row => row.errorCode !== DESTINATION_CHANGED)
-  const waits =
-    held.some(row => row.id === attempt.id) ||
-    (lookup.outcome === 'IN_FLIGHT' && !isSuperseded(attempt.errorCode))
-  if (waits) {
-    await table.updateMany({
-      where: { id: { in: [attempt.id] }, status: { in: UNSETTLED } },
-      data: {
-        status: 'UNKNOWN',
-        errorCode,
-        errorMessage: reason,
-        resolvedAt: null
+async function storeAnswer(
+  table: AttemptTable<PaymentAttempt>,
+  rows: PaymentAttempt[],
+  lookup: Exclude<OutgoingPaymentLookup, { outcome: 'SETTLED' }>,
+  asked?: PaymentAttempt
+): Promise<void> {
+  const sent = rows
+    .filter(
+      row => row.status !== 'SUCCEEDED' && row.unpaidProof !== 'NOT_DISPATCHED'
+    )
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+  const ruleOut = (row: PaymentAttempt, data: AttemptData) =>
+    store(table, row, {
+      ...data,
+      inDoubt: false,
+      ...(isClosed(row) ? {} : { status: 'REJECTED', resolvedAt: new Date() })
+    })
+
+  if (lookup.outcome === 'NOT_PAID' && lookup.state !== 'failed') {
+    // Not one that the wallet may not have received yet.
+    for (const row of sent) {
+      if (row === asked || row.inDoubt || isClosed(row)) {
+        await ruleOut(row, { unpaidProof: 'NO_RECORD' })
       }
+    }
+    return
+  }
+
+  const about = recordedAttempt(sent, lookup.createdAt)
+  if (lookup.outcome === 'NOT_PAID' && about) {
+    await ruleOut(about, {
+      ...(unpaidProof(about) ? {} : { unpaidProof: 'CONFIRMED_FAILED' }),
+      ...(lookup.createdAt
+        ? { walletRecordAt: new Date(lookup.createdAt) }
+        : {})
     })
   }
-  // The earlier ones keep their code, which the journal may still improve on.
-  const earlier = held.filter(row => row.id !== attempt.id)
-  if (earlier.length > 0 && lookup.outcome !== 'UNCHECKED') {
-    await table.updateMany({
-      where: {
-        id: { in: earlier.map(row => row.id) },
-        status: { in: UNSETTLED }
-      },
-      data: { status: 'UNKNOWN', resolvedAt: null }
-    })
+  const doubted = lookup.outcome === 'IN_FLIGHT' ? (about ? [about] : sent) : []
+  for (const row of sent) {
+    // One nobody has rejected yet is waiting for its answer, not in doubt,
+    // unless the wallet says that it has it.
+    if (
+      doubted.includes(row) ||
+      (!unpaidProof(row) && (isClosed(row) || lookup.outcome === 'EXPIRED'))
+    ) {
+      await store(table, row, { inDoubt: true })
+    }
   }
-  return { reason, waits }
+}
+
+/**
+ * Asks the wallet about an attempt whose outcome is unknown, and stores the
+ * answer. `ruledOut` is about this attempt alone: `reviewForward` checks the
+ * rest before anything is paid.
+ *
+ * `payable`: its invoice has not expired, so the request may not have reached
+ * the wallet yet and "no such payment" proves nothing.
+ */
+export async function reviewUnknownAttempt(
+  table: AttemptTable<PaymentAttempt>,
+  bridge: ResolvedListenerConfig,
+  connectionString: string,
+  attempt: PaymentAttempt,
+  payable: boolean
+): Promise<{ lookup: OutgoingPaymentLookup; ruledOut: boolean }> {
+  const lookup = await lookupOutgoingPayment(
+    bridge,
+    connectionString,
+    attempt.paymentHash
+  )
+  const noRecord = lookup.outcome === 'NOT_PAID' && lookup.state !== 'failed'
+  if (
+    lookup.outcome === 'SETTLED' ||
+    (noRecord && payable && !attempt.inDoubt)
+  ) {
+    return { lookup, ruledOut: false }
+  }
+  const asked = { ...attempt }
+  const others = await table.findMany({
+    where: {
+      paymentHash: { in: [attempt.paymentHash] },
+      id: { notIn: [attempt.id] }
+    }
+  })
+  await storeAnswer(
+    table,
+    [asked, ...others.map(row => ({ ...row }))],
+    lookup,
+    asked
+  )
+  return { lookup, ruledOut: isRuledOut(asked) }
+}
+
+export type ForwardReview<A> =
+  /** Paid after all: complete the forward with this attempt. */
+  | { outcome: 'SETTLED'; attempt: A; preimage: string; feesPaidMsats: number }
+  /** Every payment hash is ruled out. `latest` as it is stored now. */
+  | { outcome: 'RULED_OUT'; latest: A }
+  /**
+   * Not yet. `held` is false when everything is ruled out and only the wallet
+   * could not be asked: the next pass tries again.
+   */
+  | {
+      outcome: 'WAIT'
+      held: boolean
+      reason: string
+      paymentHash: string
+      lookup: OutgoingPaymentLookup
+    }
+
+/**
+ * Asks the wallet about every payment hash of a forward that is not ruled out,
+ * and always about its latest attempt's, stores the answers and applies the
+ * rule. Nothing may be paid unless it returns `RULED_OUT`.
+ *
+ * It reads the attempts of the forward and any other in the same table with one
+ * of its payment hashes. A payment of the same invoice made elsewhere, by hand
+ * or by a card, is seen only through the wallet's answer.
+ */
+export async function reviewForward<A extends PaymentAttempt>(
+  table: AttemptTable<A>,
+  bridge: ResolvedListenerConfig,
+  connectionString: string,
+  forward: Pick<AttemptFilter, 'proxyPaymentId' | 'legId'>,
+  latestAttempt: A
+): Promise<ForwardReview<A>> {
+  const latest = { ...latestAttempt }
+  const own = [
+    latest,
+    ...(await table.findMany({
+      where: { ...forward, id: { notIn: [latest.id] } }
+    }))
+  ].map(row => (row === latest ? latest : { ...row }))
+  const hashes = [...new Set(own.map(row => row.paymentHash))]
+  const others = await table.findMany({
+    where: {
+      paymentHash: { in: hashes },
+      id: { notIn: own.map(row => row.id) }
+    }
+  })
+  const rows = [...own, ...others.map(row => ({ ...row }))]
+  await Promise.all(rows.map(row => readJournal(table, bridge, row)))
+  for (const row of rows) {
+    const proof = unpaidProof(row)
+    if (proof) await store(table, row, { unpaidProof: proof })
+  }
+
+  const reviews = await Promise.all(
+    hashes.map(async paymentHash => {
+      const attempts = rows.filter(row => row.paymentHash === paymentHash)
+      const asks =
+        !attempts.every(isRuledOut) ||
+        (paymentHash === latest.paymentHash && latest.status === 'REJECTED')
+      if (!asks) return null
+      const lookup = await lookupOutgoingPayment(
+        bridge,
+        connectionString,
+        paymentHash
+      )
+      if (lookup.outcome !== 'SETTLED') {
+        await storeAnswer(table, attempts, lookup)
+      }
+      return { paymentHash, attempts, lookup }
+    })
+  )
+
+  let waiting: Extract<ForwardReview<A>, { outcome: 'WAIT' }> | null = null
+  for (const review of reviews) {
+    if (!review) continue
+    const { paymentHash, attempts, lookup } = review
+    if (lookup.outcome === 'SETTLED') {
+      return {
+        outcome: 'SETTLED',
+        attempt: own.find(row => row.paymentHash === paymentHash)!,
+        preimage: lookup.preimage,
+        feesPaidMsats: lookup.feesPaidMsats
+      }
+    }
+    const held = !attempts.every(isRuledOut)
+    if (!held && lookup.outcome !== 'UNCHECKED') continue
+    const reason =
+      lookup.outcome === 'UNCHECKED'
+        ? 'Rejected payment could not be checked with the source wallet'
+        : lookup.outcome === 'IN_FLIGHT'
+          ? 'Rejected payment is still in flight'
+          : 'The source wallet cannot say whether the rejected payment failed'
+    // Its code stays, for the journal to improve on. A superseded attempt stays
+    // closed: as unknown it could be sent again, to the old destination.
+    for (const row of attempts) {
+      if (isClosed(row) && !isRuledOut(row) && !isSuperseded(row)) {
+        await store(table, row, {
+          status: 'UNKNOWN',
+          errorMessage: reason,
+          resolvedAt: null
+        })
+      }
+    }
+    if (!waiting || (held && !waiting.held)) {
+      waiting = { outcome: 'WAIT', held, reason, paymentHash, lookup }
+    }
+  }
+  return waiting ?? { outcome: 'RULED_OUT', latest }
 }

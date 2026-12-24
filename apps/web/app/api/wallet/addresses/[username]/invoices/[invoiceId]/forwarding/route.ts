@@ -26,8 +26,7 @@ import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { PROXY_RETRY_INTERVAL_MS } from '@/lib/proxy/constants'
 import {
   DESTINATION_CHANGED,
-  DESTINATION_CHANGED_CONFIRMED,
-  provesNotPaid
+  unpaidProof
 } from '@/lib/wallet/outgoing-payment-lookup'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -156,7 +155,13 @@ export const POST = withErrorHandling(
         const attempts = await tx.proxyForwardAttempt.findMany({
           where: { proxyPaymentId: payment.id },
           orderBy: { attemptNo: 'desc' },
-          select: { id: true, status: true, errorCode: true, resolvedAt: true }
+          select: {
+            id: true,
+            status: true,
+            errorCode: true,
+            unpaidProof: true,
+            resolvedAt: true
+          }
         })
         assertNoLiveAttempt(attempts)
         const latestRejected = attempts.find(
@@ -166,9 +171,10 @@ export const POST = withErrorHandling(
           await tx.proxyForwardAttempt.update({
             where: { id: latestRejected.id },
             data: {
-              errorCode: provesNotPaid(latestRejected.errorCode)
-                ? DESTINATION_CHANGED_CONFIRMED
-                : DESTINATION_CHANGED,
+              // On rows older than the column, the proof is in the code that
+              // this replaces.
+              unpaidProof: unpaidProof(latestRejected),
+              errorCode: DESTINATION_CHANGED,
               errorMessage: `Superseded by ${command.destination}`,
               resolvedAt: latestRejected.resolvedAt ?? now
             }

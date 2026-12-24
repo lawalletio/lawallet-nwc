@@ -820,6 +820,13 @@ model RemoteWalletForwardAttempt {
   routingReserveMsats BigInt                           @default(0)
   errorCode           String?
   errorMessage        String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof         String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt             Boolean                          @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt      DateTime?
   createdAt           DateTime                         @default(now())
   updatedAt           DateTime                         @updatedAt
   resolvedAt          DateTime?
@@ -1181,6 +1188,13 @@ model ProxyForwardAttempt {
   routingFeeMsats BigInt?
   errorCode       String?
   errorMessage    String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof     String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt         Boolean                   @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt  DateTime?
   createdAt       DateTime                  @default(now())
   updatedAt       DateTime                  @updatedAt
   resolvedAt      DateTime?

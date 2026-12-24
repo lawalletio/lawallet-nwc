@@ -69,30 +69,40 @@ This creates:
 
 Replace the `DATABASE_URL`, `LISTENER_URL`, and `WEB_ORIGIN` placeholders
 before deploying. Both services must use the same database, NWC vault key, and
-listener authentication values.
+listener authentication values. If your provider gives you a pooled and a direct
+URL for that database, give the listener the **direct** one: it keeps a `LISTEN`
+connection open, which a transaction-mode pooler drops
+([details](/docs/deploy/listener-setup)).
 
 For accurate API rate limits across function instances, also set the optional
 [Upstash variables](#shared-rate-limiting-optional) on the web app.
 
 ## What the generator creates
 
-| Variable                       | Where it goes    | Purpose                                                                                                                     |
-| ------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `POSTGRES_PASSWORD`            | Compose Postgres | Password for the bundled database. Not used when a cloud `DATABASE_URL` is supplied.                                        |
-| `JWT_SECRET`                   | Web              | Signs browser/API sessions. Changing it signs every user out.                                                               |
-| `KEY_VAULT_SECRET`             | Web              | Encrypts server-custodied Nostr keys. It is deliberately separate from the NWC vault.                                       |
-| `NWC_VAULT_SECRET`             | Web + listener   | Encrypts all RemoteWallet NWC URIs, the proxy NWC URI, and the settings-managed NIP-57 signer. The two services must match. |
-| `LISTENER_AUTH_SECRET`         | Web + listener   | Signs listener-to-web payment webhooks and provides the compatibility authentication fallback.                              |
-| `LISTENER_REQUEST_AUTH_SECRET` | Web + listener   | Separately authenticates web-to-listener requests.                                                                          |
+| Variable                       | Where it goes    | Purpose                                                                                                                                                                                          |
+| ------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POSTGRES_PASSWORD`            | Compose Postgres | Password for the bundled database. Not used when a cloud `DATABASE_URL` is supplied.                                                                                                             |
+| `JWT_SECRET`                   | Web              | Signs browser/API sessions. Changing it signs every user out, and destroys every email-login key sealed under it while `KEY_VAULT_SECRET` was unset ([below](#vault-secrets-are-not-rotatable)). |
+| `KEY_VAULT_SECRET`             | Web              | Encrypts the Nostr keys the server holds for email-login accounts. Optional: unset, those keys are sealed with a key derived from `JWT_SECRET`. Separate from the NWC vault.                     |
+| `NWC_VAULT_SECRET`             | Web + listener   | Encrypts all RemoteWallet NWC URIs, the proxy NWC URI, and the settings-managed NIP-57 signer. The two services must match.                                                                      |
+| `LISTENER_AUTH_SECRET`         | Web + listener   | Signs listener-to-web payment webhooks and provides the compatibility authentication fallback.                                                                                                   |
+| `LISTENER_REQUEST_AUTH_SECRET` | Web + listener   | Separately authenticates web-to-listener requests.                                                                                                                                               |
 
 Every generated secret is independent. Do not use `JWT_SECRET`,
 `KEY_VAULT_SECRET`, or either listener secret as `NWC_VAULT_SECRET`.
 
 ## Connection and runtime variables
 
+The bundled Compose files pass only the variables they name to each container.
+They do not pass `DATABASE_URL_UNPOOLED`, `DATABASE_POOL_MAX`,
+`DATA_RETENTION_DAYS`, `PROXY_RECONCILE_INTERVAL_MS`, `ZAP_SETTLE_*`,
+`LNCURL_API_KEY`, `LNCURL_API_KEY_ORIGIN`, `UPSTASH_REDIS_*`, `KV_REST_API_*`
+or `APPLE_APP_IDS`, so setting one of those in `.env` has no effect there until
+you add it to the service's `environment` in the Compose file.
+
 | Variable                      | Service           | Required when           | Purpose                                                                                                                                 |
 | ----------------------------- | ----------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                | Web + listener    | External/cloud Postgres | Prisma-format connection string. Both services must reach the same database.                                                            |
+| `DATABASE_URL`                | Web + listener    | External/cloud Postgres | Prisma-format connection string. Both services must reach the same database; the listener needs its direct, non-pooled URL.             |
 | `DATABASE_URL_UNPOOLED`       | Web (migrations)  | Optional                | Direct host for `prisma migrate deploy` when `DATABASE_URL` is pooled (Neon/Vercel set it automatically). Falls back to `DATABASE_URL`. |
 | `DATABASE_POOL_MAX`           | Web               | Optional                | Max Postgres connections per instance; defaults to `3` on Vercel and `10` elsewhere.                                                    |
 | `LISTENER_URL`                | Web               | Listener enabled        | Listener base URL. Compose uses `http://listener:4100`; cloud deployments use HTTPS.                                                    |
@@ -183,21 +193,40 @@ accepts its `android:apk-key-hash:` origin during passkey registration.
   anyone take over passkey accounts.
 </Callout>
 
+## Native iOS wallet (optional)
+
+Lets a native iOS wallet use this domain's passkeys and open
+`/wallet/activate/*` links in the app.
+
+| Variable        | Service | Required when | Purpose                                                                                                 |
+| --------------- | ------- | ------------- | ------------------------------------------------------------------------------------------------------- |
+| `APPLE_APP_IDS` | Web     | iOS wallet    | Comma-separated Apple app IDs (`TEAMID.bundle.id`) served in `/.well-known/apple-app-site-association`. |
+
+Unset, that path returns `404`.
+
 ## Vault secrets are not rotatable
 
 `KEY_VAULT_SECRET` and `NWC_VAULT_SECRET` each have exactly one value, and it
-is the only key that opens what it sealed. There is no previous-secret
-fallback: changing either one makes the existing ciphertext unreadable.
+is the only key that opens what it sealed. Changing either one makes the
+existing ciphertext unreadable, and nothing re-encrypts existing data under a
+new value.
 
-Back both up and keep them stable. Recovery from a changed secret is per
+`JWT_SECRET` belongs in the same list whenever email login ran without
+`KEY_VAULT_SECRET`. In that case the server-held Nostr keys were sealed with a
+key derived from `JWT_SECRET`. The server still opens them, because it tries
+`KEY_VAULT_SECRET` first and the current `JWT_SECRET` second, but only while
+`JWT_SECRET` keeps the value they were sealed with. Setting `KEY_VAULT_SECRET`
+later does not move them. Rotate `JWT_SECRET` and those keys are gone.
+
+Back all of them up and keep them stable. Recovery from a changed secret is per
 credential, not automatic:
 
-| Credential                 | If the secret changed                                           |
-| -------------------------- | --------------------------------------------------------------- |
-| Custodied Nostr keys       | Unrecoverable. Affected passkey users lose that Nostr identity. |
-| RemoteWallet NWC URI       | The owner reconnects the wallet.                                |
-| Proxy NWC URI              | Re-enter it in Admin → Settings → NWC Services.                 |
-| NIP-57 receipt signer nsec | Re-enter it, or let startup issue a new one (see below).        |
+| Credential                 | If the secret changed                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Custodied Nostr keys       | Unrecoverable. Affected email-login users lose that Nostr identity, unless they copied the key. Passkey keys are derived on the device and are not affected. |
+| RemoteWallet NWC URI       | The owner reconnects the wallet.                                                                                                                             |
+| Proxy NWC URI              | Re-enter it in Admin → Settings → NWC Services.                                                                                                              |
+| NIP-57 receipt signer nsec | Re-enter it, or let startup issue a new one (see below).                                                                                                     |
 
 Do not change or remove proxy credentials while non-completed proxy payments
 exist.

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { attemptTable } from '@/tests/helpers/attempt-table'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 
 vi.mock('node:crypto', async importActual => ({
@@ -134,6 +135,9 @@ function attempt(overrides: Record<string, unknown> = {}) {
     routingFeeMsats: null,
     errorCode: null,
     errorMessage: null,
+    unpaidProof: null,
+    inDoubt: false,
+    walletRecordAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     resolvedAt: null,
@@ -635,12 +639,14 @@ describe('proxy reconciler', () => {
         preimage,
         feesPaidMsats: 0
       })
+      const attempts = [attempt(short)]
       vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
         payment({
           destinationAmountMsats: BigInt(19_900),
-          attempts: [attempt(short)]
+          attempts
         }) as never
       )
+      attemptTable(prismaMock.proxyForwardAttempt, attempts)
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
       return vi.mocked(prismaMock.proxyForwardAttempt.create).mock.calls[0][0]
         .data.bolt11
@@ -651,7 +657,7 @@ describe('proxy reconciler', () => {
       expect(await paidBolt11()).toBe('lnbc1destination')
     })
 
-    it('is kept while one of them may have been paid', async () => {
+    it('is kept when the wallet only says it knows no such payment', async () => {
       // "Not found" is enough to pay the same invoice again, not another one.
       listenerNwcRequest.mockRejectedValue(
         new DriverRemoteError('not found', { code: 'NOT_FOUND' })
@@ -720,18 +726,29 @@ describe('proxy reconciler', () => {
 
   const past = () => new Date(Date.now() - 1_000)
   const future = () => new Date(Date.now() + 60_000)
-  const rejected = (overrides: Record<string, unknown> = {}) =>
+  /** The attempts of the payment, newest first. Returns the rows as stored. */
+  const stored = (...attempts: ReturnType<typeof attempt>[]) => {
     vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-      payment({
-        attempts: [
-          attempt({
-            status: 'REJECTED',
-            errorCode: 'payment_failed',
-            ...overrides
-          })
-        ]
-      }) as never
+      payment({ attempts }) as never
     )
+    return attemptTable(prismaMock.proxyForwardAttempt, attempts)
+  }
+  const rejected = (overrides: Record<string, unknown> = {}) =>
+    stored(
+      attempt({
+        status: 'REJECTED',
+        errorCode: 'payment_failed',
+        ...overrides
+      })
+    )
+  const paysNext = () =>
+    listenerNwcPayment.mockResolvedValue({
+      ok: true,
+      status: 'succeeded',
+      requestId: 'd'.repeat(64),
+      preimage,
+      feesPaidMsats: 0
+    })
   const attemptWrites = () =>
     vi
       .mocked(prismaMock.proxyForwardAttempt.updateMany)
@@ -795,65 +812,68 @@ describe('proxy reconciler', () => {
     ['an expired', past]
   ])('a rejected attempt with %s invoice', (_label, expiresAt) => {
     it.each([
-      ['is in flight', () => ({ state: 'pending' }), 'payment_in_flight', []],
+      ['is in flight', () => ({ state: 'pending' }), []],
       [
         'settled without a preimage',
         () => ({ state: 'settled' }),
-        'payment_in_flight',
         ['proxy.rejected_attempt_unproven']
       ],
       [
         'settled with a preimage for another payment',
         () => ({ state: 'settled', preimage: '02'.repeat(32) }),
-        'payment_in_flight',
         ['proxy.rejected_attempt_unproven']
       ],
       [
         'comes back without a state or a preimage',
         () => ({}),
-        'payment_in_flight',
         ['proxy.rejected_attempt_unproven']
       ],
       [
         'comes back empty',
         () => undefined,
-        'payment_in_flight',
         ['proxy.rejected_attempt_unproven']
       ],
       [
         'is a hold invoice the wallet issued itself, with the funds locked',
         () => ({ type: 'incoming', state: 'accepted' }),
-        'payment_in_flight',
         ['proxy.rejected_attempt_unproven']
       ],
       [
         'only has its invoice reported as expired',
         () => ({ type: 'outgoing', state: 'expired' }),
-        'payment_unproven',
         ['proxy.rejected_attempt_unproven']
       ],
       [
         'meets a busy wallet',
         busyWallet,
-        'lookup_failed',
         ['proxy.rejected_attempt_lookup_failed']
       ],
       [
         'cannot be looked up',
         bridgeDown,
-        'lookup_failed',
         ['proxy.rejected_attempt_lookup_failed']
       ],
       [
         'times out at the wallet',
         lookupTimeout,
-        'lookup_failed',
         ['proxy.rejected_attempt_lookup_failed']
-      ]
+      ],
+      [
+        'only has the expired invoice itself returned',
+        () => ({ type: 'incoming', state: 'expired' }),
+        ['proxy.rejected_attempt_unproven']
+      ],
+      ...noEvidence.map(
+        ([label, lookup]): [string, () => unknown, string[]] => [
+          `is asked about and ${label}`,
+          lookup,
+          ['proxy.rejected_attempt_unproven']
+        ]
+      )
     ])(
       'waits instead of paying again when it %s',
-      async (_case, lookup, code, warned) => {
-        rejected({ expiresAt: expiresAt() })
+      async (_case, lookup, warned) => {
+        const [row] = rejected({ expiresAt: expiresAt() })
         listenerNwcRequest.mockImplementation(async () => lookup())
 
         const result = await reconcileProxyPayments({
@@ -869,13 +889,13 @@ describe('proxy reconciler', () => {
           })
         )
         expectNothingPaid()
-        expect(attemptWrites()).toEqual([
-          expect.objectContaining({
-            status: 'UNKNOWN',
-            errorCode: code,
-            resolvedAt: null
-          })
-        ])
+        expect(row).toMatchObject({
+          status: 'UNKNOWN',
+          errorCode: 'payment_failed',
+          unpaidProof: null,
+          inDoubt: true,
+          resolvedAt: null
+        })
         expect(prismaMock.proxyPayment.updateMany).toHaveBeenCalledWith(
           expect.objectContaining({
             data: expect.objectContaining({ status: 'FORWARDING' })
@@ -919,66 +939,49 @@ describe('proxy reconciler', () => {
       }
     )
 
-    // The wallet rejected the payment itself and its answer does not
-    // contradict that: waiting here would park the payment for good.
     it.each([
-      ['the wallet does not know the payment', unknownToWallet],
-      ...noEvidence,
-      ['the wallet reports it failed', () => ({ state: 'failed', preimage })],
+      ['does not know the payment', unknownToWallet, 'NO_RECORD'],
       [
-        'the lookup returns the expired invoice itself',
-        () => ({ type: 'incoming', state: 'expired' })
+        'reports it failed',
+        () => ({ state: 'failed', preimage }),
+        'CONFIRMED_FAILED'
       ]
-    ])('pays again when %s', async (_case, lookup) => {
-      rejected({ expiresAt: expiresAt() })
+    ])('pays again when the wallet %s', async (_case, lookup, unpaidProof) => {
+      const rows = rejected({ expiresAt: expiresAt() })
       listenerNwcRequest.mockImplementation(async () => lookup())
-      listenerNwcPayment.mockResolvedValue({
-        ok: true,
-        status: 'succeeded',
-        requestId: 'd'.repeat(64),
-        preimage,
-        feesPaidMsats: 0
-      })
+      paysNext()
 
       const result = await reconcileProxyPayments({
         workerId: 'worker-from-claim'
       })
 
       expect(result.completed).toBe(1)
-      expect(prismaMock.proxyForwardAttempt.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ attemptNo: 2 })
-      })
       const expired = expiresAt() <= new Date()
       // A fresh invoice only once the rejected one has expired.
       expect(requestDestinationInvoice).toHaveBeenCalledTimes(expired ? 1 : 0)
-      expect(
-        attemptWrites()
-          // A failure the wallet reports is recorded first.
-          .filter(write => write.errorCode !== 'payment_failed_confirmed')
-          .map(write => write.status)
-      ).toEqual(expired ? ['EXPIRED', 'SUCCEEDED'] : ['SUCCEEDED'])
+      expect(rows).toEqual([
+        expect.objectContaining({
+          status: expired ? 'EXPIRED' : 'REJECTED',
+          unpaidProof
+        }),
+        expect.objectContaining({ status: 'SUCCEEDED', attemptNo: 2 })
+      ])
     })
   })
-
-  const paysNext = () =>
-    listenerNwcPayment.mockResolvedValue({
-      ok: true,
-      status: 'succeeded',
-      requestId: 'd'.repeat(64),
-      preimage,
-      feesPaidMsats: 0
-    })
 
   // Once the invoice expires the wallet may only say so, whatever became of the
   // payment. The rejection then stands on what is already known about it.
   it.each([
-    'INSUFFICIENT_BALANCE',
-    'payment_failed_confirmed',
-    'destination_changed_confirmed'
+    ['a code that says so', { errorCode: 'INSUFFICIENT_BALANCE' }],
+    ['a recorded failure', { unpaidProof: 'CONFIRMED_FAILED' }],
+    [
+      'a recorded failure and a new destination',
+      { errorCode: 'destination_changed', unpaidProof: 'CONFIRMED_FAILED' }
+    ]
   ])(
     'pays again after a rejection with %s when the invoice is reported expired',
-    async errorCode => {
-      rejected({ errorCode, expiresAt: past() })
+    async (_case, evidence) => {
+      rejected({ ...evidence, expiresAt: past() })
       listenerNwcRequest.mockResolvedValue({ state: 'expired' })
       paysNext()
 
@@ -991,32 +994,49 @@ describe('proxy reconciler', () => {
     }
   )
 
-  it.each([
-    ['payment_failed', 'payment_failed_confirmed'],
-    ['destination_changed', 'destination_changed_confirmed']
-  ])(
+  it.each(['payment_failed', 'destination_changed'])(
     'records on a %s attempt that the wallet reported it failed',
-    async (errorCode, recorded) => {
-      rejected({ errorCode })
+    async errorCode => {
+      const rows = rejected({ errorCode })
       listenerNwcRequest.mockResolvedValue({ state: 'failed' })
       paysNext()
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
-      expect(attemptWrites()[0]).toMatchObject({ errorCode: recorded })
+      expect(rows[0]).toMatchObject({
+        errorCode,
+        unpaidProof: 'CONFIRMED_FAILED'
+      })
     }
   )
 
   it.each([
-    ['PAYMENT_FAILED', { state: 'failed' }, 'payment_failed_confirmed', 1],
-    ['PAYMENT_FAILED', { state: 'pending' }, 'PAYMENT_FAILED', 1],
-    ['INSUFFICIENT_BALANCE', { state: 'failed' }, 'INSUFFICIENT_BALANCE', 0]
+    [
+      'PAYMENT_FAILED',
+      { state: 'failed' },
+      { status: 'REJECTED', unpaidProof: 'CONFIRMED_FAILED', inDoubt: false },
+      1
+    ],
+    [
+      'PAYMENT_FAILED',
+      { state: 'pending' },
+      { status: 'UNKNOWN', unpaidProof: null, inDoubt: true },
+      1
+    ],
+    [
+      'INSUFFICIENT_BALANCE',
+      { state: 'failed' },
+      {
+        status: 'REJECTED',
+        unpaidProof: 'REJECTED_BEFORE_SENDING',
+        inDoubt: false
+      },
+      0
+    ]
   ])(
     'checks a fresh %s rejection with the wallet at once, which answers %o',
-    async (walletErrorCode, lookup, stored, lookups) => {
-      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-        payment() as never
-      )
+    async (walletErrorCode, lookup, expected, lookups) => {
+      const rows = stored()
       listenerNwcPayment.mockResolvedValue({
         ok: false,
         status: 'rejected',
@@ -1028,17 +1048,14 @@ describe('proxy reconciler', () => {
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
       expect(listenerNwcRequest).toHaveBeenCalledTimes(lookups)
-      expect(attemptWrites().at(-1)).toMatchObject({
-        status: 'REJECTED',
-        errorCode: stored
-      })
+      expect(rows).toEqual([
+        expect.objectContaining({ errorCode: walletErrorCode, ...expected })
+      ])
     }
   )
 
   it('completes when the lookup after a fresh rejection finds the payment settled', async () => {
-    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-      payment() as never
-    )
+    stored()
     listenerNwcPayment.mockResolvedValue({
       ok: false,
       status: 'rejected',
@@ -1079,33 +1096,32 @@ describe('proxy reconciler', () => {
   // reports ends the wait. The failure is recorded while it still says so.
   describe('an unknown attempt with a live invoice', () => {
     const unknown = (status = 'unknown') => {
-      const latest = attempt({ status: 'UNKNOWN' })
-      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-        payment({ attempts: [latest] }) as never
-      )
+      const rows = stored(attempt({ status: 'UNKNOWN' }))
       getListenerNwcPayment.mockResolvedValue({
         ok: false,
         status,
         requestId: 'e'.repeat(64),
         error: { code: 'outcome_unknown', message: 'still unknown' }
       })
-      return latest
+      return rows
     }
 
     it.each([
-      ['is in flight', () => ({ state: 'pending' })],
-      ['is not known to the wallet yet', unknownToWallet],
-      ['is reported expired', () => ({ state: 'expired' })],
-      ['cannot be looked up', bridgeDown]
-    ])('keeps waiting while the payment %s', async (_case, lookup) => {
-      unknown()
+      ['is in flight', () => ({ state: 'pending' }), true],
+      ['is not known to the wallet yet', unknownToWallet, false],
+      ['is reported expired', () => ({ state: 'expired' }), true],
+      ['cannot be looked up', bridgeDown, false]
+    ])('keeps waiting while the payment %s', async (_case, lookup, inDoubt) => {
+      const rows = unknown()
       listenerNwcRequest.mockImplementation(async () => lookup())
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
       expect(listenerNwcRequest).toHaveBeenCalledOnce()
       expectNothingPaid()
-      expect(attemptWrites().map(write => write.status)).toEqual(['UNKNOWN'])
+      expect(rows).toEqual([
+        expect.objectContaining({ status: 'UNKNOWN', inDoubt })
+      ])
     })
 
     it('does not ask while the listener still waits for the wallet', async () => {
@@ -1119,30 +1135,26 @@ describe('proxy reconciler', () => {
 
     it('does not take the failure of an earlier attempt on the same invoice for its own', async () => {
       unknown()
-      listenerNwcRequest.mockResolvedValue({ state: 'failed' })
-      vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue([
+      const [row] = stored(
+        attempt({ status: 'UNKNOWN' }),
         attempt({
           id: 'earlier',
           status: 'REJECTED',
-          errorCode: 'payment_failed_confirmed',
+          unpaidProof: 'CONFIRMED_FAILED',
           createdAt: past()
         })
-      ] as never)
+      )
+      listenerNwcRequest.mockResolvedValue({ state: 'failed' })
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
       expectNothingPaid()
-      expect(attemptWrites().map(write => write.status)).toEqual(['UNKNOWN'])
+      expect(row).toMatchObject({ status: 'UNKNOWN', unpaidProof: null })
     })
 
     it('retries the same invoice once the wallet reports it failed', async () => {
-      const latest = unknown()
+      const rows = unknown()
       listenerNwcRequest.mockResolvedValue({ state: 'failed' })
-      vi.mocked(prismaMock.proxyForwardAttempt.findUnique).mockResolvedValue({
-        ...latest,
-        status: 'REJECTED',
-        errorCode: 'payment_failed_confirmed'
-      } as never)
       paysNext()
 
       const result = await reconcileProxyPayments({
@@ -1150,20 +1162,16 @@ describe('proxy reconciler', () => {
       })
 
       expect(result.completed).toBe(1)
-      expect(attemptWrites()[1]).toMatchObject({
+      expect(rows[0]).toMatchObject({
         status: 'REJECTED',
-        errorCode: 'payment_failed_confirmed'
+        unpaidProof: 'CONFIRMED_FAILED'
       })
       expect(requestDestinationInvoice).not.toHaveBeenCalled()
     })
   })
 
   it('keeps waiting for an unknown payment whose invoice is only reported expired', async () => {
-    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-      payment({
-        attempts: [attempt({ status: 'UNKNOWN', expiresAt: past() })]
-      }) as never
-    )
+    const [row] = stored(attempt({ status: 'UNKNOWN', expiresAt: past() }))
     getListenerNwcPayment.mockResolvedValue({
       ok: false,
       status: 'unknown',
@@ -1174,7 +1182,7 @@ describe('proxy reconciler', () => {
     await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
     expectNothingPaid()
-    expect(attemptWrites().map(write => write.status)).toEqual(['UNKNOWN'])
+    expect(row).toMatchObject({ status: 'UNKNOWN', inDoubt: true })
     expect(warnings()).toEqual(['proxy.unknown_attempt_unproven'])
   })
 
@@ -1186,7 +1194,7 @@ describe('proxy reconciler', () => {
   ])(
     'holds the new destination while a superseded attempt %s',
     async (_case, lookup) => {
-      rejected({ errorCode: 'destination_changed' })
+      const [row] = rejected({ errorCode: 'destination_changed' })
       listenerNwcRequest.mockImplementation(async () => lookup())
 
       const result = await reconcileProxyPayments({
@@ -1196,7 +1204,11 @@ describe('proxy reconciler', () => {
       expect(result).toEqual({ claimed: 1, completed: 0, failed: 0 })
       expectNothingPaid()
       expect(fetchDestinationMetadata).not.toHaveBeenCalled()
-      expect(attemptWrites()).toEqual([])
+      expect(row).toMatchObject({
+        status: 'REJECTED',
+        errorCode: 'destination_changed',
+        inDoubt: true
+      })
       expect(prismaMock.proxyPayment.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: 'FORWARDING' })
@@ -1224,13 +1236,13 @@ describe('proxy reconciler', () => {
   // The pass after a wait: the journal still says rejected, so the attempt is
   // re-read from there and the wallet is asked again before anything is paid.
   it('re-checks a waiting attempt on the next pass instead of retrying it', async () => {
-    const waiting = attempt({
-      status: 'UNKNOWN',
-      errorCode: 'payment_in_flight',
-      expiresAt: past()
-    })
-    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-      payment({ attempts: [waiting] }) as never
+    const [row] = stored(
+      attempt({
+        status: 'UNKNOWN',
+        errorCode: 'payment_failed',
+        inDoubt: true,
+        expiresAt: past()
+      })
     )
     getListenerNwcPayment.mockResolvedValue({
       ok: false,
@@ -1238,20 +1250,16 @@ describe('proxy reconciler', () => {
       requestId: 'e'.repeat(64),
       error: { code: 'wallet_error', message: 'payment failed' }
     })
-    vi.mocked(prismaMock.proxyForwardAttempt.findUnique).mockResolvedValue({
-      ...waiting,
-      status: 'REJECTED',
-      errorCode: 'wallet_error'
-    } as never)
     listenerNwcRequest.mockResolvedValue({ state: 'pending' })
 
     await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
     expectNothingPaid()
-    expect(attemptWrites().map(write => write.status)).toEqual([
-      'REJECTED',
-      'UNKNOWN'
-    ])
+    expect(row).toMatchObject({
+      status: 'UNKNOWN',
+      errorCode: 'wallet_error',
+      inDoubt: true
+    })
   })
 
   // The journal says rejected, but the settlement webhook marked the attempt
@@ -1295,18 +1303,20 @@ describe('proxy reconciler', () => {
   // The wallet ruled the rejected attempt out and a fresh invoice was
   // requested; the settlement landed meanwhile. Nothing is paid again.
   it('finishes instead of paying when an attempt settles before the next one is created', async () => {
-    const rejected = attempt({ status: 'REJECTED', expiresAt: past() })
-    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-      payment({ attempts: [rejected] }) as never
-    )
-    vi.mocked(prismaMock.proxyForwardAttempt.findFirst)
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        ...rejected,
+    const rows = rejected({ expiresAt: past() })
+    requestDestinationInvoice.mockImplementation(async () => {
+      Object.assign(rows[0], {
         status: 'SUCCEEDED',
         preimage,
         routingFeeMsats: BigInt(0)
-      } as never)
+      })
+      return {
+        bolt11: 'lnbc1fresh',
+        paymentHash: 'c'.repeat(64),
+        amountMsats: 99_500,
+        expiresAt: future()
+      }
+    })
 
     const result = await reconcileProxyPayments({
       workerId: 'worker-from-claim'
@@ -1323,27 +1333,21 @@ describe('proxy reconciler', () => {
   // unknown: the attempt stays as it is until the wallet rules the payment out.
   describe('an attempt the listener reports as not started', () => {
     const notStarted = (expiresAt: Date) => {
-      const pending = attempt({ expiresAt })
-      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-        payment({ attempts: [pending] }) as never
-      )
+      const rows = stored(attempt({ expiresAt }))
       listenerNwcPayment.mockResolvedValue({
         ok: false,
         status: 'not_started',
         requestId: 'e'.repeat(64),
         error: { code: 'wallet_not_ready', message: 'Listener circuit is open' }
       })
-      // The re-read returns the attempt as the reconciler last wrote it.
-      vi.mocked(prismaMock.proxyForwardAttempt.findUnique).mockImplementation(
-        (async () => ({ ...pending, ...attemptWrites().at(-1) })) as never
-      )
+      return rows
     }
 
     it.each([
-      ['the bridge is down', bridgeDown],
-      ['the payment is in flight', () => ({ state: 'pending' })]
-    ])('waits past its expiry while %s', async (_case, lookup) => {
-      notStarted(past())
+      ['the bridge is down', bridgeDown, false],
+      ['the payment is in flight', () => ({ state: 'pending' }), true]
+    ])('waits past its expiry while %s', async (_case, lookup, inDoubt) => {
+      const rows = notStarted(past())
       listenerNwcRequest.mockImplementation(async () => lookup())
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
@@ -1351,7 +1355,9 @@ describe('proxy reconciler', () => {
       expect(requestDestinationInvoice).not.toHaveBeenCalled()
       expect(prismaMock.proxyForwardAttempt.create).not.toHaveBeenCalled()
       expect(listenerNwcPayment).toHaveBeenCalledOnce()
-      expect(attemptWrites()).toEqual([])
+      expect(rows).toEqual([
+        expect.objectContaining({ status: 'PENDING', inDoubt })
+      ])
     })
 
     it('completes when the wallet proves it settled', async () => {
@@ -1370,7 +1376,7 @@ describe('proxy reconciler', () => {
     })
 
     it('asks the wallet about a resubmission rejected without any detail', async () => {
-      notStarted(future())
+      const rows = notStarted(future())
       listenerNwcPayment.mockResolvedValue({
         ok: false,
         status: 'rejected',
@@ -1381,18 +1387,18 @@ describe('proxy reconciler', () => {
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
       expect(prismaMock.proxyForwardAttempt.create).not.toHaveBeenCalled()
-      expect(attemptWrites()).toEqual([
+      expect(rows).toEqual([
         expect.objectContaining({
-          status: 'REJECTED',
+          status: 'UNKNOWN',
           errorCode: 'rejected',
-          errorMessage: null
-        }),
-        expect.objectContaining({ status: 'UNKNOWN' })
+          inDoubt: true
+        })
       ])
     })
 
     it('rotates to a new attempt for the same invoice once the wallet rules it out', async () => {
-      notStarted(future())
+      const rows = notStarted(future())
+      rows[0].inDoubt = true
       listenerNwcRequest.mockImplementation(async () => unknownToWallet())
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
@@ -1404,12 +1410,11 @@ describe('proxy reconciler', () => {
           bolt11: 'lnbc1destination'
         })
       })
-      expect(attemptWrites()[0]).toEqual(
-        expect.objectContaining({
-          status: 'REJECTED',
-          errorCode: 'wallet_not_ready'
-        })
-      )
+      expect(rows[0]).toMatchObject({
+        status: 'REJECTED',
+        unpaidProof: 'NO_RECORD',
+        inDoubt: false
+      })
     })
 
     // Not a wallet rejection: an answer that is not about this payment leaves
@@ -1440,55 +1445,40 @@ describe('proxy reconciler', () => {
       })
     })
 
-    it('pays again when the wallet itself rejected the resubmission and refuses the lookup', async () => {
-      notStarted(future())
-      listenerNwcPayment
-        .mockResolvedValueOnce({
-          ok: false,
-          status: 'rejected',
-          requestId: 'e'.repeat(64),
-          error: { code: 'wallet_error', message: 'payment failed' }
-        })
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 'succeeded',
-          requestId: 'd'.repeat(64),
-          preimage,
-          feesPaidMsats: 0
-        })
+    it('waits when the wallet itself rejected the resubmission and refuses the lookup', async () => {
+      const rows = notStarted(future())
+      listenerNwcPayment.mockResolvedValue({
+        ok: false,
+        status: 'rejected',
+        requestId: 'e'.repeat(64),
+        error: { code: 'wallet_error', message: 'payment failed' }
+      })
       listenerNwcRequest.mockImplementation(async () => noEvidence[0][1]())
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
-      expect(prismaMock.proxyForwardAttempt.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ attemptNo: 2 })
-      })
-      expect(attemptWrites()[0]).toEqual(
+      expect(listenerNwcPayment).toHaveBeenCalledOnce()
+      expect(rows).toEqual([
         expect.objectContaining({
-          status: 'REJECTED',
-          errorCode: 'wallet_error'
+          status: 'UNKNOWN',
+          errorCode: 'wallet_error',
+          inDoubt: true
         })
-      )
+      ])
     })
   })
 
   // The journal still says pending or unknown and the invoice has expired.
   describe('an expired attempt whose outcome is unknown', () => {
     const unknownExpired = () => {
-      const unknown = attempt({ status: 'UNKNOWN', expiresAt: past() })
-      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
-        payment({ attempts: [unknown] }) as never
-      )
+      const rows = stored(attempt({ status: 'UNKNOWN', expiresAt: past() }))
       getListenerNwcPayment.mockResolvedValue({
         ok: false,
         status: 'unknown',
         requestId: 'e'.repeat(64),
         error: { code: 'outcome_unknown', message: 'still unknown' }
       })
-      vi.mocked(prismaMock.proxyForwardAttempt.findUnique).mockResolvedValue(
-        unknown as never
-      )
-      return unknown
+      return rows
     }
 
     it.each([
@@ -1508,7 +1498,7 @@ describe('proxy reconciler', () => {
     ])(
       'keeps waiting instead of requesting a fresh invoice while %s',
       async (_case, lookup, warned) => {
-        unknownExpired()
+        const rows = unknownExpired()
         listenerNwcRequest.mockImplementation(async () => lookup())
 
         const result = await reconcileProxyPayments({
@@ -1517,14 +1507,14 @@ describe('proxy reconciler', () => {
 
         expect(result).toEqual({ claimed: 1, completed: 0, failed: 0 })
         expectNothingPaid()
-        expect(attemptWrites().map(write => write.status)).toEqual(['UNKNOWN'])
+        expect(rows.map(row => row.status)).toEqual(['UNKNOWN'])
         expect(warnings()).toEqual(warned ? [warned] : [])
       }
     )
 
     // The journal has no record, and the resubmission cannot say either.
     it('keeps waiting when a resubmission comes back unknown and the wallet refuses the lookup', async () => {
-      unknownExpired()
+      const rows = unknownExpired()
       getListenerNwcPayment.mockResolvedValue(null)
       listenerNwcPayment.mockResolvedValue({
         ok: false,
@@ -1542,18 +1532,12 @@ describe('proxy reconciler', () => {
       expect(listenerNwcPayment).toHaveBeenCalledOnce()
       expect(requestDestinationInvoice).not.toHaveBeenCalled()
       expect(prismaMock.proxyForwardAttempt.create).not.toHaveBeenCalled()
-      expect(attemptWrites().map(write => write.status)).toEqual(['UNKNOWN'])
+      expect(rows.map(row => row.status)).toEqual(['UNKNOWN'])
       expect(warnings()).toEqual(['proxy.unknown_attempt_unproven'])
     })
 
     it('completes when the wallet proves it settled', async () => {
-      const unknown = unknownExpired()
-      vi.mocked(prismaMock.proxyForwardAttempt.findUnique).mockResolvedValue({
-        ...unknown,
-        status: 'SUCCEEDED',
-        preimage,
-        routingFeeMsats: BigInt(7)
-      } as never)
+      unknownExpired()
       listenerNwcRequest.mockResolvedValue({
         state: 'settled',
         preimage,
@@ -1572,7 +1556,7 @@ describe('proxy reconciler', () => {
       ['does not know the payment', unknownToWallet],
       ['reports it failed', () => ({ state: 'failed' })]
     ])('requests a fresh invoice once the wallet %s', async (_case, lookup) => {
-      unknownExpired()
+      const rows = unknownExpired()
       listenerNwcRequest.mockImplementation(async () => lookup())
       listenerNwcPayment.mockResolvedValue({
         ok: true,
@@ -1585,11 +1569,7 @@ describe('proxy reconciler', () => {
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
       expect(requestDestinationInvoice).toHaveBeenCalledOnce()
-      expect(
-        attemptWrites()
-          .map(write => write.status)
-          .filter(status => status !== 'REJECTED')
-      ).toEqual(['UNKNOWN', 'EXPIRED', 'SUCCEEDED'])
+      expect(rows.map(row => row.status)).toEqual(['EXPIRED', 'SUCCEEDED'])
     })
   })
 
