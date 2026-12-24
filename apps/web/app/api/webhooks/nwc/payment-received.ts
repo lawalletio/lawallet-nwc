@@ -10,6 +10,7 @@ import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
 import { preimageMatchesPaymentHash } from '@/lib/card-payments/lifecycle'
 import { publishInvoiceZapReceipt } from '@/lib/nostr/zap-receipts'
+import { settleSourceInvoice } from '@/lib/proxy/source-settlement'
 import {
   msatsToSats,
   webhookLogMetadata,
@@ -96,52 +97,19 @@ export async function settleFromPaymentReceived(
       reportError('nwc.proxy_payment_received_amount_mismatch', 'nwc-webhook')
       return null
     }
-    // The payer can pay moments before the invoice expires and the proof arrive
-    // after the reconciler gave up on it. The money is in the proxy wallet, so
-    // an EXPIRED payment goes back to the queue.
-    const wasExpired = proxyPayment.status === 'EXPIRED'
-    if (invoice.status === 'PAID' && !wasExpired) {
+    if (invoice.status === 'PAID' && proxyPayment.status !== 'EXPIRED') {
       return proxyPayment.status !== 'COMPLETED' ? proxyPayment.id : null
     }
-    const transitioned = await prisma.$transaction(async tx => {
-      const source = await tx.invoice.updateMany({
-        where: { id: invoice.id, status: { in: ['PENDING', 'EXPIRED'] } },
-        data: { status: 'PAID', preimage, paidAt }
+    const outcome = await prisma.$transaction(tx =>
+      settleSourceInvoice(tx, {
+        invoiceId: invoice.id,
+        proxyPaymentId: proxyPayment.id,
+        preimage,
+        paidAt
       })
-      if (source.count === 0) {
-        // Settled by another path that left the payment behind.
-        const revived = await tx.proxyPayment.updateMany({
-          where: { id: proxyPayment.id, status: 'EXPIRED' },
-          data: {
-            status: 'READY_TO_FORWARD',
-            sourcePaidAt: invoice.paidAt ?? paidAt,
-            sourcePreimage: preimage,
-            nextRetryAt: new Date(),
-            lastError: null
-          }
-        })
-        return revived.count > 0
-      }
-      await tx.proxyPayment.update({
-        where: { id: proxyPayment.id },
-        data: {
-          sourcePaidAt: paidAt,
-          sourcePreimage: preimage,
-          nextRetryAt: new Date(),
-          lastError: null
-        }
-      })
-      await tx.proxyPayment.updateMany({
-        where: {
-          id: proxyPayment.id,
-          status: { in: ['PENDING_INBOUND', 'BLOCKED', 'EXPIRED'] }
-        },
-        data: { status: 'READY_TO_FORWARD' }
-      })
-      return true
-    })
-    if (!transitioned) return proxyPayment.id
-    if (wasExpired) {
+    )
+    if (!outcome) return proxyPayment.id
+    if (outcome === 'late') {
       logger.warn(
         { paymentHash, proxyPaymentId: proxyPayment.id },
         'nwc.proxy_payment_settled_after_expiry'

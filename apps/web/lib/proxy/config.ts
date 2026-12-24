@@ -32,8 +32,10 @@ export async function getActiveProxyConfig(): Promise<ActiveProxyConfig | null> 
 
 /**
  * Existing paid settlements continue while new proxy intake is disabled.
- * Credential mutation is blocked while such rows exist, so this snapshot is
- * stable for the lifetime of every outstanding payment.
+ * A stored credential cannot be changed while such rows exist, so this snapshot
+ * is stable for the lifetime of every outstanding payment. An `EXPIRED` payment
+ * is not outstanding: one that comes back to life has to be confirmed by the
+ * wallet configured now before it is forwarded.
  */
 export async function getProxySettlementConfig(): Promise<ActiveProxyConfig | null> {
   const row = await getProxyConfig()

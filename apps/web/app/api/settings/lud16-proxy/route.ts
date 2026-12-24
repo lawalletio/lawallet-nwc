@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import type { Prisma } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
@@ -62,14 +63,28 @@ function readStoredSecret(
   }
 }
 
+/**
+ * Payments that hold the credential in place. One the payer paid but the wallet
+ * has not confirmed (`sourcePaidAt` empty) does not: the way out may be exactly
+ * to configure the wallet that received it.
+ */
+function outstandingWhere(): Prisma.ProxyPaymentWhereInput {
+  return {
+    status: { notIn: ['COMPLETED', 'EXPIRED'] },
+    NOT: {
+      sourcePaidAt: null,
+      invoice: { status: 'PAID' },
+      OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: new Date() } }]
+    }
+  }
+}
+
 export const GET = withErrorHandling(async (request: NextRequest) => {
   await authenticateWithPermission(request, Permission.SETTINGS_READ)
   const [config, outstandingPayments, pendingIntents, listener] =
     await Promise.all([
       prisma.proxyServiceConfig.findUnique({ where: { id: PROXY_CONFIG_ID } }),
-      prisma.proxyPayment.count({
-        where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
-      }),
+      prisma.proxyPayment.count({ where: outstandingWhere() }),
       prisma.proxyInvoiceIntent.count({
         where: { expiresAt: { gt: new Date() } }
       }),
@@ -112,9 +127,7 @@ export const PUT = withErrorHandling(async (request: NextRequest) => {
     where: { id: PROXY_CONFIG_ID }
   })
   const [outstandingPayments, pendingIntents] = await Promise.all([
-    prisma.proxyPayment.count({
-      where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
-    }),
+    prisma.proxyPayment.count({ where: outstandingWhere() }),
     prisma.proxyInvoiceIntent.count({
       where: { expiresAt: { gt: new Date() } }
     })
@@ -147,7 +160,11 @@ export const PUT = withErrorHandling(async (request: NextRequest) => {
 
   if (
     outstanding > 0 &&
-    ((body.nwcUri !== undefined && nextNwc !== currentNwc) ||
+    // With no credential stored there is nothing to rotate, and nothing can
+    // move until there is one.
+    ((body.nwcUri !== undefined &&
+      current?.nwcCiphertext &&
+      nextNwc !== currentNwc) ||
       (body.receiptNsec !== undefined && nextNsec !== currentNsec))
   ) {
     throw new ConflictError(

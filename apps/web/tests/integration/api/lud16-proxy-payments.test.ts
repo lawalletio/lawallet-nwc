@@ -23,18 +23,31 @@ vi.mock('@/lib/auth/unified-auth', () => ({
   authenticateWithPermission: vi.fn()
 }))
 vi.mock('@/lib/proxy/reconcile', () => ({ reconcileProxyPayments: vi.fn() }))
+vi.mock('@/lib/proxy/config', () => ({ getProxySettlementConfig: vi.fn() }))
+vi.mock('@/lib/activity-log', async importActual => ({
+  ...(await importActual<typeof import('@/lib/activity-log')>()),
+  logActivity: { fireAndForget: vi.fn() }
+}))
 
 import { GET } from '@/app/api/settings/lud16-proxy/payments/route'
 import { POST } from '@/app/api/settings/lud16-proxy/payments/[id]/retry/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
+import { getProxySettlementConfig } from '@/lib/proxy/config'
+import { logActivity } from '@/lib/activity-log'
 
 const LIST = '/api/settings/lud16-proxy/payments'
 const RETRY = `${LIST}/pay-1/retry`
 
 beforeEach(() => {
   resetPrismaMock()
-  vi.mocked(authenticateWithPermission).mockReset()
+  vi.mocked(authenticateWithPermission)
+    .mockReset()
+    .mockResolvedValue({ pubkey: 'admin-pubkey' } as never)
+  vi.mocked(getProxySettlementConfig)
+    .mockReset()
+    .mockResolvedValue({ connectionString: 'nwc' } as never)
+  vi.mocked(logActivity.fireAndForget).mockClear()
 })
 
 describe('GET /api/settings/lud16-proxy/payments', () => {
@@ -97,6 +110,35 @@ describe('POST /api/settings/lud16-proxy/payments/[id]/retry', () => {
       where: expect.objectContaining({ id: 'pay-1', status: 'EXPIRED' }),
       data: expect.objectContaining({ status: 'PENDING_INBOUND' })
     })
+    expect(logActivity.fireAndForget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'proxy.forward_retry_requested',
+        level: 'WARN',
+        metadata: {
+          proxyPaymentId: 'pay-1',
+          expired: true,
+          requestedBy: 'admin-pubkey'
+        }
+      })
+    )
+  })
+
+  it.each([
+    ['is not set', () => Promise.resolve(null)],
+    ['cannot be read', () => Promise.reject(new Error('wrong vault key'))]
+  ])('leaves the payment alone when the credential %s', async (_case, read) => {
+    vi.mocked(getProxySettlementConfig).mockImplementation(read)
+
+    const res = await POST(
+      createNextRequest(RETRY, { method: 'POST' }),
+      createParamsPromise({ id: 'pay-1' })
+    )
+
+    expect(res.status).toBe(409)
+    expect(prismaMock.proxyPayment.updateMany).not.toHaveBeenCalled()
+    expect(logActivity.fireAndForget).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'proxy.forward_retry_requested' })
+    )
   })
 
   it('refuses a caller without it before touching the payment', async () => {

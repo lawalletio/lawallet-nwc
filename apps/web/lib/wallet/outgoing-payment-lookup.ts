@@ -258,7 +258,8 @@ function failedAttempt(
  * - it cannot tell (`NO_EVIDENCE`): the ones it rejected itself are.
  * - `expired`: none is. Each needs its own proof.
  *
- * `attempt` is the latest one. `unproven` lists what is still open.
+ * `attempt` is the latest one. `unproven` lists those without a proof of their
+ * own, which a payment can have and still be ruled out.
  */
 export async function ruleOutPayment(
   table: AttemptTable,
@@ -288,7 +289,7 @@ export async function ruleOutPayment(
         data: { status: 'REJECTED', resolvedAt: new Date() }
       })
     }
-    return { ruledOut: true, unproven: [] }
+    return { ruledOut: true, unproven: attempts.filter(row => !isProven(row)) }
   }
 
   if (lookup.outcome !== 'UNCHECKED') {
