@@ -14,9 +14,10 @@
       "outputs": ["lib/generated/prisma/**"]
     },
     "build": {
-      "dependsOn": ["^build", "db:generate"],
+      "dependsOn": ["^topo", "db:generate"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/changelogs/**",
         "!tests/**",
         "!**/*.test.*",
         "!**/*.spec.*",
@@ -56,10 +57,12 @@
       "outputs": ["*.tsbuildinfo", "dist/**/*.tsbuildinfo"]
     },
     "test": {
-      "dependsOn": ["^build", "^topo", "db:generate"]
+      "dependsOn": ["^topo", "db:generate"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/changelogs/**"]
     },
     "test:coverage": {
-      "dependsOn": ["^build", "^topo", "db:generate"],
+      "dependsOn": ["^topo", "db:generate"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/changelogs/**"],
       "outputs": ["coverage/**"]
     },
     "e2e": {

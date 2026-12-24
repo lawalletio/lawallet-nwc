@@ -1,10 +1,8 @@
 import { lookup } from 'node:dns/promises'
-import { request as httpsRequest } from 'node:https'
-import { request as httpRequest } from 'node:http'
 import { isIP } from 'node:net'
 import {
-  createPinnedLookup,
   isPrivateNetworkAddress,
+  pinnedRequest,
   type SafeAddress
 } from '@/lib/proxy/lnurl'
 import {
@@ -15,6 +13,7 @@ import type { VoucherStatus } from '@/lib/validation/schemas'
 import { ServiceUnavailableError } from '@/types/server/errors'
 import { voucherStatusFromService } from '@/lib/vouchers/transition'
 import { allowsInsecureServiceUrls, assertServiceUrl } from '@/lib/vouchers/url'
+import { TIMED_OUT, waitAtMost } from '@/lib/wallet/payment-outcome'
 
 const TIMEOUT_MS = 10_000
 const MAX_RESPONSE_BYTES = 64 * 1024
@@ -76,75 +75,42 @@ function get(url: URL, pinned: SafeAddress): Promise<unknown> {
   return send(url, pinned, 'GET')
 }
 
-function send(
+async function send(
   url: URL,
   pinned: SafeAddress,
   method: 'GET' | 'POST',
   payload?: { body: string; idempotencyKey: string }
 ): Promise<unknown> {
-  const request = url.protocol === 'http:' ? httpRequest : httpsRequest
-  return new Promise((resolve, reject) => {
-    const req = request(
-      url,
-      {
-        method,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        lookup: createPinnedLookup(pinned),
-        headers: {
-          accept: 'application/json',
-          'user-agent': 'LaWallet-Vouchers/1',
-          ...(payload
-            ? {
-                'content-type': 'application/json',
-                'content-length': Buffer.byteLength(payload.body),
-                'idempotency-key': payload.idempotencyKey
-              }
-            : {})
-        }
-      },
-      response => {
-        const chunks: Buffer[] = []
-        let size = 0
-        response.on('data', (chunk: Buffer | Uint8Array | string) => {
-          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-          size += bytes.length
-          if (size > MAX_RESPONSE_BYTES) {
-            response.destroy(new Error('Coupon service response is too large'))
-            return
+  const response = await pinnedRequest(url, pinned, {
+    method,
+    body: payload?.body,
+    headers: {
+      accept: 'application/json',
+      'user-agent': 'LaWallet-Vouchers/1',
+      ...(payload
+        ? {
+            'content-type': 'application/json',
+            'content-length': Buffer.byteLength(payload.body),
+            'idempotency-key': payload.idempotencyKey
           }
-          chunks.push(bytes)
-        })
-        response.once('end', () => {
-          const status = response.statusCode ?? 0
-          const text = Buffer.concat(chunks).toString('utf8')
-          if (status < 200 || status >= 300) {
-            reject(
-              new ServiceUnavailableError(`Coupon service responded ${status}`)
-            )
-            return
-          }
-          try {
-            resolve(JSON.parse(text))
-          } catch {
-            reject(
-              new ServiceUnavailableError(
-                'Coupon service returned invalid JSON'
-              )
-            )
-          }
-        })
-        response.once('error', reject)
-      }
-    )
-    req.once('error', err =>
-      reject(
-        err instanceof ServiceUnavailableError
-          ? err
-          : new ServiceUnavailableError('Could not reach the coupon service')
-      )
-    )
-    req.end(payload?.body)
+        : {})
+    },
+    timeoutMs: TIMEOUT_MS,
+    maxBytes: MAX_RESPONSE_BYTES,
+    label: 'Coupon service'
+  }).catch(() => {
+    throw new ServiceUnavailableError('Could not reach the coupon service')
   })
+  if (response.status < 200 || response.status >= 300) {
+    throw new ServiceUnavailableError(
+      `Coupon service responded ${response.status}`
+    )
+  }
+  try {
+    return JSON.parse(response.body.toString('utf8'))
+  } catch {
+    throw new ServiceUnavailableError('Coupon service returned invalid JSON')
+  }
 }
 
 export interface RefreshedVoucher {
@@ -237,12 +203,20 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
   }
 
   const family = isIP(normalized)
-  const addresses: SafeAddress[] = family
-    ? [{ address: normalized, family: family as 4 | 6 }]
-    : (await lookup(normalized, { all: true, verbatim: true })).map(item => ({
-        address: item.address,
-        family: item.family as 4 | 6
-      }))
+  // A name that fails to resolve is reported like one with no answers.
+  const answers = family
+    ? [{ address: normalized, family }]
+    : await waitAtMost(
+        lookup(normalized, { all: true, verbatim: true }).catch(() => []),
+        TIMEOUT_MS
+      )
+  if (answers === TIMED_OUT) {
+    throw new ServiceUnavailableError('Coupon service DNS lookup timed out')
+  }
+  const addresses: SafeAddress[] = answers.map(item => ({
+    address: item.address,
+    family: item.family as 4 | 6
+  }))
 
   if (addresses.length === 0) {
     throw new ServiceUnavailableError('Coupon service URL does not resolve')
