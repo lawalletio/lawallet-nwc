@@ -7,18 +7,23 @@ vi.mock('@/lib/nip98', () => ({
   validateNip98: vi.fn()
 }))
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
+// Account resolution (lib/auth/account) is one raw lookup: the linked
+// identity first, `User.pubkey` as the fallback. It is answered from these two
+// stubs, and the tests mock only the User fallback.
+vi.mock('@/lib/prisma', async () => {
+  const { accountLookupFrom } = await import('@/tests/helpers/account-lookup')
+  const prisma = {
     user: {
       findUnique: vi.fn()
     },
-    // Account resolution (lib/auth/account) checks NostrIdentity first and
-    // falls back to User.pubkey — the tests mock only the User fallback.
     nostrIdentity: {
       findUnique: vi.fn()
     }
   }
-}))
+  return {
+    prisma: { ...prisma, $queryRaw: vi.fn(accountLookupFrom(prisma)) }
+  }
+})
 
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
