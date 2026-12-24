@@ -24,6 +24,7 @@ describe.skipIf(!runDatabaseTests)(
     let reclaimWithdrawLink: typeof import('@/lib/withdraw-links/manage').reclaimWithdrawLink
     let reconcileDueWithdrawLinks: typeof import('@/lib/withdraw-links/reconcile').reconcileDueWithdrawLinks
     const lookupPayment = vi.fn()
+    let lifecycle: typeof import('@/lib/withdraw-links/lifecycle')
     const userId = `withdraw-link-user-${randomUUID()}`
     // The wallet answers slowly, so every racer reaches the gate while the
     // first payment is still in flight.
@@ -82,6 +83,7 @@ describe.skipIf(!runDatabaseTests)(
       ;({ reclaimWithdrawLink } = await import('@/lib/withdraw-links/manage'))
       ;({ reconcileDueWithdrawLinks } =
         await import('@/lib/withdraw-links/reconcile'))
+      lifecycle = await import('@/lib/withdraw-links/lifecycle')
       await prisma.user.create({
         data: { id: userId, pubkey: randomBytes(32).toString('hex') }
       })
@@ -243,6 +245,106 @@ describe.skipIf(!runDatabaseTests)(
       expect(
         lookupPayment.mock.calls.map(([, input]) => input.paymentHash)
       ).toEqual([checkedLast.paymentHash])
+    })
+
+    /** Puts a claim in flight the way the gate does: row + ledger entry. */
+    async function claimInFlight(linkId: string) {
+      const inv = signedInvoice()
+      const row = await prisma.withdrawLink.update({
+        where: { id: linkId },
+        data: {
+          status: 'PENDING',
+          attempt: { increment: 1 },
+          paymentHash: inv.paymentHash,
+          bolt11: inv.bolt11,
+          claimedAt: new Date()
+        }
+      })
+      await prisma.withdrawLinkAttempt.create({
+        data: {
+          paymentHash: inv.paymentHash,
+          linkId,
+          attempt: row.attempt
+        }
+      })
+      return { claim: row, inv }
+    }
+
+    it('settles a released claim when its proof arrives late', async () => {
+      const link = await newLink()
+      const { claim, inv } = await claimInFlight(link.id)
+      expect(await lifecycle.releaseClaim(claim, 'PAYMENT_FAILED')).toBe(true)
+
+      // Delivered twice, at once: one settles, neither throws.
+      const settled = await Promise.all([
+        lifecycle.markPaid(claim, { preimage: inv.preimage }),
+        lifecycle.markPaid(claim, { preimage: inv.preimage })
+      ])
+      expect(settled.filter(Boolean)).toHaveLength(1)
+
+      const row = await prisma.withdrawLink.findUniqueOrThrow({
+        where: { id: link.id },
+        include: { attempts: true }
+      })
+      expect(row).toMatchObject({
+        status: 'PAID',
+        paymentHash: inv.paymentHash,
+        preimage: inv.preimage
+      })
+      expect(row.attempts).toMatchObject([{ preimage: inv.preimage }])
+    })
+
+    it('never frees a link again once an earlier claim is known to be paid', async () => {
+      const link = await newLink()
+      const first = await claimInFlight(link.id)
+      await lifecycle.releaseClaim(first.claim, 'PAYMENT_FAILED')
+      const second = await claimInFlight(link.id)
+
+      // Proof for the first claim while the second is in flight: recorded,
+      // and the second claim is left alone.
+      expect(
+        await lifecycle.markPaid(first.claim, { preimage: first.inv.preimage })
+      ).toBe(false)
+      expect(
+        await prisma.withdrawLink.findUniqueOrThrow({ where: { id: link.id } })
+      ).toMatchObject({
+        status: 'PENDING',
+        paymentHash: second.inv.paymentHash
+      })
+
+      // The second payment provably failed: paid once, by the first claim.
+      // Even with the row briefly ACTIVE, the gate refuses the link.
+      await prisma.withdrawLink.update({
+        where: { id: link.id },
+        data: { status: 'ACTIVE', paymentHash: null }
+      })
+      await expect(
+        claimWithdrawLink(
+          await prisma.withdrawLink.findUniqueOrThrow({
+            where: { id: link.id }
+          }),
+          invoice()
+        )
+      ).rejects.toMatchObject({ reason: 'ALREADY_CLAIMED' })
+      expect(payInvoice).not.toHaveBeenCalled()
+      await prisma.withdrawLink.update({
+        where: { id: link.id },
+        data: {
+          status: 'PENDING',
+          paymentHash: second.inv.paymentHash
+        }
+      })
+
+      expect(await lifecycle.releaseClaim(second.claim, 'PAYMENT_FAILED')).toBe(
+        false
+      )
+      expect(
+        await prisma.withdrawLink.findUniqueOrThrow({ where: { id: link.id } })
+      ).toMatchObject({
+        status: 'PAID',
+        paymentHash: first.inv.paymentHash,
+        preimage: first.inv.preimage
+      })
     })
   }
 )

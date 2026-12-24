@@ -1670,6 +1670,11 @@ model WithdrawLinkAttempt {
   linkId      String
   link        WithdrawLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
   attempt     Int
+  /// Proof that this hash was paid, written only when it arrives for a claim
+  /// that is no longer the link's own (released, then settled by the wallet).
+  /// A link with such a row is never offered for claim again.
+  preimage    String?
+  paidAt      DateTime?
   createdAt   DateTime     @default(now())
 
   @@index([linkId])

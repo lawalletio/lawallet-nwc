@@ -92,6 +92,24 @@ about again on a later tick.
 stays PENDING and nothing else can claim it. We never cancel and never
 re-dispatch. Reconcile finishes the job when the HTLC resolves.
 
+**Proof after a release.** A wallet can report a payment failed and settle it
+afterwards. The `payment_sent` webhook therefore finds the claim through the
+hash ledger (`WithdrawLinkAttempt`), not the link's current claim, and
+`markPaid` records the proof on the ledger row before anything else. From that
+write on, the claim gate and `releaseClaim` both refuse the link.
+
+- **Nobody claimed it again** (ACTIVE, expired or revoked): the link becomes
+  PAID for the released claim. Activity log: `WARN`, `paidAfterRelease`.
+- **A second claim is in flight**: it is left alone, because its payment is
+  already out. If it settles too the link was paid twice; if it provably fails
+  the link is settled by the first claim instead of being freed.
+- **A second claim was already paid**: a double payment. Nothing can undo it.
+
+The last two raise `withdraw_link.paid_after_reclaim`: an `ERROR` activity
+entry (with `linkId`, `paymentHash`, `linkStatus`) and a Sentry event. The
+ledger row keeps the preimage either way:
+`SELECT * FROM "WithdrawLinkAttempt" WHERE preimage IS NOT NULL`.
+
 ### Repeats
 
 The same invoice re-submitted while PENDING or PAID is answered from the row

@@ -2,22 +2,34 @@ import { prisma } from '@/lib/prisma'
 import { markPaid } from '@/lib/withdraw-links/lifecycle'
 import { msatsToSats, type PaymentSentEvent } from '../shared'
 
-/** The withdraw-link claim in flight from this wallet for this hash. */
+/**
+ * The withdraw-link claim this wallet dispatched for this hash, found through
+ * the hash ledger rather than the link's current claim: proof can arrive after
+ * the claim was released, and `markPaid` has to see it either way.
+ */
 export async function findClaim(event: PaymentSentEvent) {
   if (!event.payment.preimage) return null
-  return prisma.withdrawLink.findFirst({
-    where: {
-      walletId: event.walletId,
-      paymentHash: event.payment.paymentHash.toLowerCase(),
-      status: 'PENDING'
-    },
-    select: { id: true, userId: true, paymentHash: true, attempt: true }
+  const paymentHash = event.payment.paymentHash.toLowerCase()
+  const attempt = await prisma.withdrawLinkAttempt.findUnique({
+    where: { paymentHash },
+    select: {
+      attempt: true,
+      link: { select: { id: true, userId: true, walletId: true } }
+    }
   })
+  if (!attempt || attempt.link.walletId !== event.walletId) return null
+  return {
+    id: attempt.link.id,
+    userId: attempt.link.userId,
+    paymentHash,
+    attempt: attempt.attempt
+  }
 }
 
 /**
  * Settles the claim now instead of waiting for the next reconcile. `markPaid`
- * verifies the preimage and only moves a PENDING row.
+ * verifies the preimage, moves the PENDING row, and records proof that comes
+ * for a claim already released.
  */
 export async function settleFromPaymentSent(
   event: PaymentSentEvent,

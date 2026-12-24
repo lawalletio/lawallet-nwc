@@ -116,7 +116,10 @@ export async function claimWithdrawLink(
           id: link.id,
           status: 'ACTIVE',
           revokedAt: null,
-          expiresAt: { gt: now }
+          expiresAt: { gt: now },
+          // A released claim whose proof arrived late: the link is paid, even
+          // in the instant before its row says so.
+          attempts: { none: { preimage: { not: null } } }
         },
         data: {
           status: 'PENDING',

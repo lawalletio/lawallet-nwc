@@ -335,6 +335,19 @@ describe('claimWithdrawLink', () => {
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
+  it('refuses a link one of whose earlier claims is known to be paid', async () => {
+    const store = withdrawLinkStore()
+    store.paidAttempts.set('earlier-hash', {
+      preimage: 'earlier-preimage',
+      paidAt: new Date()
+    })
+    expect(
+      await reason(claimWithdrawLink(store.row, signedInvoice().bolt11))
+    ).toBe('ALREADY_CLAIMED')
+    expect(store.row).toMatchObject({ status: 'ACTIVE', attempt: 0 })
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
   it("an old attempt's late result can't settle or release a newer attempt", async () => {
     const store = withdrawLinkStore()
     const inv = signedInvoice()
