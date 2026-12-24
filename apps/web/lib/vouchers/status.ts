@@ -13,7 +13,7 @@ import type { VoucherStatus } from '@/lib/validation/schemas'
 import { ServiceUnavailableError } from '@/types/server/errors'
 import { voucherStatusFromService } from '@/lib/vouchers/transition'
 import { allowsInsecureServiceUrls, assertServiceUrl } from '@/lib/vouchers/url'
-import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { TIMED_OUT, waitAtMost } from '@/lib/wallet/payment-outcome'
 
 const TIMEOUT_MS = 10_000
 const MAX_RESPONSE_BYTES = 64 * 1024
@@ -203,18 +203,20 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
   }
 
   const family = isIP(normalized)
-  const addresses: SafeAddress[] = family
-    ? [{ address: normalized, family: family as 4 | 6 }]
-    : (
-        await withTimeout(
-          lookup(normalized, { all: true, verbatim: true }),
-          TIMEOUT_MS,
-          'Coupon service DNS lookup timed out'
-        )
-      ).map(item => ({
-        address: item.address,
-        family: item.family as 4 | 6
-      }))
+  // A name that fails to resolve is reported like one with no answers.
+  const answers = family
+    ? [{ address: normalized, family }]
+    : await waitAtMost(
+        lookup(normalized, { all: true, verbatim: true }).catch(() => []),
+        TIMEOUT_MS
+      )
+  if (answers === TIMED_OUT) {
+    throw new ServiceUnavailableError('Coupon service DNS lookup timed out')
+  }
+  const addresses: SafeAddress[] = answers.map(item => ({
+    address: item.address,
+    family: item.family as 4 | 6
+  }))
 
   if (addresses.length === 0) {
     throw new ServiceUnavailableError('Coupon service URL does not resolve')

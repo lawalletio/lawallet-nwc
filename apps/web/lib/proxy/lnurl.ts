@@ -369,15 +369,21 @@ export function pinnedRequest(
         lookup: createPinnedLookup(pinned)
       },
       response => {
+        const tooLarge = new Error(`${options.label} response is too large`)
+        // A peer that declares a large body and then stalls would otherwise
+        // hold the request until it times out.
+        if (Number(response.headers['content-length']) > options.maxBytes) {
+          response.destroy()
+          reject(tooLarge)
+          return
+        }
         const chunks: Buffer[] = []
         let size = 0
         response.on('data', (chunk: Buffer | Uint8Array | string) => {
           const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           size += bytes.length
           if (size > options.maxBytes) {
-            response.destroy(
-              new Error(`${options.label} response is too large`)
-            )
+            response.destroy(tooLarge)
             return
           }
           chunks.push(bytes)

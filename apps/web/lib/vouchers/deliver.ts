@@ -9,7 +9,7 @@ import { ServiceUnavailableError, ValidationError } from '@/types/server/errors'
 import { voucherTransferResponseSchema } from '@/lib/validation/schemas'
 import { allowsInsecureServiceUrls } from '@/lib/vouchers/url'
 import { isLocalHost } from '@/lib/public-url-utils'
-import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { TIMED_OUT, waitAtMost } from '@/lib/wallet/payment-outcome'
 
 const TIMEOUT_MS = 10_000
 const MAX_RESPONSE_BYTES = 32 * 1024
@@ -148,18 +148,20 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
   }
 
   const family = isIP(normalized)
-  const addresses: SafeAddress[] = family
-    ? [{ address: normalized, family: family as 4 | 6 }]
-    : (
-        await withTimeout(
-          lookup(normalized, { all: true, verbatim: true }),
-          TIMEOUT_MS,
-          'Recipient DNS lookup timed out'
-        )
-      ).map(item => ({
-        address: item.address,
-        family: item.family as 4 | 6
-      }))
+  // A name that fails to resolve is reported like one with no answers.
+  const answers = family
+    ? [{ address: normalized, family }]
+    : await waitAtMost(
+        lookup(normalized, { all: true, verbatim: true }).catch(() => []),
+        TIMEOUT_MS
+      )
+  if (answers === TIMED_OUT) {
+    throw new ServiceUnavailableError('Recipient DNS lookup timed out')
+  }
+  const addresses: SafeAddress[] = answers.map(item => ({
+    address: item.address,
+    family: item.family as 4 | 6
+  }))
 
   if (addresses.length === 0) {
     throw new ServiceUnavailableError('Recipient address does not resolve')

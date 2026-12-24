@@ -108,14 +108,14 @@ function resolveByName() {
 async function expectDnsTimeoutAt(
   pending: Promise<unknown>,
   ms: number,
-  message: string
+  error: { message: string; statusCode?: number }
 ) {
   let settled = false
   const rejected = expect(
     pending.finally(() => {
       settled = true
     })
-  ).rejects.toThrow(message)
+  ).rejects.toMatchObject(error)
   await vi.advanceTimersByTimeAsync(ms - 1)
   expect(settled).toBe(false)
   await vi.advanceTimersByTimeAsync(1)
@@ -165,6 +165,43 @@ describe('pinnedRequest', () => {
       )
     )
     expect(pinned).toBe('93.184.216.34')
+  })
+
+  it('refuses a declared length over the limit without waiting for the body', async () => {
+    const destroy = vi.fn()
+    requestMock.mockImplementation(
+      (_url: unknown, _opts: unknown, onResponse: (res: unknown) => void) => ({
+        once() {
+          return this
+        },
+        end() {
+          // Headers only: the body never arrives.
+          onResponse({
+            statusCode: 200,
+            headers: { 'content-length': '17' },
+            destroy,
+            on: () => {
+              throw new Error('the body must not be read')
+            }
+          })
+        }
+      })
+    )
+
+    await expect(
+      pinnedRequest(
+        new URL('https://public.example/x'),
+        { address: '93.184.216.34', family: 4 },
+        {
+          method: 'GET',
+          headers: {},
+          timeoutMs: 1000,
+          maxBytes: 16,
+          label: 'Peer'
+        }
+      )
+    ).rejects.toThrow('Peer response is too large')
+    expect(destroy).toHaveBeenCalled()
   })
 
   it('cuts a response off at the size limit', async () => {
@@ -238,7 +275,7 @@ describe('LUD-16 proxy destination', () => {
     await expectDnsTimeoutAt(
       fetchDestinationMetadata('alice@slow.example'),
       7_000,
-      'Destination DNS lookup timed out'
+      { message: 'Destination DNS lookup timed out' }
     )
   })
 })
@@ -330,8 +367,19 @@ describe('voucher delivery', () => {
     await expectDnsTimeoutAt(
       deliverVoucher({ ...input, address: 'alice@slow.example' }),
       10_000,
-      'Recipient DNS lookup timed out'
+      { message: 'Recipient DNS lookup timed out', statusCode: 503 }
     )
+  })
+
+  it('reports a name that does not resolve as unavailable', async () => {
+    lookupMock.mockRejectedValue(new Error('getaddrinfo ENOTFOUND'))
+
+    await expect(
+      deliverVoucher({ ...input, address: 'alice@nowhere.example' })
+    ).rejects.toMatchObject({
+      message: 'Recipient address does not resolve',
+      statusCode: 503
+    })
   })
 })
 
@@ -406,7 +454,21 @@ describe('coupon service', () => {
         nonce: 'nonce'
       }),
       10_000,
-      'Coupon service DNS lookup timed out'
+      { message: 'Coupon service DNS lookup timed out', statusCode: 503 }
     )
+  })
+
+  it('reports a name that does not resolve as unavailable', async () => {
+    lookupMock.mockRejectedValue(new Error('getaddrinfo ENOTFOUND'))
+
+    await expect(
+      fetchVoucherStatus({
+        claimUrl: 'https://nowhere.example/claim',
+        nonce: 'nonce'
+      })
+    ).rejects.toMatchObject({
+      message: 'Coupon service URL does not resolve',
+      statusCode: 503
+    })
   })
 })
