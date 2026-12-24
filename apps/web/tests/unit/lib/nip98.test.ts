@@ -159,11 +159,13 @@ describe('validateNip98', () => {
   })
 
   it('throws when event data is empty', async () => {
+    // A real Request trims header values, so the scheme arrives without its
+    // trailing space and the empty token is refused one check earlier.
     const request = new Request('http://localhost/api/test', {
       headers: { Authorization: 'Nostr ' }
     })
     await expect(validateNip98(request)).rejects.toThrow(
-      'Event data is required'
+      'Authorization header must start with "Nostr "'
     )
   })
 
@@ -347,15 +349,12 @@ describe('validateNip98', () => {
       '10.0.0.5:2288',
       '172.20.0.3:2288',
       'localhost:2288'
-    ])(
-      'accepts a token signed for %s when enabled',
-      async host => {
-        vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
-        await expect(
-          signInAt(`http://${host}/api/jwt`, host)
-        ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
-      }
-    )
+    ])('accepts a token signed for %s when enabled', async host => {
+      vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+      await expect(
+        signInAt(`http://${host}/api/jwt`, host)
+      ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
+    })
 
     it('still accepts the configured endpoint when enabled', async () => {
       vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')

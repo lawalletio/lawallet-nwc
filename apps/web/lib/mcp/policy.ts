@@ -55,8 +55,6 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'auth.qrJwt.revoke': exclude(
     'revokes a device JWT; credential management stays with the signed-in admin'
   ),
-  'auth.protected.get': exclude(TOKEN_PLUMBING),
-  'auth.protected.post': exclude(TOKEN_PLUMBING),
 
   // Passkeys
   'passkey.registration.options': exclude(WEBAUTHN),

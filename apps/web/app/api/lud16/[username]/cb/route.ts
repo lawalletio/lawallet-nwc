@@ -7,6 +7,7 @@ import {
   publicActionOptions,
   withPublicActionCors
 } from '@/lib/public-cors'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { withSelfCallDepth } from '@/lib/proxy/self-call'
 import pay from './actions/pay'
 import voucher from './actions/voucher'
@@ -40,6 +41,10 @@ export const GET = withSelfCallDepth(
 export const POST = withErrorHandling(
   withPublicActionCors(async (req: NextRequest, { params }: Ctx) => {
     const { username } = await params
+
+    // Before the body is parsed: this route is public, and the dispatch below
+    // reads all of it.
+    await checkRequestLimits(req, 'json')
 
     // Read the action without consuming the body the handler needs. Cloning is
     // cheaper than threading a parsed object through every signature, and it
