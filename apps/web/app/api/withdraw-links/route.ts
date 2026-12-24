@@ -8,7 +8,7 @@ import {
   pageQuerySchema
 } from '@/lib/validation/schemas'
 import { createWithdrawLink } from '@/lib/withdraw-links/manage'
-import { requireAccountId } from '@/lib/withdraw-links/owner'
+import { requireUserId } from '@/lib/auth/account'
 import { reconcilePending } from '@/lib/withdraw-links/reconcile'
 import { toOwnerDto } from '@/lib/withdraw-links/status'
 import { withErrorHandling } from '@/types/server/error-handler'
@@ -25,7 +25,7 @@ export const dynamic = 'force-dynamic'
  * only that page's PENDING claims are reconciled.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  const userId = await requireAccountId(request)
+  const userId = await requireUserId(request)
   const { limit, cursor } = validateQuery(request.url, pageQuerySchema)
 
   const rows = await prisma.withdrawLink.findMany({
@@ -53,7 +53,7 @@ export const GET = withErrorHandling(async (request: Request) => {
  */
 export const POST = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
-  const userId = await requireAccountId(request)
+  const userId = await requireUserId(request)
   const input = await validateBody(request, createWithdrawLinkSchema)
   const link = await createWithdrawLink(
     userId,

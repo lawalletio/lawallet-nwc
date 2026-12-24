@@ -21,7 +21,10 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
   RateLimitPresets: { public: {}, sensitive: {} }
 }))
 vi.mock('@/lib/auth/unified-auth', () => ({ authenticate: vi.fn() }))
-vi.mock('@/lib/auth/account', () => ({ resolveAccountByPubkey: vi.fn() }))
+vi.mock('@/lib/auth/account', () => ({
+  resolveAccountByPubkey: vi.fn(),
+  requireUserId: vi.fn()
+}))
 vi.mock('@/lib/events/event-bus', () => ({ eventBus: { emit: vi.fn() } }))
 vi.mock('@/lib/activity-log', () => ({
   ActivityEvent: {},
@@ -36,7 +39,7 @@ import {
 } from '@/app/api/wallet/vouchers/[id]/route'
 import { POST as Refresh } from '@/app/api/wallet/vouchers/[id]/refresh/route'
 import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId, resolveAccountByPubkey } from '@/lib/auth/account'
 import { fetchVoucherStatus } from '@/lib/vouchers/status'
 
 const pubkey = 'a'.repeat(64)
@@ -48,6 +51,7 @@ function mockAuth() {
     method: 'jwt'
   })
   vi.mocked(resolveAccountByPubkey).mockResolvedValue({ id: 'user-1' } as any)
+  vi.mocked(requireUserId).mockResolvedValue('user-1')
 }
 
 function voucherRow(overrides: Partial<any> = {}) {

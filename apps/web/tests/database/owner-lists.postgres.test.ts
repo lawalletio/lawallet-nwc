@@ -30,8 +30,7 @@ vi.mock('@/lib/auth/unified-auth', () => ({
   authenticate: vi.fn(async () => ({ pubkey: 'f'.repeat(64) }))
 }))
 vi.mock('@/lib/auth/account', () => ({
-  resolveAccountId: vi.fn(async () => mocks.userId),
-  resolveAccountByPubkey: vi.fn(async () => ({ id: mocks.userId }))
+  requireUserId: vi.fn(async () => mocks.userId)
 }))
 
 const tag = `olist${randomUUID().replace(/-/g, '').slice(0, 12)}`

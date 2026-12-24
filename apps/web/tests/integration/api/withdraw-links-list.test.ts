@@ -18,8 +18,8 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
   rateLimit: vi.fn(),
   RateLimitPresets: { withdrawLink: {} }
 }))
-vi.mock('@/lib/withdraw-links/owner', () => ({
-  requireAccountId: vi.fn(async () => 'owner-user')
+vi.mock('@/lib/auth/account', () => ({
+  requireUserId: vi.fn(async () => 'owner-user')
 }))
 vi.mock('@/lib/withdraw-links/manage', () => ({ createWithdrawLink: vi.fn() }))
 vi.mock('@/lib/withdraw-links/reconcile', () => ({
