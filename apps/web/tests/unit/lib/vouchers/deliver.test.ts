@@ -200,9 +200,9 @@ describe('deliverVoucher', () => {
       )
     )
 
-    await expect(deliverVoucher(voucher)).rejects.toThrow(
-      'Recipient response is too large'
-    )
+    await expect(deliverVoucher(voucher)).rejects.toMatchObject({
+      statusCode: 503
+    })
   })
 
   it('fails with 503 when the recipient host does not resolve', async () => {

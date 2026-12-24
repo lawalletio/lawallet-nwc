@@ -148,9 +148,7 @@ describe('fetchVoucherStatus', () => {
       HttpResponse.json({ status: 'claimed', padding: 'x'.repeat(70_000) })
     )
 
-    await expect(check()).rejects.toThrow(
-      'Coupon service response is too large'
-    )
+    await expect(check()).rejects.toMatchObject({ statusCode: 503 })
   })
 
   it.each([
@@ -351,37 +349,29 @@ describe('POST /api/wallet/vouchers/[id]/refresh against a misbehaving service',
     expect(prismaMock.voucher.updateMany).not.toHaveBeenCalled()
   })
 
-  // Correct behaviour: 503 like every other upstream failure. Today the
-  // oversized-body error is an untyped Error, so the route answers 500.
-  it.fails(
-    'answers 503 when the service answer is larger than 64 KB',
-    async () => {
-      service(() =>
-        HttpResponse.json({ status: 'claimed', padding: 'x'.repeat(70_000) })
-      )
+  it('answers 503 when the service answer is larger than 64 KB', async () => {
+    service(() =>
+      HttpResponse.json({ status: 'claimed', padding: 'x'.repeat(70_000) })
+    )
 
-      const res = await refresh()
+    const res = await refresh()
 
-      expect(res.status).toBe(503)
-    }
-  )
+    expect(res.status).toBe(503)
+    expect(prismaMock.voucher.updateMany).not.toHaveBeenCalled()
+  })
 
-  // Correct behaviour: 503. Today the raw DNS error escapes and the route
-  // answers 500.
-  it.fails(
-    'answers 503 when the service hostname cannot be looked up',
-    async () => {
-      lookup.mockRejectedValue(
-        Object.assign(new Error('getaddrinfo ENOTFOUND coupons.example'), {
-          code: 'ENOTFOUND'
-        })
-      )
+  it('answers 503 when the service hostname cannot be looked up', async () => {
+    lookup.mockRejectedValue(
+      Object.assign(new Error('getaddrinfo ENOTFOUND coupons.example'), {
+        code: 'ENOTFOUND'
+      })
+    )
 
-      const res = await refresh()
+    const res = await refresh()
 
-      expect(res.status).toBe(503)
-    }
-  )
+    expect(res.status).toBe(503)
+    expect(prismaMock.voucher.updateMany).not.toHaveBeenCalled()
+  })
 
   it('keeps the stored status, and only notes the check, when the service reports an unknown one', async () => {
     service(() =>
