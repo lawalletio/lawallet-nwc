@@ -140,10 +140,13 @@ describe('custodied keys at boot', () => {
     })
   })
 
-  it('says nothing when every key is under KEY_VAULT_SECRET', async () => {
+  it('says so when none is left under JWT_SECRET', async () => {
     stored({ userId: USER, ciphertext: encryptNsec(KEY, USER) })
     await reportManagedKeys()
     expect(logger.warn).not.toHaveBeenCalled()
+    expect(logger.info).toHaveBeenCalledWith(
+      'key_vault: no custodied key depends on JWT_SECRET'
+    )
   })
 
   it.each([
@@ -154,6 +157,7 @@ describe('custodied keys at boot', () => {
     secrets.keyVault = keyVault
     await reportManagedKeys()
     expect(logger.warn).toHaveBeenCalledOnce()
+    expect(logger.info).not.toHaveBeenCalled()
     expect(logger.warn).toHaveBeenCalledWith(
       { count: 1, keyVaultSecretSet: !!keyVault },
       expect.stringContaining(message)
@@ -165,6 +169,7 @@ describe('custodied keys at boot', () => {
     secrets.jwt = 'a-rotated-jwt-secret-0123456789abcdef0123456789'
     await reportManagedKeys()
     expect(logger.warn).toHaveBeenCalledOnce()
+    expect(logger.info).not.toHaveBeenCalled()
     expect(logger.warn).toHaveBeenCalledWith(
       { count: 1, keyVaultSecretSet: true },
       expect.stringContaining('put the earlier value back')

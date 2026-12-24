@@ -69,8 +69,8 @@ export async function countManagedKeys(): Promise<{
 }
 
 /**
- * Says at boot when custodied keys still depend on `JWT_SECRET`, and when some
- * cannot be opened at all. Never throws.
+ * Says at boot whether custodied keys still depend on `JWT_SECRET`, and when
+ * some cannot be opened at all. Never throws.
  */
 export async function reportManagedKeys(): Promise<void> {
   try {
@@ -83,6 +83,9 @@ export async function reportManagedKeys(): Promise<void> {
           ? 'key_vault: custodied keys are still sealed under JWT_SECRET. Each is re-sealed under KEY_VAULT_SECRET the next time it is opened; changing JWT_SECRET before that loses it.'
           : 'key_vault: custodied keys are sealed under JWT_SECRET. Set KEY_VAULT_SECRET before ever changing JWT_SECRET, or they are lost.'
       )
+    }
+    if (keyVaultSecretSet && underJwtSecret + unreadable === 0) {
+      logger.info('key_vault: no custodied key depends on JWT_SECRET')
     }
     if (unreadable > 0) {
       logger.warn(
