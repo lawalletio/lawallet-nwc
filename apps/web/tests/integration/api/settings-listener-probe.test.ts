@@ -112,7 +112,7 @@ describe('POST /api/settings/listener-probe', () => {
       })
     )
     expect(res.status).toBe(413)
-    expect(authenticateSettingsWriteRequest).not.toHaveBeenCalled()
+    expect(authenticateWithPermission).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
