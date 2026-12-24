@@ -28,12 +28,15 @@ describe('proxy LNURL network safety', () => {
     ['::7f00:1', true],
     ['::ffff:7f00:1', true],
     ['::ffff:10.0.0.5', true],
-    ['::ffff:1.1.1.1', false],
+    // Mapped is refused whole: no resolver answers a name with it.
+    ['::ffff:1.1.1.1', true],
+    ['::ffff:0:7f00:1', true],
     // NAT64: the well-known prefix is judged by the IPv4 address it carries.
     ['64:ff9b::a9fe:a9fe', true],
     ['64:ff9b::10.0.0.5', true],
     ['64:ff9b::101:101', false],
     ['64:ff9b:1::101:101', true],
+    ['64:ff9b:2::101:101', true],
     // 6to4 carries the IPv4 address right after the prefix.
     ['2002:a00:5::1', true],
     ['2002:c0a8:101::1', true],
@@ -42,6 +45,11 @@ describe('proxy LNURL network safety', () => {
     ['2001:0:a00:5::fefe:fefe', true],
     ['2001:0:101:101::f5ff:fffa', true],
     ['2001:0:101:101::fefe:fefe', false],
+    // ISATAP: the interface id carries it, under any prefix.
+    ['::5efe:10.0.0.5', true],
+    ['2606:4700::5efe:10.0.0.5', true],
+    ['2606:4700::200:5efe:10.0.0.5', true],
+    ['2606:4700::5efe:1.1.1.1', false],
     // Site-local and documentation IPv6.
     ['fec0::1', true],
     ['2001:db8::1', true],
@@ -50,10 +58,39 @@ describe('proxy LNURL network safety', () => {
     ['2606:4700:4700::1111', false],
     ['2001:4860:4860::8888', false],
     ['93.184.216.34', false],
-    // Ranges a relay or carrier keeps for itself.
+    // One address per remaining IPv4 range.
+    ['0.1.2.3', true],
+    ['10.2.3.4', true],
+    ['100.64.1.2', true],
+    ['127.0.0.2', true],
+    ['168.63.129.16', true],
+    ['168.63.129.17', false],
+    ['169.254.1.2', true],
+    ['172.16.0.1', true],
+    ['172.31.255.254', true],
+    ['172.32.0.1', false],
     ['192.0.0.5', true],
+    ['192.88.99.1', true],
+    ['192.168.1.2', true],
     ['198.19.255.254', true],
+    ['224.0.0.1', true],
+    // IPv6 outside global unicast, special use or simply unassigned.
+    ['::', true],
+    ['::1', true],
+    ['1::1', true],
+    ['100::1', true],
+    ['200::1', true],
+    ['4000::1', true],
+    ['5f00::1', true],
+    ['fc00::1', true],
     ['fdaa::3', true],
+    ['fe80::1', true],
+    ['fe80::1%en0', true],
+    ['ff02::1', true],
+    // Special blocks inside global unicast.
+    ['2001:2::1', true],
+    ['2001:10::1', true],
+    ['2001:20::1', true],
     // Anything that is not an address is refused, not waved through.
     ['not-an-address', true],
     ['', true]

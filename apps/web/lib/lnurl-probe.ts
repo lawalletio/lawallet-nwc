@@ -6,6 +6,7 @@ import {
 } from '@/lib/proxy/lnurl'
 import { resolveSelfOrigin } from '@/lib/proxy/local-destination'
 import { selfCallHeaders } from '@/lib/proxy/self-call'
+import { logger } from '@/lib/logger'
 
 /**
  * LUD-16 / LUD-21 helpers shared by the invoice route and the settings probe.
@@ -198,8 +199,7 @@ function delay(ms: number): Promise<void> {
  * used to abort the whole paid-registration flow, leaving the user stuck on
  * the 402 with no way to pay.
  *
- * Only the last attempt's failure is surfaced, so error messages stay the same
- * shape callers already match on.
+ * Only the last attempt's failure is surfaced.
  */
 async function fetchWithRetry(
   url: string,
@@ -237,8 +237,22 @@ function splitLightningAddress(lightningAddress: string): {
   return { username, domain }
 }
 
+/** Only messages written here reach the caller, never a runtime error's. */
 function probeFailureMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback
+  return err instanceof ValidationError ? err.message : fallback
+}
+
+/**
+ * The remote side picks the host and port of the next request, so the caller
+ * is told only that no answer came: the same words whatever the reason. The
+ * reason goes to the log.
+ */
+function unreachable(what: string, url: string, err: unknown): ValidationError {
+  logger.warn(
+    { err, host: URL.canParse(url) ? new URL(url).host : undefined },
+    `${what} request failed`
+  )
+  return new ValidationError(`${what} is not reachable`)
 }
 
 function assertSendableRange(metadata: Lud16Metadata): void {
@@ -278,9 +292,7 @@ export async function fetchLud16Metadata(
   try {
     res = await fetchWithRetry(metadataUrl, options)
   } catch (err) {
-    throw new ValidationError(
-      `Lightning address is not reachable (${err instanceof Error ? err.message : 'network error'})`
-    )
+    throw unreachable('Lightning address', metadataUrl, err)
   }
 
   if (!res.ok) {
@@ -368,9 +380,7 @@ export async function callLud16Callback(
   try {
     res = await fetchWithRetry(url, fetchOptions)
   } catch (err) {
-    throw new ValidationError(
-      `Lightning address callback failed (${err instanceof Error ? err.message : 'network error'})`
-    )
+    throw unreachable('Lightning address callback', url, err)
   }
   if (!res.ok) {
     // LNURL providers explain themselves in the body even on a non-2xx

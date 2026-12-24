@@ -6,6 +6,7 @@ import {
   probeLud21Support,
   resolveInvoice
 } from '@/lib/lnurl-probe'
+import { logger } from '@/lib/logger'
 
 const { lookupMock, requestMock, selfOriginMock } = vi.hoisted(() => ({
   lookupMock: vi.fn(),
@@ -26,6 +27,9 @@ vi.mock('node:https', async importOriginal => {
     default: { ...actual, request: requestMock }
   }
 })
+vi.mock('@/lib/logger', async () =>
+  (await import('@/tests/helpers/module-mocks')).loggerMock()
+)
 vi.mock('@/lib/proxy/local-destination', () => ({
   resolveSelfOrigin: selfOriginMock
 }))
@@ -46,6 +50,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
 })
+
+const UNREACHABLE = /^Lightning address is not reachable$/
+const CALLBACK_UNREACHABLE = /^Lightning address callback is not reachable$/
+
+/** Why the last request failed. Only the log says it. */
+function loggedReason(): string {
+  const [fields] = vi.mocked(logger.warn).mock.lastCall as unknown as [
+    { err: Error }
+  ]
+  return fields.err.message
+}
 
 function mockFetchSequence(handlers: Array<() => Partial<Response>>) {
   let i = 0
@@ -309,7 +324,8 @@ describe('resolveInvoice', () => {
 
     await expect(
       resolveInvoice('admin@example.com', 21, 'LaWallet address: alice')
-    ).rejects.toThrow(/callback failed/i)
+    ).rejects.toThrow(CALLBACK_UNREACHABLE)
+    expect(loggedReason()).toMatch(/aborted/)
   })
 
   it('does not retry a provider verdict (HTTP 400)', async () => {
@@ -376,8 +392,9 @@ describe('SSRF guard', () => {
       const fetchMock = stubFetch()
 
       await expect(probeLud21Support('admin@evil.example', 21)).rejects.toThrow(
-        /private network/i
+        UNREACHABLE
       )
+      expect(loggedReason()).toMatch(/private network/i)
       expect(fetchMock).not.toHaveBeenCalled()
     }
   )
@@ -390,7 +407,8 @@ describe('SSRF guard', () => {
     )
 
     expect(result.canSave).toBe(false)
-    expect(result.checks.lud16.message).toMatch(/private network/i)
+    expect(result.checks.lud16.message).toMatch(UNREACHABLE)
+    expect(loggedReason()).toMatch(/private network/i)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(lookupMock).not.toHaveBeenCalled()
   })
@@ -429,8 +447,72 @@ describe('SSRF guard', () => {
 
     await expect(
       resolveInvoice('admin@example.com', 21, 'probe')
-    ).rejects.toThrow(/callback failed.*private network/i)
+    ).rejects.toThrow(CALLBACK_UNREACHABLE)
+    expect(loggedReason()).toMatch(/private network/i)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  // The callback's host and port come from the other server: an answer that
+  // varied with the reason would describe whatever is listening there.
+  it('says the same thing whatever stopped the callback, and logs which', async () => {
+    const refusedBySocket = (message: string) => () => {
+      const request = {
+        once: (event: string, handler: (error: Error) => void) => {
+          if (event === 'error') queueMicrotask(() => handler(Error(message)))
+          return request
+        },
+        end: () => {}
+      }
+      return request
+    }
+    const reasons: Array<[string, () => void]> = [
+      ...[
+        'connect ECONNREFUSED 93.184.216.35:8080',
+        'write EPROTO 80:SSL routines:wrong version number',
+        "Host: x. is not in the cert's altnames: DNS:other.example",
+        'The operation was aborted due to timeout'
+      ].map((message): [string, () => void] => [
+        message,
+        () => requestMock.mockImplementationOnce(refusedBySocket(message))
+      ]),
+      [
+        'Destination LNURL resolves to a private network',
+        () => lookupMock.mockResolvedValueOnce([{ address: '10.0.0.5' }])
+      ],
+      [
+        'getaddrinfo ENOTFOUND pay.example.com',
+        () =>
+          lookupMock.mockRejectedValueOnce(
+            new Error('getaddrinfo ENOTFOUND pay.example.com')
+          )
+      ]
+    ]
+
+    const answers: string[] = []
+    for (const [reason, arrange] of reasons) {
+      // The metadata request succeeds; the next one meets the failure.
+      stubFetch(async () => {
+        arrange()
+        return payRequest('https://pay.example.com:8080/cb') as any
+      })
+      const { checks } =
+        await probeLightningAddressCapabilities('admin@example.com')
+      expect(checks.lud16.ok).toBe(true)
+      expect(loggedReason()).toBe(reason)
+      answers.push(checks.lud21.message)
+    }
+
+    expect(new Set(answers)).toEqual(
+      new Set(['Lightning address callback is not reachable'])
+    )
+  })
+
+  it('does not repeat a body it could not parse', async () => {
+    stubFetch(async () => ({ ok: true, text: async () => '<p>inside</p>' }))
+
+    const { checks } =
+      await probeLightningAddressCapabilities('admin@example.com')
+    expect(checks.lud16.message).toBe('LUD-16 metadata could not be resolved')
   })
 
   it('refuses a plain-HTTP callback', async () => {
@@ -439,8 +521,9 @@ describe('SSRF guard', () => {
     )
 
     await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
-      /must use HTTPS/i
+      CALLBACK_UNREACHABLE
     )
+    expect(loggedReason()).toMatch(/must use HTTPS/i)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
@@ -460,8 +543,9 @@ describe('SSRF guard', () => {
     )
 
     await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
-      /private network/i
+      UNREACHABLE
     )
+    expect(loggedReason()).toMatch(/private network/i)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
@@ -475,7 +559,8 @@ describe('SSRF guard', () => {
 
     await expect(
       resolveInvoice('admin@example.com', 21, 'probe')
-    ).rejects.toThrow(/private network/i)
+    ).rejects.toThrow(CALLBACK_UNREACHABLE)
+    expect(loggedReason()).toMatch(/private network/i)
     const internalLookups = lookupMock.mock.calls.filter(
       ([host]) => host === 'internal.example'
     )
@@ -493,8 +578,9 @@ describe('SSRF guard', () => {
     )
 
     await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
-      /Too many redirects/
+      UNREACHABLE
     )
+    expect(loggedReason()).toMatch(/Too many redirects/)
     // Initial request + MAX_REDIRECTS (3) follow-ups.
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
@@ -572,8 +658,9 @@ describe('SSRF guard', () => {
     )
 
     await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
-      /must use HTTPS/i
+      CALLBACK_UNREACHABLE
     )
+    expect(loggedReason()).toMatch(/must use HTTPS/i)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

@@ -24,9 +24,12 @@ for (const [network, prefix] of [
   ['100.64.0.0', 10],
   ['127.0.0.0', 8],
   ['169.254.0.0', 16],
+  // Azure's platform endpoint: a public number, answered inside the host.
+  ['168.63.129.16', 32],
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
   ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
   ['198.51.100.0', 24],
@@ -36,16 +39,16 @@ for (const [network, prefix] of [
 ] as const) {
   blockedNetworks.addSubnet(network, prefix, 'ipv4')
 }
+// IPv6 is the other way round: only global unicast, and the well-known NAT64
+// prefix an IPv6-only network reaches IPv4 hosts through, is public at all.
+const publicIpv6 = new BlockList()
+publicIpv6.addSubnet('2000::', 3, 'ipv6')
+publicIpv6.addSubnet('64:ff9b::', 96, 'ipv6')
+// Inside global unicast: benchmarking, ORCHID (two) and documentation (two).
 for (const [network, prefix] of [
-  ['::', 128],
-  ['::1', 128],
-  // Local-use NAT64: where it embeds the IPv4 address depends on the
-  // operator's prefix length, and it is not reachable from outside anyway.
-  ['64:ff9b:1::', 48],
-  ['fc00::', 7],
-  ['fe80::', 10],
-  ['fec0::', 10],
-  ['ff00::', 8],
+  ['2001:2::', 48],
+  ['2001:10::', 28],
+  ['2001:20::', 28],
   ['2001:db8::', 32],
   ['3fff::', 20]
 ] as const) {
@@ -374,7 +377,8 @@ export function pinnedRequest(
       url,
       {
         method: options.method,
-        headers: options.headers,
+        // The body is taken as it arrives, so it must not be compressed.
+        headers: { 'accept-encoding': 'identity', ...options.headers },
         signal: AbortSignal.timeout(options.timeoutMs),
         lookup: createPinnedLookup(pinned),
         // The shared agent keeps sockets by hostname: a request pinned to a
@@ -412,6 +416,11 @@ export function pinnedRequest(
       }
     )
     request.once('error', reject)
+    // A `101` ends the request with neither a response nor an error, and stops
+    // the timeout with it. After a normal answer this changes nothing.
+    request.once('close', () =>
+      reject(new Error(`${options.label} closed without a response`))
+    )
     request.end(options.body)
   })
 }
@@ -476,28 +485,26 @@ function normalizeHostname(raw: string): string {
 export function isPrivateNetworkAddress(raw: string): boolean {
   const ip = raw.toLowerCase()
   if (isIP(ip) === 4) return blockedNetworks.check(ip, 'ipv4')
-  // Not an address at all: never something to connect to.
-  if (isIP(ip) !== 6) return true
+  // Not an address at all, or one that only means something on this host
+  // (`fe80::1%en0`): never something to connect to.
+  if (isIP(ip) !== 6 || ip.includes('%')) return true
   return (
+    !publicIpv6.check(ip, 'ipv6') ||
     blockedNetworks.check(ip, 'ipv6') ||
     embeddedIpv4(ip).some(v4 => blockedNetworks.check(v4, 'ipv4'))
   )
 }
 
 /**
- * The IPv4 addresses an IPv6 address stands for. A translator or tunnel
+ * The IPv4 addresses a public IPv6 address stands for. A translator or tunnel
  * delivers the packet to that IPv4 address, so it has to pass the IPv4 rules.
  */
 function embeddedIpv4(ip: string): string[] {
-  let host: string
-  try {
-    // The URL parser writes every form, dotted quads included, as hextets.
-    host = new URL(`http://[${ip}]`).hostname.slice(1, -1)
-  } catch {
-    return []
-  }
-  const [head, tail] = host.split('::')
-  const left = head ? head.split(':') : []
+  // The URL parser writes every form, dotted quads included, as hextets.
+  const [head, tail] = new URL(`http://[${ip}]`).hostname
+    .slice(1, -1)
+    .split('::')
+  const left = head.split(':')
   const right = tail ? tail.split(':') : []
   const zeros = tail === undefined ? 0 : 8 - left.length - right.length
   const g = [...left, ...Array(zeros).fill('0'), ...right].map(part =>
@@ -506,18 +513,18 @@ function embeddedIpv4(ip: string): string[] {
   const v4 = (hi: number, lo: number) =>
     [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff].join('.')
 
-  const leadingZeros = g.slice(0, 5).every(part => part === 0)
-  // IPv4-compatible (::a.b.c.d) and IPv4-mapped (::ffff:a.b.c.d).
-  if (leadingZeros && (g[5] === 0 || g[5] === 0xffff)) return [v4(g[6], g[7])]
-  // NAT64 well-known prefix, 64:ff9b::/96.
-  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every(p => p === 0)) {
-    return [v4(g[6], g[7])]
-  }
-  // 6to4, 2002::/16: the IPv4 address follows the prefix.
-  if (g[0] === 0x2002) return [v4(g[1], g[2])]
+  const found: string[] = []
+  // NAT64, 64:ff9b::/96: the last 32 bits.
+  if (g[0] === 0x64) found.push(v4(g[6], g[7]))
+  // 6to4, 2002::/16: right after the prefix.
+  if (g[0] === 0x2002) found.push(v4(g[1], g[2]))
   // Teredo, 2001::/32: the server, then the client with its bits flipped.
   if (g[0] === 0x2001 && g[1] === 0) {
-    return [v4(g[2], g[3]), v4(g[6] ^ 0xffff, g[7] ^ 0xffff)]
+    found.push(v4(g[2], g[3]), v4(g[6] ^ 0xffff, g[7] ^ 0xffff))
   }
-  return []
+  // ISATAP, an interface id of [02]00:5efe:a.b.c.d under any prefix.
+  if ((g[4] === 0 || g[4] === 0x200) && g[5] === 0x5efe) {
+    found.push(v4(g[6], g[7]))
+  }
+  return found
 }

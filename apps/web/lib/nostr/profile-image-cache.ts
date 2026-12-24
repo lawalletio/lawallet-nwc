@@ -212,6 +212,9 @@ function parseImageUrl(rawUrl: string, base?: URL): URL {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Only http(s) image URLs can be cached')
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('Image URLs must not contain credentials')
+  }
 
   const hostname = parsed.hostname.toLowerCase()
   if (

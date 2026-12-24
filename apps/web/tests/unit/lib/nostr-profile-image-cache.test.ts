@@ -213,6 +213,26 @@ describe('precacheProfileImage', () => {
     expect(recorded().cachePath).toBeNull()
   })
 
+  it('stops at a redirect to a private address written as an IP', async () => {
+    answer(redirectTo('http://10.0.0.5/secret.png'))
+    await precache()
+
+    expect(requestMock).toHaveBeenCalledTimes(1)
+    expect(recorded().lastError).toContain('Private image hosts')
+  })
+
+  it('refuses a URL with credentials, also as a redirect', async () => {
+    await precache('https://user:pass@images.example/a.png')
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded().lastError).toContain('must not contain credentials')
+
+    vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockClear()
+    answer(redirectTo('https://user@cdn.example/a.png'))
+    await precache()
+    expect(requestMock).toHaveBeenCalledTimes(1)
+    expect(recorded().lastError).toContain('must not contain credentials')
+  })
+
   it('stops at a redirect to a local name or another scheme', async () => {
     answer(redirectTo('http://localhost:5432/'))
     await precache()
