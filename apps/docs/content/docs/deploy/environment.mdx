@@ -183,6 +183,17 @@ accepts its `android:apk-key-hash:` origin during passkey registration.
   anyone take over passkey accounts.
 </Callout>
 
+## Native iOS wallet (optional)
+
+Lets a native iOS wallet use this domain's passkeys and open
+`/wallet/activate/*` links in the app.
+
+| Variable        | Service | Required when | Purpose                                                                                                 |
+| --------------- | ------- | ------------- | ------------------------------------------------------------------------------------------------------- |
+| `APPLE_APP_IDS` | Web     | iOS wallet    | Comma-separated Apple app IDs (`TEAMID.bundle.id`) served in `/.well-known/apple-app-site-association`. |
+
+Unset, that path returns `404`.
+
 ## Vault secrets are not rotatable
 
 `KEY_VAULT_SECRET` and `NWC_VAULT_SECRET` each have exactly one value, and it
@@ -192,12 +203,12 @@ fallback: changing either one makes the existing ciphertext unreadable.
 Back both up and keep them stable. Recovery from a changed secret is per
 credential, not automatic:
 
-| Credential                 | If the secret changed                                           |
-| -------------------------- | --------------------------------------------------------------- |
-| Custodied Nostr keys       | Unrecoverable. Affected passkey users lose that Nostr identity. |
-| RemoteWallet NWC URI       | The owner reconnects the wallet.                                |
-| Proxy NWC URI              | Re-enter it in Admin → Settings → NWC Services.                 |
-| NIP-57 receipt signer nsec | Re-enter it, or let startup issue a new one (see below).        |
+| Credential                 | If the secret changed                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Custodied Nostr keys       | Unrecoverable. Affected email-login users lose that Nostr identity, unless they copied the key. Passkey keys are derived on the device and are not affected. |
+| RemoteWallet NWC URI       | The owner reconnects the wallet.                                                                                                                             |
+| Proxy NWC URI              | Re-enter it in Admin → Settings → NWC Services.                                                                                                              |
+| NIP-57 receipt signer nsec | Re-enter it, or let startup issue a new one (see below).                                                                                                     |
 
 Do not change or remove proxy credentials while non-completed proxy payments
 exist.

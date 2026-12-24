@@ -1,0 +1,128 @@
+---
+title: 'Card activation'
+description: 'Hand a BoltCard to a member with a one-time activation link or QR. How an operator issues it, what the member does, what the claim changes, and the optional bonuses.'
+---
+
+A card that exists on the instance is handed to a member with an **activation
+link**, shown as a QR. The member opens it in the wallet, signs in or creates
+an account, and claims the card. The claim makes them the card's holder and
+binds a wallet to fund it.
+
+This guide starts from a card that is already written and listed under
+**Cards** in the admin dashboard.
+
+## Prerequisites
+
+- The **`cards:write`** permission to issue a link. The OPERATOR and ADMIN
+  roles have it.
+- The instance's public URL set in the `endpoint` setting. The link points at
+  that URL, not at the lightning address domain. With no `endpoint`, the link
+  is built from the request's host.
+- For a member with no wallet: a reachable LNCurl server, so the claim can
+  create one. See [What the claim does](#what-the-claim-does).
+
+No environment variable is specific to card activation.
+
+## Issue an activation link
+
+1. Open **Cards** and select the card (`/admin/cards/<id>`).
+2. In the **Activation** panel, click **Activation URL**.
+3. The **Activate card** dialog creates a link and shows it as a QR, with
+   **Copy**, **Open** and **Print**.
+4. Give the QR or the link to the cardholder.
+
+The link has the form `https://<instance>/wallet/activate/<token>`.
+
+Things to know:
+
+- **Each new link revokes the previous one.** Opening the dialog, or clicking
+  **Regenerate**, creates a fresh link, so only the most recent QR works. Do
+  not reopen the dialog after you have printed a QR you still intend to use.
+- Links created in the dashboard are single-use and do not expire.
+- The panel is disabled for a blocked card (one whose reset keys were
+  exported). A blocked card cannot be activated again.
+- A card that already has a holder can get a new link. Claiming it moves the
+  card to the new holder.
+
+### From the API
+
+`POST /api/cards/<id>/activation-tokens` creates a link. The body accepts an
+optional `expiresIn` such as `24h` or `7d`. `qrKind` must be `ONE_TIME`:
+`FOREVER` is refused with "FOREVER activation QRs are not yet supported".
+
+A device token with the `cards:write` scope can call this endpoint. That is
+how the `card-manager` Android app prints activation QRs.
+
+`POST /api/cards/<id>/rescue` resets a card whose QR was lost or leaked. It
+revokes every outstanding link, removes the holder and the bound wallet, and
+returns a new single-use link. There is no button for it in the dashboard.
+
+## What the member does
+
+1. Scan the QR or open the link. The page is `/wallet/activate/<token>` and
+   shows the card under "Activate your card".
+2. Sign in. A new member chooses **Passkey** or **Nostr** to create an account
+   on the spot. An existing member taps **I already have an account**.
+3. Tap **Activate**.
+4. The page shows "Card activated." A member with no lightning address is
+   offered **Claim your address**.
+
+The wallet's built-in scanner recognizes activation links, so a member who is
+already signed in can scan the QR from inside the wallet.
+
+## What the claim does
+
+In one transaction:
+
+- The card's holder becomes the claiming account.
+- The link is marked claimed. A second claim gets `409 Already claimed`.
+- A card marked as a **master card** loses that mark. It does not travel with
+  the card.
+- A wallet is bound to the card, the first that applies:
+  1. the wallet behind the member's primary lightning address
+  2. any other active wallet of the member
+  3. a new wallet created on the configured LNCurl server
+
+If no wallet exists and the LNCurl server cannot create one, the claim still
+succeeds and the card is left without a wallet. It cannot pay until the member
+connects one.
+
+The link is issued in the activity log as `CARD_ACTIVATION_TOKEN_ISSUED` and
+the claim as `CARD_CLAIMED`.
+
+## Activation bonuses
+
+**Settings**, **Wallet** tab, **Card activation bonuses**.
+
+| Setting                    | Default | Effect                                                                                                                        |
+| -------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Free Lightning Address** | On      | A cardholder with no lightning address registers the first one for free, even when paid registration is on. Once per account. |
+| **Sats bonus**             | Off     | Sends **Amount** sats from the **Treasury wallet** to the member's wallet the first time a card is activated. Once per card.  |
+
+The sats bonus needs an amount and a funded remote wallet selected as the
+treasury. A bonus payment that fails never fails the claim. A payment whose
+outcome is unknown is not sent again, so a member can end up without a bonus.
+Check the treasury wallet's history before paying one by hand.
+
+## Limits and failure modes
+
+| Situation                             | What the member or operator sees                           |
+| ------------------------------------- | ---------------------------------------------------------- |
+| Link already claimed                  | "Already activated". `409 Already claimed`.                |
+| Link replaced by a newer one          | "Link revoked". `409 Activation token is no longer valid`. |
+| Link past its `expiresIn`             | "Activation expired". `409 Activation token has expired`.  |
+| Card blocked                          | `409` when issuing and when claiming.                      |
+| Unknown token                         | "This activation link is invalid." `404`.                  |
+| `qrKind: FOREVER`                     | `400`. Not supported.                                      |
+| Too many links issued in a short time | `429`. Issuing uses the stricter rate limit.               |
+
+## Recovery QRs are different
+
+The `card-manager` app can also print a **recovery** QR after a physical tap
+of the card. It uses the same `/wallet/activate/<token>` page but shows
+"Recover your account": claiming it moves the cardholder's **whole account**,
+not just the card, to the person who scans it. It is valid for 15 minutes,
+cannot be created with a device token, and is refused when the holder turned
+off card recovery in the wallet's **Security** settings.
+
+Do not hand a recovery QR to anyone but the cardholder.
