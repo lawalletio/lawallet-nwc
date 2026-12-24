@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
   }),
   /** Cursors whose page is still on its way. */
   pending: new Set<string | null>(),
-  own: [] as unknown[]
+  own: [] as unknown[],
+  error: null as Error | null,
+  refetch: vi.fn()
 }))
 
 vi.mock('next/navigation', () => ({
@@ -37,10 +39,12 @@ vi.mock('@/lib/client/hooks/use-cards', () => ({
     const enabled = options?.enabled ?? true
     mocks.pageCalls.push({ params, enabled })
     const loading = enabled && mocks.pending.has(params.cursor)
+    const failed = enabled ? mocks.error : null
     return {
-      data: enabled && !loading ? mocks.page(params) : null,
+      data: enabled && !loading && !failed ? mocks.page(params) : null,
       loading,
-      refetch: vi.fn()
+      error: failed,
+      refetch: mocks.refetch
     }
   },
   useMyCards: (options?: { enabled?: boolean }) => ({
@@ -162,6 +166,8 @@ async function showAllCards() {
 beforeEach(() => {
   mocks.pageCalls.length = 0
   mocks.pending.clear()
+  mocks.error = null
+  mocks.refetch.mockClear()
   mocks.page = ({ cursor }) =>
     cursor === 'card-a'
       ? { items: [card('card-b')], nextCursor: null }
@@ -196,6 +202,26 @@ describe('CardsPage', () => {
     expect(screen.getByText('41')).toBeInTheDocument()
     expect(screen.getByText('17')).toBeInTheDocument()
     expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument()
+  })
+
+  it('shows a failed request as an error, not as an empty list', async () => {
+    mocks.error = new Error('Database unavailable')
+    render(<CardsPage />)
+    await showAllCards()
+
+    expect(screen.getByText('Couldn’t load the cards')).toBeInTheDocument()
+    expect(screen.getByText('Database unavailable')).toBeInTheDocument()
+    expect(screen.queryByText('No cards found')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(mocks.refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let the search grow past what the server accepts', () => {
+    render(<CardsPage />)
+    expect(
+      screen.getByPlaceholderText('Search cards by ID, pubkey or address...')
+    ).toHaveAttribute('maxlength', '200')
   })
 
   it('moves to the next page by cursor and comes back', async () => {

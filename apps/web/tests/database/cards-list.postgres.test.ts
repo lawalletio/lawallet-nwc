@@ -109,38 +109,43 @@ describe.skipIf(!runDatabaseTests)('GET /api/cards against PostgreSQL', () => {
     await mocks.db.$disconnect()
   })
 
-  it('walks every matching card exactly once, two per page', async () => {
-    const seen: Row[] = []
-    let cursor: string | null = null
-    for (let page = 0; page < 5; page++) {
-      const body: { items: Row[]; nextCursor: string | null } = await get(
-        `/api/cards?limit=2&q=${five}${cursor ? `&cursor=${cursor}` : ''}`
-      )
-      expect(body.items.length).toBeLessThanOrEqual(2)
-      seen.push(...body.items)
-      cursor = body.nextCursor
-      if (!cursor) break
-    }
+  // One per page puts the two cards that share a createdAt on either side of
+  // a page boundary.
+  it.each([2, 1])(
+    'walks every matching card exactly once, %i per page',
+    async limit => {
+      const seen: Row[] = []
+      let cursor: string | null = null
+      for (let page = 0; page < 6; page++) {
+        const body: { items: Row[]; nextCursor: string | null } = await get(
+          `/api/cards?limit=${limit}&q=${five}${cursor ? `&cursor=${cursor}` : ''}`
+        )
+        expect(body.items.length).toBeLessThanOrEqual(limit)
+        seen.push(...body.items)
+        cursor = body.nextCursor
+        if (!cursor) break
+      }
 
-    expect(cursor).toBeNull()
-    // Newest first; the two with the same createdAt come out in id order.
-    expect(seen.map(card => card.id)).toEqual([
-      cardId(1),
-      cardId(0),
-      cardId(2),
-      cardId(3),
-      cardId(4)
-    ])
-    // Alice's master is on page 2, yet her card on page 1 points at it. Bob
-    // has no master; unpaired cards have no holder.
-    expect(seen.map(card => card.masterCardId)).toEqual([
-      null,
-      cardId(3),
-      null,
-      cardId(3),
-      null
-    ])
-  })
+      expect(cursor).toBeNull()
+      // Newest first; the two with the same createdAt come out in id order.
+      expect(seen.map(card => card.id)).toEqual([
+        cardId(1),
+        cardId(0),
+        cardId(2),
+        cardId(3),
+        cardId(4)
+      ])
+      // Alice's master is on page 2, yet her card on page 1 points at it. Bob
+      // has no master; unpaired cards have no holder.
+      expect(seen.map(card => card.masterCardId)).toEqual([
+        null,
+        cardId(3),
+        null,
+        cardId(3),
+        null
+      ])
+    }
+  )
 
   it('returns the same rows unpaged', async () => {
     const all: Row[] = await get(`/api/cards?q=${five}`)

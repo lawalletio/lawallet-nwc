@@ -29,6 +29,7 @@ import { CreateCardDialog } from '@/components/admin/create-card-dialog'
 import { BulkCardGuideDialog } from '@/components/admin/bulk-card-guide-dialog'
 import { DevRemoveAllCards } from '@/components/admin/dev-remove-all-cards'
 import { EmptyState } from '@/components/admin/empty-state'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { UploadDesignDialog } from '@/components/admin/upload-design-dialog'
 import { DesignImage } from '@/components/admin/design-image'
 import { PermissionGuard } from '@/components/admin/permission-guard'
@@ -128,6 +129,7 @@ export default function CardsPage() {
   const ownCards = useMyCards({ enabled: !viewingAll })
   const cards = ownCards.data
   const cardsLoading = viewingAll ? adminCards.loading : ownCards.loading
+  const cardsError = viewingAll ? adminCards.error : ownCards.error
   const refetchCards = viewingAll ? adminCards.refetch : ownCards.refetch
   const {
     data: counts,
@@ -347,6 +349,7 @@ export default function CardsPage() {
             <Input
               placeholder="Search cards by ID, pubkey or address..."
               className="pl-11"
+              maxLength={200}
               value={search}
               onChange={e => handleSearchChange(e.target.value)}
             />
@@ -418,6 +421,12 @@ export default function CardsPage() {
         {/* Cards Table */}
         {cardsLoading ? (
           <TableSkeleton rows={5} columns={5} />
+        ) : cardsError ? (
+          <EndpointError
+            error={cardsError}
+            label="Couldn’t load the cards"
+            onRetry={refetchCards}
+          />
         ) : !rows.length ? (
           <EmptyState icon={<CreditCard className="size-5" />}>
             {search || designFilter !== 'all'
