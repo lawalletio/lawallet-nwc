@@ -35,7 +35,10 @@ export const auth: typeof En = {
   bunkerBadPubkey:
     'URL de bunker inválida: falta la clave pública o no es válida',
   bunkerNoRelay: 'URL de bunker inválida: falta el parámetro relay',
-  bunkerBadRelay: 'URL de bunker inválida: los relays deben usar wss://',
+  bunkerBadRelay:
+    'URL de bunker inválida: los relays deben usar wss:// (ws:// solo en tu red local o .onion)',
+  storedBunkerRefused:
+    'Tu bunker guardado se conecta a un relay sin cifrado, así que no se usó. Vuelve a conectarte con un relay que use wss://.',
   bunkerBadFormat: 'Formato de URL de bunker inválido',
   showQr: 'Mostrar QR',
   pasteUrl: 'Pegar URL',

@@ -1,6 +1,13 @@
 'use client'
 
-import React, { useState, useEffect, useId, useRef, useCallback } from 'react'
+import React, {
+  useState,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useCallback
+} from 'react'
 import {
   Check,
   CircleAlert,
@@ -16,6 +23,7 @@ import {
 import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -34,7 +42,8 @@ import {
   createBrowserSigner,
   createBunkerSigner,
   createNostrConnectSigner,
-  hasBrowserExtension
+  hasBrowserExtension,
+  type RemoteSigner
 } from '@/lib/client/nostr-signer'
 import { useT, type Dict } from '@/lib/client/i18n'
 import { isBunkerRelayUrl } from '@/lib/nostr'
@@ -46,11 +55,17 @@ import { withTimeout } from '@/lib/wallet/payment-outcome'
  * inputs without triggering a full NIP-98 → JWT exchange. The default handler
  * (when `handleSigner` is omitted) calls `useAuth().login`. The third argument
  * is only passed when the caller sets `persistSecret`.
+ *
+ * The fourth comes with a remote signer, which can take a minute to answer.
+ * Call it right before storing or publishing anything: it throws when the form
+ * was left or gave up in the meantime, and from then on the form leaves the
+ * signer open. Without that call, leaving the form closes the signer.
  */
 export type NostrSignerHandler = (
   signer: NostrSigner,
   method: LoginMethod,
-  credentials?: SignerCredentials
+  credentials?: SignerCredentials,
+  proceed?: () => void
 ) => Promise<void>
 
 interface NostrConnectFormProps {
@@ -121,6 +136,7 @@ export function NostrConnectForm({
   submitLabel ??= t.auth.login
   loadingLabel ??= t.auth.signingIn
   const [extensionAvailable] = useState(() => hasBrowserExtension())
+  const { storedBunkerRefused } = useAuth()
   const defaultHandler = useDefaultLoginHandler()
   const onSigner = handleSigner ?? defaultHandler
 
@@ -141,6 +157,13 @@ export function NostrConnectForm({
 
   return (
     <div className="w-full space-y-6">
+      {storedBunkerRefused && (
+        <Alert variant="warning" role="status">
+          <CircleAlert className="size-4" aria-hidden />
+          <AlertDescription>{t.auth.storedBunkerRefused}</AlertDescription>
+        </Alert>
+      )}
+
       {/* Tabs: Private key / Bunker */}
       <Tabs defaultValue="nsec" className="w-full">
         {!busy && (
@@ -210,6 +233,44 @@ export function NostrConnectForm({
  * would stay held with nothing to press.
  */
 const BUNKER_SIGN_TIMEOUT_MS = 60_000
+
+/**
+ * Hands a connected remote signer over and waits for the sign-in. Until the
+ * handler says it proceeds, leaving the form (`signal`), the deadline or a
+ * failure closes the signer, so an approval that comes later does nothing.
+ * Resolves false when the form was left first.
+ */
+async function signInWith(
+  signer: RemoteSigner,
+  signal: AbortSignal,
+  handle: (proceed: () => void) => Promise<void>,
+  noAnswer: string
+): Promise<boolean> {
+  let proceeding = false
+  let ended = false
+  const end = () => {
+    if (proceeding || ended) return
+    ended = true
+    void signer.close()
+  }
+  const proceed = () => {
+    if (ended) throw new Error('Sign-in was cancelled')
+    proceeding = true
+  }
+
+  signal.addEventListener('abort', end, { once: true })
+  if (signal.aborted) {
+    end()
+    return false
+  }
+  try {
+    await withTimeout(handle(proceed), BUNKER_SIGN_TIMEOUT_MS, noAnswer)
+  } catch (err) {
+    end()
+    throw err
+  }
+  return !ended
+}
 
 /** The eye inside a secret field: 40px, clear of the text. */
 const FIELD_TOGGLE =
@@ -473,13 +534,12 @@ function BunkerQRMode({
   >('generating')
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
-  const startConnection = useCallback(async () => {
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
+  // Effect events, so that a parent rendering again (with new callbacks) does
+  // not drop the connection.
+  const handleSigner = useEffectEvent(onSigner)
+  const startConnection = useEffectEvent(async (signal: AbortSignal) => {
     setUri(null)
     setError(null)
     setStatus('generating')
@@ -489,24 +549,23 @@ function BunkerQRMode({
     try {
       const signer = await createNostrConnectSigner({
         timeout: 60_000,
-        signal: controller.signal,
+        signal,
         onURI: generatedUri => {
           setUri(generatedUri)
           setStatus('waiting')
         }
       })
 
-      if (controller.signal.aborted) return
-
-      setStatus('connecting')
-      await withTimeout(
-        onSigner(signer, 'bunker'),
-        BUNKER_SIGN_TIMEOUT_MS,
+      if (!signal.aborted) setStatus('connecting')
+      const signedIn = await signInWith(
+        signer,
+        signal,
+        proceed => handleSigner(signer, 'bunker', undefined, proceed),
         t.auth.signerNoAnswer
       )
-      onSuccess?.()
+      if (signedIn) onSuccess?.()
     } catch (err) {
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
       onAttempt?.('failed', 'bunker', 'qr')
       const message = err instanceof Error ? err.message : t.auth.connectFailed
       setError(
@@ -516,15 +575,16 @@ function BunkerQRMode({
       )
       setStatus('error')
     }
-  }, [onSigner, onSuccess, onAttempt, t])
+  })
 
   useEffect(() => {
-    const id = requestAnimationFrame(() => startConnection())
+    const controller = new AbortController()
+    const id = requestAnimationFrame(() => startConnection(controller.signal))
     return () => {
       cancelAnimationFrame(id)
-      abortRef.current?.abort()
+      controller.abort()
     }
-  }, [startConnection])
+  }, [attempt])
 
   useReportBusy(status === 'connecting', onBusyChange)
 
@@ -576,7 +636,11 @@ function BunkerQRMode({
           <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span>{error}</span>
         </p>
-        <Button variant="outline" size="sm" onClick={startConnection}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setAttempt(n => n + 1)}
+        >
           <RefreshCw />
           {t.auth.tryAgain}
         </Button>
@@ -657,8 +721,8 @@ function BunkerPasteMode({
   const [error, setError] = useState<string | null>(null)
   useReportBusy(loading, onBusyChange)
 
-  // Leaving the form (a closed dialog, another tab) ends a connection that is
-  // still being made: nothing is signed in, stored or linked afterwards.
+  // Leaving the form (a closed dialog, another tab) ends a sign-in that has not
+  // finished: nothing is signed in, stored or linked afterwards.
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -682,13 +746,19 @@ function BunkerPasteMode({
         timeout: 30_000,
         signal: controller.signal
       })
-      if (controller.signal.aborted) return
-      await withTimeout(
-        onSigner(signer, 'bunker', persistSecret ? { secret: url } : undefined),
-        BUNKER_SIGN_TIMEOUT_MS,
+      const signedIn = await signInWith(
+        signer,
+        controller.signal,
+        proceed =>
+          onSigner(
+            signer,
+            'bunker',
+            persistSecret ? { secret: url } : undefined,
+            proceed
+          ),
         t.auth.signerNoAnswer
       )
-      onSuccess?.()
+      if (signedIn) onSuccess?.()
     } catch (err) {
       if (controller.signal.aborted) return
       onAttempt?.('failed', 'bunker', 'paste')

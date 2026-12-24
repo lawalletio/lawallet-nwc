@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => {
   } = {}
   const decrypt = { plaintext: '' }
   const poolClose = vi.fn()
-  return { close, state, decrypt, poolClose }
+  const publish = vi.fn()
+  // Runs inside the encryption, where a request can be overtaken by a close.
+  const encrypt = vi.fn()
+  return { close, state, decrypt, poolClose, publish, encrypt }
 })
 
 vi.mock('nostr-tools', async importOriginal => {
@@ -34,6 +37,7 @@ vi.mock('nostr-tools', async importOriginal => {
       }
       // The signer never acknowledges: a connect stays pending.
       publish() {
+        mocks.publish()
         return [new Promise(() => {})]
       }
       close(relays: string[]) {
@@ -53,7 +57,11 @@ vi.mock('nostr-tools/nip44', async importOriginal => {
         ...original.v2.utils,
         getConversationKey: () => new Uint8Array(32)
       },
-      decrypt: () => mocks.decrypt.plaintext
+      decrypt: () => mocks.decrypt.plaintext,
+      encrypt: (plaintext: string) => {
+        mocks.encrypt(plaintext)
+        return plaintext
+      }
     }
   }
 })
@@ -191,6 +199,8 @@ describe('createBunkerSigner', () => {
   beforeEach(() => {
     mocks.close.mockReset()
     mocks.poolClose.mockReset()
+    mocks.publish.mockReset()
+    mocks.encrypt.mockReset()
     mocks.state.onevent = undefined
   })
 
@@ -230,5 +240,46 @@ describe('createBunkerSigner', () => {
       createBunkerSigner(BUNKER_URL, { timeout: 40 })
     ).rejects.toThrow('Bunker connection timed out')
     expect(mocks.poolClose).toHaveBeenCalledWith(['wss://relay.test'])
+  })
+
+  it('does not publish a connect that was cancelled while it was encrypted', async () => {
+    const controller = new AbortController()
+    mocks.encrypt.mockImplementation(() => controller.abort())
+
+    await expect(
+      createBunkerSigner(`${BUNKER_URL}&secret=once`, {
+        signal: controller.signal
+      })
+    ).rejects.toThrow('Connection aborted')
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(mocks.encrypt).toHaveBeenCalledTimes(1)
+    expect(mocks.publish).not.toHaveBeenCalled()
+  })
+
+  it('rejects the requests that wait for an answer when it is closed', async () => {
+    mocks.encrypt.mockImplementation(plaintext => {
+      const { id, method } = JSON.parse(plaintext)
+      if (method !== 'connect') return
+      setTimeout(() => {
+        mocks.decrypt.plaintext = JSON.stringify({ id, result: 'ack' })
+        void mocks.state.onevent!({ content: '', pubkey: 'ab'.repeat(32) })
+      })
+    })
+    const signer = await createBunkerSigner(BUNKER_URL)
+    const signing = signer.signEvent({
+      kind: 1,
+      content: '',
+      tags: [],
+      created_at: 0
+    })
+    const rejected = expect(signing).rejects.toThrow('Signer is closed')
+    await vi.waitFor(() => expect(mocks.publish).toHaveBeenCalledTimes(2))
+
+    await signer.close()
+
+    await rejected
+    expect(mocks.poolClose).toHaveBeenCalledWith(['wss://relay.test'])
+    await expect(signer.getPublicKey()).rejects.toThrow()
   })
 })

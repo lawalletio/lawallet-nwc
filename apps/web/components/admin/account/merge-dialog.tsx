@@ -220,7 +220,10 @@ export function MergeDialog({
     await refetch()
   }
 
-  async function handleProofResult(res: AccountLinkVerifyResponse) {
+  async function handleProofResult(
+    res: AccountLinkVerifyResponse,
+    proceed?: () => void
+  ) {
     if (res.linked) {
       toast.success('Key linked to your account')
       await refreshAccount()
@@ -233,6 +236,8 @@ export function MergeDialog({
     }
 
     const mergePreview = await fetchMergePreview(jwt, res.mergeTicket)
+    // Closed meanwhile: the next opening starts from the first step.
+    proceed?.()
     setTicket(res.mergeTicket)
     setPreview(mergePreview)
     // Survivor-wins defaults for every decision the resolve step offers.
@@ -420,10 +425,10 @@ export function MergeDialog({
                 <NostrConnectForm
                   submitLabel="Prove ownership"
                   loadingLabel="Proving…"
-                  handleSigner={async signer => {
+                  handleSigner={async (signer, _method, _secret, proceed) => {
                     if (!jwt) throw new Error('Not authenticated')
                     const res = await proveNostrKey(jwt, signer)
-                    await handleProofResult(res)
+                    await handleProofResult(res, proceed)
                   }}
                 />
               </TabsContent>

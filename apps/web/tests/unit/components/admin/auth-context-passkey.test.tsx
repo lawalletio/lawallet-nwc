@@ -62,6 +62,7 @@ import {
   type AuthContextValue
 } from '@/components/admin/auth-context'
 import { Role } from '@/lib/auth/permissions'
+import { BunkerRelayError } from '@/lib/nostr'
 
 const JWT_KEY = 'lawallet-jwt'
 const METHOD_KEY = 'lawallet-login-method'
@@ -416,6 +417,56 @@ describe('AuthProvider visibility recheck', () => {
       requested = await held.ctx!.requestSigner()
     })
     expect(requested).toBe(liveSigner)
+  })
+
+  it('stores and publishes nothing when the sign-in was given up meanwhile', async () => {
+    mocks.exchangeNip98ForJwt.mockResolvedValue({ token: 'fresh-tok' })
+    renderProvider()
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated')
+    )
+
+    await act(async () => {
+      await expect(
+        held.ctx!.login(
+          STUB_SIGNER,
+          'bunker',
+          { secret: 'bunker://relay.example' },
+          () => {
+            throw new Error('Sign-in was cancelled')
+          }
+        )
+      ).rejects.toThrow('Sign-in was cancelled')
+    })
+
+    expect(mocks.exchangeNip98ForJwt).toHaveBeenCalled()
+    expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated')
+    for (const key of [JWT_KEY, METHOD_KEY, SECRET_KEY]) {
+      expect(localStorage.getItem(key)).toBeNull()
+    }
+  })
+
+  it('tells a stored bunker it refuses from one it could not reach', async () => {
+    localStorage.setItem(METHOD_KEY, 'bunker')
+    localStorage.setItem(SECRET_KEY, 'bunker://relay.example')
+    mocks.createBunkerSigner.mockRejectedValue(new Error('timed out'))
+    const { unmount } = renderProvider()
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated')
+    )
+    expect(held.ctx!.storedBunkerRefused).toBe(false)
+    unmount()
+
+    mocks.createBunkerSigner.mockRejectedValue(new BunkerRelayError())
+    renderProvider()
+    await waitFor(() => expect(held.ctx!.storedBunkerRefused).toBe(true))
+    // Kept: the person may still need to read it.
+    expect(localStorage.getItem(SECRET_KEY)).toBe('bunker://relay.example')
+
+    // Gone once they sign in another way.
+    mocks.exchangeNip98ForJwt.mockResolvedValue({ token: 'fresh-tok' })
+    await act(() => held.ctx!.login(STUB_SIGNER, 'nsec'))
+    expect(held.ctx!.storedBunkerRefused).toBe(false)
   })
 
   it('still restores a missing signer when the tab becomes visible', async () => {

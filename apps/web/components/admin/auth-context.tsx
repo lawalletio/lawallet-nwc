@@ -136,7 +136,8 @@ function isAuthRejection(err: unknown): boolean {
 }
 
 async function restoreStoredSigner(
-  storedMethod: LoginMethod | null
+  storedMethod: LoginMethod | null,
+  onBunkerRefused: () => void
 ): Promise<NostrSigner | null> {
   let signer: NostrSigner | null = null
   const storedSecret = readStorage(SIGNER_SECRET_KEY)
@@ -168,9 +169,11 @@ async function restoreStoredSigner(
   } else if (storedMethod === 'bunker' && storedSecret) {
     try {
       signer = await createBunkerSigner(storedSecret, { timeout: 15_000 })
-    } catch {
+    } catch (err) {
       // Bunker relay unreachable or signer rejected the resume.
       // Keep the secret so a manual retry can pick it up later.
+      const { BunkerRelayError } = await import('@/lib/nostr')
+      if (err instanceof BunkerRelayError) onBunkerRefused()
     }
   } else if (
     (storedMethod === 'passkey' || storedMethod === 'email') &&
@@ -231,11 +234,18 @@ export interface SignerCredentials {
 }
 
 export interface AuthContextValue extends AuthState {
+  /**
+   * `proceed` runs once the server accepted the signer, right before the
+   * session is stored and published; if it throws, neither happens.
+   */
   login: (
     signer: NostrSigner,
     method: LoginMethod,
-    credentials?: SignerCredentials
+    credentials?: SignerCredentials,
+    proceed?: () => void
   ) => Promise<void>
+  /** The stored bunker URL names a relay the app does not connect to. */
+  storedBunkerRefused: boolean
   logout: () => void
   isAuthorized: (permission: Permission) => boolean
   apiClient: ApiClient
@@ -290,6 +300,8 @@ function installHistoryRestoreGuard() {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(EMPTY_AUTH_STATE)
 
+  const [storedBunkerRefused, setStoredBunkerRefused] = useState(false)
+
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Pending signer-unlock request. When set, the SignerUnlockDialog is
@@ -331,6 +343,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem(LOGIN_METHOD_KEY)
     localStorage.removeItem(SIGNER_SECRET_KEY)
     localStorage.removeItem(IMPERSONATOR_RETURN_KEY)
+    setStoredBunkerRefused(false)
     // Synchronous stores are gone before this returns. IndexedDB and browser
     // CacheStorage continue behind a barrier that the next login awaits.
     void clearSessionCaches()
@@ -406,12 +419,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (
       signer: NostrSigner,
       method: LoginMethod,
-      credentials?: SignerCredentials
+      credentials?: SignerCredentials,
+      proceed?: () => void
     ) => {
       await waitForSessionCacheCleanup()
       const { token } = await exchangeNip98ForJwt(signer)
       const validation = await claimsOf(token)
 
+      // Nothing below waits: once past this, the session starts.
+      proceed?.()
+      setStoredBunkerRefused(false)
       localStorage.setItem(JWT_STORAGE_KEY, token)
       localStorage.setItem(LOGIN_METHOD_KEY, method)
       if (credentials?.secret) {
@@ -595,7 +612,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: LoginMethod | null
     ) {
       if (signerRef.current) return
-      const restored = await restoreStoredSigner(method)
+      const restored = await restoreStoredSigner(method, () =>
+        setStoredBunkerRefused(true)
+      )
       if (cancelled || !restored) return
       signerRef.current = restored
       setState(prev => {
@@ -617,7 +636,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const impersonating = Boolean(readStorage(IMPERSONATOR_RETURN_KEY))
 
         const resolveSigner = async () =>
-          signerRef.current ?? (await restoreStoredSigner(storedMethod))
+          signerRef.current ??
+          (await restoreStoredSigner(storedMethod, () =>
+            setStoredBunkerRefused(true)
+          ))
 
         // Dev impersonation is a pure-JWT session. Reminting with the
         // admin signer would swap identities; never do that.
@@ -829,6 +851,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: LoginMethod,
       credentials?: SignerCredentials
     ) => {
+      setStoredBunkerRefused(false)
       // Keep localStorage aligned so future reloads pick the same method
       // and can silently re-create the signer.
       localStorage.setItem(LOGIN_METHOD_KEY, method)
@@ -880,7 +903,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthorized,
       apiClient,
       requestSigner,
-      refreshSession
+      refreshSession,
+      storedBunkerRefused
     }),
     [
       state,
@@ -889,7 +913,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthorized,
       apiClient,
       requestSigner,
-      refreshSession
+      refreshSession,
+      storedBunkerRefused
     ]
   )
 

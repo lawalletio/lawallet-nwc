@@ -120,9 +120,25 @@ describe('parseBunkerUrl', () => {
     ['ws://localhost:7777', true],
     ['ws://127.0.0.1:7777', true],
     ['ws://[::1]:7777', true],
-    // Clear text to another host, and what the relay client turns into it.
+    // Without TLS: the local network and Tor only.
+    ['ws://127.1.2.3:7777', true],
+    ['ws://192.168.1.10:7777', true],
+    ['ws://10.0.0.2', true],
+    ['ws://172.16.0.2', true],
+    ['ws://[fd12:3456::1]:7777', true],
+    ['ws://umbrel.local:4848', true],
+    [`ws://${'a'.repeat(56)}.onion`, true],
+    // Another host, and what the relay client turns into it.
     ['ws://relay.example.com', false],
-    ['ws://192.168.1.10:7777', false],
+    ['ws://8.8.8.8', false],
+    ['ws://172.32.0.2', false],
+    ['ws://[2606:4700::1]', false],
+    // Public names that only look local.
+    ['ws://127.example.com', false],
+    ['ws://10.0.0.2.example.com', false],
+    ['ws://localhost.example.com', false],
+    ['ws://umbrel.local.example.com', false],
+    ['ws://fd12.example.com', false],
     ['http://relay.example.com', false],
     ['https://relay.example.com', false],
     ['relay.example.com', false],

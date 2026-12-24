@@ -4,14 +4,18 @@ import userEvent from '@testing-library/user-event'
 
 const mocks = vi.hoisted(() => ({
   login: vi.fn(),
-  signer: { getPublicKey: vi.fn() },
+  signer: { getPublicKey: vi.fn(), close: vi.fn() },
+  storedBunkerRefused: false,
   trackEvent: vi.fn(),
   isMobile: false,
   onBusy: vi.fn()
 }))
 
 vi.mock('@/components/admin/auth-context', () => ({
-  useAuth: () => ({ login: mocks.login })
+  useAuth: () => ({
+    login: mocks.login,
+    storedBunkerRefused: mocks.storedBunkerRefused
+  })
 }))
 vi.mock('@/lib/client/hooks/use-settings', () => ({
   useSettings: () => ({ data: {}, loading: false })
@@ -63,6 +67,7 @@ describe('admin login modal, Nostr step', () => {
     vi.clearAllMocks()
     mocks.login.mockResolvedValue(undefined)
     mocks.isMobile = false
+    mocks.storedBunkerRefused = false
   })
 
   afterEach(() => {
@@ -118,7 +123,12 @@ describe('admin login modal, Nostr step', () => {
 
     paired(mocks.signer)
     await waitFor(() =>
-      expect(mocks.login.mock.calls[0]).toEqual([mocks.signer, 'bunker'])
+      expect(mocks.login.mock.calls[0]).toEqual([
+        mocks.signer,
+        'bunker',
+        undefined,
+        expect.any(Function)
+      ])
     )
     expect(mocks.onBusy).toHaveBeenCalledWith(true)
   })
@@ -169,7 +179,8 @@ describe('admin login modal, Nostr step', () => {
     expect(mocks.login.mock.calls[0]).toEqual([
       mocks.signer,
       'bunker',
-      undefined
+      undefined,
+      expect.any(Function)
     ])
     expect(createBunkerSigner).toHaveBeenCalledWith(bunkerUrl, {
       timeout: 30_000,
@@ -334,6 +345,9 @@ describe('admin login modal, Nostr step', () => {
       method: 'bunker',
       flow: 'paste'
     })
+    // An approval that comes after the deadline finds the signer closed.
+    expect(mocks.signer.close).toHaveBeenCalledTimes(1)
+    expect(mocks.login.mock.calls[0][3]).toThrow('Sign-in was cancelled')
   })
 
   it('refuses a bunker URL whose relay is not wss, before connecting', async () => {
@@ -381,6 +395,99 @@ describe('admin login modal, Nostr step', () => {
     expect(mocks.trackEvent).not.toHaveBeenCalledWith(
       AnalyticsEvent.LOGIN_FAILED,
       expect.anything()
+    )
+  })
+
+  describe('left while the signer is asked to sign', () => {
+    /** `login`, as far as the form can tell: it ends when `approve` runs. */
+    function signing() {
+      const published = vi.fn()
+      let approve = () => {}
+      mocks.login.mockImplementation(
+        async (_signer, _method, _credentials, proceed: () => void) => {
+          await new Promise<void>(resolve => {
+            approve = resolve
+          })
+          proceed()
+          published()
+        }
+      )
+      return { published, approve: () => act(async () => approve()) }
+    }
+
+    async function pasteAndSubmit() {
+      vi.mocked(createNostrConnectSigner).mockReturnValue(new Promise(() => {}))
+      vi.mocked(createBunkerSigner).mockResolvedValue(mocks.signer as never)
+      const user = userEvent.setup()
+      await user.click(screen.getByRole('tab', { name: /bunker/i }))
+      await user.click(screen.getByRole('button', { name: /paste url/i }))
+      await user.type(
+        screen.getByLabelText('Bunker URL'),
+        `bunker://${'b'.repeat(64)}?relay=wss://relay.example`
+      )
+      await user.click(screen.getByRole('button', { name: 'Sign in' }))
+      await waitFor(() => expect(mocks.login).toHaveBeenCalled())
+    }
+
+    async function scan() {
+      vi.mocked(createNostrConnectSigner).mockImplementation(
+        async ({ onURI }) => {
+          onURI?.('nostrconnect://x')
+          return mocks.signer as never
+        }
+      )
+      await userEvent
+        .setup()
+        .click(screen.getByRole('tab', { name: /bunker/i }))
+      await waitFor(() => expect(mocks.login).toHaveBeenCalled())
+    }
+
+    it.each([
+      ['a pasted URL', pasteAndSubmit],
+      ['the QR code', scan]
+    ])(
+      '%s: closes the signer and signs nobody in later',
+      async (_, connect) => {
+        const { published, approve } = signing()
+        const { unmount } = renderNostrStep()
+        await connect()
+        expect(mocks.signer.close).not.toHaveBeenCalled()
+
+        unmount()
+        expect(mocks.signer.close).toHaveBeenCalledTimes(1)
+
+        await approve()
+        expect(published).not.toHaveBeenCalled()
+        expect(mocks.trackEvent).not.toHaveBeenCalledWith(
+          AnalyticsEvent.LOGIN_FAILED,
+          expect.anything()
+        )
+      }
+    )
+
+    it.each([
+      ['a pasted URL', pasteAndSubmit],
+      ['the QR code', scan]
+    ])(
+      '%s: leaves the signer of a session that started open',
+      async (_, connect) => {
+        const { published, approve } = signing()
+        const { unmount } = renderNostrStep()
+        await connect()
+        await approve()
+        expect(published).toHaveBeenCalled()
+
+        unmount()
+        expect(mocks.signer.close).not.toHaveBeenCalled()
+      }
+    )
+  })
+
+  it('says why a stored bunker was not used', () => {
+    mocks.storedBunkerRefused = true
+    renderNostrStep()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /saved bunker connects to a relay without encryption/i
     )
   })
 

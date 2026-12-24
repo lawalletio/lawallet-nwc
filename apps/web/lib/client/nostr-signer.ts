@@ -42,6 +42,9 @@ export function createBrowserSigner(): NostrSigner {
   return new NBrowserSigner()
 }
 
+/** A remote signer: `close()` ends its connection and its pending requests. */
+export type RemoteSigner = NostrSigner & { close: () => Promise<void> }
+
 /**
  * Creates a NostrSigner from a bunker:// URL (NIP-46 remote signing).
  * This establishes a relay connection to the remote signer. A timeout or an
@@ -50,7 +53,7 @@ export function createBrowserSigner(): NostrSigner {
 export async function createBunkerSigner(
   bunkerUrl: string,
   opts?: { timeout?: number; signal?: AbortSignal }
-): Promise<NostrSigner> {
+): Promise<RemoteSigner> {
   const { remoteUserPubkey, relays, secret } = parseBunkerUrl(bunkerUrl)
   const clientSecretKey = generateSecretKey()
 
@@ -76,7 +79,11 @@ export async function createBunkerSigner(
             ),
           timeoutMs
         )
-        const onAbort = () => reject(new Error('Connection aborted'))
+        const onAbort = () => {
+          reject(new Error('Connection aborted'))
+          // Now, not in the `catch`: a request may be about to be published.
+          void signer.close()
+        }
         if (opts?.signal?.aborted) onAbort()
         else opts?.signal?.addEventListener('abort', onAbort, { once: true })
       })
@@ -104,7 +111,7 @@ export async function createNostrConnectSigner(opts: {
   timeout?: number
   onURI?: (uri: string) => void
   signal?: AbortSignal
-}): Promise<NostrSigner> {
+}): Promise<RemoteSigner> {
   const { createNostrConnectURI } = await import('nostr-tools/nip46')
 
   const clientSecretKey = generateSecretKey()
@@ -130,8 +137,9 @@ export async function createNostrConnectSigner(opts: {
 }
 
 /** Wraps our Nip46Signer to satisfy @nostrify NostrSigner interface */
-function wrapNip46Signer(signer: Nip46Signer): NostrSigner {
+function wrapNip46Signer(signer: Nip46Signer): RemoteSigner {
   return {
+    close: () => signer.close(),
     getPublicKey: () => signer.getPublicKey(),
     signEvent: event => signer.signEvent(event),
     nip04: {
@@ -146,7 +154,7 @@ function wrapNip46Signer(signer: Nip46Signer): NostrSigner {
       decrypt: (pubkey, ciphertext) =>
         signer.sendRequest('nip44_decrypt', [pubkey, ciphertext])
     }
-  } satisfies NostrSigner
+  } satisfies RemoteSigner
 }
 
 /**
@@ -407,6 +415,8 @@ class Nip46Signer {
       JSON.stringify({ id, method, params }),
       this.bp.pubkey
     )
+    // Closed while encrypting: publishing would open the relays again.
+    if (this.closed) throw new Error('Signer is closed')
 
     const event = finalizeEvent(
       {
@@ -438,11 +448,18 @@ class Nip46Signer {
     throw new Error('Event returned from bunker is improperly signed')
   }
 
-  /** Ends the subscription and the relay connections; the signer is done. */
+  /**
+   * Ends the subscription, the relay connections and the requests that wait
+   * for an answer; the signer is done.
+   */
   async close() {
     this.closed = true
     this.isOpen = false
     this.subCloser?.close()
     this.pool?.close(this.bp.relays)
+    for (const { reject } of Object.values(this.listeners)) {
+      reject(new Error('Signer is closed'))
+    }
+    this.listeners = {}
   }
 }
