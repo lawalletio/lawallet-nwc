@@ -153,7 +153,9 @@ describe('GET /api/cards/[id]/activation-tokens', () => {
       {
         id: 'live',
         qrKind: 'ONE_TIME',
-        qrPayload: 'https://test.example/wallet/activate/live',
+        purpose: 'RECOVER',
+        // Minted by a request that named another host.
+        qrPayload: 'https://attacker.example/wallet/activate/live',
         status: 'PENDING',
         expiresAt: null,
         createdAt: new Date()
@@ -161,6 +163,7 @@ describe('GET /api/cards/[id]/activation-tokens', () => {
       {
         id: 'stale',
         qrKind: 'ONE_TIME',
+        purpose: 'ACTIVATE',
         qrPayload: 'https://test.example/wallet/activate/stale',
         status: 'PENDING',
         expiresAt: new Date(Date.now() - 1000),
@@ -174,6 +177,10 @@ describe('GET /api/cards/[id]/activation-tokens', () => {
 
     expect(body).toHaveLength(1)
     expect(body[0].tokenId).toBe('live')
+    // Built for whoever reads it, never the URL the mint left in the row.
+    expect(new URL(body[0].qrPayload).host).not.toBe('attacker.example')
+    expect(body[0].qrPayload).toMatch(/\/wallet\/activate\/live\?tag=recover$/)
+    expect(body[0]).not.toHaveProperty('purpose')
   })
 })
 

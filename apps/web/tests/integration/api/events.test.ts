@@ -357,6 +357,7 @@ describe('GET /api/events with a NIP-98 query token', () => {
     const res = await GET(makeRequest(`/api/events?token=${nip98Token}`))
 
     expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('30')
     expect((await res.json()).error).toContain('no public address configured')
     expect(addClientMock).not.toHaveBeenCalled()
   })

@@ -14,6 +14,14 @@ describe('resolveEndpointValue', () => {
     expect(resolveEndpointValue('', 'Example.com')).toBe('https://example.com')
   })
 
+  it('suggests PUBLIC_URL before the domain, but never over a stored endpoint', () => {
+    const publicUrl = 'https://app.example.com'
+    expect(resolveEndpointValue('', 'example.com', publicUrl)).toBe(publicUrl)
+    expect(
+      resolveEndpointValue('https://set.example.com', 'example.com', publicUrl)
+    ).toBe('https://set.example.com')
+  })
+
   it('treats a whitespace-only endpoint as unset', () => {
     expect(resolveEndpointValue('   ', 'example.com')).toBe(
       'https://example.com'

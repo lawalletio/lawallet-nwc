@@ -137,9 +137,9 @@ type DomainProbeState =
   | { status: 'problem'; result?: DomainProbeResult; error?: string }
 
 /**
- * What an unset endpoint would be saved as: the configured domain — the same
- * default `POST /api/settings` persists — and, before a domain exists, the
- * origin this page is served from, which is by definition where the instance
+ * What applies while the endpoint is unset: the operator's `PUBLIC_URL`, else
+ * the configured domain — the default `POST /api/settings` persists when there
+ * is no `PUBLIC_URL` — and, before a domain exists, the origin this page is served from, which is by definition where the instance
  * is reachable. It is the field's placeholder and the setup wizard's starting
  * value, never the field's value: an empty setting has to look empty, because
  * sign-in only falls back to this address outside production. Reads `window`
@@ -147,10 +147,12 @@ type DomainProbeState =
  */
 export function resolveEndpointValue(
   endpoint?: string,
-  domain?: string
+  domain?: string,
+  publicUrl?: string
 ): string {
   if (endpoint?.trim()) return endpoint
   return (
+    publicUrl ||
     buildPublicUrl(domain) ||
     (typeof window === 'undefined' ? '' : window.location.origin)
   )
@@ -520,7 +522,12 @@ export function InfrastructureTab() {
         open={domainWizardOpen}
         onOpenChange={setDomainWizardOpen}
         initialDomain={domain}
-        initialEndpoint={resolveEndpointValue(endpoint, domain)}
+        initialEndpoint={resolveEndpointValue(
+          endpoint,
+          domain,
+          settings?.public_url
+        )}
+        publicUrl={settings?.public_url}
         currentOrigin={currentOrigin}
         latestProbeResult={latestDomainProbeResult}
         latestProbeError={latestDomainProbeError}
@@ -639,7 +646,8 @@ export function InfrastructureTab() {
               <Input
                 id="infra-endpoint"
                 placeholder={
-                  resolveEndpointValue('', domain) || 'https://app.domain.com'
+                  resolveEndpointValue('', domain, settings?.public_url) ||
+                  'https://app.domain.com'
                 }
                 value={endpoint}
                 onChange={e => setEndpoint(e.target.value)}

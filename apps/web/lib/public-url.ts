@@ -28,6 +28,12 @@ function configuredEndpoint(endpoint?: string | null) {
   return parseEndpoint(endpoint) ?? parseEndpoint(process.env.PUBLIC_URL)
 }
 
+/** The `PUBLIC_URL` environment variable as an origin, `null` when unset. */
+export function envPublicUrl(): string | null {
+  const parsed = parseEndpoint(process.env.PUBLIC_URL)
+  return parsed ? `${parsed.protocol}//${parsed.host}` : null
+}
+
 /**
  * Resolves the platform's public-facing host and URL.
  *
@@ -165,6 +171,18 @@ export async function resolveConfiguredApiUrl(): Promise<string | null> {
   const { endpoint } = await getSettings(['endpoint'], { cache: 'hot' })
   const parsed = configuredEndpoint(endpoint)
   return parsed ? `${parsed.protocol}//${parsed.host}` : null
+}
+
+/**
+ * Cache headers for a public response that carries this instance's URL. With
+ * no configured address the URL came from the request's `Host`, and a shared
+ * cache that does not key on it would hand one client's host to everyone.
+ */
+export async function publicUrlCacheHeaders(
+  cacheControl: string
+): Promise<{ 'Cache-Control': string }> {
+  const configured = await resolveConfiguredApiUrl()
+  return { 'Cache-Control': configured ? cacheControl : 'no-store' }
 }
 
 /**

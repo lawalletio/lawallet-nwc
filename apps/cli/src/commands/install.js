@@ -98,6 +98,14 @@ function parsePublicUrl(value) {
     )
   }
 
+  // It is written to .env files as it is, where `$`, quotes and backticks mean
+  // something.
+  if (!/^([a-z0-9.-]+|\[[0-9a-f:.]+\])$/i.test(url.hostname)) {
+    throw new Error(
+      'The host of the public URL may only have letters, digits, dots and hyphens.'
+    )
+  }
+
   return url.origin
 }
 

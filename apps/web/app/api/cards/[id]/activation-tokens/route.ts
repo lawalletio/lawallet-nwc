@@ -16,6 +16,7 @@ import {
 import { resolveApiUrl } from '@/lib/public-url'
 import {
   effectiveTokenStatus,
+  activationTokenUrl,
   mintActivationToken,
   resolveExpiresAt
 } from '@/lib/card-activation'
@@ -141,20 +142,23 @@ export const GET = withErrorHandling(
       select: {
         id: true,
         qrKind: true,
-        qrPayload: true,
+        purpose: true,
         status: true,
         expiresAt: true,
         createdAt: true
       }
     })
 
+    // Built for this reader, not read from the row: with no address configured
+    // the stored URL holds the host the minting request named.
+    const url = await resolveApiUrl(request)
     const active = tokens
       .map(t => ({ ...t, status: effectiveTokenStatus(t, now) }))
       .filter(t => t.status === 'PENDING')
       .map(t => ({
         tokenId: t.id,
         qrKind: t.qrKind,
-        qrPayload: t.qrPayload,
+        qrPayload: activationTokenUrl(url, t),
         status: t.status,
         expiresAt: t.expiresAt,
         createdAt: t.createdAt

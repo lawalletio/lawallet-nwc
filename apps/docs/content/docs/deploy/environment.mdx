@@ -90,26 +90,26 @@ Every generated secret is independent. Do not use `JWT_SECRET`,
 
 ## Connection and runtime variables
 
-| Variable                      | Service           | Required when           | Purpose                                                                                                                                            |
-| ----------------------------- | ----------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                | Web + listener    | External/cloud Postgres | Prisma-format connection string. Both services must reach the same database.                                                                       |
-| `DATABASE_URL_UNPOOLED`       | Web (migrations)  | Optional                | Direct host for `prisma migrate deploy` when `DATABASE_URL` is pooled (Neon/Vercel set it automatically). Falls back to `DATABASE_URL`.            |
-| `DATABASE_POOL_MAX`           | Web               | Optional                | Max Postgres connections per instance; defaults to `3` on Vercel and `10` elsewhere.                                                               |
-| `PUBLIC_URL`                  | Web               | Production, see below   | The address people open the instance at, e.g. `https://wallet.example.com`. Stands in for the `endpoint` setting until an admin sets it.           |
-| `NIP98_ALLOW_LAN_ORIGINS`     | Web               | Optional                | `true` also accepts Nostr sign-in on a LAN address (`localhost`, `*.local`, private IPv4). Home-node packages set it. Does not enable email links. |
-| `LISTENER_URL`                | Web               | Listener enabled        | Listener base URL. Compose uses `http://listener:4100`; cloud deployments use HTTPS.                                                               |
-| `WEB_ORIGIN`                  | Listener          | Listener enabled        | Public or private origin where the listener sends authenticated webhooks.                                                                          |
-| `LISTENER_PORT`               | Listener          | Optional                | Listener HTTP port; defaults to `4100`.                                                                                                            |
-| `COMPOSE_PROFILES`            | Docker/Coolify    | Bundled listener        | Set to `listener` so Compose starts the listener service.                                                                                          |
-| `POSTGRES_DB`                 | Compose Postgres  | Bundled Postgres        | Database name; generator uses `lawallet`.                                                                                                          |
-| `POSTGRES_USER`               | Compose Postgres  | Bundled Postgres        | Database role; generator uses `lawallet`.                                                                                                          |
-| `NODE_ENV`                    | Web + listener    | Production              | Set to `production`.                                                                                                                               |
-| `PORT`                        | Web               | Optional                | Web HTTP port; the container default is `2288`.                                                                                                    |
-| `LAWALLET_TAG`                | Published Compose | Optional                | Docker image version; defaults to `latest`. Pin a release for controlled upgrades.                                                                 |
-| `PROXY_RECONCILE_INTERVAL_MS` | Listener          | Optional                | Recovery sweep interval for proxy settlements; defaults to `600000` (ten minutes).                                                                 |
-| `ZAP_SETTLE_INTERVAL_MS`      | Listener          | Optional                | Zap settlement poll tick; defaults to `20000`. `0` disables.                                                                                       |
-| `ZAP_SETTLE_MAX_INTERVAL_MS`  | Listener          | Optional                | Idle backoff ceiling for the zap tick; defaults to `300000` (five minutes).                                                                        |
-| `DATA_RETENTION_DAYS`         | Web               | Optional                | Days of activity log and delivery history kept; defaults to `90`. `0` keeps all.                                                                   |
+| Variable                      | Service           | Required when           | Purpose                                                                                                                                                                                                                |
+| ----------------------------- | ----------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                | Web + listener    | External/cloud Postgres | Prisma-format connection string. Both services must reach the same database.                                                                                                                                           |
+| `DATABASE_URL_UNPOOLED`       | Web (migrations)  | Optional                | Direct host for `prisma migrate deploy` when `DATABASE_URL` is pooled (Neon/Vercel set it automatically). Falls back to `DATABASE_URL`.                                                                                |
+| `DATABASE_POOL_MAX`           | Web               | Optional                | Max Postgres connections per instance; defaults to `3` on Vercel and `10` elsewhere.                                                                                                                                   |
+| `PUBLIC_URL`                  | Web               | Production, see below   | The address people open the instance at, e.g. `https://wallet.example.com`. Must start with `http://` or `https://`: the server does not boot without it. Stands in for the `endpoint` setting until an admin sets it. |
+| `NIP98_ALLOW_LAN_ORIGINS`     | Web               | Optional                | `true` also accepts Nostr sign-in on a LAN address (`localhost`, `*.local`, private IPv4). Home-node packages set it. Does not enable email links.                                                                     |
+| `LISTENER_URL`                | Web               | Listener enabled        | Listener base URL. Compose uses `http://listener:4100`; cloud deployments use HTTPS.                                                                                                                                   |
+| `WEB_ORIGIN`                  | Listener          | Listener enabled        | Public or private origin where the listener sends authenticated webhooks.                                                                                                                                              |
+| `LISTENER_PORT`               | Listener          | Optional                | Listener HTTP port; defaults to `4100`.                                                                                                                                                                                |
+| `COMPOSE_PROFILES`            | Docker/Coolify    | Bundled listener        | Set to `listener` so Compose starts the listener service.                                                                                                                                                              |
+| `POSTGRES_DB`                 | Compose Postgres  | Bundled Postgres        | Database name; generator uses `lawallet`.                                                                                                                                                                              |
+| `POSTGRES_USER`               | Compose Postgres  | Bundled Postgres        | Database role; generator uses `lawallet`.                                                                                                                                                                              |
+| `NODE_ENV`                    | Web + listener    | Production              | Set to `production`.                                                                                                                                                                                                   |
+| `PORT`                        | Web               | Optional                | Web HTTP port; the container default is `2288`.                                                                                                                                                                        |
+| `LAWALLET_TAG`                | Published Compose | Optional                | Docker image version; defaults to `latest`. Pin a release for controlled upgrades.                                                                                                                                     |
+| `PROXY_RECONCILE_INTERVAL_MS` | Listener          | Optional                | Recovery sweep interval for proxy settlements; defaults to `600000` (ten minutes).                                                                                                                                     |
+| `ZAP_SETTLE_INTERVAL_MS`      | Listener          | Optional                | Zap settlement poll tick; defaults to `20000`. `0` disables.                                                                                                                                                           |
+| `ZAP_SETTLE_MAX_INTERVAL_MS`  | Listener          | Optional                | Idle backoff ceiling for the zap tick; defaults to `300000` (five minutes).                                                                                                                                            |
+| `DATA_RETENTION_DAYS`         | Web               | Optional                | Days of activity log and delivery history kept; defaults to `90`. `0` keeps all.                                                                                                                                       |
 
 The complete list of lower-level tuning variables is documented in
 [`apps/web/.env.example`](https://github.com/lawalletio/lawallet-nwc/blob/main/apps/web/.env.example)
@@ -138,14 +138,18 @@ the same warning once at boot.
 | Docker / Coolify   | Set `PUBLIC_URL` in `.env`. A LAN-only install can set `NIP98_ALLOW_LAN_ORIGINS=true` for Nostr sign-in; email links still need `PUBLIC_URL`.                                                                                                                       |
 | Vercel             | The project's own URLs, from Vercel's system variables. They are exposed by default; if "Automatically expose System Environment Variables" is off in the project settings, set `PUBLIC_URL`. A preview deployment accepts its own URLs, not the production domain. |
 | Netlify            | Set `PUBLIC_URL` to the site's `https://` address.                                                                                                                                                                                                                  |
-| Umbrel / StartOS   | The package sets `NIP98_ALLOW_LAN_ORIGINS=true`: sign-in works on the LAN address.                                                                                                                                                                                  |
+| Umbrel / StartOS   | The package sets `NIP98_ALLOW_LAN_ORIGINS=true`: Nostr sign-in works on the LAN address. Over Tor, a VPN or a tunnel it is refused, and emailed links answer `503`, until an address is set.                                                                        |
 | `lawallet install` | Set at install time: `--public-url`, which defaults to `http://127.0.0.1:<port>` (this machine only).                                                                                                                                                               |
 
 On a home node, open it on its local address first, then set `endpoint` to the
 public address under Admin Settings; sign-in works on both from then on. An
 instance made by `lawallet install` accepts sign-in on the one address it was
-installed with; change `PUBLIC_URL` in its `.env`, or set `endpoint`, to move
-it.
+installed with; change `PUBLIC_URL` (in `.env` for a Docker install, in
+`apps/web/.env` for a native one) or set `endpoint` to move it.
+
+The admin screen saves `endpoint` together with a domain, not on its own. While
+`PUBLIC_URL` is set, saving a domain with an empty endpoint leaves the endpoint
+empty, so `PUBLIC_URL` stays in effect.
 
 To see what is stored, ask the API rather than the admin screen:
 `curl https://<host>/api/settings` lists `endpoint` and `domain` only when they
@@ -158,8 +162,8 @@ are set.
   Docker Compose, update the Compose file too: one from before this release does
   not pass `PUBLIC_URL` to the container, so the value in `.env` does nothing.
   Locked out already? An admin session that is still open can set `endpoint` in
-  Admin Settings; otherwise write it to the database: `INSERT INTO
-  "Settings"(name,value,"updatedAt")
+  Admin Settings (it is saved together with a domain); otherwise write it to the
+  database: `INSERT INTO "Settings"(name,value,"updatedAt")
   VALUES('endpoint','https://wallet.example.com',now()) ON CONFLICT (name) DO
   UPDATE SET value=EXCLUDED.value,"updatedAt"=now();` (picked up within about 15
   seconds).
