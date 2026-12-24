@@ -44,6 +44,8 @@ export interface ReparentParams {
     hasPrimaryAddress: boolean
     wallets: { id: string; name: string }[]
   }
+  /** Revoke the unclaimed withdraw links instead of keeping them claimable. */
+  revokeActiveLinks?: boolean
 }
 
 export interface ReparentResult {
@@ -71,7 +73,7 @@ export interface ReparentResult {
  */
 export async function reparentAccountResources(
   tx: Tx,
-  { fromId, toId, target, incoming }: ReparentParams
+  { fromId, toId, target, incoming, revokeActiveLinks = false }: ReparentParams
 ): Promise<ReparentResult> {
   if (target.hasPrimaryAddress) {
     await tx.lightningAddress.updateMany({
@@ -170,10 +172,28 @@ export async function reparentAccountResources(
   })
   // Links follow the wallet that pays them, in every state: a claim in flight
   // settles by link id, whoever owns the row. Attempts hang off the link.
-  await tx.withdrawLink.updateMany({
-    where: { userId: fromId },
-    data: { userId: toId }
-  })
+  // After the wallets: moving those locks out `createWithdrawLink`, so no link
+  // can appear on the old account from here on. One statement, so a claim that
+  // changes a link's state meanwhile cannot slip between revoke and move.
+  if (revokeActiveLinks) {
+    await tx.$executeRaw`
+      UPDATE "WithdrawLink"
+         SET "userId" = ${toId},
+             "revokedAt" = CASE WHEN "status" = 'ACTIVE'
+                                THEN NOW() AT TIME ZONE 'UTC'
+                                ELSE "revokedAt" END,
+             "status" = CASE WHEN "status" = 'ACTIVE'
+                             THEN 'REVOKED'::"WithdrawLinkStatus"
+                             ELSE "status" END,
+             "updatedAt" = NOW() AT TIME ZONE 'UTC'
+       WHERE "userId" = ${fromId}
+    `
+  } else {
+    await tx.withdrawLink.updateMany({
+      where: { userId: fromId },
+      data: { userId: toId }
+    })
+  }
   // Invoices still being issued for the addresses that just moved.
   await tx.proxyInvoiceIntent.updateMany({
     where: { userId: fromId },

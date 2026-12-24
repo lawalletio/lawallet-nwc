@@ -119,6 +119,24 @@ describe('reparentAccountResources', () => {
     })
   })
 
+  it('revokes unclaimed withdraw links only when asked, once the wallets moved', async () => {
+    const executeRaw = vi.mocked(prismaMock.$executeRaw)
+
+    await reparentAccountResources(tx, params())
+    expect(executeRaw).not.toHaveBeenCalled()
+    expect(prismaMock.withdrawLink.updateMany).toHaveBeenCalledTimes(1)
+
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockClear()
+    vi.mocked(prismaMock.remoteWallet.updateMany).mockClear()
+    await reparentAccountResources(tx, params({ revokeActiveLinks: true }))
+    expect(executeRaw).toHaveBeenCalledTimes(1)
+    expect(executeRaw.mock.calls[0].slice(1)).toEqual([TO, FROM])
+    expect(executeRaw.mock.invocationCallOrder[0]).toBeGreaterThan(
+      reparentCall('remoteWallet')!
+    )
+    expect(prismaMock.withdrawLink.updateMany).not.toHaveBeenCalled()
+  })
+
   it('moves only the poll answers the target has not given', async () => {
     await reparentAccountResources(tx, params())
 

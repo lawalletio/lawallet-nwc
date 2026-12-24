@@ -354,13 +354,6 @@ export async function recoverAccountViaCard(params: {
       title: card.title
     })
 
-    // Unclaimed withdraw links were handed out by the old key, like its QRs
-    // and connected apps below. A claim in flight is left to settle.
-    await tx.withdrawLink.updateMany({
-      where: { userId: fromId, status: 'ACTIVE' },
-      data: { status: 'REVOKED', revokedAt: new Date() }
-    })
-
     await reparentAccountResources(tx, {
       fromId,
       toId: claimerId,
@@ -371,7 +364,10 @@ export async function recoverAccountViaCard(params: {
       incoming: {
         hasPrimaryAddress: from.lightningAddresses.some(a => a.isPrimary),
         wallets: from.remoteWallets
-      }
+      },
+      // Unclaimed withdraw links were handed out by the old key, like its QRs
+      // and connected apps below. A claim in flight is left to settle.
+      revokeActiveLinks: true
     })
 
     // The snapshot predates the move, but reparenting can demote the

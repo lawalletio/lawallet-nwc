@@ -8,7 +8,11 @@ import {
   it,
   vi
 } from 'vitest'
-import { PrismaClient, type WithdrawLinkStatus } from '@/lib/generated/prisma'
+import {
+  type Prisma,
+  PrismaClient,
+  type WithdrawLinkStatus
+} from '@/lib/generated/prisma'
 import { createPrismaClient } from '@/lib/create-prisma-client'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 import { configMock, loggerMock } from '@/tests/helpers/module-mocks'
@@ -27,6 +31,7 @@ describe.skipIf(!runDatabaseTests)(
     let prisma: PrismaClient
     let mergeAccounts: typeof import('@/lib/account/merge').mergeAccounts
     let recoverAccountViaCard: typeof import('@/lib/account/recover').recoverAccountViaCard
+    let createWithdrawLink: typeof import('@/lib/withdraw-links/manage').createWithdrawLink
     let claimWithdrawLink: typeof import('@/lib/withdraw-links/claim').claimWithdrawLink
     const payInvoice = vi.fn()
     const s = randomUUID().slice(0, 8)
@@ -180,7 +185,12 @@ describe.skipIf(!runDatabaseTests)(
         logActivity: { fireAndForget: vi.fn() },
         ActivityEvent: new Proxy({}, { get: (_, key) => key })
       }))
+      vi.doMock('@/lib/wallet/drivers', async importOriginal => ({
+        ...(await importOriginal<typeof import('@/lib/wallet/drivers')>()),
+        driverForWallet: () => ({ driver: {}, config: {} })
+      }))
       vi.doMock('@/lib/withdraw-links/source-wallet', () => ({
+        canFundWithdrawLinks: () => true,
         loadSourceWallet: vi.fn(async (id: string) => ({
           wallet: { id, type: 'NWC', status: 'ACTIVE' },
           driver: { payInvoice, lookupPayment: vi.fn() },
@@ -189,6 +199,7 @@ describe.skipIf(!runDatabaseTests)(
       }))
       ;({ mergeAccounts } = await import('@/lib/account/merge'))
       ;({ recoverAccountViaCard } = await import('@/lib/account/recover'))
+      ;({ createWithdrawLink } = await import('@/lib/withdraw-links/manage'))
       ;({ claimWithdrawLink } = await import('@/lib/withdraw-links/claim'))
       await prisma.cardDesign.create({
         data: {
@@ -361,6 +372,75 @@ describe.skipIf(!runDatabaseTests)(
         userId: to.id,
         status: 'ACTIVE',
         revokedAt: null
+      })
+    })
+
+    describe('a link created while the account moves', () => {
+      /** Runs `during` while `hold`'s transaction is open, then commits it. */
+      async function overlap<T>(
+        hold: (tx: Prisma.TransactionClient) => Promise<unknown>,
+        during: () => Promise<T>
+      ): Promise<PromiseSettledResult<T>> {
+        let running!: Promise<PromiseSettledResult<T>[]>
+        await prisma.$transaction(async tx => {
+          await hold(tx)
+          running = Promise.allSettled([during()])
+          await new Promise(r => setTimeout(r, 300))
+        })
+        return (await running)[0]
+      }
+
+      const create = (remoteWalletId: string) =>
+        createWithdrawLink(
+          from.id,
+          {
+            remoteWalletId,
+            amountSats: 1000,
+            description: undefined,
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString()
+          },
+          'https://x.test'
+        )
+
+      it('is refused once its wallet has moved', async () => {
+        const id = await newWallet()
+
+        const created = await overlap(
+          tx =>
+            tx.remoteWallet.update({ where: { id }, data: { userId: to.id } }),
+          () => create(id)
+        )
+
+        expect(created.status).toBe('rejected')
+        expect(
+          await prisma.withdrawLink.count({ where: { walletId: id } })
+        ).toBe(0)
+      })
+
+      it('is revoked by a recovery that waited for it', async () => {
+        const walletId = await newWallet()
+
+        const recovered = await overlap(async tx => {
+          await tx.$queryRaw`SELECT "id" FROM "RemoteWallet" WHERE "id" = ${walletId} FOR SHARE`
+          await tx.withdrawLink.create({
+            data: {
+              userId: from.id,
+              walletId,
+              amountSats: 1000,
+              expiresAt: new Date(Date.now() + 3_600_000),
+              tokenHash: randomBytes(32).toString('hex'),
+              tokenEnc: 'sealed'
+            }
+          })
+        }, recover)
+
+        expect(recovered.status).toBe('fulfilled')
+        expect(
+          await prisma.withdrawLink.findMany({
+            where: { walletId },
+            select: { userId: true, status: true }
+          })
+        ).toEqual([{ userId: to.id, status: 'REVOKED' }])
       })
     })
 

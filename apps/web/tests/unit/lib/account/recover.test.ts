@@ -755,7 +755,8 @@ describe('recoverAccountViaCard', () => {
             { id: 'w-main', name: 'Main', isDefault: true },
             { id: 'w-dead', name: 'Old', isDefault: false }
           ]
-        }
+        },
+        revokeActiveLinks: true
       })
     })
 
@@ -841,20 +842,6 @@ describe('recoverAccountViaCard', () => {
         where: { userId: FROM, revokedAt: null },
         data: { revokedAt: expect.any(Date) }
       })
-    })
-
-    it("revokes the old account's unclaimed withdraw links before the move", async () => {
-      await recover()
-
-      const { updateMany } = vi.mocked(prismaMock.withdrawLink)
-      expect(updateMany).toHaveBeenCalledTimes(1)
-      expect(updateMany).toHaveBeenCalledWith({
-        where: { userId: FROM, status: 'ACTIVE' },
-        data: { status: 'REVOKED', revokedAt: expect.any(Date) }
-      })
-      expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(
-        reparentMock.mock.invocationCallOrder[0]
-      )
     })
 
     it('records the recovery with its summary', async () => {
