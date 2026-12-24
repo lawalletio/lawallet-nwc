@@ -15,6 +15,10 @@ import { reconcileDueWithdrawLinks } from '@/lib/withdraw-links/reconcile'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
 
+// The jobs run after the response, inside this limit. The longest bounded one
+// is the withdraw-link sweep: 80 s worst case (`SWEEP_LOOKUP_WAIT_MS`).
+export const maxDuration = 120
+
 const bodySchema = z.object({
   settlementIds: z.array(z.string().min(1)).max(10).optional(),
   forwardingReceiptIds: z.array(z.string().min(1)).max(10).optional()

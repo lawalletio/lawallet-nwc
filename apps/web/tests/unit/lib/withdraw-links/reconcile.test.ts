@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 
 vi.mock('@/lib/logger', () => ({
@@ -20,11 +20,13 @@ import {
   reconcileWithdrawLink
 } from '@/lib/withdraw-links/reconcile'
 import { loadSourceWallet } from '@/lib/withdraw-links/source-wallet'
+import { logger } from '@/lib/logger'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 import { withdrawLinkStore } from '@/tests/helpers/withdraw-link-store'
 
 const driver = { payInvoice: vi.fn(), lookupPayment: vi.fn() }
 const inv = signedInvoice()
+const recent = signedInvoice({ ageSeconds: 3600 + 5 * 60 })
 
 function pendingStore(overrides: Record<string, unknown> = {}) {
   return withdrawLinkStore({
@@ -63,14 +65,59 @@ describe('reconcileWithdrawLink', () => {
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
-  it('releases a proven failure back to claimable', async () => {
-    const store = pendingStore()
+  it('releases a reported failure once the invoice can no longer be paid', async () => {
+    // Expired eleven minutes ago: past the expiry and its margin.
+    const dead = signedInvoice({ ageSeconds: 3600 + 11 * 60 })
+    const store = pendingStore({
+      paymentHash: dead.paymentHash,
+      bolt11: dead.bolt11
+    })
     driver.lookupPayment.mockResolvedValue({ state: 'failed' })
     expect(await reconcileWithdrawLink(store.row)).toMatchObject({
       status: 'ACTIVE',
       paymentHash: null,
       lastError: 'PAYMENT_FAILED'
     })
+  })
+
+  it.each([
+    ['is still payable', () => inv.bolt11, inv.paymentHash],
+    [
+      'expired inside the margin',
+      () => recent.bolt11,
+      // Five minutes past its expiry.
+      recent.paymentHash
+    ],
+    ['cannot be read', () => 'lnbc-not-an-invoice', inv.paymentHash],
+    ['is missing', () => null, inv.paymentHash]
+  ])(
+    'keeps a reported failure PENDING while the invoice %s',
+    async (_case, bolt11, paymentHash) => {
+      // A wallet can report `failed` and settle afterwards: until the invoice
+      // is dead, freeing the link could pay it twice.
+      const store = pendingStore({ paymentHash, bolt11: bolt11() })
+      driver.lookupPayment.mockResolvedValue({ state: 'failed' })
+      expect(await reconcileWithdrawLink(store.row)).toMatchObject({
+        status: 'PENDING',
+        paymentHash,
+        lastError: 'FAILED_UNTIL_INVOICE_EXPIRES'
+      })
+    }
+  )
+
+  it('returns the claim as it was when the final read fails', async () => {
+    const store = pendingStore()
+    driver.lookupPayment.mockResolvedValue({
+      state: 'settled',
+      preimage: inv.preimage
+    })
+    vi.mocked(prismaMock.withdrawLink.findUnique).mockRejectedValueOnce(
+      new Error('db down')
+    )
+    await expect(reconcileWithdrawLink(store.row)).resolves.toMatchObject({
+      id: store.row.id
+    })
+    expect(store.row.status).toBe('PAID')
   })
 
   it('leaves an unresolved payment PENDING and throttles the next lookup', async () => {
@@ -142,6 +189,50 @@ describe('reconcileDueWithdrawLinks', () => {
 
     expect(store.row.status).toBe('PAID')
     expect(driver.payInvoice).not.toHaveBeenCalled()
+    expect(logger.info).toHaveBeenCalledWith(
+      { looked: 1, paid: 1, released: 0, unresolved: 0 },
+      'withdraw_link.sweep'
+    )
+  })
+
+  describe('with a wallet that takes six seconds to answer', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      driver.lookupPayment.mockImplementation(
+        () =>
+          new Promise(resolve =>
+            setTimeout(
+              () => resolve({ state: 'settled', preimage: inv.preimage }),
+              6_000
+            )
+          )
+      )
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('the sweep waits for it', async () => {
+      const store = pendingStore({ nextReconcileAt: null })
+      vi.mocked(prismaMock.withdrawLink.findMany).mockResolvedValue([
+        store.row
+      ] as never)
+
+      const sweep = reconcileDueWithdrawLinks()
+      await vi.advanceTimersByTimeAsync(6_000)
+      await sweep
+
+      expect(store.row.status).toBe('PAID')
+    })
+
+    it('a read does not', async () => {
+      const store = pendingStore({ nextReconcileAt: null })
+
+      const read = reconcileWithdrawLink(store.row)
+      await vi.advanceTimersByTimeAsync(5_000)
+
+      expect(await read).toMatchObject({ status: 'PENDING' })
+    })
   })
 
   it('asks for due PENDING claims only, least recently checked first', async () => {

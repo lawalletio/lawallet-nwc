@@ -220,6 +220,16 @@ export const DELETE = withErrorHandling(
           'This wallet has an unresolved card payment and cannot be removed yet'
         )
       }
+      // A claim in flight can only be resolved by asking this wallet.
+      const unresolvedWithdrawLink = await prisma.withdrawLink.findFirst({
+        where: { walletId: id, status: 'PENDING' },
+        select: { id: true }
+      })
+      if (unresolvedWithdrawLink) {
+        throw new ConflictError(
+          'This wallet has a withdraw link being paid and cannot be removed yet'
+        )
+      }
       const unresolvedForwarding =
         await prisma.remoteWalletForwardReceipt.findFirst({
           where: {

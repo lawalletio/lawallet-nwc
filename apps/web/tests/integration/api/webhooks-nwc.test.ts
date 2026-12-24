@@ -1385,7 +1385,7 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     })
     // The claim and the card payment come after the proxy forward: their
     // lookups failing must not undo, or even delay, a settlement before them.
-    vi.mocked(prismaMock.withdrawLink.findFirst).mockRejectedValue(
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockRejectedValue(
       new Error('database is away')
     )
     vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockRejectedValue(
@@ -1436,8 +1436,8 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
       vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
         count: 0
       })
-      vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-        claim as never
+      vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+        ledgerRow as never
       )
 
       const body = (await assertResponse(
@@ -1451,9 +1451,14 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     })
 
     it('withdraw-link claim: the second proof changes nothing and tells nobody', async () => {
-      vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-        claim as never
+      vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+        ledgerRow as never
       )
+      // Already PAID by the first delivery, for this same hash.
+      vi.mocked(prismaMock.withdrawLink.findUnique).mockResolvedValue({
+        status: 'PAID',
+        paymentHash: SENT_HASH
+      } as never)
       vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
         count: 0
       })

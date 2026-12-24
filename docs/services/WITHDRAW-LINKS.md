@@ -24,7 +24,8 @@ User guide: `apps/docs/content/docs/guides/withdraw-links.mdx`.
 ```
 ACTIVE ──claim gate──▶ PENDING ──preimage verified──▶ PAID   (final)
   │  ▲                    │
-  │  └── proven failure ──┘   (pre-flight rejection, or lookup says failed)
+  │  └── proven failure ──┘   (pre-flight rejection, or lookup says failed
+  │                            and the invoice has expired)
   └──reclaim──▶ REVOKED   (final; only from ACTIVE)
 ```
 
@@ -69,24 +70,44 @@ A PENDING row resolves through `reconcileWithdrawLink()` (`reconcile.ts`).
 It calls the driver's read-only `lookupPayment` (NWC `lookup_invoice`):
 
 - **settled**: PAID, even after expiry, because paid is final.
-- **failed**: released to ACTIVE, which reads as EXPIRED if past expiry.
+- **failed**: believed only once the claim's invoice expired more than ten
+  minutes ago (`RELEASE_AFTER_INVOICE_EXPIRY_MS`). Then the claim is released
+  to ACTIVE, which reads as EXPIRED if the link's own time ran out. Before
+  that it stays PENDING with `lastError = FAILED_UNTIL_INVOICE_EXPIRES`. A
+  wallet's `failed` is its opinion at that moment: a node that restarts with a
+  payment in flight can record it as failed and settle it afterwards, and a
+  link freed on that word would be paid twice.
 - **otherwise**: untouched.
+
+What the expiry does not rule out: a payee that accepted the payment before
+the invoice expired and settles it afterwards (a hold invoice). That case
+cannot be told apart from a real failure, so it is handled on the other side:
+see "Proof after a release" below.
 
 It runs lazily from the public preview, the owner list/detail, and repeat
 claims. An atomic `nextReconcileAt` marker throttles it to one lookup per 15
 seconds, however many tabs are polling. The NWC `payment_sent` webhook settles
 it immediately when the listener sees the payment.
 
-A claim nobody opens again is still resolved: the internal reconcile tick
-(`POST /api/internal/lud16-proxy/reconcile`, every 10 minutes from the
-listener) calls `reconcileDueWithdrawLinks()`, which looks up the 20 PENDING
-claims that have waited longest past their `nextReconcileAt`. The lookup also
-runs against a wallet that is no longer `ACTIVE` (disabled, revoked or
-archived after the claim); only paying requires an active wallet.
+With the NWC listener enabled, a claim nobody opens again is still resolved:
+the internal reconcile tick (`POST /api/internal/lud16-proxy/reconcile`, every
+10 minutes from the listener) calls `reconcileDueWithdrawLinks()`, which looks
+up the 20 PENDING claims that have waited longest past their
+`nextReconcileAt`. It waits up to 20 seconds for each wallet (a read waits 5)
+and logs `withdraw_link.sweep` with how many it looked at, paid, released and
+left unresolved. Without the listener that route answers 404 and nothing
+calls it: a claim is then only resolved when somebody reads it.
 
-A claim leaves PENDING on proof and on nothing else. While the wallet cannot
-be reached, or answers without a verdict, the link stays PENDING and is asked
-about again on a later tick.
+The lookup also runs against a wallet that is no longer `ACTIVE` (disabled,
+revoked or archived after the claim); only paying requires an active wallet.
+A wallet with a PENDING claim cannot be permanently deleted, because nothing
+else can say what became of the payment.
+
+A claim leaves PENDING on proof of payment, or on a reported failure once its
+invoice is dead, and on nothing else. While the wallet cannot be reached, or
+answers without a verdict, the link stays PENDING and is asked about again on
+a later tick. The owner's list shows since when a claim has been pending and
+the last reason.
 
 **Hold invoices.** A recipient can hold the HTLC for hours. The row simply
 stays PENDING and nothing else can claim it. We never cancel and never
@@ -162,7 +183,8 @@ uncertain payment could never be resolved safely. An NWC wallet must also hold
 `pay_invoice` permission. To make a new driver eligible, implement
 `lookupPayment(config, { paymentHash })`, returning
 `{ state: 'settled' | 'failed' | 'pending', preimage?, feesPaidSats? }`. Only
-return `failed` when the payment provably can never settle.
+return `failed` when the payment provably can never settle; even then it is
+acted on only after the invoice has expired.
 
 ## Limits
 

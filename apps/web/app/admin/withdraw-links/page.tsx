@@ -176,6 +176,16 @@ function LinksTable({
                       {link.lastError.replaceAll('_', ' ').toLowerCase()}
                     </span>
                   )}
+                  {link.status === 'PENDING' && link.claimedAt && (
+                    <span
+                      className="text-xs text-muted-foreground"
+                      title="The paying wallet has not confirmed this payment yet. The link cannot be claimed again meanwhile."
+                    >
+                      Claimed {fromNow(link.claimedAt)}
+                      {link.lastError &&
+                        `: ${link.lastError.replaceAll('_', ' ').toLowerCase()}`}
+                    </span>
+                  )}
                   {/* …and the expiry under the status. */}
                   {link.status !== 'REVOKED' && (
                     <span className="text-xs text-subtle sm:hidden">

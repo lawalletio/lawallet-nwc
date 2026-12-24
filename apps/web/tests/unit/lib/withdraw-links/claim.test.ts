@@ -144,6 +144,30 @@ describe('claimWithdrawLink', () => {
     expect(store.row.status).toBe('PAID')
   })
 
+  it('settles the link when the wallet pays after the claim was released', async () => {
+    vi.useFakeTimers()
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    let resolvePay!: (value: { preimage: string }) => void
+    driver.payInvoice.mockReturnValue(new Promise(r => (resolvePay = r)))
+
+    const claim = claimWithdrawLink(store.row, inv.bolt11)
+    await vi.advanceTimersByTimeAsync(PAY_WAIT_MS)
+    await expect(claim).resolves.toBe('PENDING')
+    // A lookup believed the wallet's "failed" and freed the link…
+    await expect(releaseClaim(store.row, 'PAYMENT_FAILED')).resolves.toBe(true)
+    expect(store.row.status).toBe('ACTIVE')
+
+    // …and then the same payment comes back paid.
+    resolvePay({ preimage: inv.preimage })
+    await afterMock.mock.calls[0][0]
+    expect(store.row).toMatchObject({
+      status: 'PAID',
+      paymentHash: inv.paymentHash,
+      preimage: inv.preimage
+    })
+  })
+
   it('answers PENDING on timeout outside a request scope too', async () => {
     vi.useFakeTimers()
     afterMock.mockImplementation(() => {

@@ -181,7 +181,10 @@ describe.skipIf(!runDatabaseTests)(
 
     it('sweeps due PENDING claims, least recently checked first, and no others', async () => {
       const minutes = (n: number) => new Date(Date.now() + n * 60_000)
-      const pending = (nextReconcileAt: Date | null) =>
+      const pending = (
+        nextReconcileAt: Date | null,
+        inv?: { paymentHash: string; bolt11: string }
+      ) =>
         prisma.withdrawLink.create({
           data: {
             id: randomUUID(),
@@ -193,22 +196,28 @@ describe.skipIf(!runDatabaseTests)(
             tokenEnc: 'sealed',
             status: 'PENDING',
             attempt: 1,
-            paymentHash: randomBytes(32).toString('hex'),
+            paymentHash: inv?.paymentHash ?? randomBytes(32).toString('hex'),
+            bolt11: inv?.bolt11,
             nextReconcileAt
           }
         })
       // One more due claim than a sweep takes. The most recently checked of
       // them is the one that has to wait for the next sweep.
       const neverChecked = await pending(null)
+      // Both are reported failed: one invoice is long dead, one still payable.
+      const dead = signedInvoice({ ageSeconds: 2 * 3600 })
+      const live = signedInvoice()
       const due = await Promise.all(
-        Array.from({ length: 19 }, (_, i) => pending(minutes(-60 + i)))
+        Array.from({ length: 19 }, (_, i) =>
+          pending(minutes(-60 + i), [dead, live][i])
+        )
       )
       const checkedLast = await pending(minutes(-1))
       const notDueYet = await pending(minutes(10))
       const idle = await newLink()
       lookupPayment.mockImplementation(
         async (_config: unknown, input: { paymentHash: string }) =>
-          input.paymentHash === due[0].paymentHash
+          [dead.paymentHash, live.paymentHash].includes(input.paymentHash)
             ? { state: 'failed' }
             : { state: 'pending' }
       )
@@ -223,7 +232,8 @@ describe.skipIf(!runDatabaseTests)(
       )
       expect(looked).not.toContain(checkedLast.paymentHash)
       expect(looked).not.toContain(notDueYet.paymentHash)
-      // A proven failure is released; the rest stay PENDING, pushed forward.
+      // A failure is believed once the invoice is dead; the rest stay
+      // PENDING, pushed forward.
       const rows = await prisma.withdrawLink.findMany({
         where: { id: { in: [due[0].id, due[1].id, idle.id] } }
       })
@@ -232,7 +242,11 @@ describe.skipIf(!runDatabaseTests)(
         status: 'ACTIVE',
         paymentHash: null
       })
-      expect(byId.get(due[1].id)!.status).toBe('PENDING')
+      expect(byId.get(due[1].id)).toMatchObject({
+        status: 'PENDING',
+        paymentHash: live.paymentHash,
+        lastError: 'FAILED_UNTIL_INVOICE_EXPIRES'
+      })
       expect(byId.get(due[1].id)!.nextReconcileAt!.getTime()).toBeGreaterThan(
         Date.now()
       )

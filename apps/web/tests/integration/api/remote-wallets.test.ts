@@ -1383,6 +1383,38 @@ describe('DELETE /api/remote-wallets/[id]', () => {
     expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
   })
 
+  it('?permanent=true refuses a wallet with a withdraw link being paid (409)', async () => {
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'DEAD'
+      }) as never
+    )
+    // Only this wallet can say what became of the claim.
+    vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue({
+      id: 'link-1'
+    } as never)
+
+    const res = await deleteHandler(
+      createNextRequest('/api/remote-wallets/w1', {
+        method: 'DELETE',
+        searchParams: { permanent: 'true' }
+      }),
+      createParamsPromise({ id: 'w1' })
+    )
+
+    expect(res.status).toBe(409)
+    expect(prismaMock.withdrawLink.findFirst).toHaveBeenCalledWith({
+      where: { walletId: 'w1', status: 'PENDING' },
+      select: { id: true }
+    })
+    expect(prismaMock.remoteWallet.delete).not.toHaveBeenCalled()
+  })
+
   it('?permanent=true refuses to hard-delete an ACTIVE wallet (400)', async () => {
     mockAuth()
     const user = createUserFixture({ pubkey: USER_PUBKEY })

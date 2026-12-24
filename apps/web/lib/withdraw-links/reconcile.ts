@@ -1,8 +1,9 @@
 import type { WithdrawLink } from '@/lib/generated/prisma'
+import { parseExactPaymentInvoice } from '@/lib/invoice-utils'
 import { logger } from '@/lib/logger'
 import { prisma } from '@/lib/prisma'
 import { TIMED_OUT, waitAtMost } from '@/lib/wallet/payment-outcome'
-import { markPaid, releaseClaim } from './lifecycle'
+import { markPaid, noteUnresolved, releaseClaim } from './lifecycle'
 import { loadSourceWallet } from './source-wallet'
 
 /** Gap between lookups of one claim, so a polling page can't hammer a wallet. */
@@ -12,11 +13,48 @@ export const RECONCILE_INTERVAL_MS = 15_000
  * driver, which records its own result.
  */
 export const RECONCILE_AFTER_MS = 25_000
+/** A read is waiting on this lookup, so it gets a short one. */
 const LOOKUP_WAIT_MS = 5_000
 const MAX_PER_LIST = 5
 /** Claims one sweep looks up, and how many of those lookups run at once. */
 const SWEEP_BATCH = 20
 const SWEEP_CONCURRENCY = 5
+/**
+ * Nobody waits on the sweep, and on a cold instance one lookup is a relay
+ * connect, a wallet handshake and the query: a wallet too slow for the read
+ * path's wait would otherwise stay PENDING on every tick. Worst case for a
+ * sweep is SWEEP_BATCH / SWEEP_CONCURRENCY rounds of this, 80 s, inside the
+ * tick route's `maxDuration`.
+ */
+const SWEEP_LOOKUP_WAIT_MS = 20_000
+/**
+ * How long after the invoice's own expiry a reported failure is believed.
+ * Covers clock skew and a payment the payee accepted in the last seconds.
+ */
+export const RELEASE_AFTER_INVOICE_EXPIRY_MS = 10 * 60_000
+
+/**
+ * A wallet's `failed` is its opinion at that moment, and some revise it: a
+ * node that restarts while a payment is in flight can record it as failed and
+ * settle it afterwards. So a failure frees the link only once the invoice
+ * itself can no longer be paid. Until then the claim stays PENDING.
+ *
+ * What is left: a payment the payee accepted before the expiry and settles
+ * after it (a hold invoice). Nothing here can rule that out, which is why
+ * proof arriving after a release is still recorded (`settleLateProof`).
+ */
+function invoiceCanNoLongerBePaid(bolt11: string | null, now: Date): boolean {
+  if (!bolt11) return false
+  try {
+    return (
+      now.getTime() >
+      parseExactPaymentInvoice(bolt11).expiresAt +
+        RELEASE_AFTER_INVOICE_EXPIRY_MS
+    )
+  } catch {
+    return false
+  }
+}
 
 /**
  * Asks the paying wallet, read-only, what became of a PENDING claim and
@@ -24,7 +62,8 @@ const SWEEP_CONCURRENCY = 5
  * call from any read path. Settlement is final even after expiry.
  */
 export async function reconcileWithdrawLink(
-  link: WithdrawLink
+  link: WithdrawLink,
+  lookupWaitMs = LOOKUP_WAIT_MS
 ): Promise<WithdrawLink> {
   if (link.status !== 'PENDING' || !link.paymentHash) return link
   const now = new Date()
@@ -53,7 +92,7 @@ export async function reconcileWithdrawLink(
       source.driver.lookupPayment(source.config, {
         paymentHash: link.paymentHash
       }),
-      LOOKUP_WAIT_MS
+      lookupWaitMs
     )
     if (found === TIMED_OUT || found.state === 'pending') return link
     if (found.state === 'settled' && found.preimage) {
@@ -62,15 +101,19 @@ export async function reconcileWithdrawLink(
         feesPaidSats: found.feesPaidSats
       })
     } else if (found.state === 'failed') {
-      await releaseClaim(link, 'PAYMENT_FAILED')
+      if (invoiceCanNoLongerBePaid(link.bolt11, now)) {
+        await releaseClaim(link, 'PAYMENT_FAILED')
+      } else {
+        await noteUnresolved(link, 'FAILED_UNTIL_INVOICE_EXPIRES')
+      }
     }
+    return (
+      (await prisma.withdrawLink.findUnique({ where: { id: link.id } })) ?? link
+    )
   } catch (err) {
     logger.warn({ err, linkId: link.id }, 'withdraw_link.reconcile_failed')
     return link
   }
-  return (
-    (await prisma.withdrawLink.findUnique({ where: { id: link.id } })) ?? link
-  )
 }
 
 /** Reconciles the PENDING rows of a list (bounded), returning the list fresh. */
@@ -82,7 +125,10 @@ export async function reconcilePending(
     .slice(0, MAX_PER_LIST)
   if (pending.length === 0) return links
   const fresh = new Map(
-    (await Promise.all(pending.map(reconcileWithdrawLink))).map(l => [l.id, l])
+    (await Promise.all(pending.map(l => reconcileWithdrawLink(l)))).map(l => [
+      l.id,
+      l
+    ])
   )
   return links.map(l => fresh.get(l.id) ?? l)
 }
@@ -112,9 +158,29 @@ export async function reconcileDueWithdrawLinks(
     orderBy: { nextReconcileAt: { sort: 'asc', nulls: 'first' } },
     take: SWEEP_BATCH
   })
+  const after: WithdrawLink[] = []
   for (let i = 0; i < due.length; i += SWEEP_CONCURRENCY) {
-    await Promise.all(
-      due.slice(i, i + SWEEP_CONCURRENCY).map(reconcileWithdrawLink)
+    after.push(
+      ...(await Promise.all(
+        due
+          .slice(i, i + SWEEP_CONCURRENCY)
+          .map(l => reconcileWithdrawLink(l, SWEEP_LOOKUP_WAIT_MS))
+      ))
+    )
+  }
+  if (due.length > 0) {
+    const count = (status: WithdrawLink['status']) =>
+      after.filter(l => l.status === status).length
+    // The only place an operator sees claims that never resolve: `unresolved`
+    // staying above zero tick after tick is a wallet that does not answer.
+    logger.info(
+      {
+        looked: due.length,
+        paid: count('PAID'),
+        released: count('ACTIVE'),
+        unresolved: count('PENDING')
+      },
+      'withdraw_link.sweep'
     )
   }
   return due.length
