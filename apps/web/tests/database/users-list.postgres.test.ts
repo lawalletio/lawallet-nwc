@@ -32,7 +32,7 @@ const hex = (n: number) => `${tag}${String(n).padStart(4, '0')}`.padEnd(64, '0')
 
 async function get(path: string) {
   const { GET } = await import('@/app/api/users/route')
-  const res = await GET(new Request(`http://localhost${path}`), undefined)
+  const res = await GET(new Request(`http://localhost${path}`))
   expect(res.status).toBe(200)
   return res.json()
 }
@@ -119,7 +119,7 @@ describe.skipIf(!runDatabaseTests)('GET /api/users against PostgreSQL', () => {
   it('counts admins, address holders and users with a usable wallet', async () => {
     const { GET } = await import('@/app/api/users/counts/route')
     const before = await (
-      await GET(new Request('http://localhost/api/users/counts'), undefined)
+      await GET(new Request('http://localhost/api/users/counts'))
     ).json()
 
     // Counts are global, so compare against the same rows read through Prisma.

@@ -100,16 +100,16 @@ describe('GET /api/users', () => {
       row('u2')
     ] as any)
 
-    const body = await assertResponse(
+    const body = (await assertResponse(
       await GET(createNextRequest('/api/users')),
       200
-    )
+    )) as { id: string }[]
 
     const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
     expect(args.take).toBeUndefined()
     expect(args.cursor).toBeUndefined()
     expect(args.where).toBeUndefined()
-    expect(body.map((u: { id: string }) => u.id)).toEqual(['u1', 'u2'])
+    expect(body.map(u => u.id)).toEqual(['u1', 'u2'])
   })
 
   it('answers one page and the cursor of the next when a limit is sent', async () => {
@@ -120,16 +120,16 @@ describe('GET /api/users', () => {
       row('u3')
     ] as any)
 
-    const body = await assertResponse(
+    const body = (await assertResponse(
       await GET(createNextRequest('/api/users?limit=2')),
       200
-    )
+    )) as { items: { id: string }[]; nextCursor: string | null }
 
     const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
     expect(args.take).toBe(3)
     expect(args.cursor).toBeUndefined()
     expect(args.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }])
-    expect(body.items.map((u: { id: string }) => u.id)).toEqual(['u1', 'u2'])
+    expect(body.items.map(u => u.id)).toEqual(['u1', 'u2'])
     expect(body.nextCursor).toBe('u2')
   })
 
