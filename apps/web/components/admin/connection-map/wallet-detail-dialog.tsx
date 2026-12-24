@@ -50,6 +50,7 @@ const delay = (ms: number) =>
 import { AutoHeight } from '@/components/ui/auto-height'
 import { InfoField } from './info-field'
 import { routesThroughPrimaryWallet } from './primary-wallet'
+import { copyText } from '@/components/ui/copy-text'
 
 interface Props {
   wallet: RemoteWalletData
@@ -557,10 +558,9 @@ export function WalletActions({
 
   const handleCopyInvoice = useCallback(async () => {
     if (!invoice) return
-    try {
-      await navigator.clipboard.writeText(invoice.bolt11)
+    if (await copyText(invoice.bolt11)) {
       toast.success('Invoice copied')
-    } catch {
+    } else {
       toast.error('Copy failed')
     }
   }, [invoice])
