@@ -415,8 +415,9 @@ export function useNewAddressFlow({
     }
     void copyText(text).then(ok => {
       if (ok) onCopied()
+      else toast.error(t.shared.qr.copyFailed)
     })
-  }, [invoice])
+  }, [invoice, t])
 
   /**
    * Pay the current invoice via a WebLN provider (Alby / similar). The

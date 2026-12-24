@@ -50,4 +50,51 @@ describe('copyText', () => {
 
     await expect(copyText('lnbc1')).resolves.toBe(false)
   })
+
+  it('leaves no textarea behind when the fallback throws', async () => {
+    stubClipboard(undefined)
+    document.execCommand = vi.fn(() => {
+      throw new Error('not allowed')
+    })
+
+    await expect(copyText('nsec1secret')).resolves.toBe(false)
+    expect(document.querySelector('textarea')).toBeNull()
+  })
+
+  it('copies from inside the open dialog, and gives focus back', async () => {
+    stubClipboard(undefined)
+    document.body.innerHTML =
+      '<div role="dialog"><button type="button">Copy</button></div>'
+    const button = document.querySelector('button') as HTMLButtonElement
+    button.focus()
+    let host: Element | null = null
+    document.execCommand = vi.fn(() => {
+      // A dialog's focus trap pulls focus back from anything outside it.
+      host = (document.querySelector('textarea') as Element).closest(
+        '[role="dialog"]'
+      )
+      return true
+    })
+
+    await expect(copyText('nsec1secret')).resolves.toBe(true)
+    expect(host).toBe(document.querySelector('[role="dialog"]'))
+    expect(document.querySelector('textarea')).toBeNull()
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('does not claim a copy when the textarea could not take focus', async () => {
+    stubClipboard(undefined)
+    // What a focus trap does to an element it does not own. `execCommand`
+    // answers true all the same, having copied nothing.
+    vi.spyOn(HTMLTextAreaElement.prototype, 'focus').mockImplementation(
+      () => {}
+    )
+    vi.spyOn(HTMLTextAreaElement.prototype, 'select').mockImplementation(
+      () => {}
+    )
+    document.execCommand = vi.fn(() => true)
+
+    await expect(copyText('nsec1secret')).resolves.toBe(false)
+    expect(document.execCommand).not.toHaveBeenCalled()
+  })
 })

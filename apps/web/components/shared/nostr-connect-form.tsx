@@ -512,7 +512,11 @@ function BunkerQRMode({
   useReportBusy(status === 'connecting', onBusyChange)
 
   async function handleCopy() {
-    if (!uri || !(await copyText(uri))) return
+    if (!uri) return
+    if (!(await copyText(uri))) {
+      toast.error(t.shared.qr.copyFailed)
+      return
+    }
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
