@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useParams } from 'next/navigation'
 import {
   ArrowLeft,
@@ -30,10 +31,27 @@ import { truncateNpub } from '@/lib/client/format'
 import { RemoteWalletRowActions } from '@/components/admin/remote-wallet-row-actions'
 import { WalletActions } from '@/components/admin/connection-map/wallet-detail-dialog'
 import { LncurlCountdown } from '@/components/admin/remote-wallet/lncurl-countdown'
-import { WalletBalanceChart } from '@/components/admin/remote-wallet/balance-chart'
 import { RemoteWalletForwardingPanel } from '@/components/wallet/remote-wallet-forwarding-panel'
 import { RemoteWalletReceiveProtocols } from '@/components/wallet/remote-wallet-receive-protocols'
 import { RemoteWalletNotificationsPanel } from '@/components/wallet/remote-wallet-notifications-panel'
+
+// recharts is only needed once the wallet has loaded and its owner is
+// looking at it, so it stays out of the page's first load. The placeholder
+// is the chart's own height, so the card does not jump.
+const WalletBalanceChart = dynamic(
+  () =>
+    import('@/components/admin/remote-wallet/balance-chart').then(
+      m => m.WalletBalanceChart
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[220px] items-center justify-center">
+        <Spinner />
+      </div>
+    )
+  }
+)
 
 const STATUS_VARIANT: Record<
   RemoteWalletData['status'],
