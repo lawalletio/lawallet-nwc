@@ -3,21 +3,136 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+const { lookupMock, requestMock } = vi.hoisted(() => ({
+  lookupMock: vi.fn(),
+  requestMock: vi.fn()
+}))
+
+vi.mock('node:dns/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:dns/promises')>()
+  return {
+    ...actual,
+    lookup: lookupMock,
+    default: { ...actual, lookup: lookupMock }
+  }
+})
+vi.mock('node:http', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:http')>()
+  return {
+    ...actual,
+    request: requestMock,
+    default: { ...actual, request: requestMock }
+  }
+})
+vi.mock('node:https', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:https')>()
+  return {
+    ...actual,
+    request: requestMock,
+    default: { ...actual, request: requestMock }
+  }
+})
+vi.mock('@/lib/config', () => ({
+  getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
+}))
+vi.mock('@/lib/proxy/local-destination', () => ({
+  resolveLocalDestination: vi.fn(async () => null),
+  resolveSelfOrigin: vi.fn(async () => 'https://lawallet.example')
+}))
+
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { precacheProfileImage } from '@/lib/nostr/profile-image-cache'
 
 const NPUB = 'npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdl7y9r'
-const PUBLIC_IMAGE_URL = 'https://93.184.216.34/avatar.png'
+const IMAGE_URL = 'https://images.example/avatar.png'
+const PNG = { 'content-type': 'image/png' }
+
+/** Where each name lives. `internal.example` is not on the internet. */
+const ADDRESSES: Record<string, string> = {
+  'images.example': '93.184.216.34',
+  'cdn.example': '93.184.216.35',
+  'internal.example': '10.0.0.5'
+}
+
+interface Answer {
+  status: number
+  body?: Uint8Array
+  headers?: Record<string, string>
+}
+
+/** Every request answers with the next queued response. */
+function answer(...responses: Answer[]) {
+  requestMock.mockImplementation(
+    (_url: unknown, _opts: unknown, onResponse: (res: unknown) => void) => ({
+      once() {
+        return this
+      },
+      end() {
+        const next = responses.shift() ?? { status: 500 }
+        const handlers: Record<string, (arg?: unknown) => void> = {}
+        let destroyed = false
+        const res = {
+          statusCode: next.status,
+          headers: next.headers ?? {},
+          on(event: string, handler: (arg?: unknown) => void) {
+            handlers[event] = handler
+            return res
+          },
+          once(event: string, handler: (arg?: unknown) => void) {
+            handlers[event] = handler
+            return res
+          },
+          destroy(error: Error) {
+            destroyed = true
+            handlers.error?.(error)
+          }
+        }
+        onResponse(res)
+        handlers.data?.(Buffer.from(next.body ?? []))
+        if (!destroyed) handlers.end?.()
+      }
+    })
+  )
+}
+
+const redirectTo = (location: string): Answer => ({
+  status: 302,
+  headers: { location }
+})
+
+/** The host and the address the socket was pinned to, per request. */
+function requests() {
+  return requestMock.mock.calls.map(([url, options]) => {
+    let pinned = ''
+    options.lookup('', {}, (_error: unknown, address: string) => {
+      pinned = address
+    })
+    return { host: (url as URL).hostname, pinned }
+  })
+}
+
+const precache = (remoteUrl = IMAGE_URL) =>
+  precacheProfileImage(
+    { npub: NPUB, kind: 'AVATAR', remoteUrl },
+    { cacheDir: tempDir }
+  )
+
+/** What the cache row recorded for the last attempt. */
+function recorded() {
+  const call = vi.mocked(prismaMock.nostrProfileImageCache.upsert).mock.calls[0]
+  return (call?.[0] as { update: Record<string, any> }).update
+}
 
 let tempDir: string
-
-function mockFetch(response: Response): typeof fetch {
-  return vi.fn().mockResolvedValue(response) as unknown as typeof fetch
-}
 
 beforeEach(async () => {
   resetPrismaMock()
   vi.clearAllMocks()
+  requestMock.mockReset()
+  lookupMock.mockReset()
+  lookupMock.mockImplementation(async (hostname: string) => [
+    { address: ADDRESSES[hostname], family: 4 }
+  ])
   tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lawallet-nostr-cache-'))
   vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockResolvedValue(
     {} as any
@@ -25,101 +140,212 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await fs.rm(tempDir, { recursive: true, force: true })
 })
 
 describe('precacheProfileImage', () => {
   it('writes valid image bytes and stores cache metadata', async () => {
-    const fetchImpl = mockFetch(
-      new Response(new Uint8Array([1, 2, 3]), {
-        headers: { 'content-type': 'image/png' }
-      })
-    )
+    answer({ status: 200, body: new Uint8Array([1, 2, 3]), headers: PNG })
 
-    await precacheProfileImage(
-      { npub: NPUB, kind: 'AVATAR', remoteUrl: PUBLIC_IMAGE_URL },
-      { fetchImpl, cacheDir: tempDir }
-    )
+    await precache()
 
-    const call = vi.mocked(prismaMock.nostrProfileImageCache.upsert).mock
-      .calls[0]?.[0] as any
-    expect(call.update).toMatchObject({
-      remoteUrl: PUBLIC_IMAGE_URL,
+    expect(recorded()).toMatchObject({
+      remoteUrl: IMAGE_URL,
       contentType: 'image/png',
       byteSize: 3,
       failedAt: null,
       lastError: null
     })
-    expect(call.update.cachePath).toContain(tempDir)
-    await expect(fs.stat(call.update.cachePath)).resolves.toMatchObject({
+    expect(recorded().cachePath).toContain(tempDir)
+    await expect(fs.stat(recorded().cachePath)).resolves.toMatchObject({
       size: 3
     })
+    // Resolved once, and the socket goes to the address that was checked.
+    expect(lookupMock).toHaveBeenCalledTimes(1)
+    expect(requests()).toEqual([
+      { host: 'images.example', pinned: '93.184.216.34' }
+    ])
   })
 
   it('rejects private image URLs without throwing to the caller', async () => {
-    const fetchImpl = vi.fn() as unknown as typeof fetch
+    await expect(precache('http://127.0.0.1/a.png')).resolves.toBeUndefined()
 
-    await expect(
-      precacheProfileImage(
-        { npub: NPUB, kind: 'AVATAR', remoteUrl: 'http://127.0.0.1/a.png' },
-        { fetchImpl, cacheDir: tempDir }
-      )
-    ).resolves.toBeUndefined()
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded()).toMatchObject({
+      failedAt: expect.any(Date),
+      lastError: expect.stringContaining('Private image hosts')
+    })
+  })
 
-    expect(fetchImpl).not.toHaveBeenCalled()
-    expect(prismaMock.nostrProfileImageCache.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        update: expect.objectContaining({
-          failedAt: expect.any(Date),
-          lastError: expect.stringContaining('Private image hosts')
-        })
-      })
+  it('refuses a hostname that resolves to a private address', async () => {
+    await precache('https://internal.example/a.png')
+
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded().lastError).toContain('Private image hosts')
+  })
+
+  it('refuses a hostname with one private answer among public ones', async () => {
+    lookupMock.mockResolvedValue([
+      { address: '93.184.216.34', family: 4 },
+      { address: '10.0.0.5', family: 4 }
+    ])
+
+    await precache()
+
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded().lastError).toContain('Private image hosts')
+  })
+
+  it('stops at a redirect to a private address', async () => {
+    answer(redirectTo('https://internal.example/secret'), {
+      status: 200,
+      body: new Uint8Array([1]),
+      headers: PNG
+    })
+
+    await precache()
+
+    expect(requests()).toEqual([
+      { host: 'images.example', pinned: '93.184.216.34' }
+    ])
+    expect(recorded().lastError).toContain('Private image hosts')
+    expect(recorded().cachePath).toBeNull()
+  })
+
+  it('stops at a redirect to a private address written as an IP', async () => {
+    answer(redirectTo('http://10.0.0.5/secret.png'))
+    await precache()
+
+    expect(requestMock).toHaveBeenCalledTimes(1)
+    expect(recorded().lastError).toContain('Private image hosts')
+  })
+
+  it('refuses a URL with credentials, also as a redirect', async () => {
+    await precache('https://user:pass@images.example/a.png')
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded().lastError).toContain('must not contain credentials')
+
+    vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockClear()
+    answer(redirectTo('https://user@cdn.example/a.png'))
+    await precache()
+    expect(requestMock).toHaveBeenCalledTimes(1)
+    expect(recorded().lastError).toContain('must not contain credentials')
+  })
+
+  it('stops at a redirect to a local name or another scheme', async () => {
+    answer(redirectTo('http://localhost:5432/'))
+    await precache()
+    expect(recorded().lastError).toContain('Local image hostnames')
+
+    vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockClear()
+    answer(redirectTo('file:///etc/passwd'))
+    await precache()
+    expect(recorded().lastError).toContain('Only http(s)')
+
+    expect(requestMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('follows a short redirect chain, checking and pinning every hop', async () => {
+    answer(
+      redirectTo('https://cdn.example/a'),
+      redirectTo('/b'),
+      redirectTo('https://images.example/final.png'),
+      { status: 200, body: new Uint8Array([1, 2]), headers: PNG }
     )
+
+    await precache()
+
+    expect(requests()).toEqual([
+      { host: 'images.example', pinned: '93.184.216.34' },
+      { host: 'cdn.example', pinned: '93.184.216.35' },
+      { host: 'cdn.example', pinned: '93.184.216.35' },
+      { host: 'images.example', pinned: '93.184.216.34' }
+    ])
+    expect(lookupMock).toHaveBeenCalledTimes(4)
+    expect(recorded()).toMatchObject({ byteSize: 2, lastError: null })
+  })
+
+  it('gives up on a redirect chain over the limit', async () => {
+    answer(
+      redirectTo('https://cdn.example/1'),
+      redirectTo('https://cdn.example/2'),
+      redirectTo('https://cdn.example/3'),
+      redirectTo('https://cdn.example/4'),
+      { status: 200, body: new Uint8Array([1]), headers: PNG }
+    )
+
+    await precache()
+
+    expect(requestMock).toHaveBeenCalledTimes(4)
+    expect(recorded().lastError).toBe('Image redirected too many times')
   })
 
   it('records unsupported content types as cache failures', async () => {
-    const fetchImpl = mockFetch(
-      new Response('not image', {
-        headers: { 'content-type': 'text/html' }
-      })
-    )
+    answer({
+      status: 200,
+      body: Buffer.from('not image'),
+      headers: { 'content-type': 'text/html' }
+    })
 
-    await precacheProfileImage(
-      { npub: NPUB, kind: 'COVER', remoteUrl: PUBLIC_IMAGE_URL },
-      { fetchImpl, cacheDir: tempDir }
-    )
+    await precache()
 
-    expect(prismaMock.nostrProfileImageCache.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        update: expect.objectContaining({
-          cachePath: null,
-          lastError: expect.stringContaining('Unsupported image content type')
-        })
-      })
-    )
+    expect(recorded()).toMatchObject({
+      cachePath: null,
+      lastError: expect.stringContaining('Unsupported image content type')
+    })
   })
 
   it('records images over 5MB as cache failures', async () => {
-    const fetchImpl = mockFetch(
-      new Response(new Uint8Array([1]), {
-        headers: {
-          'content-type': 'image/jpeg',
-          'content-length': String(5 * 1024 * 1024 + 1)
-        }
-      })
-    )
+    answer({
+      status: 200,
+      body: new Uint8Array(5 * 1024 * 1024 + 1),
+      headers: { 'content-type': 'image/jpeg' }
+    })
 
-    await precacheProfileImage(
-      { npub: NPUB, kind: 'AVATAR', remoteUrl: PUBLIC_IMAGE_URL },
-      { fetchImpl, cacheDir: tempDir }
-    )
+    await precache()
 
-    expect(prismaMock.nostrProfileImageCache.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        update: expect.objectContaining({
-          lastError: 'Image exceeds 5MB limit'
-        })
-      })
-    )
+    expect(recorded()).toMatchObject({
+      cachePath: null,
+      lastError: 'Image response is too large'
+    })
+  })
+
+  it('records a failed status', async () => {
+    answer({ status: 404 })
+
+    await precache()
+
+    expect(recorded().lastError).toBe('Image fetch failed with 404')
+  })
+
+  it('gives up on a DNS lookup that never answers', async () => {
+    vi.useFakeTimers()
+    lookupMock.mockReturnValue(new Promise(() => {}))
+
+    const pending = precache()
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(prismaMock.nostrProfileImageCache.upsert).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await pending
+
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded().lastError).toBe('Image DNS lookup timed out')
+  })
+
+  it('gives every hop what is left of one time budget', async () => {
+    vi.useFakeTimers()
+    answer(redirectTo('https://cdn.example/a'))
+    // The first hop answers at once; the second lookup hangs.
+    lookupMock
+      .mockResolvedValueOnce([{ address: '93.184.216.34', family: 4 }])
+      .mockReturnValueOnce(new Promise(() => {}))
+
+    const pending = precache()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await pending
+
+    expect(requestMock).toHaveBeenCalledTimes(1)
+    expect(recorded().lastError).toBe('Image DNS lookup timed out')
   })
 })

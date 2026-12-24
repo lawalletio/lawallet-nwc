@@ -126,9 +126,9 @@ on the leg; nothing is lost.
 ## Owner API and live UI
 
 - `GET|PUT|PATCH /api/remote-wallets/{id}/receive-action`
-- `POST /api/remote-wallets/{id}/receive-action/force` adelanta todos los
-  recibos pendientes y despierta el reconciliador inmediatamente; no reemplaza
-  attempts con resultado `PENDING` o `UNKNOWN`.
+- `POST /api/remote-wallets/{id}/receive-action/force` moves every pending
+  receipt forward and wakes the reconciler at once; it does not replace
+  attempts whose result is `PENDING` or `UNKNOWN`.
 - `GET /api/remote-wallets/{id}/forwarding-receipts`
 - `GET /api/remote-wallets/{id}/forwarding-activity`
 - `GET /api/remote-wallets/{id}/forwarding-receipts/{receiptId}`
@@ -140,7 +140,9 @@ Overview, Payments received, Forwarding, and receipt-audit interface. Payments
 received combines ordinary incoming NWC transactions with forwarding receipts,
 deduplicated by payment hash, while Forwarding shows the attempt/retry journal. The
 payload-free `remote-wallet-forwarding:updated` SSE event invalidates only
-owner-scoped API queries; no user data is broadcast in the event.
+owner-scoped API queries; no user data is broadcast in the event. The event
+bus is in-process, so on a multi-instance host the event may not reach an open
+page (see `docs/ARCHITECTURE.md`, "Real-time updates").
 Payments and attempt activity use independent cursor pagination.
 
 ## Operator and wallet-owner runbook

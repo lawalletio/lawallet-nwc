@@ -138,6 +138,7 @@ function attempt(overrides: Record<string, unknown> = {}) {
 describe('proxy reconciler', () => {
   beforeEach(() => {
     resetPrismaMock()
+    vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue([])
     vi.clearAllMocks()
     vi.mocked(prismaMock.$queryRaw).mockResolvedValue([{ id: 'payment-1' }])
     vi.mocked(prismaMock.proxyInvoiceIntent.deleteMany).mockResolvedValue({
@@ -832,8 +833,9 @@ describe('proxy reconciler', () => {
       expect(requestDestinationInvoice).toHaveBeenCalledTimes(expired ? 1 : 0)
       expect(
         attemptWrites()
+          // A failure the wallet reports is recorded first.
+          .filter(write => write.errorCode !== 'payment_failed_confirmed')
           .map(write => write.status)
-          .filter(Boolean)
       ).toEqual(expired ? ['EXPIRED', 'SUCCEEDED'] : ['SUCCEEDED'])
     })
   })
@@ -881,7 +883,7 @@ describe('proxy reconciler', () => {
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
-      expect(attemptWrites()[0]).toEqual({ errorCode: recorded })
+      expect(attemptWrites()[0]).toMatchObject({ errorCode: recorded })
     }
   )
 
@@ -906,9 +908,10 @@ describe('proxy reconciler', () => {
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
       expect(listenerNwcRequest).toHaveBeenCalledTimes(lookups)
-      expect(attemptWrites()).toEqual([
-        expect.objectContaining({ status: 'REJECTED', errorCode: stored })
-      ])
+      expect(attemptWrites().at(-1)).toMatchObject({
+        status: 'REJECTED',
+        errorCode: stored
+      })
     }
   )
 
@@ -957,13 +960,14 @@ describe('proxy reconciler', () => {
     it('does not take the failure of an earlier attempt on the same invoice for its own', async () => {
       unknown()
       listenerNwcRequest.mockResolvedValue({ state: 'failed' })
-      vi.mocked(prismaMock.proxyForwardAttempt.findFirst).mockImplementation((({
-        where
-      }: {
-        where: { paymentHash?: string }
-      }) => {
-        return Promise.resolve(where.paymentHash ? { id: 'earlier' } : null)
-      }) as never)
+      vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue([
+        attempt({
+          id: 'earlier',
+          status: 'REJECTED',
+          errorCode: 'payment_failed_confirmed',
+          createdAt: past()
+        })
+      ] as never)
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
@@ -1421,11 +1425,11 @@ describe('proxy reconciler', () => {
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })
 
       expect(requestDestinationInvoice).toHaveBeenCalledOnce()
-      expect(attemptWrites().map(write => write.status)).toEqual([
-        'UNKNOWN',
-        'EXPIRED',
-        'SUCCEEDED'
-      ])
+      expect(
+        attemptWrites()
+          .map(write => write.status)
+          .filter(status => status !== 'REJECTED')
+      ).toEqual(['UNKNOWN', 'EXPIRED', 'SUCCEEDED'])
     })
   })
 

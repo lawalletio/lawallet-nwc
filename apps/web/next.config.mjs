@@ -164,7 +164,7 @@ export default withSentryConfig(nextConfig, {
   // Also upload maps for node_modules / Next internals, so framework frames
   // (React DOM errors) resolve instead of showing minified chunks.
   widenClientFileUpload: true,
-  sourcemaps: { deleteSourcemapsAfterUpload: true },
+  sourcemaps: { delete: true },
   // Records each build as a deploy against its release (Sentry ▸ Releases ▸
   // Deploys), so a spike can be read against "what shipped when". Only runs
   // when SENTRY_AUTH_TOKEN is present — a no-op for forks and self-hosters.

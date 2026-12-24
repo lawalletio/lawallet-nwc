@@ -36,9 +36,16 @@ Signers are structural (`getPublicKey()` + `signEvent()`), so `window.nostr`
 The SDK ships `nsecSigner`, `browserSigner` and `generateSigner`.
 
 `POST /api/jwt` (the first-party web app's session mechanism) is deliberately
-**not** CORS-exposed — see `apps/web/middleware.ts`. SSE authenticates with a
+**not** CORS-exposed — see `apps/web/proxy.ts`. SSE authenticates with a
 signed NIP-98 event in the `token` query parameter, since `EventSource`
 cannot send headers.
+
+The event stream is served from an in-process bus
+(`apps/web/lib/events/event-bus.ts`). On a host that runs several instances
+of the web app, an event emitted by one instance does not reach a client
+connected to another, so an SDK consumer must not treat the stream as a
+guaranteed delivery channel. See "Real-time updates" in
+[ARCHITECTURE.md](./ARCHITECTURE.md#real-time-updates).
 
 ---
 
