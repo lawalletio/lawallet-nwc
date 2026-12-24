@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
 import { getServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
  * Whether an NWC connection may be spent from.
@@ -30,15 +31,6 @@ const PROBE_TIMEOUT_MS = 3000
 const RECEIVE_ONLY_TTL_MS = 5 * 60_000
 const receiveOnlyUntil = new Map<string, number>()
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error('NWC get_info timed out')), ms)
-    )
-  ])
-}
-
 /**
  * Asks the wallet which methods it grants.
  *
@@ -51,7 +43,11 @@ export async function probeNwcCanSend(
 ): Promise<boolean | null> {
   try {
     const client = await getServerNwcClient(connectionString)
-    const info = await withTimeout(client.getInfo(), PROBE_TIMEOUT_MS)
+    const info = await withTimeout(
+      client.getInfo(),
+      PROBE_TIMEOUT_MS,
+      'NWC get_info timed out'
+    )
     const methods = Array.isArray(info.methods) ? info.methods.map(String) : []
     return methods.includes('pay_invoice')
   } catch (err) {

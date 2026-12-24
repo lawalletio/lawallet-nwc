@@ -139,7 +139,9 @@ export const PATCH = withErrorHandling(
           : nextWalletId !== undefined
             ? { remoteWalletId: nextWalletId }
             : {
-                disabledAt: body.enabled ? null : (card.disabledAt ?? new Date())
+                disabledAt: body.enabled
+                  ? null
+                  : (card.disabledAt ?? new Date())
               },
       select: {
         id: true,

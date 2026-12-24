@@ -5,7 +5,6 @@ import type { Nip98ValidationResult } from '@/lib/nip98'
 export function mockAdminAuth(pubkey?: string) {
   const mockPubkey = pubkey || 'a'.repeat(64)
   vi.mock('@/lib/admin-auth', () => ({
-    validateAdminAuth: vi.fn().mockResolvedValue(mockPubkey),
     validateNip98Auth: vi.fn().mockResolvedValue(mockPubkey)
   }))
   return mockPubkey
