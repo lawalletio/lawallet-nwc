@@ -15,6 +15,18 @@ vi.mock('@getalby/sdk', () => {
   return { NWCClient: FakeNWCClient }
 })
 
+// The real resolver unless a test swaps it for a slow one.
+const dns = vi.hoisted(() => ({
+  lookup: vi.fn(),
+  real: (() => {}) as (...args: unknown[]) => unknown
+}))
+vi.mock('node:dns/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:dns/promises')>()
+  dns.real = actual.lookup as typeof dns.real
+  dns.lookup.mockImplementation(dns.real)
+  return { ...actual, lookup: dns.lookup }
+})
+
 import {
   closeAllServerNwcClients,
   getServerNwcClient,
@@ -81,5 +93,63 @@ describe('getServerNwcClient relay check', () => {
   it('opens a relay on a public address', async () => {
     const url = nwc('wss://93.184.216.34')
     expect(await getServerNwcClient(url)).toMatchObject({ url })
+  })
+
+  it('refuses more than five relay hosts without resolving any', async () => {
+    const lookupSpy = dns.lookup
+    lookupSpy.mockClear()
+    const relays = Array.from(
+      { length: 6 },
+      (_, i) => `relay=${encodeURIComponent(`wss://many${i}.example`)}`
+    ).join('&')
+
+    await expect(
+      getServerNwcClient(
+        `nostr+walletconnect://${'a'.repeat(64)}?${relays}&secret=${'b'.repeat(64)}`
+      )
+    ).rejects.toThrow('more than 5 relays')
+    expect(lookupSpy).not.toHaveBeenCalled()
+  })
+
+  it('bounds the lookups left running by slow names', async () => {
+    vi.useFakeTimers()
+    const lookupSpy = dns.lookup
+    lookupSpy.mockClear()
+    lookupSpy.mockImplementation(() => new Promise(() => {}))
+    const slow = (wallet: number) =>
+      `nostr+walletconnect://${'a'.repeat(64)}?${Array.from(
+        { length: 5 },
+        (_, i) =>
+          `relay=${encodeURIComponent(`wss://slow${wallet}-${i}.example`)}`
+      ).join('&')}&secret=${String(wallet).padStart(64, 'c')}`
+
+    try {
+      const checks = Array.from({ length: 8 }, (_, wallet) =>
+        getServerNwcClient(slow(wallet)).then(
+          () => 'opened',
+          (error: Error) => error.message
+        )
+      )
+      await vi.advanceTimersByTimeAsync(5000)
+      const outcomes = await Promise.all(checks)
+
+      // Forty names asked for, 32 lookups at most; the rest are refused.
+      expect(lookupSpy.mock.calls.length).toBeLessThanOrEqual(32)
+      expect(outcomes).toContain('NWC relay lookup timed out')
+      expect(outcomes.at(-1)).toBe('NWC relay lookup is busy')
+
+      // A retry of the first wallet joins the lookups already out.
+      const before = lookupSpy.mock.calls.length
+      const retry = getServerNwcClient(slow(0)).then(
+        () => 'opened',
+        (error: Error) => error.message
+      )
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await retry).toBe('NWC relay lookup timed out')
+      expect(lookupSpy.mock.calls.length).toBe(before)
+    } finally {
+      vi.useRealTimers()
+      dns.lookup.mockImplementation(dns.real)
+    }
   })
 })

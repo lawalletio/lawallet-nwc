@@ -64,6 +64,7 @@ describe('assertPublicRelays', () => {
       { length: 200 },
       (_, i) => `wss://r${i % 4}.example`
     )
+    const again = nwc('wss://r0.example')
 
     const outcome = expect(assertPublicRelays(nwc(...relays))).rejects.toThrow(
       'NWC relay lookup timed out'
@@ -72,5 +73,49 @@ describe('assertPublicRelays', () => {
     expect(lookup).toHaveBeenCalledTimes(4)
     await vi.advanceTimersByTimeAsync(5000)
     await outcome
+
+    // The lookups are still running after the deadline. A retry waits on the
+    // one already out instead of sending another.
+    const retry = expect(assertPublicRelays(again)).rejects.toThrow(
+      'NWC relay lookup timed out'
+    )
+    await vi.advanceTimersByTimeAsync(5000)
+    await retry
+    expect(lookup).toHaveBeenCalledTimes(4)
+  })
+
+  it('refuses a connection string with more than five relay hosts, without a lookup', async () => {
+    const relays = Array.from({ length: 6 }, (_, i) => `wss://many${i}.example`)
+    await expect(assertPublicRelays(nwc(...relays))).rejects.toThrow(
+      'more than 5 relays'
+    )
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
+  it('stops sending lookups once 32 are outstanding', async () => {
+    vi.useFakeTimers()
+    lookup.mockImplementation(() => new Promise(() => {}))
+
+    // Eight wallets, five slow names each: forty names, room for 32 at most
+    // (fewer when another test left some running).
+    const checks = Array.from({ length: 8 }, (_, wallet) =>
+      assertPublicRelays(
+        nwc(
+          ...Array.from(
+            { length: 5 },
+            (_, i) => `wss://slow${wallet}-${i}.example`
+          )
+        )
+      ).then(
+        () => 'passed',
+        (error: Error) => error.message
+      )
+    )
+    await vi.advanceTimersByTimeAsync(5000)
+    const outcomes = await Promise.all(checks)
+
+    expect(lookup.mock.calls.length).toBeLessThanOrEqual(32)
+    expect(outcomes).not.toContain('passed')
+    expect(outcomes.at(-1)).toBe('NWC relay lookup is busy')
   })
 })

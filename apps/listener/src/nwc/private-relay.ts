@@ -37,6 +37,40 @@ function isPrivate(address: string): boolean {
 }
 
 const RELAY_LOOKUP_TIMEOUT_MS = 5000
+// Real connection strings name one to three relays.
+const MAX_RELAY_HOSTS = 5
+const MAX_PENDING_LOOKUPS = 32
+
+/**
+ * Lookups still running, by host. `dns.lookup` cannot be cancelled and runs on
+ * a four-thread pool the whole process shares, so a lookup outlives the
+ * deadline of whoever asked for it. It stays here until it settles: a retry
+ * joins it instead of queueing another, and past the cap a new name is refused
+ * rather than piled up behind slow ones.
+ *
+ * ponytail: one cap for every wallet. Enough slow names from one owner make
+ * other new wallets wait for the queue to drain (existing connections are not
+ * touched); a per-owner share is the upgrade if that is ever abused.
+ */
+const pendingLookups = new Map<string, Promise<string[]>>()
+
+function resolveRelayHost(host: string): Promise<string[]> {
+  if (isIP(host)) return Promise.resolve([host])
+  let found = pendingLookups.get(host)
+  if (!found) {
+    if (pendingLookups.size >= MAX_PENDING_LOOKUPS) {
+      return Promise.reject(new Error('NWC relay lookup is busy'))
+    }
+    found = lookup(host, { all: true })
+      .then(
+        list => list.map(item => item.address),
+        () => []
+      )
+      .finally(() => pendingLookups.delete(host))
+    pendingLookups.set(host, found)
+  }
+  return found
+}
 
 /**
  * A connection string names its own relays, and whoever adds a wallet picks
@@ -44,10 +78,10 @@ const RELAY_LOOKUP_TIMEOUT_MS = 5000
  * open a socket (an HTTP upgrade request, path included) to a host only it can
  * reach. Throws when any relay is, or resolves to, a private address.
  *
- * A name that does not resolve passes: there is nothing to connect to. Hosts
- * are resolved once each, together, under one deadline, and a lookup that
- * outlasts it refuses the wallet: whoever owns the names also decides how
- * slowly they answer, and the caller is holding a connect slot.
+ * A name that does not resolve passes: there is nothing to connect to. Whoever
+ * owns the names also decides how many there are and how slowly they answer,
+ * so the work is bounded: at most MAX_RELAY_HOSTS hosts, resolved once each,
+ * together, and a check that outlasts the deadline refuses the wallet.
  *
  * ponytail: check-then-connect, the socket resolves the name again. A relay
  * whose DNS answer changes between the two gets through; closing that needs a
@@ -71,18 +105,20 @@ export async function assertPublicRelays(
     }
   }
 
+  if (hosts.size > MAX_RELAY_HOSTS) {
+    throw new Error(
+      `NWC connection string names more than ${MAX_RELAY_HOSTS} relays.`
+    )
+  }
+
   let timer: ReturnType<typeof setTimeout> | undefined
   const refused = await Promise.race([
     Promise.all(
-      [...hosts].map(async host => {
-        const addresses = isIP(host)
-          ? [host]
-          : await lookup(host, { all: true }).then(
-              found => found.map(item => item.address),
-              () => []
-            )
-        return addresses.some(isPrivate) ? host : null
-      })
+      [...hosts].map(host =>
+        resolveRelayHost(host).then(addresses =>
+          addresses.some(isPrivate) ? host : null
+        )
+      )
     ).then(found => found.find(Boolean) ?? null),
     new Promise<never>((_, reject) => {
       timer = setTimeout(
