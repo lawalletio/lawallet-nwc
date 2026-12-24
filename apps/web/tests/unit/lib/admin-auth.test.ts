@@ -29,11 +29,7 @@ vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
 
-import {
-  validateNip98Auth,
-  validateRoleAuth,
-  validateAdminAuth
-} from '@/lib/admin-auth'
+import { validateNip98Auth, validateRoleAuth } from '@/lib/admin-auth'
 import { validateNip98 } from '@/lib/nip98'
 import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
@@ -123,21 +119,5 @@ describe('validateRoleAuth', () => {
     await expect(validateRoleAuth(mockRequest(), Role.VIEWER)).rejects.toThrow(
       AuthorizationError
     )
-  })
-})
-
-describe('validateAdminAuth', () => {
-  it('delegates to validateRoleAuth with ADMIN', async () => {
-    vi.mocked(validateNip98).mockResolvedValue({
-      pubkey: PUBKEY,
-      event: {} as any
-    })
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
-      role: 'ADMIN'
-    } as any)
-    vi.mocked(getSettings).mockResolvedValue({})
-
-    const result = await validateAdminAuth(mockRequest())
-    expect(result).toBe(PUBKEY)
   })
 })

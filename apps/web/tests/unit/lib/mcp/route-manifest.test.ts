@@ -42,8 +42,7 @@ describe('route manifest', () => {
   // listed a NIP-98-only route as public, which made it an exposed tool that
   // could only answer 401 — so check the handlers, not just the document.
   it('exposes no operation whose handler accepts only a NIP-98 signature', () => {
-    const nip98Only =
-      /\b(validateAdminAuth|validateNip98Auth|validateRoleAuth)\b/
+    const nip98Only = /\b(validateNip98Auth|validateRoleAuth)\b/
     const offenders = getCatalog()
       .filter(op => 'access' in policyFor(op))
       .filter(op => nip98Only.test(readFileSync(routeFile(op.path), 'utf8')))

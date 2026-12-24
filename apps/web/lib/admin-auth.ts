@@ -36,13 +36,3 @@ export async function validateRoleAuth(
 
   return pubkey
 }
-
-/**
- * Validates admin authentication using NIP-98 and checks if the pubkey matches settings.root
- * @param request - The incoming request
- * @returns Promise<string> - The authenticated pubkey if valid
- * @throws AuthenticationError | AuthorizationError
- */
-export async function validateAdminAuth(request: Request): Promise<string> {
-  return validateRoleAuth(request, Role.ADMIN)
-}
