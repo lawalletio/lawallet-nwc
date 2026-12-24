@@ -53,8 +53,8 @@ describe('GET /api/cards/counts', () => {
 
     expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1)
     expect(prismaMock.card.count).not.toHaveBeenCalled()
-    const sql = vi.mocked(prismaMock.$queryRaw).mock.calls[0][0] as unknown as
-      TemplateStringsArray
+    const sql = vi.mocked(prismaMock.$queryRaw).mock
+      .calls[0][0] as unknown as TemplateStringsArray
     expect(sql.join('?')).toContain('FILTER (WHERE "userId" IS NOT NULL)')
     expect(body).toEqual({
       total: 15,
