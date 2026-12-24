@@ -17,6 +17,18 @@ const { authenticate, fetchDestinationMetadata } = vi.hoisted(() => ({
   fetchDestinationMetadata: vi.fn()
 }))
 
+// The handlers import the shared `@/lib/prisma` client, which connects to
+// DATABASE_URL. Bind it to the guarded URL instead, so neither they nor this
+// file can write anywhere but a disposable `_test` / `_e2e` database, whatever
+// DATABASE_URL points at. Skipped runs never touch the placeholder.
+vi.mock('@/lib/prisma', async () => {
+  const url = process.env.CARD_PAYMENT_TEST_DATABASE_URL
+  const name = url ? new URL(url).pathname.slice(1) : ''
+  if (!url || !/(?:_e2e|_test)$/.test(name)) return { prisma: {} }
+  const { createPrismaClient } = await import('@/lib/create-prisma-client')
+  return { prisma: createPrismaClient(url) }
+})
+
 vi.mock('next/server', async importActual => ({
   ...(await importActual<typeof import('next/server')>()),
   after: vi.fn()
@@ -72,7 +84,11 @@ describe.skipIf(!runDatabaseTests)(
     const pubkey = sha256(`pubkey-${suffix}`)
     const username = `rp${suffix.slice(0, 12)}`
     let proxyWalletId: string
-    let createdProxyConfig = false
+    let proxyConfigBefore: {
+      walletId: string
+      lastListenerSeenAt: Date | null
+      updatedAt: Date
+    } | null
 
     beforeAll(async () => {
       authenticate.mockResolvedValue({
@@ -92,14 +108,14 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.lightningAddress.create({
         data: { username, userId, isPrimary: true, mode: 'IDLE' }
       })
-      // The webhook only settles attempts paid from the proxy's own wallet.
-      // An existing singleton is read, never changed.
-      const existing = await prisma.proxyServiceConfig.findUnique({
+      // The webhook only settles attempts paid from the proxy's own wallet,
+      // and stamps `lastListenerSeenAt` on that wallet's config row. An
+      // existing singleton is used as it is and put back in `afterAll`.
+      proxyConfigBefore = await prisma.proxyServiceConfig.findUnique({
         where: { id: 'default' }
       })
-      createdProxyConfig = !existing
       proxyWalletId = (
-        existing ??
+        proxyConfigBefore ??
         (await prisma.proxyServiceConfig.create({ data: { id: 'default' } }))
       ).walletId
     })
@@ -109,7 +125,15 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.invoice.deleteMany({ where: { userId } })
       await prisma.lightningAddress.deleteMany({ where: { userId } })
       await prisma.user.deleteMany({ where: { id: userId } })
-      if (createdProxyConfig) {
+      if (proxyConfigBefore) {
+        // Raw, so `updatedAt` goes back too instead of being bumped again.
+        await prisma.$executeRaw`
+          UPDATE "ProxyServiceConfig"
+             SET "lastListenerSeenAt" = ${proxyConfigBefore.lastListenerSeenAt},
+                 "updatedAt" = ${proxyConfigBefore.updatedAt}
+           WHERE "id" = 'default'
+        `
+      } else {
         await prisma.proxyServiceConfig.deleteMany({ where: { id: 'default' } })
       }
       await prisma.$disconnect()
