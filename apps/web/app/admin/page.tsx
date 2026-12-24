@@ -124,15 +124,13 @@ export default function AdminDashboardPage() {
                 />
               ) : null
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3">
-                <StatCard
-                  title="Total users"
-                  value={userCounts?.total}
-                  description="The number of registered users."
-                  loading={usersLoading}
-                  href="/admin/users"
-                />
-              </div>
+              <StatCard
+                title="Total users"
+                value={userCounts?.total}
+                description="The number of registered users."
+                loading={usersLoading}
+                href="/admin/users"
+              />
             )}
           </>
         )}
