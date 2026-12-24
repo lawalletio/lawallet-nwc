@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
+import {
+  createNextRequest as baseRequest,
+  assertResponse
+} from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { stubFetch } from '@/tests/helpers/stub-fetch'
 
@@ -36,10 +39,7 @@ vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
 
-vi.mock('@/lib/admin-auth', () => ({
-  validateAdminAuth: vi.fn(),
-  validateNip98Auth: vi.fn()
-}))
+vi.mock('@/lib/nip98', () => ({ validateNip98: vi.fn() }))
 
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn(),
@@ -69,11 +69,19 @@ vi.mock('@/lib/listener-config', () => ({
 }))
 
 import { GET, POST } from '@/app/api/settings/route'
-import { validateNip98Auth } from '@/lib/admin-auth'
+import { validateNip98 } from '@/lib/nip98'
 import { getSettings, invalidateHotSettingsCache } from '@/lib/settings'
 import { getConfig } from '@/lib/config'
 
 const mockPubkey = 'a'.repeat(64)
+
+// Every request carries a NIP-98 header; the mocked verifier decides who
+// signed it (or rejects it, for the unauthenticated cases).
+const createNextRequest: typeof baseRequest = (url, options = {}) =>
+  baseRequest(url, {
+    ...options,
+    headers: { authorization: 'Nostr signed-event', ...options.headers }
+  })
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -81,7 +89,7 @@ beforeEach(() => {
 
 describe('GET /api/settings', () => {
   it('returns full settings when authenticated as root', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({
       root: mockPubkey,
       domain: 'test.com',
@@ -113,7 +121,7 @@ describe('GET /api/settings', () => {
   })
 
   it('never returns listener_auth_secret — only its presence flag', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({
       root: mockPubkey,
       domain: 'test.com',
@@ -134,7 +142,7 @@ describe('GET /api/settings', () => {
   })
 
   it('never returns email provider secrets — only presence flags', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({
       root: mockPubkey,
       smtp_host: 'smtp.test',
@@ -154,7 +162,7 @@ describe('GET /api/settings', () => {
   })
 
   it('returns minimal settings when not authenticated', async () => {
-    vi.mocked(validateNip98Auth).mockRejectedValue(new Error('no auth'))
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
     vi.mocked(getSettings).mockResolvedValue({
       root: mockPubkey,
       domain: 'test.com',
@@ -174,7 +182,7 @@ describe('GET /api/settings', () => {
 
   it('returns minimal settings when authenticated as non-root', async () => {
     const otherPubkey = 'b'.repeat(64)
-    vi.mocked(validateNip98Auth).mockResolvedValue(otherPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: otherPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({
       root: mockPubkey,
       domain: 'test.com',
@@ -193,7 +201,7 @@ describe('GET /api/settings', () => {
   })
 
   it('omits endpoint when it is not configured', async () => {
-    vi.mocked(validateNip98Auth).mockRejectedValue(new Error('no auth'))
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
     vi.mocked(getSettings).mockResolvedValue({
       domain: 'test.com'
     })
@@ -211,7 +219,7 @@ describe('GET /api/settings', () => {
 
 describe('POST /api/settings', () => {
   it('updates settings when authenticated as root', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
 
@@ -237,9 +245,21 @@ describe('POST /api/settings', () => {
     expect(invalidateHotSettingsCache).toHaveBeenCalledOnce()
   })
 
+  it('answers 401 to a write with no Authorization header', async () => {
+    const res = await POST(
+      baseRequest('/api/settings', {
+        method: 'POST',
+        body: { domain: 'new.com' }
+      })
+    )
+
+    expect(res.status).toBe(401)
+    expect(prismaMock.settings.upsert).not.toHaveBeenCalled()
+  })
+
   it('rejects non-root user', async () => {
     const otherPubkey = 'b'.repeat(64)
-    vi.mocked(validateNip98Auth).mockResolvedValue(otherPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: otherPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
 
     const req = createNextRequest('/api/settings', {
@@ -252,7 +272,7 @@ describe('POST /api/settings', () => {
   })
 
   it('rejects invalid setting names', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
 
     const req = createNextRequest('/api/settings', {
@@ -265,7 +285,7 @@ describe('POST /api/settings', () => {
   })
 
   it('handles multiple settings at once', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
 
@@ -281,7 +301,7 @@ describe('POST /api/settings', () => {
   })
 
   it('defaults a blank endpoint to https://<domain> when saving the domain', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
 
@@ -299,7 +319,7 @@ describe('POST /api/settings', () => {
   })
 
   it('refills the endpoint when it is cleared', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({
       root: mockPubkey,
       domain: 'example.com',
@@ -321,7 +341,7 @@ describe('POST /api/settings', () => {
   })
 
   it('leaves an explicit endpoint alone', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
 
@@ -339,7 +359,7 @@ describe('POST /api/settings', () => {
   })
 
   it('does not touch the endpoint on an unrelated settings save', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({
       root: mockPubkey,
       domain: 'example.com',
@@ -362,7 +382,7 @@ describe('POST /api/settings', () => {
   })
 
   it('resets domain verification when the endpoint changes', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
 
@@ -387,7 +407,7 @@ describe('POST /api/settings', () => {
   })
 
   it('does not allow clients to set domain verification directly', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
 
@@ -403,7 +423,7 @@ describe('POST /api/settings', () => {
   })
 
   it('rejects unauthenticated request', async () => {
-    vi.mocked(validateNip98Auth).mockRejectedValue(new Error('no auth'))
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
 
     const req = createNextRequest('/api/settings', {
       method: 'POST',
@@ -420,7 +440,9 @@ describe('POST /api/settings', () => {
     })
 
     it('rejects when enabling paid registration with an empty LN address', async () => {
-      vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+      vi.mocked(validateNip98).mockResolvedValue({
+        pubkey: mockPubkey
+      } as never)
       vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
 
       const req = createNextRequest('/api/settings', {
@@ -438,7 +460,9 @@ describe('POST /api/settings', () => {
     })
 
     it('rejects when the configured LN address does not expose LUD-21 verify', async () => {
-      vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+      vi.mocked(validateNip98).mockResolvedValue({
+        pubkey: mockPubkey
+      } as never)
       vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
       stubFetch(async (input: string | URL | Request) => {
         const url = typeof input === 'string' ? input : input.toString()
@@ -476,7 +500,9 @@ describe('POST /api/settings', () => {
     })
 
     it('accepts when the configured LN address supports LUD-21 verify', async () => {
-      vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+      vi.mocked(validateNip98).mockResolvedValue({
+        pubkey: mockPubkey
+      } as never)
       vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
       vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
       stubFetch(async (input: string | URL | Request) => {
@@ -516,7 +542,9 @@ describe('POST /api/settings', () => {
     })
 
     it('does not probe when only non-registration settings change', async () => {
-      vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+      vi.mocked(validateNip98).mockResolvedValue({
+        pubkey: mockPubkey
+      } as never)
       vi.mocked(getSettings).mockResolvedValue({
         root: mockPubkey,
         registration_ln_enabled: 'false'
@@ -538,13 +566,13 @@ describe('POST /api/settings', () => {
 
 describe('NWC listener settings', () => {
   const authAsRoot = () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
   }
 
   it('GET (full) includes the computed listener keys', async () => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
     listenerState.enabled = true
     listenerState.url = 'http://listener.test:4100'
@@ -566,7 +594,7 @@ describe('NWC listener settings', () => {
   })
 
   it('GET (public) does NOT include the computed listener keys', async () => {
-    vi.mocked(validateNip98Auth).mockRejectedValue(new Error('no auth'))
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
 
     const body: any = await assertResponse(
@@ -580,12 +608,12 @@ describe('NWC listener settings', () => {
   it('GET (public) reads the hot snapshot; settings readers read fresh', async () => {
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
 
-    vi.mocked(validateNip98Auth).mockRejectedValue(new Error('no auth'))
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
     await GET(createNextRequest('/api/settings'))
     expect(getSettings).toHaveBeenLastCalledWith(undefined, { cache: 'hot' })
 
     // Admin UI: a save must show up at once, even on another instance.
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     await GET(createNextRequest('/api/settings'))
     expect(getSettings).toHaveBeenLastCalledWith(undefined, undefined)
   })
@@ -667,7 +695,7 @@ describe('email settings', () => {
     smtp_port: '587'
   }
   const authAsRoot = (stored: Record<string, string> = {}) => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey, ...stored })
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
   }
@@ -717,7 +745,7 @@ describe('email settings', () => {
   })
 
   it('advertises email login publicly only while it is usable', async () => {
-    vi.mocked(validateNip98Auth).mockRejectedValue(new Error('no auth'))
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
     vi.mocked(getSettings).mockResolvedValue({
       ...smtp,
       email_login_enabled: 'true'
@@ -743,7 +771,7 @@ describe('POST /api/settings — BIP-353 silent payments', () => {
     POST(createNextRequest('/api/settings', { method: 'POST', body }))
 
   beforeEach(() => {
-    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(validateNip98).mockResolvedValue({ pubkey: mockPubkey } as never)
     vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
   })
 

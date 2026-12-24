@@ -12,8 +12,8 @@ vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   withRequestLogging: (fn: unknown) => fn
 }))
-vi.mock('@/lib/settings-auth', () => ({
-  authenticateSettingsWriteRequest: vi.fn()
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
 }))
 vi.mock('@/lib/listener-config', () => ({
   getListenerConfig: vi.fn(async () => ({

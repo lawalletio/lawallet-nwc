@@ -23,8 +23,8 @@ vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
 
-vi.mock('@/lib/settings-auth', () => ({
-  authenticateSettingsWriteRequest: vi.fn()
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
 }))
 
 // Keep the real input normalization: the route uses it to reject a bad domain.
@@ -38,7 +38,7 @@ vi.mock('@/lib/events/event-bus', () => ({
 }))
 
 import { POST } from '@/app/api/settings/domain-probe/route'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { probeDomainRouting } from '@/lib/domain-onboarding'
 
 function probeResult({
@@ -105,7 +105,9 @@ function probeResult({
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
-  vi.mocked(authenticateSettingsWriteRequest).mockResolvedValue('a'.repeat(64))
+  vi.mocked(authenticateWithPermission).mockResolvedValue({
+    pubkey: 'a'.repeat(64)
+  } as never)
   vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
   // The instance's configured domain — what the probes below ask about.
   vi.mocked(prismaMock.settings.findUnique).mockResolvedValue({

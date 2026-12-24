@@ -17,7 +17,7 @@ vi.mock('@/lib/middleware/maintenance', () => ({
 }))
 
 vi.mock('@/lib/admin-auth', () => ({
-  validateAdminAuth: vi.fn()
+  validateRoleAuth: vi.fn()
 }))
 
 vi.mock('@/lib/auth/unified-auth', () => ({
@@ -74,7 +74,7 @@ import {
 } from '@/app/api/lightning-addresses/route'
 import { GET as CountsGet } from '@/app/api/lightning-addresses/counts/route'
 import { GET as RelaysGet } from '@/app/api/lightning-addresses/relays/route'
-import { validateAdminAuth } from '@/lib/admin-auth'
+import { validateRoleAuth } from '@/lib/admin-auth'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { createNewUser } from '@/lib/user'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
@@ -251,7 +251,7 @@ describe('GET /api/lightning-addresses/counts', () => {
 
 describe('GET /api/lightning-addresses/relays', () => {
   it('returns unique relay URLs for admin', async () => {
-    vi.mocked(validateAdminAuth).mockResolvedValue('admin')
+    vi.mocked(validateRoleAuth).mockResolvedValue('admin')
 
     const req = createNextRequest('/api/lightning-addresses/relays')
     const res = await RelaysGet(req)
@@ -263,7 +263,7 @@ describe('GET /api/lightning-addresses/relays', () => {
   })
 
   it('rejects non-admin', async () => {
-    vi.mocked(validateAdminAuth).mockRejectedValue(new Error('unauthorized'))
+    vi.mocked(validateRoleAuth).mockRejectedValue(new Error('unauthorized'))
 
     const req = createNextRequest('/api/lightning-addresses/relays')
     const res = await RelaysGet(req)

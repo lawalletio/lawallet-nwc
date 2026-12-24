@@ -19,9 +19,8 @@ vi.mock('@/lib/middleware/maintenance', () => ({
 vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
-vi.mock('@/lib/settings-auth', () => ({
-  authenticateSettingsReadRequest: vi.fn(),
-  authenticateSettingsWriteRequest: vi.fn()
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
 }))
 vi.mock('@/lib/listener-config', () => ({
   getListenerConfig: vi.fn(async () => ({
