@@ -11,6 +11,7 @@ import {
   assertNoForwardingCycle,
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
+import { isRuledOut } from '@/lib/wallet/outgoing-payment-lookup'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import {
   ConflictError,
@@ -281,7 +282,15 @@ export async function putReceiveAction(
           ]
         }
       })
-      if (uncertain > 0) {
+      // A closed attempt that is not ruled out may still settle. The reconciler
+      // holds it as unknown, unless it has not looked at it since.
+      const closed = await tx.remoteWalletForwardAttempt.findMany({
+        where: {
+          leg: { receipt: { actionId }, ...open },
+          status: { in: ['REJECTED', 'EXPIRED'] }
+        }
+      })
+      if (uncertain > 0 || !closed.every(isRuledOut)) {
         throw new ConflictError(
           'A forwarding payment still has an unknown outcome; wait for it to resolve'
         )

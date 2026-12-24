@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type {
+  Prisma,
   RemoteWalletForwardAttempt,
   RemoteWalletForwardLeg,
   RemoteWalletForwardReceipt
@@ -31,14 +32,13 @@ import {
   ListenerPaymentAmbiguousError
 } from '@/lib/wallet/drivers/listener-transport'
 import {
-  EXPIRED_UNPAID,
-  holdRejectedPayment,
-  journalErrorCode,
-  lookupOutgoingPayment,
-  NOT_DISPATCHED,
+  isRuledOut,
+  journalRejection,
+  maySubmitAgain,
   paymentErrorCode,
-  provesNotPaid,
-  ruleOutPayment
+  rejection,
+  reviewForward,
+  reviewUnknownAttempt
 } from '@/lib/wallet/outgoing-payment-lookup'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import {
@@ -61,6 +61,15 @@ import {
 
 const INSUFFICIENT_BALANCE_ERROR =
   'The source wallet does not have enough balance to cover this forward and its routing fee.'
+
+/** Legs with an attempt that is not ruled out join no other batch. */
+const NO_OPEN_ATTEMPT = {
+  every: {
+    status: { in: ['REJECTED', 'EXPIRED'] },
+    unpaidProof: { not: null },
+    inDoubt: false
+  }
+} satisfies Prisma.RemoteWalletForwardAttemptListRelationFilter
 
 type ReceiptWithRelations = RemoteWalletForwardReceipt & {
   action: { id: string; enabled: boolean }
@@ -497,32 +506,30 @@ async function reconcileLeg(
     latest = reread
     lastAttemptNo = Math.max(lastAttemptNo, latest?.attemptNo ?? 0)
   }
-  // The wallet's own code decides below whether a rejection is proof by itself.
-  latest = await hydrateRejectedWalletError(latest)
   // A wallet can report a failure for a payment whose HTLC settled, or is
   // still in flight. Paying again would send the destination the same money
-  // twice, so prove the rejection before building another attempt — and before
-  // the expiry below writes the attempt off, since an HTLC can outlive its
-  // invoice. An attempt already written off is checked too, unless its code says
-  // that it was ruled out first.
-  if (
-    latest?.status === 'REJECTED' ||
-    (latest?.status === 'EXPIRED' && latest.errorCode !== EXPIRED_UNPAID)
-  ) {
-    const checked = await checkRejectedAttempt(receipt, latest)
+  // twice, so every attempt made so far is ruled out before building another —
+  // and before the expiry below writes the last one off, since an HTLC can
+  // outlive its invoice.
+  if (latest) {
+    const checked = await reviewAttempts(receipt, batchLegIds(batch), latest)
     if (checked.outcome === 'SETTLED') {
-      await completeBatch(receipt.id, batch.anchorId, checked.attempt)
+      await completeBatch(receipt.id, batch.anchorId, checked.settled)
       return
     }
     if (checked.outcome === 'WAIT') {
-      // The leg follows its attempt: one that keeps its proof can be paid again
-      // as soon as the wallet answers.
+      // The leg waits with whatever attempt is held, so no new receipt joins a
+      // batch that cannot be paid.
       await setBatchLegState(
         batch.anchorId,
-        checked.waits ? 'UNKNOWN' : 'REJECTED',
+        checked.held ? 'UNKNOWN' : 'REJECTED',
         checked.reason
       )
       return
+    }
+    latest = checked.latest
+    if (batch.members.some(member => member.status === 'UNKNOWN')) {
+      await setBatchLegState(batch.anchorId, 'REJECTED', latest.errorMessage)
     }
   }
   if (latest && latest.expiresAt <= new Date()) {
@@ -535,7 +542,7 @@ async function reconcileLeg(
       data: {
         status: 'EXPIRED',
         resolvedAt: new Date(),
-        errorCode: EXPIRED_UNPAID
+        errorCode: 'invoice_expired'
       }
     })
     await setBatchLegState(
@@ -664,10 +671,14 @@ async function reconcileLeg(
 
   // A settlement can land at any point above: during the wallet lookup, or
   // while the destination is asked for an invoice. It can also settle an
-  // attempt older than the latest. Last look before another payment exists.
-  const settledMeanwhile = await prisma.remoteWalletForwardAttempt.findFirst({
-    where: { legId: batch.anchorId, status: 'SUCCEEDED' }
+  // attempt older than the latest, and another worker can have got another
+  // answer. Last look at what is stored before another payment exists.
+  const attempts = await prisma.remoteWalletForwardAttempt.findMany({
+    where: { legId: { in: batchLegIds(batch) } }
   })
+  const settledMeanwhile = attempts.find(
+    row => row.legId === batch.anchorId && row.status === 'SUCCEEDED'
+  )
   if (settledMeanwhile) {
     // The batch may have grown since that attempt was created. Legs it cannot
     // have paid for go back to waiting for a batch of their own.
@@ -686,6 +697,14 @@ async function reconcileLeg(
       }
     })
     await completeBatch(receipt.id, batch.anchorId, settledMeanwhile)
+    return
+  }
+  if (!attempts.every(isRuledOut)) {
+    await setBatchLegState(
+      batch.anchorId,
+      'UNKNOWN',
+      'Forwarding outcome is still unknown'
+    )
     return
   }
 
@@ -717,7 +736,11 @@ async function reconcileLeg(
           receipt: { actionId: receipt.actionId },
           OR: [
             { batchAnchorId: batch.anchorId },
-            { batchAnchorId: null, status: 'READY' }
+            {
+              batchAnchorId: null,
+              status: 'READY',
+              attempts: NO_OPEN_ATTEMPT
+            }
           ]
         },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
@@ -828,54 +851,64 @@ async function reconcileLeg(
     })
     return
   }
-  const status =
-    result.status === 'pending'
-      ? 'PENDING'
-      : result.status === 'unknown'
-        ? 'UNKNOWN'
-        : 'REJECTED'
+  if (result.status === 'pending' || result.status === 'unknown') {
+    const status = result.status === 'pending' ? 'PENDING' : 'UNKNOWN'
+    await markAttempt(
+      attempt.id,
+      status,
+      paymentErrorCode(result) ?? result.status,
+      result.error?.message ?? null
+    )
+    await setBatchLegState(
+      batch.anchorId,
+      status,
+      result.error?.message ?? result.status
+    )
+    return
+  }
   // The first submission of this attempt, so `not_started` proves it never
   // left. Its request id is new: no earlier one can have been dispatched.
-  const errorCode =
-    result.status === 'not_started'
-      ? NOT_DISPATCHED
-      : (paymentErrorCode(result) ?? result.status)
-  await markAttempt(
-    attempt.id,
-    status,
-    errorCode,
-    result.error?.message ?? null
-  )
+  const closed = rejection(result, true)
+  await closeAttempt(attempt.id, closed)
   // A rejection that proves nothing by itself is checked right away, while the
-  // wallet still tells a failed payment from an expired one.
-  if (status === 'REJECTED' && !provesNotPaid(errorCode)) {
-    const lookup = await lookupOutgoingPayment(
-      bridge,
-      walletConfig(receipt).connectionString,
-      attempt.paymentHash
-    )
-    if (lookup.outcome === 'SETTLED') {
-      await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
-      await completeBatch(receipt.id, batch.anchorId, {
-        ...attempt,
-        preimage: lookup.preimage,
-        routingFeeMsats: BigInt(lookup.feesPaidMsats)
-      })
+  // wallet still tells a failed payment from an expired one. What it cannot
+  // rule out is held as unknown before this worker lets go of the action: until
+  // then its owner could re-point the money.
+  if (!closed.unpaidProof) {
+    const checked = await reviewAttempts(receipt, batchLegIds(batch), {
+      ...attempt,
+      ...closed
+    })
+    if (checked.outcome === 'SETTLED') {
+      await completeBatch(receipt.id, batch.anchorId, checked.settled)
       return
     }
-    await ruleOutPayment(
-      prisma.remoteWalletForwardAttempt,
-      bridge,
-      { ...attempt, status, errorCode },
-      lookup
-    )
+    if (checked.outcome === 'WAIT' && checked.held) {
+      await setBatchLegState(batch.anchorId, 'UNKNOWN', checked.reason, true)
+      return
+    }
   }
   await setBatchLegState(
     batch.anchorId,
-    status,
+    'REJECTED',
     result.error?.message ?? result.status,
-    status === 'REJECTED'
+    true
   )
+}
+
+/** Every leg whose attempts a batch answers for. */
+function batchLegIds(batch: {
+  anchorId: string
+  members: RemoteWalletForwardLeg[]
+  latest: RemoteWalletForwardAttempt | null
+}): string[] {
+  return [
+    ...new Set([
+      batch.anchorId,
+      ...batch.members.map(member => member.id),
+      ...(batch.latest ? [batch.latest.legId] : [])
+    ])
+  ]
 }
 
 async function loadForwardingBatch(
@@ -887,18 +920,20 @@ async function loadForwardingBatch(
   members: RemoteWalletForwardLeg[]
   latest: RemoteWalletForwardAttempt | null
 }> {
-  const existingBatch = leg.batchAnchorId
-    ? null
-    : await prisma.remoteWalletForwardLeg.findFirst({
-        where: {
-          destination: leg.destination,
-          batchAnchorId: { not: null },
-          status: { in: ['READY', 'REJECTED', 'EXPIRED'] },
-          receipt: { actionId: receipt.actionId }
-        },
-        select: { batchAnchorId: true },
-        orderBy: { createdAt: 'asc' }
-      })
+  const existingBatch =
+    // A leg with attempts of its own answers for them.
+    leg.batchAnchorId || leg.attempts.length > 0
+      ? null
+      : await prisma.remoteWalletForwardLeg.findFirst({
+          where: {
+            destination: leg.destination,
+            batchAnchorId: { not: null },
+            status: { in: ['READY', 'REJECTED', 'EXPIRED'] },
+            receipt: { actionId: receipt.actionId }
+          },
+          select: { batchAnchorId: true },
+          orderBy: { createdAt: 'asc' }
+        })
   const anchorId = leg.batchAnchorId ?? existingBatch?.batchAnchorId ?? leg.id
   const members =
     anchorId !== leg.id || leg.batchAnchorId
@@ -913,7 +948,8 @@ async function loadForwardingBatch(
         batchAnchorId: null,
         status: 'READY',
         requestedAmountMsats: { gt: BigInt(0) },
-        receipt: { actionId: receipt.actionId }
+        receipt: { actionId: receipt.actionId },
+        attempts: NO_OPEN_ATTEMPT
       }
     })
     const known = new Set(members.map(member => member.id))
@@ -1004,6 +1040,8 @@ async function reconcileAttempt(
   let result = await getListenerNwcPayment(bridge, attempt.requestId)
   const fromJournal = result !== null
   if (!result) {
+    // Nothing to join: the wallet may have it, and the listener does not say.
+    if (!maySubmitAgain(attempt)) return resolveUnknownAttempt(receipt, attempt)
     try {
       result = await listenerNwcPayment(bridge, {
         requestId: attempt.requestId,
@@ -1023,19 +1061,7 @@ async function reconcileAttempt(
     // was not dispatched, and the first one may have been. The outcome is
     // unknown until the wallet rules the payment out.
     if (!result.ok && result.status === 'not_started') {
-      const resolution = await resolveUnknownAttempt(receipt, attempt)
-      if (resolution !== 'RETRY') return resolution
-      // Unless a failure was just recorded on it.
-      await prisma.remoteWalletForwardAttempt.updateMany({
-        where: { id: attempt.id, status: { in: ['PENDING', 'UNKNOWN'] } },
-        data: {
-          status: 'REJECTED',
-          errorCode: paymentErrorCode(result) ?? result.status,
-          errorMessage: result.error?.message ?? null,
-          resolvedAt: new Date()
-        }
-      })
-      return 'RETRY'
+      return resolveUnknownAttempt(receipt, attempt)
     }
   }
   if (result.ok) {
@@ -1057,13 +1083,9 @@ async function reconcileAttempt(
     }
     return resolveUnknownAttempt(receipt, attempt)
   }
-  await markAttempt(
+  await closeAttempt(
     attempt.id,
-    'REJECTED',
-    fromJournal
-      ? journalErrorCode(result, attempt)
-      : (paymentErrorCode(result) ?? result.status),
-    result.error?.message ?? null
+    fromJournal ? journalRejection(result, attempt) : rejection(result, false)
   )
   return 'RETRY'
 }
@@ -1082,28 +1104,21 @@ async function resolveUnknownAttempt(
   payable = false
 ): Promise<'SUCCEEDED' | 'RETRY' | 'WAIT'> {
   const bridge = await getListenerConfig()
-  const lookup = await lookupOutgoingPayment(
+  const { lookup, ruledOut } = await reviewUnknownAttempt(
+    prisma.remoteWalletForwardAttempt,
     bridge,
     walletConfig(receipt).connectionString,
-    attempt.paymentHash
+    attempt,
+    payable
   )
   if (lookup.outcome === 'SETTLED') {
     await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
     return 'SUCCEEDED'
   }
-  if (lookup.outcome === 'NOT_PAID') {
-    if (payable && lookup.state !== 'failed') return 'WAIT'
-    const { unproven } = await ruleOutPayment(
-      prisma.remoteWalletForwardAttempt,
-      bridge,
-      attempt,
-      lookup
-    )
-    // This attempt is resolved. The caller checks the others on its invoice.
-    if (!unproven.some(row => row.id === attempt.id)) return 'RETRY'
-  }
-  // Neither expiry nor `not_started` permits a fresh invoice: the wallet has
-  // to rule the payment out first. One that refuses the lookup has not.
+  // This attempt is resolved. The caller checks the others of the batch.
+  if (ruledOut) return 'RETRY'
+  // Neither expiry nor `not_started` permits a fresh invoice.
+  if (lookup.outcome === 'NOT_PAID' && lookup.state !== 'failed') return 'WAIT'
   const log = {
     remoteWalletForwardAttemptId: attempt.id,
     paymentHash: attempt.paymentHash
@@ -1122,74 +1137,53 @@ async function resolveUnknownAttempt(
   return 'WAIT'
 }
 
-/**
- * Ask the source wallet what became of a rejected attempt. `SETTLED` when it
- * was paid after all, so the caller completes the batch instead of paying the
- * destination a second time; `WAIT` while it may yet settle; `RETRY` only once
- * the payment is ruled out.
- */
-async function checkRejectedAttempt(
+/** Applies `reviewForward` to a batch, storing a settlement. */
+async function reviewAttempts(
   receipt: ReceiptWithRelations,
-  attempt: RemoteWalletForwardAttempt
+  legIds: string[],
+  latest: RemoteWalletForwardAttempt
 ): Promise<
-  | { outcome: 'SETTLED'; attempt: RemoteWalletForwardAttempt }
-  | { outcome: 'WAIT'; reason: string; waits: boolean }
-  | { outcome: 'RETRY' }
+  | { outcome: 'SETTLED'; settled: RemoteWalletForwardAttempt }
+  | { outcome: 'RULED_OUT'; latest: RemoteWalletForwardAttempt }
+  | { outcome: 'WAIT'; held: boolean; reason: string }
 > {
-  const log = {
-    remoteWalletForwardAttemptId: attempt.id,
-    paymentHash: attempt.paymentHash
-  }
-  const bridge = await getListenerConfig()
-  const lookup = await lookupOutgoingPayment(
-    bridge,
+  const review = await reviewForward(
+    prisma.remoteWalletForwardAttempt,
+    await getListenerConfig(),
     walletConfig(receipt).connectionString,
-    attempt.paymentHash
+    { legId: { in: legIds } },
+    latest
   )
-  if (lookup.outcome === 'SETTLED') {
+  if (review.outcome === 'RULED_OUT') return review
+  if (review.outcome === 'SETTLED') {
+    const { attempt, preimage, feesPaidMsats } = review
     logger.warn(
-      log,
+      {
+        remoteWalletForwardAttemptId: attempt.id,
+        paymentHash: attempt.paymentHash
+      },
       'remote_wallet_forwarding.rejected_attempt_actually_settled'
     )
-    await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
+    await settleAttempt(attempt, preimage, feesPaidMsats)
     return {
       outcome: 'SETTLED',
-      attempt: {
-        ...attempt,
-        preimage: lookup.preimage,
-        routingFeeMsats: BigInt(lookup.feesPaidMsats)
-      }
+      settled: { ...attempt, preimage, routingFeeMsats: BigInt(feesPaidMsats) }
     }
   }
-  const { ruledOut, unproven } = await ruleOutPayment(
-    prisma.remoteWalletForwardAttempt,
-    bridge,
-    attempt,
-    lookup
-  )
-  if (ruledOut) return { outcome: 'RETRY' }
+  const { lookup, paymentHash } = review
   if (lookup.outcome === 'UNCHECKED') {
     logger.warn(
-      { ...log, err: lookup.error },
+      { paymentHash, err: lookup.error },
       'remote_wallet_forwarding.rejected_attempt_lookup_failed'
     )
-  } else if (lookup.state !== 'pending') {
-    // Not provably paid, and nothing says it failed: never a reason to pay
-    // again.
+  } else if (lookup.outcome !== 'IN_FLIGHT' || lookup.state !== 'pending') {
+    // Not provably paid, and nothing says it failed.
     logger.warn(
-      { ...log, state: lookup.state },
+      { paymentHash, lookup: lookup.outcome },
       'remote_wallet_forwarding.rejected_attempt_unproven'
     )
   }
-  return {
-    outcome: 'WAIT',
-    ...(await holdRejectedPayment(
-      prisma.remoteWalletForwardAttempt,
-      attempt,
-      unproven,
-      lookup
-    ))
-  }
+  return review
 }
 
 async function settleAttempt(
@@ -1337,11 +1331,12 @@ async function completeBatch(
       })
     })
   )
-  // An invoice is paid once, so no other attempt on it is still open. One left
-  // as unknown would keep the owner from ever changing the configuration.
+  // The batch is paid, so none of its attempts, nor any other on this invoice,
+  // is waited for. One left as unknown would keep the owner from ever changing
+  // the configuration.
   await prisma.remoteWalletForwardAttempt.updateMany({
     where: {
-      paymentHash: attempt.paymentHash,
+      OR: [{ paymentHash: attempt.paymentHash }, { legId: anchorId }],
       status: { in: ['PENDING', 'UNKNOWN'] }
     },
     data: { status: 'REJECTED', resolvedAt: completedAt }
@@ -1551,19 +1546,23 @@ async function finalizeReceipt(
 
 async function markAttempt(
   id: string,
-  status: 'PENDING' | 'UNKNOWN' | 'REJECTED' | 'EXPIRED',
+  status: 'PENDING' | 'UNKNOWN',
   errorCode: string,
   errorMessage: string | null
 ): Promise<void> {
   await prisma.remoteWalletForwardAttempt.updateMany({
     where: { id, status: { in: ['PENDING', 'UNKNOWN', 'REJECTED'] } },
-    data: {
-      status,
-      errorCode,
-      errorMessage,
-      resolvedAt:
-        status === 'REJECTED' || status === 'EXPIRED' ? new Date() : null
-    }
+    data: { status, errorCode, errorMessage, resolvedAt: null }
+  })
+}
+
+async function closeAttempt(
+  id: string,
+  data: ReturnType<typeof rejection>
+): Promise<void> {
+  await prisma.remoteWalletForwardAttempt.updateMany({
+    where: { id, status: { in: ['PENDING', 'UNKNOWN', 'REJECTED'] } },
+    data
   })
 }
 
@@ -1596,32 +1595,6 @@ async function releaseActionLease(
     },
     data: { leaseOwner: null, leaseExpiresAt: null }
   })
-}
-
-async function hydrateRejectedWalletError(
-  attempt: RemoteWalletForwardAttempt | null
-): Promise<RemoteWalletForwardAttempt | null> {
-  if (
-    !attempt ||
-    attempt.status !== 'REJECTED' ||
-    attempt.errorCode !== 'wallet_error'
-  ) {
-    return attempt
-  }
-  try {
-    const bridge = await getListenerConfig()
-    const result = await getListenerNwcPayment(bridge, attempt.requestId)
-    if (!result || result.ok || result.status !== 'rejected') return attempt
-    const rawCode = paymentErrorCode(result)
-    if (!rawCode || rawCode === 'wallet_error') return attempt
-    await prisma.remoteWalletForwardAttempt.updateMany({
-      where: { id: attempt.id, status: 'REJECTED', errorCode: 'wallet_error' },
-      data: { errorCode: rawCode }
-    })
-    return { ...attempt, errorCode: rawCode }
-  } catch {
-    return attempt
-  }
 }
 
 const INSUFFICIENT_BALANCE_PHRASES = [
