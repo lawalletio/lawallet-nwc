@@ -892,6 +892,7 @@ describe('remote wallet forwarding safety', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           destination: 'alice@destination.example',
+          allocationBps: 10_000,
           requestedAmountMsats: BigInt(1_975),
           residual: true
         })
@@ -899,33 +900,23 @@ describe('remote wallet forwarding safety', () => {
     )
   })
 
-  it('adds the residual to an existing open carry instead of creating another', async () => {
+  it('leaves no residual for a leg that was already settled', async () => {
     listenerNwcPayment.mockResolvedValue({
       ok: true,
       status: 'succeeded',
       preimage,
       feesPaidMsats: 25
     })
-    vi.mocked(prismaMock.remoteWalletForwardLeg.findFirst).mockResolvedValue(
-      leg({
-        id: 'carry-1',
-        residual: true,
-        status: 'READY',
-        requestedAmountMsats: BigInt(500)
-      }) as never
+    vi.mocked(prismaMock.remoteWalletForwardLeg.updateMany).mockImplementation(
+      (async ({ data }: { data: { status?: string } }) => ({
+        count: data.status === 'SUCCEEDED' ? 0 : 1
+      })) as never
     )
 
     await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
 
+    expect(listenerNwcPayment).toHaveBeenCalledOnce()
     expect(prismaMock.remoteWalletForwardLeg.create).not.toHaveBeenCalled()
-    expect(prismaMock.remoteWalletForwardLeg.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'carry-1' },
-        data: expect.objectContaining({
-          requestedAmountMsats: BigInt(2_475)
-        })
-      })
-    )
   })
 
   it('never fails a receipt whose destination was already paid when the batch drifted', async () => {
