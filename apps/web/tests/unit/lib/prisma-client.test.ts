@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   adapterOpts: [] as Record<string, unknown>[],
   clientOpts: [] as Record<string, unknown>[],
   onQuery: [] as Array<(e: unknown) => void>,
+  adapters: [] as Array<{ connect: () => Promise<unknown> }>,
+  pool: { waitingCount: 0 },
   log: {
     isLevelEnabled: vi.fn(() => false),
     warn: vi.fn(),
@@ -20,6 +22,10 @@ vi.mock('@prisma/adapter-pg', () => ({
   PrismaPg: class {
     constructor(opts: Record<string, unknown>) {
       h.adapterOpts.push(opts)
+      h.adapters.push(this)
+    }
+    async connect() {
+      return { underlyingDriver: () => h.pool }
     }
   }
 }))
@@ -52,6 +58,8 @@ beforeEach(() => {
   h.adapterOpts.length = 0
   h.clientOpts.length = 0
   h.onQuery.length = 0
+  h.adapters.length = 0
+  h.pool.waitingCount = 0
   h.log.isLevelEnabled.mockReturnValue(false)
   vi.clearAllMocks()
 })
@@ -69,7 +77,8 @@ describe('lib/prisma pool', () => {
       max: 3,
       connectionTimeoutMillis: 5000,
       idleTimeoutMillis: 60000,
-      keepAlive: true
+      keepAlive: true,
+      query_timeout: 10000
     })
   })
 
@@ -100,7 +109,25 @@ describe('lib/prisma query logging', () => {
 
     listener({ query: 'SELECT 2', duration: 150, target: 'q' })
     expect(h.log.warn).toHaveBeenCalledWith(
-      { query: 'SELECT 2', durationMs: 150, target: 'q' },
+      {
+        query: 'SELECT 2',
+        durationMs: 150,
+        target: 'q',
+        poolWaiting: undefined
+      },
+      'prisma.slow_query'
+    )
+  })
+
+  it('reports how many callers were queueing for a connection', async () => {
+    await load({ SLOW_QUERY_THRESHOLD_MS: '100' })
+    // Prisma connects the adapter lazily; that is when the pool exists.
+    await h.adapters[0].connect()
+    h.pool.waitingCount = 4
+
+    h.onQuery[0]({ query: 'SELECT 1', duration: 5200, target: 'q' })
+    expect(h.log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ durationMs: 5200, poolWaiting: 4 }),
       'prisma.slow_query'
     )
   })

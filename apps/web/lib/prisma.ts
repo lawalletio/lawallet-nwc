@@ -20,6 +20,13 @@ const log = createLogger({ module: 'prisma' })
  * LUD-21 verify / zap-settle / LUD-16 requests per Sentry traces). On Vercel
  * `DATABASE_URL` is Neon's `-pooler` host, so a frozen instance pinning ≤3
  * client sockets for a minute costs PgBouncer nothing.
+ *
+ * `query_timeout` is client-side (pg rejects the call and the pool destroys
+ * that socket), so it also works through PgBouncer, where a `statement_timeout`
+ * startup parameter does not. Without it one hung statement holds a third of
+ * the Vercel pool until the function is recycled. It is per statement, not per
+ * transaction: the slowest legitimate ones (a whole-table backup read, a
+ * 500-row retention batch) finish well inside it.
  */
 export function poolConfig(env = getEnv(false)) {
   return {
@@ -27,13 +34,25 @@ export function poolConfig(env = getEnv(false)) {
     max: env.DATABASE_POOL_MAX ?? (process.env.VERCEL ? 3 : 10),
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 60_000,
-    keepAlive: true
+    keepAlive: true,
+    query_timeout: 10_000
   }
 }
 
 function createClient() {
   const env = getEnv(false)
   const adapter = new PrismaPg(poolConfig(env))
+
+  // The adapter builds the pg pool itself and only hands it out on connect;
+  // keep a reference so a slow query can say whether callers were queueing
+  // for a connection (pool exhausted) or the statement itself was slow.
+  let pool: { waitingCount: number } | undefined
+  const connect = adapter.connect.bind(adapter)
+  adapter.connect = async () => {
+    const connected = await connect()
+    pool = connected.underlyingDriver() as { waitingCount: number }
+    return connected
+  }
 
   // Queries log at debug (invisible at the default info level); anything
   // slower than SLOW_QUERY_THRESHOLD_MS escalates to warn so slow queries
@@ -58,7 +77,11 @@ function createClient() {
       durationMs: event.duration,
       target: event.target
     }
-    if (slow) log.warn(entry, 'prisma.slow_query')
+    if (slow)
+      log.warn(
+        { ...entry, poolWaiting: pool?.waitingCount },
+        'prisma.slow_query'
+      )
     else log.debug(entry, 'prisma.query')
   })
 
