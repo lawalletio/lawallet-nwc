@@ -44,7 +44,7 @@ describe.skipIf(!runDatabaseTests)(
         ...poolConfig(),
         connectionString: databaseUrl!,
         max: 1,
-        query_timeout: 400
+        query_timeout: 1_000
       })
       check = createPrismaClient(databaseUrl!)
     })
@@ -57,11 +57,16 @@ describe.skipIf(!runDatabaseTests)(
     })
 
     it('does not hand its open transaction to the next query', async () => {
+      let backend = 0
       const error = await db
         .$transaction(async tx => {
           await tx.user.create({ data: abandoned })
+          const [{ pid }] = await tx.$queryRaw<
+            [{ pid: number }]
+          >`SELECT pg_backend_pid() AS pid`
+          backend = pid
           // Outlives the client's wait, and the ROLLBACK queued behind it.
-          await tx.$queryRaw`SELECT pg_sleep(1.2)`
+          await tx.$queryRaw`SELECT pg_sleep(4)`
         })
         .catch((err: unknown) => err)
       expect(wrapTransactionError(error)).toBeInstanceOf(
@@ -70,7 +75,16 @@ describe.skipIf(!runDatabaseTests)(
 
       // Let the statement finish on the server: a connection that was kept is
       // now idle inside the transaction nobody rolled back.
-      await new Promise(resolve => setTimeout(resolve, 1_500))
+      await new Promise(resolve => setTimeout(resolve, 4_500))
+
+      // The connection was closed, not put back: its backend is gone.
+      expect(backend).toBeGreaterThan(0)
+      expect(
+        await check.$queryRaw`
+          SELECT pid FROM pg_stat_activity
+          WHERE pid = CAST(${backend} AS INTEGER)
+        `
+      ).toEqual([])
 
       // A write that reports success is committed, not parked in that
       // transaction until the connection closes.
@@ -89,6 +103,6 @@ describe.skipIf(!runDatabaseTests)(
       expect(
         await check.user.findUnique({ where: { id: later.id } })
       ).not.toBeNull()
-    }, 20_000)
+    }, 30_000)
   }
 )
