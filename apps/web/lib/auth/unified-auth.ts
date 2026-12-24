@@ -16,6 +16,7 @@ import {
   isValidPermission
 } from '@/lib/auth/permissions'
 import { resolveRole } from '@/lib/auth/resolve-role'
+import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { isDeviceTokenRevoked } from '@/lib/auth/device-token'
 import { getSettings } from '@/lib/settings'
 import { parseEndpoint } from '@/lib/public-url-utils'
@@ -157,8 +158,10 @@ async function authenticateJwt(request: Request): Promise<AuthResult> {
  *
  * @throws {AuthenticationError} For a token type that is not an API
  *   credential, a missing pubkey, or a device token that is bound to another
- *   instance, revoked, or minted without a `jti` and `issuer`.
- * @throws {ApiError} 503 when the role or the revocation cannot be read.
+ *   instance, revoked, minted without a `jti` and `issuer`, or whose account
+ *   no longer exists.
+ * @throws {ApiError} 503 when the endpoint, the role or the revocation cannot
+ *   be read.
  */
 export async function resolveJwtAuth(
   payload: JwtValidationResult['payload']
@@ -180,6 +183,19 @@ export async function resolveJwtAuth(
 
   const claimRole = isValidRole(payload.role) ? payload.role : Role.USER
   const isDeviceToken = payload.kind === 'device'
+
+  // The token is already cryptographically valid here, so a failed lookup
+  // is an infrastructure problem, not a credential problem. Reporting it as
+  // 401 would tell the user their session expired — a re-login can't fix a
+  // DB outage, and it buckets the incident under auth failures instead of
+  // availability.
+  const unavailable = (cause: unknown): never => {
+    throw new ApiError('Could not resolve account role', {
+      statusCode: 503,
+      code: 'SERVICE_UNAVAILABLE',
+      cause
+    })
+  }
 
   // Device tokens (B.0) carry an explicit `scopes` claim that narrows what the
   // token can do regardless of role. Only trust a well-formed array of known
@@ -224,7 +240,9 @@ export async function resolveJwtAuth(
     // parse `endpoint` exactly once and build the comparison URL directly
     // from that single result. The binding is therefore never driven by an
     // attacker-controllable header.
-    const { endpoint } = await getSettings(['endpoint'], { cache: 'hot' })
+    const { endpoint } = await getSettings(['endpoint'], {
+      cache: 'hot'
+    }).catch(unavailable)
     const parsed = parseEndpoint(endpoint)
     if (!parsed) {
       throw new AuthenticationError(
@@ -245,23 +263,15 @@ export async function resolveJwtAuth(
   // The baked-in role claim is only a hint: re-resolve it from the DB on
   // every request, exactly like the NIP-98 path. A demoted or deleted account
   // then loses its privileges immediately instead of keeping them until token
-  // expiry. A device token also reads its issuer's role and its revocation.
-  const [currentRole, issuerRole, revoked] = await Promise.all([
+  // expiry. A device token also reads its issuer's role, its revocation and
+  // its own account (the lookup `resolveRole` just started, so no extra
+  // query inside a request).
+  const [currentRole, issuerRole, revoked, account] = await Promise.all([
     resolveRole(pubkey),
     isDeviceToken && issuer !== pubkey ? resolveRole(issuer) : null,
-    isDeviceToken && isDeviceTokenRevoked(jti)
-  ]).catch(cause => {
-    // The token is already cryptographically valid here, so a failed
-    // lookup is an infrastructure problem, not a credential problem.
-    // Reporting it as 401 would tell the user their session expired —
-    // a re-login can't fix a DB outage, and it buckets the incident
-    // under auth failures instead of availability.
-    throw new ApiError('Could not resolve account role', {
-      statusCode: 503,
-      code: 'SERVICE_UNAVAILABLE',
-      cause
-    })
-  })
+    isDeviceToken && isDeviceTokenRevoked(jti),
+    isDeviceToken && resolveAccountByPubkey(pubkey)
+  ]).catch(unavailable)
 
   if (!isDeviceToken) {
     return { pubkey, role: currentRole, method: 'jwt', scopes: claimScopes }
@@ -270,6 +280,15 @@ export async function resolveJwtAuth(
   if (revoked) {
     throw new AuthenticationError('Invalid or expired JWT', {
       details: 'Device token has been revoked'
+    })
+  }
+
+  // A device token is only ever minted for an existing account, and its
+  // scopes stand on the issuer rather than on that account's role. Without
+  // this, deleting the user it acts as would leave the token working.
+  if (!account) {
+    throw new AuthenticationError('Invalid or expired JWT', {
+      details: 'Device token account no longer exists'
     })
   }
 

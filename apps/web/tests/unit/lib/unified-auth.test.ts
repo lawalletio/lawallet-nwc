@@ -477,6 +477,79 @@ describe('device-token scopes (B.0)', () => {
     expect(self.scopes).toEqual([])
   })
 
+  // The account rows behind the token: `null` = the row is gone, an Error =
+  // the lookup fails.
+  function mockAccounts(rows: { owner: unknown; issuer: unknown }) {
+    vi.mocked(prisma.user.findUnique).mockImplementation((({ where }: any) => {
+      const row = where.pubkey === ISSUER ? rows.issuer : rows.owner
+      return row instanceof Error ? Promise.reject(row) : Promise.resolve(row)
+    }) as any)
+  }
+  const owner = (role: string) => ({ id: 'user-1', pubkey: PUBKEY, role })
+  const issuer = (role: string) => ({ id: 'issuer-1', pubkey: ISSUER, role })
+
+  it('keeps no scope once its issuer account is deleted', async () => {
+    // The owner still holds cards:write through their own role, but the
+    // token stands on whoever minted it, and that account is gone.
+    mockDeviceToken('OPERATOR', ['cards:write'], 'OPERATOR', 'ADMIN')
+    mockAccounts({ owner: owner('OPERATOR'), issuer: null })
+
+    const result = await authenticate(mockBearerRequest(), allowDevice)
+    expect(result.scopes).toEqual([])
+    await expect(
+      authenticateWithPermission(mockBearerRequest(), Permission.CARDS_WRITE)
+    ).rejects.toThrow(AuthorizationError)
+  })
+
+  it('answers 503, not 401, when the issuer cannot be read', async () => {
+    mockDeviceToken('USER', ['cards:write'], 'USER', 'ADMIN')
+    mockAccounts({ owner: owner('USER'), issuer: new Error('db down') })
+
+    await expect(
+      authenticate(mockBearerRequest(), allowDevice)
+    ).rejects.toMatchObject({ statusCode: 503 })
+  })
+
+  it('answers 503, not 500, when the instance endpoint cannot be read', async () => {
+    mockDeviceToken('ADMIN', ['cards:read'])
+    vi.mocked(getSettings).mockRejectedValue(new Error('db down'))
+
+    await expect(
+      authenticate(mockBearerRequest(), allowDevice)
+    ).rejects.toMatchObject({ statusCode: 503 })
+  })
+
+  it('refuses a token whose own account was deleted', async () => {
+    // Its scopes stand on the issuer, who is still an admin: without this
+    // refusal the token would keep working for a user who no longer exists.
+    mockDeviceToken('USER', ['cards:write'], 'USER', 'ADMIN')
+    mockAccounts({ owner: null, issuer: issuer('ADMIN') })
+
+    const refused = authenticateWithPermission(
+      mockBearerRequest(),
+      Permission.CARDS_WRITE
+    )
+    await expect(refused).rejects.toThrow(AuthenticationError)
+    await expect(refused).rejects.toMatchObject({
+      message: 'Invalid or expired JWT',
+      details: { details: 'Device token account no longer exists' }
+    })
+  })
+
+  it('keeps the delegated scopes when its own account is demoted', async () => {
+    // Minted by an admin for an operator who is a plain user today. The
+    // scopes are the admin's delegation, so they stay (revoke the token to
+    // end them); only the role follows the demotion.
+    mockDeviceToken('OPERATOR', ['cards:write'], 'USER', 'ADMIN')
+
+    const result = await authenticateWithPermission(
+      mockBearerRequest(),
+      Permission.CARDS_WRITE
+    )
+    expect(result.role).toBe(Role.USER)
+    expect(result.scopes).toEqual([Permission.CARDS_WRITE])
+  })
+
   it('refuses a revoked token', async () => {
     mockDeviceToken('ADMIN', ['cards:read'])
     vi.mocked(prisma.revokedDeviceToken.findUnique).mockResolvedValue({
