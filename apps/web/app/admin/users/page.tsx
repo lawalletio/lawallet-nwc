@@ -187,7 +187,9 @@ export default function UsersPage() {
             label="users"
             page={pagination.page}
             hasNext={Boolean(data?.nextCursor)}
-            loading={loading}
+            // The cursor on screen belongs to `query`: until the debounce
+            // catches up, Next would pair it with a different search.
+            loading={loading || search !== query}
             onPrevious={pagination.previous}
             onNext={() => pagination.next(data?.nextCursor)}
           />

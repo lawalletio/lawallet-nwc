@@ -141,12 +141,20 @@ export const createCardSchema = z.object({
  * Opt-in keyset paging for the list endpoints that predate it. Without `limit`
  * they answer the whole list as a bare array, as they always did; with it they
  * answer `{ items, nextCursor }`, and `cursor` is the previous page's
- * `nextCursor`. `q` is a case-insensitive search and works either way.
+ * `nextCursor`: opaque, only valid with `limit` and for the list that issued
+ * it. `q` is a case-insensitive literal search and works either way.
  */
 export const listPageQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
-  cursor: z.string().min(1).max(100).optional(),
-  q: z.string().trim().min(1).max(200).optional()
+  cursor: z.string().min(1).max(512).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    // PostgreSQL text cannot hold a NUL byte: refuse it here, not as a 500.
+    .refine(q => !q.includes('\0'), 'Invalid search')
+    .optional()
 })
 
 export const cardListQuerySchema = z.object({

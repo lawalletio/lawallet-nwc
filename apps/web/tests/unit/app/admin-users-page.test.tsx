@@ -96,4 +96,18 @@ describe('UsersPage', () => {
     await waitFor(() => expect(lastCall().q).toBe('ali'))
     expect(lastCall().cursor).toBeNull()
   })
+
+  it('keeps Next off until the typed search is the one on screen', async () => {
+    render(<UsersPage />)
+    const next = () => screen.getByRole('button', { name: /next/i })
+    expect(next()).toBeEnabled()
+
+    await userEvent.type(screen.getByLabelText('Search users'), 'ali')
+
+    // The list and its cursor still belong to the previous search.
+    expect(lastCall().q).toBe('')
+    expect(next()).toBeDisabled()
+    await waitFor(() => expect(next()).toBeEnabled())
+    expect(lastCall().q).toBe('ali')
+  })
 })
