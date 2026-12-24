@@ -8,9 +8,7 @@ const RECEIPT_PUBKEY =
 
 /** Open a protocol chip's details dialog. */
 function openChip(label: string) {
-  fireEvent.click(
-    screen.getByRole('button', { name: new RegExp(label, 'i') })
-  )
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(label, 'i') }))
 }
 
 describe('RemoteWalletReceiveProtocols', () => {

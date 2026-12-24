@@ -153,11 +153,7 @@ describe('retryRemoteWalletNotificationDelivery', () => {
     } as never)
 
     await expect(
-      retryRemoteWalletNotificationDelivery(
-        'wallet-1',
-        'delivery-1',
-        'user-1'
-      )
+      retryRemoteWalletNotificationDelivery('wallet-1', 'delivery-1', 'user-1')
     ).rejects.toMatchObject({ statusCode: 409 })
     expect(
       prismaMock.remoteWalletNotificationDelivery.update
@@ -177,11 +173,7 @@ describe('retryRemoteWalletNotificationDelivery', () => {
     } as never)
 
     await expect(
-      retryRemoteWalletNotificationDelivery(
-        'wallet-1',
-        'delivery-1',
-        'user-1'
-      )
+      retryRemoteWalletNotificationDelivery('wallet-1', 'delivery-1', 'user-1')
     ).resolves.toEqual({ accepted: true })
     expect(
       prismaMock.remoteWalletNotificationDelivery.update

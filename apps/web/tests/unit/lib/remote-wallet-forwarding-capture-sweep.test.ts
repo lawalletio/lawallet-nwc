@@ -2,13 +2,17 @@ import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 
-const { listenerNwcRequest, resolveListenerBridge, getServerNwcClient, captureForwardingReceipt } =
-  vi.hoisted(() => ({
-    listenerNwcRequest: vi.fn(),
-    resolveListenerBridge: vi.fn(),
-    getServerNwcClient: vi.fn(),
-    captureForwardingReceipt: vi.fn()
-  }))
+const {
+  listenerNwcRequest,
+  resolveListenerBridge,
+  getServerNwcClient,
+  captureForwardingReceipt
+} = vi.hoisted(() => ({
+  listenerNwcRequest: vi.fn(),
+  resolveListenerBridge: vi.fn(),
+  getServerNwcClient: vi.fn(),
+  captureForwardingReceipt: vi.fn()
+}))
 
 vi.mock('@/lib/wallet/drivers/listener-transport', async importActual => ({
   ...(await importActual<
@@ -83,7 +87,10 @@ describe('sweepMissedPayments', () => {
   beforeEach(() => {
     resetPrismaMock()
     vi.clearAllMocks()
-    resolveListenerBridge.mockResolvedValue({ enabled: true, url: 'http://listener' })
+    resolveListenerBridge.mockResolvedValue({
+      enabled: true,
+      url: 'http://listener'
+    })
     listenerNwcRequest.mockResolvedValue({ transactions: [] })
     captureForwardingReceipt.mockResolvedValue('receipt-1')
     receiveAction.findMany.mockResolvedValue([])
@@ -221,15 +228,15 @@ describe('sweepMissedPayments', () => {
 
   it('throttles by cursor age unless forced', async () => {
     await sweepMissedPayments()
-    expect(
-      receiveAction.findMany.mock.calls[0][0].where.OR
-    ).toBeDefined()
+    expect(receiveAction.findMany.mock.calls[0][0].where.OR).toBeDefined()
 
     vi.clearAllMocks()
     receiveAction.findMany.mockResolvedValue([])
     await sweepMissedPayments({ walletIds: ['wallet-1'], force: true })
-    const where = receiveAction.findMany.mock.calls[0][0]
-      .where as Record<string, unknown>
+    const where = receiveAction.findMany.mock.calls[0][0].where as Record<
+      string,
+      unknown
+    >
     expect(where.OR).toBeUndefined()
     expect(where.remoteWalletId).toEqual({ in: ['wallet-1'] })
   })

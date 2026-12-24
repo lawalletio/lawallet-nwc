@@ -51,7 +51,9 @@ describe('TransactionRow', () => {
 
   it('shows the comment a payer left on an incoming LUD-16 payment', () => {
     render(
-      <TransactionRow tx={{ ...TX, description: 'Payment to @bob: gracias!' }} />
+      <TransactionRow
+        tx={{ ...TX, description: 'Payment to @bob: gracias!' }}
+      />
     )
 
     expect(screen.getByText('Payment to @bob')).toBeInTheDocument()

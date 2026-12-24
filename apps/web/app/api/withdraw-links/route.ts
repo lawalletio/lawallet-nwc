@@ -5,7 +5,7 @@ import { resolveApiUrl } from '@/lib/public-url'
 import { validateBody } from '@/lib/validation/middleware'
 import { createWithdrawLinkSchema } from '@/lib/validation/schemas'
 import { createWithdrawLink } from '@/lib/withdraw-links/manage'
-import { requireAccountId } from '@/lib/withdraw-links/owner'
+import { requireUserId } from '@/lib/auth/account'
 import { reconcilePending } from '@/lib/withdraw-links/reconcile'
 import { toOwnerDto } from '@/lib/withdraw-links/status'
 import { withErrorHandling } from '@/types/server/error-handler'
@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic'
  * learned since. Share URLs are not included: fetch one link for those.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  const userId = await requireAccountId(request)
+  const userId = await requireUserId(request)
   const links = await prisma.withdrawLink.findMany({
     where: { userId },
     orderBy: { createdAt: 'desc' },
@@ -36,7 +36,7 @@ export const GET = withErrorHandling(async (request: Request) => {
  */
 export const POST = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
-  const userId = await requireAccountId(request)
+  const userId = await requireUserId(request)
   const input = await validateBody(request, createWithdrawLinkSchema)
   const link = await createWithdrawLink(
     userId,

@@ -119,7 +119,9 @@ describe('POST /api/auth/email/request', () => {
   })
 
   it('sends the login template to a known email with the same response', async () => {
-    db.emailIdentity.findUnique.mockResolvedValue({ user: { id: 'u1' } } as never)
+    db.emailIdentity.findUnique.mockResolvedValue({
+      user: { id: 'u1' }
+    } as never)
     db.emailLoginToken.create.mockResolvedValue({} as never)
 
     const res = await requestRoute(

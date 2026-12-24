@@ -89,24 +89,34 @@ describe('integrationStatus', () => {
 
 describe('BRAND_ICONS', () => {
   it('has an icon for every catalog integration', () => {
-    for (const id of INTEGRATION_IDS) expect(BRAND_ICONS[id]).toBeTypeOf('function')
+    for (const id of INTEGRATION_IDS)
+      expect(BRAND_ICONS[id]).toBeTypeOf('function')
   })
 })
 
 describe('IntegrationCard', () => {
   it('shows a Set up button and opens the config dialog', async () => {
     const user = userEvent.setup()
-    render(<IntegrationCard integration={state('cloudflare_dns')} onSaved={vi.fn()} />)
+    render(
+      <IntegrationCard
+        integration={state('cloudflare_dns')}
+        onSaved={vi.fn()}
+      />
+    )
 
     expect(screen.getByText('Not set up')).toBeInTheDocument()
     expect(screen.queryByLabelText(/API token/)).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Set up Cloudflare DNS' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Set up Cloudflare DNS' })
+    )
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByLabelText(/API token/)).toHaveValue('')
     expect(within(dialog).getByLabelText(/Zone ID/)).toBeInTheDocument()
     // Can't enable before the required fields are saved.
-    expect(within(dialog).getByRole('switch', { name: 'Enabled' })).toBeDisabled()
+    expect(
+      within(dialog).getByRole('switch', { name: 'Enabled' })
+    ).toBeDisabled()
   })
 
   it('saves the draft config with PUT and keeps secrets write-only', async () => {
@@ -122,7 +132,9 @@ describe('IntegrationCard', () => {
         onSaved={onSaved}
       />
     )
-    await user.click(screen.getByRole('button', { name: 'Configure Vercel DNS' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Configure Vercel DNS' })
+    )
     const dialog = await screen.findByRole('dialog')
     const token = within(dialog).getByLabelText(/API token/)
     // A stored secret is never echoed back, only flagged.
@@ -134,13 +146,17 @@ describe('IntegrationCard', () => {
     await user.type(within(dialog).getByLabelText(/Zone domain/), 'example.com')
     await user.click(save)
 
-    expect(mocks.mutate).toHaveBeenCalledWith('put', '/api/integrations/vercel_dns', {
-      config: {
-        vercel_dns_token: '',
-        vercel_dns_team_id: 'team_1',
-        vercel_dns_zone: 'example.com'
+    expect(mocks.mutate).toHaveBeenCalledWith(
+      'put',
+      '/api/integrations/vercel_dns',
+      {
+        config: {
+          vercel_dns_token: '',
+          vercel_dns_team_id: 'team_1',
+          vercel_dns_zone: 'example.com'
+        }
       }
-    })
+    )
     expect(onSaved).toHaveBeenCalled()
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Vercel DNS saved')
     // The dialog stays open after saving.
@@ -157,9 +173,13 @@ describe('IntegrationCard', () => {
     )
     await user.click(screen.getByRole('button', { name: /Configure Gorilla/ }))
     await user.click(await screen.findByRole('switch', { name: 'Enabled' }))
-    expect(mocks.mutate).toHaveBeenCalledWith('put', '/api/integrations/alias', {
-      enabled: true
-    })
+    expect(mocks.mutate).toHaveBeenCalledWith(
+      'put',
+      '/api/integrations/alias',
+      {
+        enabled: true
+      }
+    )
   })
 
   it('runs the connection test and flags a failure on the card', async () => {
@@ -178,9 +198,14 @@ describe('IntegrationCard', () => {
     expect(screen.getByText('Enabled')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Configure Wapu' }))
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: 'Test connection' }))
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Test connection' })
+    )
 
-    expect(mocks.mutate).toHaveBeenCalledWith('post', '/api/integrations/wapu/test')
+    expect(mocks.mutate).toHaveBeenCalledWith(
+      'post',
+      '/api/integrations/wapu/test'
+    )
     expect(within(dialog).getByRole('status')).toHaveTextContent('Bad token')
 
     await user.keyboard('{Escape}')
@@ -197,7 +222,9 @@ describe('IntegrationsPage search', () => {
   it('filters by name, description and kind, with an empty state', async () => {
     const user = userEvent.setup()
     render(<IntegrationsPage />)
-    const search = screen.getByRole('searchbox', { name: 'Search integrations' })
+    const search = screen.getByRole('searchbox', {
+      name: 'Search integrations'
+    })
     const titles = () =>
       screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)
 

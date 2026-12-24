@@ -78,7 +78,7 @@ describe('probeCardBalanceMsats', () => {
     await expect(probeCardBalanceMsats(route)).resolves.toBeNull()
   })
 
-  it('gives up at the budget (600 ms by default, or the caller\'s)', async () => {
+  it("gives up at the budget (600 ms by default, or the caller's)", async () => {
     vi.useFakeTimers()
     driverForWallet.mockReturnValue({
       driver: { getBalance: () => new Promise(() => {}) },
