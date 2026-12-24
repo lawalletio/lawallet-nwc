@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Smartphone
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,7 @@ import {
 } from '@/lib/client/nostr-signer'
 import { useT, type Dict } from '@/lib/client/i18n'
 import { isBunkerRelayUrl } from '@/lib/nostr'
+import { copyText } from '@/components/ui/copy-text'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
@@ -529,7 +530,10 @@ function BunkerQRMode({
 
   async function handleCopy() {
     if (!uri) return
-    await navigator.clipboard.writeText(uri)
+    if (!(await copyText(uri))) {
+      toast.error(t.shared.qr.copyFailed)
+      return
+    }
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
