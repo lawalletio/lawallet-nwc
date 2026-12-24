@@ -88,13 +88,16 @@ async function tapCard(
   return GET(req, createParamsPromise({ id: card.id }))
 }
 
-/** The refusal text, whichever envelope the route answers with. */
+/** The refusal as a card terminal reads it: `{ status: 'ERROR', reason }`. */
 async function refusal(res: Response): Promise<string | undefined> {
-  const body = (await res.json()) as {
-    reason?: string
-    error?: { message?: string }
-  }
-  return body.reason ?? body.error?.message
+  const body = (await res.json()) as { status?: string; reason?: string }
+  expect(body.status).toBe('ERROR')
+  return body.reason
+}
+
+/** The refusal in our own API envelope, for the actions only LaWallet calls. */
+async function apiRefusal(res: Response): Promise<string | undefined> {
+  return ((await res.json()) as { error?: { message?: string } }).error?.message
 }
 
 beforeEach(() => {
@@ -168,7 +171,7 @@ describe('GET /api/cards/[id]/scan/cb', () => {
     const res = await tapCard({ action: 'drain' })
 
     expect(res.status).toBe(400)
-    expect(await refusal(res)).toBe('Unsupported card action')
+    expect(await apiRefusal(res)).toBe('Unsupported card action')
     expect(mocks.loadTapCard).not.toHaveBeenCalled()
     expect(mocks.pay).not.toHaveBeenCalled()
   })
@@ -199,7 +202,7 @@ describe('new-otc action', () => {
     const res = await tapCard({ ctr: 42, action: 'new-otc' })
 
     expect(res.status).toBe(400)
-    expect(await refusal(res)).toBe('Card tap has already been used')
+    expect(await apiRefusal(res)).toBe('Card tap has already been used')
     expect(prismaMock.card.update).not.toHaveBeenCalled()
   })
 

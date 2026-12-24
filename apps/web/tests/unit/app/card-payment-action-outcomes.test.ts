@@ -295,6 +295,29 @@ describe('a new card payment whose wallet answer cannot be trusted', () => {
     }
   )
 
+  // Wrong in the source: the check that keeps such a code open applies to the
+  // direct transport only.
+  it.fails.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
+    'keeps the attempt unknown when a payment sent through the listener fails with code %s, so the card cannot pay twice',
+    async code => {
+      mocks.driverPay.mockRejectedValue(
+        new PaymentRejectedError('NWC wallet rejected payment', {
+          code,
+          transport: 'LISTENER'
+        })
+      )
+
+      const response = await tap()
+
+      expect(mocks.driverPay).toHaveBeenCalledTimes(1)
+      expect({
+        body: await response.json(),
+        retryAfter: response.headers.get('Retry-After'),
+        status: row!.status
+      }).toEqual({ body: STILL_RESOLVING, retryAfter: '1', status: 'UNKNOWN' })
+    }
+  )
+
   it('keeps a settled attempt settled when a wallet rejection arrives late', async () => {
     mocks.driverPay.mockImplementation(async () => {
       Object.assign(row!, { status: 'SUCCEEDED', preimage: invoice.preimage })
@@ -377,26 +400,31 @@ describe('a replayed tap of a payment pinned to the listener', () => {
     expect(mocks.driverPay).not.toHaveBeenCalled()
   })
 
-  it('records a generic rejection code when the listener gives no detail', async () => {
-    mocks.getListenerPayment.mockResolvedValue({
-      ok: false,
-      status: 'rejected',
-      requestId: 'request-1'
-    })
-
-    const response = await tap()
-
-    expect(await response.json()).toEqual(REJECTED)
-    expect(row).toMatchObject({
-      status: 'REJECTED',
-      errorCode: 'WALLET_REJECTED'
-    })
-    expect(mocks.activity).toHaveBeenCalledWith(
-      expect.objectContaining({
-        metadata: expect.objectContaining({ error: 'Wallet rejected payment' })
+  // Wrong in the source: only the direct path keeps a rejection open when its
+  // code does not prove that nothing was sent; the listener path rejects on any.
+  it.fails.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
+    'keeps the attempt unknown when the listener reports a rejection with code %s, so the card cannot pay twice',
+    async walletErrorCode => {
+      mocks.getListenerPayment.mockResolvedValue({
+        ok: false,
+        status: 'rejected',
+        requestId: 'request-1',
+        ...(walletErrorCode && {
+          error: { code: 'wallet_error', message: 'failed', walletErrorCode }
+        })
       })
-    )
-  })
+
+      const response = await tap()
+
+      expect(mocks.submitListenerPayment).not.toHaveBeenCalled()
+      expect(mocks.driverPay).not.toHaveBeenCalled()
+      expect({
+        body: await response.json(),
+        retryAfter: response.headers.get('Retry-After'),
+        status: row!.status
+      }).toEqual({ body: STILL_RESOLVING, retryAfter: '1', status: 'UNKNOWN' })
+    }
+  )
 
   it('never downgrades a settled attempt when the listener reports a rejection', async () => {
     mocks.getListenerPayment.mockImplementation(async () => {

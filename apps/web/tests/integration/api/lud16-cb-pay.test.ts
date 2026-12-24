@@ -137,8 +137,11 @@ function callback(searchParams: Record<string, string>) {
   )
 }
 
+/** The refusal as an LNURL wallet reads it: `{ status: 'ERROR', reason }`. */
 async function errorMessage(res: Response): Promise<string | undefined> {
-  return ((await res.json()) as { error?: { message?: string } }).error?.message
+  const body = (await res.json()) as { status?: string; reason?: string }
+  expect(body.status).toBe('ERROR')
+  return body.reason
 }
 
 /** A signed NIP-57 kind:9734 request for `amountMsats`, as the query carries it. */
@@ -344,14 +347,14 @@ describe('GET /api/lud16/[username]/cb — NIP-57 zap invoices', () => {
 })
 
 describe('GET /api/lud16/[username]/cb — a wallet that fails to mint', () => {
-  it('answers 500 and stores nothing when the wallet returns no invoice', async () => {
+  it('answers 503 and stores nothing when the wallet returns no invoice', async () => {
     mocks.mint.mockResolvedValue(
       minted({ bolt11: '', paymentHash: 'a'.repeat(64) }, 10_000)
     )
 
     const res = await callback({ amount: '10000' })
 
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
     expect(await res.json()).not.toHaveProperty('pr')
     expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
