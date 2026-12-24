@@ -41,6 +41,8 @@ export const auth: typeof En = {
   connectFailed: 'No se pudo conectar',
   connectTimedOut:
     'Se agotó el tiempo de conexión. Asegúrate de que tu app firmante haya escaneado el código QR.',
+  signerNoAnswer:
+    'Tu firmante no respondió. Aprueba la solicitud en tu app firmante y vuelve a intentarlo.',
   generatingConnection: 'Generando conexión...',
   signerConnected: 'Firmante conectado, iniciando sesión...',
   tryAgain: 'Reintentar',

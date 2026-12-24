@@ -176,6 +176,20 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
       // silent; there is no server custody to fall back to anymore.
       expect(localStorage.getItem(SECRET_KEY)).toBe(DERIVED_SECRET)
     })
+
+    it('drops a secret an earlier sign-in stored when this one brings none', async () => {
+      localStorage.setItem(SECRET_KEY, DERIVED_SECRET)
+      localStorage.setItem(METHOD_KEY, 'nsec')
+      renderProvider()
+      await waitFor(() => expect(held.ctx).not.toBeNull())
+
+      await act(async () => {
+        await held.ctx!.login(STUB_SIGNER, 'nsec')
+      })
+
+      expect(screen.getByTestId('status')).toHaveTextContent('authenticated')
+      expect(localStorage.getItem(SECRET_KEY)).toBeNull()
+    })
   })
 
   describe('reload restore', () => {

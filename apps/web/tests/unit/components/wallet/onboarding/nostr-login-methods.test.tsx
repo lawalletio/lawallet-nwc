@@ -17,8 +17,9 @@ vi.mock('@/components/admin/auth-context', () => ({
 vi.mock('@/lib/client/hooks/use-settings', () => ({
   useSettings: () => ({ data: {}, loading: false })
 }))
-vi.mock('@/lib/client/nostr-signer', () => ({
-  createNsecSigner: vi.fn(() => mocks.signer),
+// `createNsecSigner` stays real: the form must hand it a key it accepts.
+vi.mock('@/lib/client/nostr-signer', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/client/nostr-signer')>()),
   createBrowserSigner: vi.fn(),
   createBunkerSigner: vi.fn(async () => mocks.signer),
   createNostrConnectSigner: vi.fn(() => new Promise(() => {})),
@@ -46,8 +47,9 @@ describe('wallet Nostr sign-in', () => {
     await user.click(screen.getByRole('button', { name: /sign in|log in/i }))
 
     await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
+    // Typed with a space on each side: validated and stored without them.
     expect(mocks.login.mock.calls[0]).toEqual([
-      mocks.signer,
+      expect.objectContaining({ getPublicKey: expect.any(Function) }),
       'nsec',
       { secret: SECRET_HEX }
     ])

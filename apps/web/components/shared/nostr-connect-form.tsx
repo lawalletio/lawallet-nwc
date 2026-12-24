@@ -38,6 +38,7 @@ import {
 } from '@/lib/client/nostr-signer'
 import { useT, type Dict } from '@/lib/client/i18n'
 import { copyText } from '@/components/ui/copy-text'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
  * Callback signature for consumers that want to reuse the NIP-07/nsec/bunker
@@ -202,6 +203,13 @@ export function NostrConnectForm({
   )
 }
 
+/**
+ * How long a connected remote signer gets to answer the sign-in request. The
+ * prompt is on another device and easy to miss; without a deadline the form
+ * would stay held with nothing to press.
+ */
+const BUNKER_SIGN_TIMEOUT_MS = 60_000
+
 /** The eye inside a secret field: 40px, clear of the text. */
 const FIELD_TOGGLE =
   'absolute right-1.5 top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-full text-subtle transition-colors hover:bg-white/8 hover:text-foreground'
@@ -240,11 +248,12 @@ function NsecForm({
     onAttempt?.('started', 'nsec')
 
     try {
-      const signer = createNsecSigner(nsec)
+      const key = nsec.trim()
+      const signer = createNsecSigner(key)
       await onSigner(
         signer,
         'nsec',
-        persistSecret ? { secret: nsec.trim() } : undefined
+        persistSecret ? { secret: key } : undefined
       )
       onSuccess?.()
     } catch (err) {
@@ -486,7 +495,11 @@ function BunkerQRMode({
       if (controller.signal.aborted) return
 
       setStatus('connecting')
-      await onSigner(signer, 'bunker')
+      await withTimeout(
+        onSigner(signer, 'bunker'),
+        BUNKER_SIGN_TIMEOUT_MS,
+        t.auth.signerNoAnswer
+      )
       onSuccess?.()
     } catch (err) {
       if (controller.signal.aborted) return
@@ -655,10 +668,10 @@ function BunkerPasteMode({
     onAttempt?.('started', 'bunker', 'paste')
     try {
       const signer = await createBunkerSigner(url, { timeout: 30_000 })
-      await onSigner(
-        signer,
-        'bunker',
-        persistSecret ? { secret: url } : undefined
+      await withTimeout(
+        onSigner(signer, 'bunker', persistSecret ? { secret: url } : undefined),
+        BUNKER_SIGN_TIMEOUT_MS,
+        t.auth.signerNoAnswer
       )
       onSuccess?.()
     } catch (err) {

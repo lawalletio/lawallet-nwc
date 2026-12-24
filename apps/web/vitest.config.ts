@@ -1,6 +1,14 @@
 import { defineConfig } from 'vitest/config'
 import path from 'path'
 
+// `.ts` tests that need a browser: everything else in a `.ts` file is server
+// code and runs in plain Node, without happy-dom, jest-dom or IndexedDB.
+const domTests = [
+  'tests/unit/lib/client/**/*.test.ts',
+  'tests/unit/components/**/*.test.ts',
+  'tests/unit/app/api-docs-normalize-request.test.ts'
+]
+
 // Raising the floors is opt-in, and per workspace:
 // `COVERAGE_RATCHET=1 pnpm --filter @lawallet-nwc/web test:coverage`. The root
 // `pnpm test:coverage` goes through Turbo, which strips the variable (and a
@@ -16,10 +24,27 @@ const ratchet =
 export default defineConfig({
   test: {
     globals: true,
-    environment: 'happy-dom',
-    setupFiles: ['./tests/setup.ts'],
-    include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
-    exclude: ['node_modules', '.next', 'dist'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          setupFiles: ['./tests/setup.node.ts'],
+          include: ['tests/**/*.test.ts'],
+          exclude: domTests
+        }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'dom',
+          environment: 'happy-dom',
+          setupFiles: ['./tests/setup.ts'],
+          include: ['tests/**/*.test.tsx', ...domTests]
+        }
+      }
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'html', 'lcov'],

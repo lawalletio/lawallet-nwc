@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const mocks = vi.hoisted(() => ({
@@ -31,6 +31,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 import { toast } from 'sonner'
 import { LoginStepContent } from '@/components/admin/login-modal'
+import { SignerUnlockDialog } from '@/components/admin/signer-unlock-dialog'
 import {
   createBunkerSigner,
   createNostrConnectSigner
@@ -62,6 +63,10 @@ describe('admin login modal, Nostr step', () => {
     vi.clearAllMocks()
     mocks.login.mockResolvedValue(undefined)
     mocks.isMobile = false
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('signs in with the key and does not hand it over to be stored', async () => {
@@ -262,6 +267,73 @@ describe('admin login modal, Nostr step', () => {
     expect(mocks.onBusy).toHaveBeenLastCalledWith(false)
   })
 
+  it('gives a paired signer a minute to answer the sign-in request, then lets go', async () => {
+    let paired: (signer: unknown) => void = () => {}
+    vi.mocked(createNostrConnectSigner).mockImplementation(({ onURI }) => {
+      onURI?.('nostrconnect://pairing')
+      return new Promise(resolve => {
+        paired = resolve
+      }) as never
+    })
+    // The prompt on the other device is never answered.
+    mocks.login.mockReturnValue(new Promise(() => {}))
+    renderNostrStep()
+    await userEvent.setup().click(screen.getByRole('tab', { name: /bunker/i }))
+    await screen.findByText(/nsec\.app/)
+
+    vi.useFakeTimers()
+    await act(async () => {
+      paired(mocks.signer)
+      await vi.advanceTimersByTimeAsync(59_000)
+    })
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /signer did not answer/i
+    )
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /paste url/i })).toBeVisible()
+    expect(mocks.onBusy).toHaveBeenLastCalledWith(false)
+    expect(mocks.trackEvent).toHaveBeenCalledWith(AnalyticsEvent.LOGIN_FAILED, {
+      method: 'bunker',
+      flow: 'qr'
+    })
+  })
+
+  it('gives a pasted bunker the same minute', async () => {
+    vi.mocked(createBunkerSigner).mockResolvedValue(mocks.signer as never)
+    mocks.login.mockReturnValue(new Promise(() => {}))
+    renderNostrStep()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /bunker/i }))
+    await user.click(screen.getByRole('button', { name: /paste url/i }))
+    await user.type(
+      screen.getByLabelText('Bunker URL'),
+      `bunker://${'b'.repeat(64)}?relay=wss://relay.example`
+    )
+
+    vi.useFakeTimers()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+      await vi.advanceTimersByTimeAsync(59_000)
+    })
+    expect(screen.queryByRole('tablist')).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(1_000))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /signer did not answer/i
+    )
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
+    expect(mocks.trackEvent).toHaveBeenCalledWith(AnalyticsEvent.LOGIN_FAILED, {
+      method: 'bunker',
+      flow: 'paste'
+    })
+  })
+
   it('names the key field and its show/hide button, and announces an error', async () => {
     mocks.login.mockRejectedValue(new Error('Not allowed'))
     renderNostrStep()
@@ -279,5 +351,24 @@ describe('admin login modal, Nostr step', () => {
 
     await submitKey()
     expect(await screen.findByRole('alert')).toHaveTextContent('Not allowed')
+  })
+})
+
+describe('signer unlock dialog', () => {
+  it('hands the key over to be stored, so the next action does not ask again', async () => {
+    const onUnlock = vi.fn()
+    render(<SignerUnlockDialog open onCancel={vi.fn()} onUnlock={onUnlock} />)
+    const user = userEvent.setup()
+    await user.type(
+      screen.getByLabelText('Private key (nsec or hex)'),
+      SECRET_HEX
+    )
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+
+    await waitFor(() =>
+      expect(onUnlock).toHaveBeenCalledWith(mocks.signer, 'nsec', {
+        secret: SECRET_HEX
+      })
+    )
   })
 })
