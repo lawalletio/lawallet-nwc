@@ -210,7 +210,8 @@ Because validation is signature + `exp` only and nothing is stored server-side, 
 invalidate **one specific** token early. To cut access before `exp` you either let the token lapse
 on its own (so keep lifetimes short) or rotate `JWT_SECRET`, which invalidates **every** token at
 once. Rotating it also destroys any email-login key that was sealed while `KEY_VAULT_SECRET` was
-unset: read [Environment variables](/docs/deploy/environment#vault-secrets-are-not-rotatable) first.
+unset and not re-sealed since: read
+[Environment variables](/docs/deploy/environment#vault-secrets-are-not-rotatable) first.
 
 The `role` claim is not trusted on its own, though. `lib/auth/unified-auth.ts` reads the account's
 role from the database on every request, so demoting an account or deleting it takes effect at once

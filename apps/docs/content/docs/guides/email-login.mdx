@@ -29,22 +29,24 @@ production, with none of them set, no email is sent and the request answers
 
 ### About the key vault secret
 
-| Variable           | Role                                                                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `KEY_VAULT_SECRET` | Optional. Encrypts every server-held Nostr key (AES-256-GCM). Back it up: without it those keys cannot be decrypted.                          |
-| `JWT_SECRET`       | The vault key is derived from it when `KEY_VAULT_SECRET` is unset. A key sealed that way can only ever be opened with that same `JWT_SECRET`. |
+| Variable           | Role                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KEY_VAULT_SECRET` | Optional. Encrypts every server-held Nostr key (AES-256-GCM). Back it up: without it those keys cannot be decrypted.                                    |
+| `JWT_SECRET`       | The vault key is derived from it when `KEY_VAULT_SECRET` is unset. A key sealed that way opens only with that same `JWT_SECRET`, until it is re-sealed. |
 
 **Never change `JWT_SECRET` while any key sealed under it exists.** A key is
-sealed once, when the account is created or an email is linked, with whichever
-secret is active at that moment. Nothing re-seals it later. Setting
-`KEY_VAULT_SECRET` afterwards only changes which secret seals **new** keys: the
-older ones stay readable because the server also tries the current
-`JWT_SECRET`, and they are lost for good the day that value changes. There is
-no tool to re-seal them.
+sealed when the account is created or an email is linked, with whichever secret
+is active at that moment. After `KEY_VAULT_SECRET` is set, each older key is
+re-sealed under it the next time it is opened: when its owner signs in by email
+or opens the account page. Until then it stays readable because the server also
+tries the current `JWT_SECRET`, and it is lost for good if that value changes.
 
 If email login was ever on without `KEY_VAULT_SECRET`, treat `JWT_SECRET` as a
-vault secret too: back it up and keep it. Set `KEY_VAULT_SECRET` before you
-turn email login on to avoid the situation. See
+vault secret too: back it up, keep it until the log at server start reports no
+key left under it, and keep the old value with any older database dump. Set
+`KEY_VAULT_SECRET` to the same value on every instance and do not remove it
+later: a re-sealed key opens only with it. To avoid the situation, set it before
+you turn email login on. See
 [Environment variables](/docs/deploy/environment#vault-secrets-are-not-rotatable).
 
 ## Configure a provider

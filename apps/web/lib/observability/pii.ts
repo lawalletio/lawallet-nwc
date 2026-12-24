@@ -33,10 +33,17 @@ const SCRUB_PATTERNS: RegExp[] = [
   /\b[0-9a-f]{64}\b/gi,
   // Card reset tokens (lib/card-write-token): the `_` defeats the `\b` above.
   /\bwipe_[0-9a-f]{64}\b/gi,
-  /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi,
   // OAuth authorization codes, access and refresh tokens (lib/oauth).
   /\blw(?:ac|at|rt)_[\w-]{20,}/g
 ]
+
+/**
+ * A run of address characters, with the domain captured when the run is an
+ * address (email, LUD-16). Matching plain runs too makes the search resume after
+ * them: one that only matched addresses would retry from every character of a
+ * long run, which is quadratic.
+ */
+export const EMAIL_OR_RUN = /[a-z0-9._%+-]+(@[a-z0-9.-]+\.[a-z]{2,})?/gi
 
 /** Redacts every secret embedded in free text, link tokens included. */
 export function scrubPii(text: string): string {
@@ -44,7 +51,9 @@ export function scrubPii(text: string): string {
   for (const pattern of SCRUB_PATTERNS) {
     out = out.replace(pattern, '[redacted]')
   }
-  return out
+  return out.replace(EMAIL_OR_RUN, (run, domain?: string) =>
+    domain ? '[redacted]' : run
+  )
 }
 
 /**
@@ -165,8 +174,9 @@ function scrubUrl(value: string): string {
   try {
     // Bare paths (`http.target`, breadcrumb `to`) parse against a dummy base
     // so their query string is scrubbed too.
-    const absolute = /^[a-z][a-z0-9+.-]*:/i.test(value)
-    if (!absolute && !value.startsWith('/')) {
+    // Anything with a space is text: parsing it would rewrite the rest of it.
+    const absolute = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(value)
+    if (!absolute && !/^\/\S*$/.test(value)) {
       return scrubPii(redactPathBearerTokens(value))
     }
     const parsed = new URL(value, 'http://relative.invalid')
@@ -188,17 +198,38 @@ function redactBearerQuery(params: URLSearchParams): void {
   }
 }
 
-function scrubRecord(record: Record<string, unknown> | undefined): void {
+/**
+ * Scrubs every string in a record, nested objects and arrays included. Sentry
+ * normalizes these records before its hooks run, so they are copies without
+ * cycles.
+ */
+function scrubRecord(record: object | undefined): void {
   for (const [key, value] of Object.entries(record ?? {})) {
-    if (typeof value === 'string') record![key] = scrubUrl(value)
+    if (typeof value === 'string') Reflect.set(record!, key, scrubUrl(value))
+    else if (value && typeof value === 'object') scrubRecord(value)
   }
+}
+
+/**
+ * The browser names the frame of an inline script after the page URL. Script
+ * paths stay as they are: source maps are looked up by them.
+ */
+function scrubFramePath(path: string): string {
+  return /^(https?|app):\/\/[^/]*\/(?!_next\/)/.test(path)
+    ? scrubUrl(path)
+    : path
 }
 
 /** Structural subset of a Sentry event — keeps this module Sentry-free. */
 type SentryEventLike = {
   message?: string
   transaction?: string
-  exception?: { values?: { value?: string }[] }
+  exception?: {
+    values?: {
+      value?: string
+      stacktrace?: { frames?: { filename?: string; abs_path?: string }[] }
+    }[]
+  }
   breadcrumbs?: { message?: string; data?: Record<string, unknown> }[]
   request?: { url?: string; query_string?: unknown }
   spans?: { description?: string; data?: Record<string, unknown> }[]
@@ -209,13 +240,14 @@ type SentryEventLike = {
   // only string values are subject to substring scrubbing — same shape as
   // `breadcrumbs.data` above.
   tags?: Record<string, unknown>
+  extra?: Record<string, unknown>
   // Transaction events (`event.type === 'transaction'`) copy OpenTelemetry
   // span attributes into `contexts.trace.data`. Next.js writes `req.url`
   // (raw path + query) as `http.target` on the root request span — that
   // channel is what `beforeSendTransaction` must scrub, because `beforeSend`
   // never runs for transactions. Other contexts carry raw paths too
   // (`captureRequestError` adds `contexts.nextjs.request_path`), so every
-  // context's top-level strings are scrubbed as well.
+  // context is scrubbed as well.
   contexts?: Record<string, Record<string, unknown> | undefined> & {
     trace?: { data?: Record<string, unknown> }
   }
@@ -228,6 +260,10 @@ export function scrubEvent<T extends SentryEventLike>(event: T): T {
   if (event.transaction) event.transaction = scrubUrl(event.transaction)
   for (const ex of event.exception?.values ?? []) {
     if (ex.value) ex.value = scrubPii(ex.value)
+    for (const frame of ex.stacktrace?.frames ?? []) {
+      if (frame.filename) frame.filename = scrubFramePath(frame.filename)
+      if (frame.abs_path) frame.abs_path = scrubFramePath(frame.abs_path)
+    }
   }
   for (const crumb of event.breadcrumbs ?? []) {
     if (crumb.message) crumb.message = scrubPii(crumb.message)
@@ -244,10 +280,8 @@ export function scrubEvent<T extends SentryEventLike>(event: T): T {
     scrubRecord(span.data)
   }
   scrubRecord(event.tags)
-  for (const context of Object.values(event.contexts ?? {})) {
-    scrubRecord(context)
-  }
-  scrubRecord(event.contexts?.trace?.data)
+  scrubRecord(event.extra)
+  scrubRecord(event.contexts)
   return event
 }
 
