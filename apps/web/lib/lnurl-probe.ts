@@ -1,5 +1,6 @@
 import { ValidationError } from '@/types/server/errors'
 import {
+  isEncoded,
   pinnedRequest,
   resolveSafeAddress,
   type SafeAddress
@@ -92,36 +93,36 @@ function fetchWithTimeout(
   }).finally(() => clearTimeout(timer))
 }
 
-/** A refused target is a verdict, not a hiccup: never retried. */
-class UnsafeLnurlTargetError extends Error {}
+/** A refused target or answer is a verdict, not a hiccup: never retried. */
+class UnusableLnurlTargetError extends Error {}
 
 /**
  * SSRF gate for every outbound LNURL hop. Both the metadata host and the
  * `callback` URL come from users (or from the server they point at), so each
  * one must be HTTPS and resolve only to public addresses — the same rule the
- * forwarding proxy applies. Returns the address that passed, for the socket to
- * be pinned to.
+ * forwarding proxy applies. Returns the addresses that passed, for the socket
+ * to be pinned to.
  *
  * The one exception is this instance's own HTTPS origin (read from settings,
  * never from input), which can legitimately live on a private network such as
  * an Umbrel box behind Tailscale: it returns null and is fetched unpinned.
  */
-async function safeLnurlTarget(url: URL): Promise<SafeAddress | null> {
+async function safeLnurlTarget(url: URL): Promise<SafeAddress[] | null> {
   try {
     return await resolveSafeAddress(url, [])
   } catch (err) {
     const self = await resolveSelfOrigin().catch(() => null)
     if (self?.startsWith('https:') && url.origin === self) return null
-    throw new UnsafeLnurlTargetError(
+    throw new UnusableLnurlTargetError(
       err instanceof Error ? err.message : String(err)
     )
   }
 }
 
-/** GET on a socket pinned to the checked address, as a `Response`. */
+/** GET on a socket pinned to the checked addresses, as a `Response`. */
 async function pinnedGet(
   url: URL,
-  pinned: SafeAddress,
+  pinned: SafeAddress[],
   timeoutMs: number,
   headers: Record<string, string>
 ): Promise<Response> {
@@ -136,6 +137,11 @@ async function pinnedGet(
     maxBytes: MAX_RESPONSE_BYTES,
     label: 'Lightning address'
   })
+  if (res.status >= 200 && res.status < 300 && isEncoded(res.headers)) {
+    throw new UnusableLnurlTargetError(
+      `Unrequested content-encoding: ${res.headers['content-encoding']}`
+    )
+  }
   const { location } = res.headers
   // `Response` refuses a body on these statuses.
   const empty = [204, 205, 304].includes(res.status)
@@ -153,29 +159,39 @@ async function pinnedGet(
  */
 async function guardedFetch(url: string, timeoutMs: number): Promise<Response> {
   let current = new URL(url)
-  for (let hop = 0; ; hop++) {
-    const pinned = await safeLnurlTarget(current)
-    // A probe of an address on this instance reaches our own callback from the
-    // platform's shared egress address. Prove it is us, so it is not counted
-    // against the public per-IP budget every tenant's probes would share —
-    // the entry point's own per-IP budget (`RateLimitPresets.lnurlProbe`)
-    // bounds it instead. The proof only ever goes to our own origin (from
-    // settings), and never after a redirect. The URL itself may come from a
-    // remote server's metadata, so a proof says "this instance asked", not
-    // "a member of this instance chose this path".
-    const self = hop === 0 ? await resolveSelfOrigin().catch(() => null) : null
-    const headers = current.origin === self ? selfCallHeaders(current) : {}
-    const res = pinned
-      ? await pinnedGet(current, pinned, timeoutMs, headers)
-      : await fetchWithTimeout(current.toString(), timeoutMs, headers)
-    const location =
-      res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
-    if (!location) return res
-    // Release the redirect's socket before the next hop.
-    await res.body?.cancel().catch(() => {})
-    if (hop === MAX_REDIRECTS)
-      throw new UnsafeLnurlTargetError('Too many redirects')
-    current = new URL(location, current)
+  try {
+    for (let hop = 0; ; hop++) {
+      const pinned = await safeLnurlTarget(current)
+      // A probe of an address on this instance reaches our own callback from the
+      // platform's shared egress address. Prove it is us, so it is not counted
+      // against the public per-IP budget every tenant's probes would share —
+      // the entry point's own per-IP budget (`RateLimitPresets.lnurlProbe`)
+      // bounds it instead. The proof only ever goes to our own origin (from
+      // settings), and never after a redirect. The URL itself may come from a
+      // remote server's metadata, so a proof says "this instance asked", not
+      // "a member of this instance chose this path".
+      const self =
+        hop === 0 ? await resolveSelfOrigin().catch(() => null) : null
+      const headers = current.origin === self ? selfCallHeaders(current) : {}
+      const res = pinned
+        ? await pinnedGet(current, pinned, timeoutMs, headers)
+        : await fetchWithTimeout(current.toString(), timeoutMs, headers)
+      const location =
+        res.status >= 300 && res.status < 400
+          ? res.headers.get('location')
+          : null
+      if (!location) return res
+      // Release the redirect's socket before the next hop.
+      await res.body?.cancel().catch(() => {})
+      if (hop === MAX_REDIRECTS)
+        throw new UnusableLnurlTargetError('Too many redirects')
+      current = new URL(location, current)
+    }
+  } catch (err) {
+    // For the log: after a redirect it is not the host that was asked for.
+    throw err instanceof Error
+      ? Object.assign(err, { failedHost: current.host })
+      : err
   }
 }
 
@@ -217,7 +233,7 @@ async function fetchWithRetry(
       }
       return res
     } catch (err) {
-      if (err instanceof UnsafeLnurlTargetError) throw err
+      if (err instanceof UnusableLnurlTargetError) throw err
       lastError = err
       if (attempt < attempts) await delay(RETRY_BACKOFF_MS)
     }
@@ -253,6 +269,18 @@ function unreachable(what: string, url: string, err: unknown): ValidationError {
     `${what} request failed`
   )
   return new ValidationError(`${what} is not reachable`)
+}
+
+/** The body as a JSON object, or a fixed message: never the parser's. */
+async function readJson<T extends object>(
+  res: Response,
+  what: string
+): Promise<T> {
+  const body: unknown = await res.json().catch(() => null)
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new ValidationError(`${what} did not return valid JSON`)
+  }
+  return body as T
 }
 
 function assertSendableRange(metadata: Lud16Metadata): void {
@@ -299,7 +327,7 @@ export async function fetchLud16Metadata(
     throw new ValidationError(`Lightning address returned HTTP ${res.status}`)
   }
 
-  const metadata = (await res.json()) as Lud16Metadata
+  const metadata = await readJson<Lud16Metadata>(res, 'Lightning address')
   if (metadata.tag !== 'payRequest' || !metadata.callback) {
     throw new ValidationError(
       'Lightning address is not a valid LUD-16 payRequest'
@@ -395,7 +423,10 @@ export async function callLud16Callback(
     )
   }
 
-  const data = (await res.json()) as Lud16CallbackResponse
+  const data = await readJson<Lud16CallbackResponse>(
+    res,
+    'Lightning address callback'
+  )
   if (data.status === 'ERROR') {
     throw new ValidationError(
       `Lightning address rejected invoice: ${data.reason ?? 'unknown error'}`

@@ -53,7 +53,7 @@ export async function postNotificationWebhook(input: {
   return { status: response.status, body: response.body.toString('utf8') }
 }
 
-async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
+async function resolveSafeAddress(hostname: string): Promise<SafeAddress[]> {
   const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '')
   if (
     normalized === 'localhost' ||
@@ -81,5 +81,5 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
   ) {
     throw new Error('Webhook URL resolves to a private network')
   }
-  return addresses[0]
+  return addresses
 }
