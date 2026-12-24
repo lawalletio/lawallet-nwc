@@ -463,12 +463,18 @@ describe('validateNip98', () => {
       ).rejects.toThrow('Event validation failed')
     })
 
-    it('still rejects a public host named in the request when enabled', async () => {
-      vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
-      await expect(
-        signInAt('https://a.test/api/jwt', 'a.test')
-      ).rejects.toThrow('Event validation failed')
-    })
+    it.each(['a.test', '127.evil.test', '10.0.0.5.evil.test'])(
+      'still rejects the public host %s named in the request when enabled',
+      async host => {
+        vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+        await expect(signInAt(`https://${host}/api/jwt`, host)).rejects.toThrow(
+          'Event validation failed'
+        )
+        await expect(signInAt(`http://${host}/api/jwt`, host)).rejects.toThrow(
+          'Event validation failed'
+        )
+      }
+    )
   })
 })
 

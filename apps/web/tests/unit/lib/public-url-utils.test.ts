@@ -2,8 +2,21 @@ import { describe, expect, it } from 'vitest'
 import {
   buildPublicHost,
   buildPublicUrl,
+  isLocalHost,
   parseEndpoint
 } from '@/lib/public-url-utils'
+
+describe('isLocalHost', () => {
+  it.each(['localhost', 'localhost:3000', 'app.localhost', '127.0.0.1:2288'])(
+    'accepts %s',
+    host => expect(isLocalHost(host)).toBe(true)
+  )
+
+  it.each(['127.evil.com', '127.0.0.1.evil.com', 'localhost.evil.com'])(
+    'rejects the public name %s',
+    host => expect(isLocalHost(host)).toBe(false)
+  )
+})
 
 describe('buildPublicHost', () => {
   it('trims and lowercases the configured domain', () => {

@@ -13,7 +13,9 @@ export function isLocalHost(host: string): boolean {
     host.startsWith('localhost:') ||
     host.endsWith('.localhost') ||
     host.includes('.localhost:') ||
-    host.startsWith('127.')
+    // A loopback address, not any name that starts like one: `127.evil.com`
+    // is a public host its owner controls.
+    /^127(\.\d{1,3}){3}(:\d+)?$/.test(host)
   )
 }
 
