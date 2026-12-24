@@ -3,7 +3,10 @@ import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { AuthorizationError } from '@/types/server/errors'
 
 vi.mock('@/lib/config', () => ({
-  getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
+  getConfig: vi.fn(() => ({
+    maintenance: { enabled: false },
+    requestLimits: { maxJsonSize: 1024 }
+  }))
 }))
 
 const noopLogger = vi.hoisted(() => ({
@@ -96,6 +99,21 @@ describe('POST /api/settings/listener-probe', () => {
       expect.anything(),
       Permission.SETTINGS_WRITE
     )
+  })
+
+  it('answers 413 to a body over the JSON limit, before authenticating', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await POST(
+      probeRequest({
+        url: 'http://listener.test:4100',
+        secret: SECRET,
+        padding: 'x'.repeat(2048)
+      })
+    )
+    expect(res.status).toBe(413)
+    expect(authenticateWithPermission).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('rejects a malformed URL', async () => {
