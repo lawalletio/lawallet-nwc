@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Search, ShieldCheck, Users } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { StatCard } from '@/components/admin/stat-card'
 import {
   CursorPagination,
@@ -57,7 +58,7 @@ export default function UsersPage() {
   // The server searches; wait for a pause in typing before asking it.
   const query = useDebouncedValue(search, 250)
   const pagination = useCursorPagination()
-  const { data, loading } = useUsersPage({
+  const { data, loading, error, refetch } = useUsersPage({
     limit: PAGE_SIZE,
     cursor: pagination.cursor,
     q: query
@@ -116,6 +117,7 @@ export default function UsersPage() {
             <Input
               placeholder="Search by pubkey or address..."
               aria-label="Search users"
+              maxLength={200}
               value={search}
               onChange={e => handleSearch(e.target.value)}
               className="pl-11"
@@ -145,6 +147,16 @@ export default function UsersPage() {
                     <TableCell colSpan={4} className="py-16 text-center">
                       <Spinner size={24} className="mx-auto" />
                       <span className="sr-only">Loading...</span>
+                    </TableCell>
+                  </TableRow>
+                ) : error ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={4} className="p-4">
+                      <EndpointError
+                        error={error}
+                        label="Couldn’t load the users"
+                        onRetry={refetch}
+                      />
                     </TableCell>
                   </TableRow>
                 ) : users.length === 0 ? (
