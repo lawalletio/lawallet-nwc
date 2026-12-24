@@ -363,6 +363,15 @@ Disable the whole feature per deployment with
 | `GET /v1/nwc/payments/:requestId` | Bearer | Read/reconcile a durable payment outcome without publishing                                                                               |
 | `POST /nwc/request`               | Bearer | Proxy an NWC call over the pooled connection                                                                                              |
 
+All request and response shapes are Zod schemas in
+`packages/shared/src/listener.ts`, imported by both services. `GET /status`
+answers `listenerStatusResponseSchema`; web proxies it to the dashboard through
+`GET /api/admin/listener/status`.
+
+`GET /health` always answers `200 {"status":"ok","db":<boolean>}`. The `db`
+flag is informational, so an orchestrator does not restart the container for a
+short Postgres outage.
+
 ### Resilience
 
 `GET /status` is built defensively: the relay/connection/counter view is
@@ -600,7 +609,10 @@ fast-path bridge, the status proxy, and the "NWC Listener" admin menu item.
 `POST /api/settings/listener-probe` (settings-write gated) implements the
 tab's **Test connection** button — it calls the listener's authenticated
 `/status` and distinguishes `unauthorized` (secret mismatch) from
-`unreachable` (network). When the form leaves the secret blank, the stored/env
+`unreachable` (network). The request is `{ url, secret? }` and the answer is
+`{ ok: true, uptimeSeconds, connections, relays }` or
+`{ ok: false, code, error }` with `code` one of `unreachable`, `unauthorized`,
+`invalid_response` or `no_secret` (`listenerProbeResponseSchema`). When the form leaves the secret blank, the stored/env
 secret is used only if the probed URL is the configured listener URL (same
 origin); for any other URL the secret must be typed in, so the stored one is
 never sent to a server that merely got pasted into the field.
@@ -672,7 +684,8 @@ Three constraints bite on managed platforms:
   together and the schema doesn't exist yet (`waitForSchema` in `src/db.ts`).
 - **Dev**: `pnpm dev:setup` provisions `apps/listener/.env.local` per
   worktree; `pnpm dev:listener` runs it (tsx watch). The admin dashboard at
-  `/admin/listener` shows live state (SSE-refreshed).
+  `/admin/listener` shows live state (it polls the status proxy every 6 seconds
+  while the tab is visible).
 - **Compose**: plain `docker compose up` is web-only. Opt in with
   `LISTENER_URL=http://listener:4100`, an operator-generated
   `LISTENER_AUTH_SECRET`, and `docker compose --profile listener up`. The

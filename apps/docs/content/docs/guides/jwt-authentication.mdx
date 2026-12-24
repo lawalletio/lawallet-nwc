@@ -14,19 +14,21 @@ The current auth flow works like this:
 - **Unified auth helpers** (`lib/auth/unified-auth.ts`) - Accept either NIP-98 or JWT
 - **API endpoints** (`/api/jwt` and `/api/jwt/protected`) - Token creation, validation, and protected examples
 
-There is no `lib/jwt-client.ts` helper in the current repo. Frontend callers should manage token storage themselves.
+For the other credentials the API accepts (NIP-98 on every request, OAuth tokens for the MCP
+server) and for how passkey and email sign-in end in this same exchange, see
+[`docs/ARCHITECTURE.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/ARCHITECTURE.md#authentication).
 
 ## Setup
 
-### 1. Environment Variables
+### 1. Environment variables
 
 Add the following to your `.env` file:
 
 ```bash
-JWT_SECRET=your-super-secret-jwt-key-here
+JWT_SECRET=<at least 32 random characters, e.g. the output of: openssl rand -hex 32>
 ```
 
-**Important**: Use a strong, random secret key in production.
+`JWT_SECRET` must be at least 32 characters; configuration validation (`lib/config/env.ts`) rejects a shorter one.
 
 ### 2. Dependencies
 
@@ -35,9 +37,9 @@ The required packages are already installed:
 - `jsonwebtoken` - JWT creation and verification
 - `@types/jsonwebtoken` - TypeScript types
 
-## Server-Side Usage
+## Server-side usage
 
-### Creating JWT Tokens
+### Creating JWT tokens
 
 ```typescript
 import { createJwtToken } from '@/lib/jwt'
@@ -45,8 +47,8 @@ import { createJwtToken } from '@/lib/jwt'
 const token = createJwtToken(
   {
     userId: 'user123',
-    role: 'admin',
-    permissions: ['read', 'write']
+    role: 'ADMIN',
+    permissions: ['cards:read', 'cards:write']
   },
   process.env.JWT_SECRET!,
   {
@@ -57,7 +59,7 @@ const token = createJwtToken(
 )
 ```
 
-### Verifying JWT Tokens
+### Verifying JWT tokens
 
 ```typescript
 import { verifyJwtToken } from '@/lib/jwt'
@@ -71,7 +73,7 @@ try {
 }
 ```
 
-### Protecting API Routes
+### Protecting API routes
 
 #### Option 1: JWT-only protection
 
@@ -128,7 +130,7 @@ export async function GET(request: Request) {
 }
 ```
 
-### Working with Authenticated JWT Requests
+### Working with authenticated JWT requests
 
 ```typescript
 import {
@@ -142,17 +144,18 @@ async function handler(request: AuthenticatedRequest) {
   const role = getClaimFromRequest<string>(request, 'role')
   const permissions = getClaimFromRequest<string[]>(request, 'permissions')
 
-  if (hasClaim(request, 'role', 'admin')) {
+  // hasClaim compares with ===, so it only fits scalar claims
+  if (hasClaim(request, 'role', 'ADMIN')) {
     // Admin-only logic
   }
 
-  if (hasClaim(request, 'permissions', 'write')) {
+  if (permissions?.includes('cards:write')) {
     // Write permission logic
   }
 }
 ```
 
-## Current API Contract
+## Current API contract
 
 ### POST /api/jwt
 
@@ -231,9 +234,10 @@ few more.
 
 | Claim         | Type                                  | Meaning                                                       |
 | ------------- | ------------------------------------- | ------------------------------------------------------------- |
-| `userId`      | string                                | Actor's hex Nostr pubkey (doubles as the subject)             |
-| `pubkey`      | string                                | Actor's hex Nostr pubkey                                      |
-| `role`        | `ADMIN \| OPERATOR \| VIEWER \| USER` | Resolved role                                                 |
+| `userId`      | string                                | Account id; the hex pubkey when the key has no account yet    |
+| `pubkey`      | string                                | The account's primary hex Nostr pubkey                        |
+| `authPubkey`  | string                                | Session JWT only: the linked key that signed the NIP-98 login |
+| `role`        | `ADMIN \| OPERATOR \| VIEWER \| USER` | Role at mint time; re-read from the database on every request |
 | `permissions` | string[]                              | Permissions for the role (device tokens mirror `scopes` here) |
 
 **Device-token-only claims** (`POST /api/auth/qr-jwt/generate`):
@@ -272,6 +276,10 @@ invalidate **one specific** token early. To cut access before `exp` you either l
 on its own (so keep lifetimes short) or rotate `JWT_SECRET`, which invalidates **every** token at
 once.
 
+The `role` claim is not trusted on its own, though. `lib/auth/unified-auth.ts` reads the account's
+role from the database on every request, so demoting an account or deleting it takes effect at once
+even while its token is still valid.
+
 ### Session tokens refresh; device tokens don't
 
 The admin dashboard layers a convenience on the same mechanism: it reads `exp` and, shortly before a
@@ -280,7 +288,7 @@ session isn't logged out mid-use. The server side is unchanged — it still only
 [Device tokens](#device-tokens-qr-login) have **no** refresh: when one expires, the operator
 generates a new QR.
 
-## Device Tokens (QR login)
+## Device tokens (QR login)
 
 Device tokens are **stateless, scoped JWTs** an admin mints for the third-party card apps
 (`card-installer`, `card-manager`). The admin generates one from the dashboard, renders it
@@ -431,12 +439,15 @@ this check entirely.
   access — previously issued tokens stay valid until they expire.
 </Callout>
 
-## Frontend Note
+## Frontend note
 
-If you are building a frontend against this repo today, store the JWT however your app prefers and send it as a standard bearer token:
+If you are building your own frontend, store the JWT however your app prefers and send it as a standard bearer token:
 
 ```text
 Authorization: Bearer <token>
 ```
 
-There is no first-party browser token manager or refresh flow in the current repository.
+`POST /api/jwt` is same-origin only: it is excluded from the API's cross-origin headers. A frontend on
+another origin signs each request with NIP-98 instead, which is what [`@lawallet/sdk`](/docs/sdk) does.
+The dashboard's own session handling (storage and refresh) lives in
+`apps/web/components/admin/auth-context.tsx` and is not exported as a library.
