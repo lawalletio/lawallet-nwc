@@ -563,7 +563,7 @@ describe.skipIf(!runDatabaseTests)(
       it('counts a reported failure only for the attempt it is about', async () => {
         answers = [rejected('PAYMENT_FAILED'), rejected('PAYMENT_FAILED')]
         // Submitted long after it was created, so its record is the newer one.
-        const first = minutesAgo(1)
+        const first = minutesAgo(0.5)
         await pass(failed(first))
         await forward.update(1, { createdAt: minutesAgo(40) })
         await pass(failed(first))
@@ -582,16 +582,19 @@ describe.skipIf(!runDatabaseTests)(
         answers = [rejected('INSUFFICIENT_BALANCE'), rejected('PAYMENT_FAILED')]
         await pass(expired)
         await expectSameInvoice()
-        // The wallet never showed a record of the first one, so this may be it.
-        await pass(failed(new Date()))
-        await pass(failed(new Date()))
-        expect(payments).toHaveLength(2)
-        expect((await states())[1]).toEqual([
-          'UNKNOWN',
-          'PAYMENT_FAILED',
-          null,
-          true
-        ])
+        // Nothing is known of a record of the first one, so this may be it.
+        walletSays(failed(new Date()))
+        bridge.listenerNwcRequest.mockImplementationOnce(async () => expired())
+        for (let i = 0; i < 2; i++) {
+          await forward.pass()
+          expect(payments).toHaveLength(2)
+          expect((await states())[1]).toEqual([
+            'UNKNOWN',
+            'PAYMENT_FAILED',
+            null,
+            true
+          ])
+        }
       })
 
       it('asks about every invoice of the forward, not only the last one', async () => {
@@ -708,6 +711,12 @@ describe.skipIf(!runDatabaseTests)(
             'CONFIRMED_FAILED',
             true
           ])
+        })
+
+        it('does not pay when a doubt is stored in the meantime', async () => {
+          whileAskingForInvoice = () => forward.update(1, { inDoubt: true })
+          await pass(expired)
+          expect(payments).toHaveLength(1)
         })
 
         it('pays once when another worker gets there first', async () => {
