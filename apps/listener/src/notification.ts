@@ -14,10 +14,10 @@ import {
 import type { WebhookDispatcher } from './webhook'
 
 /**
- * Waits between attempts to store an event. A database stall rejects the
- * insert, and for a wallet without `list_transactions` (or with catch-up off)
- * nothing reads that notification again, so one failure must not lose it.
- * Bounded: after the last wait the error is thrown.
+ * Waits between attempts to write what a notification says. A database stall
+ * rejects the query, and for a wallet without `list_transactions` (or with
+ * catch-up off) nothing reads that notification again, so one failure must not
+ * lose it. Bounded: after the last wait the error is thrown.
  */
 export const EVENT_INSERT_RETRY_DELAYS_MS = [1_000, 5_000, 15_000]
 
@@ -44,54 +44,45 @@ export interface NotificationHandlerDeps {
 export function createNotificationHandler(deps: NotificationHandlerDeps) {
   const { pool, log, metrics, dispatcher, maxAgeMs } = deps
 
-  return async function handleNotification(
+  async function withStoreRetry<T>(
+    context: { step: 'event' | 'request'; eventKey: string; walletId: string },
+    write: () => Promise<T>
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await write()
+      } catch (err) {
+        if (attempt >= EVENT_INSERT_RETRY_DELAYS_MS.length) {
+          log.error(
+            { err, ...context, attempts: attempt + 1 },
+            'notification.store_failed'
+          )
+          throw err
+        }
+        log.warn(
+          { err, ...context, attempt: attempt + 1 },
+          'notification.store_retry'
+        )
+        await new Promise(resolve =>
+          setTimeout(resolve, EVENT_INSERT_RETRY_DELAYS_MS[attempt])
+        )
+      }
+    }
+  }
+
+  async function storeAndDispatch(
     wallet: DesiredWallet,
     n: Nip47Notification,
-    recovered = false
+    eventKey: string,
+    recovered: boolean
   ): Promise<boolean> {
-    metrics.eventsReceived++
     const tx = n.notification
-    if (!tx?.payment_hash) {
-      log.warn(
-        { walletId: wallet.id, type: n.notification_type },
-        'notification.missing_payment_hash'
-      )
-      return false
-    }
-
-    // A payment_sent notification can resolve a request whose HTTP caller
-    // timed out or whose listener process restarted. Only a cryptographically
-    // matching preimage is allowed to turn an ambiguous journal row into
-    // success; the notification path never republishes pay_invoice.
-    if (
-      n.notification_type === 'payment_sent' &&
-      typeof tx.preimage === 'string' &&
-      verifyPaymentPreimage(tx.preimage, tx.payment_hash)
-    ) {
-      await resolveNwcRequestFromNotification(pool, {
-        walletId: wallet.id,
-        paymentHash: tx.payment_hash,
-        preimage: tx.preimage,
-        feesPaidMsats:
-          typeof tx.fees_paid === 'number' &&
-          Number.isSafeInteger(tx.fees_paid) &&
-          tx.fees_paid >= 0
-            ? tx.fees_paid
-            : undefined
-      })
-    }
-
     const eventAgeRef = (tx.settled_at || tx.created_at || 0) * 1000
     if (eventAgeRef > 0 && Date.now() - eventAgeRef > maxAgeMs) {
       log.debug({ walletId: wallet.id }, 'notification.too_old_skipped')
       return false
     }
 
-    const eventKey = computeEventKey(
-      wallet.id,
-      n.notification_type,
-      tx.payment_hash
-    )
     const event = {
       eventKey,
       walletId: wallet.id,
@@ -104,28 +95,10 @@ export function createNotificationHandler(deps: NotificationHandlerDeps) {
     }
     // An insert that timed out here may still have committed: the retry then
     // reads as a duplicate, and the sweep delivers the row it left `pending`.
-    let isNew: boolean
-    for (let attempt = 0; ; attempt++) {
-      try {
-        isNew = await insertEventIfNew(pool, event)
-        break
-      } catch (err) {
-        if (attempt >= EVENT_INSERT_RETRY_DELAYS_MS.length) {
-          log.error(
-            { err, eventKey, walletId: wallet.id, attempts: attempt + 1 },
-            'notification.store_failed'
-          )
-          throw err
-        }
-        log.warn(
-          { err, eventKey, walletId: wallet.id, attempt: attempt + 1 },
-          'notification.store_retry'
-        )
-        await new Promise(resolve =>
-          setTimeout(resolve, EVENT_INSERT_RETRY_DELAYS_MS[attempt])
-        )
-      }
-    }
+    const isNew = await withStoreRetry(
+      { step: 'event', eventKey, walletId: wallet.id },
+      () => insertEventIfNew(pool, event)
+    )
 
     if (!isNew) {
       metrics.eventsDuplicate++
@@ -150,5 +123,58 @@ export function createNotificationHandler(deps: NotificationHandlerDeps) {
       reportError(err, 'webhook.dispatch_error')
     })
     return true
+  }
+
+  return async function handleNotification(
+    wallet: DesiredWallet,
+    n: Nip47Notification,
+    recovered = false
+  ): Promise<boolean> {
+    metrics.eventsReceived++
+    const tx = n.notification
+    if (!tx?.payment_hash) {
+      log.warn(
+        { walletId: wallet.id, type: n.notification_type },
+        'notification.missing_payment_hash'
+      )
+      return false
+    }
+
+    const eventKey = computeEventKey(
+      wallet.id,
+      n.notification_type,
+      tx.payment_hash
+    )
+    // The event first: whatever happens to the journal row below, web is told.
+    const isNew = await storeAndDispatch(wallet, n, eventKey, recovered)
+
+    // A payment_sent notification can resolve a request whose HTTP caller
+    // timed out or whose listener process restarted. Only a cryptographically
+    // matching preimage is allowed to turn an ambiguous journal row into
+    // success; the notification path never republishes pay_invoice. It runs for
+    // a duplicate too, so a catch-up repairs a row an earlier run left open.
+    const { preimage, fees_paid: feesPaid } = tx
+    if (
+      n.notification_type === 'payment_sent' &&
+      typeof preimage === 'string' &&
+      verifyPaymentPreimage(preimage, tx.payment_hash)
+    ) {
+      await withStoreRetry(
+        { step: 'request', eventKey, walletId: wallet.id },
+        () =>
+          resolveNwcRequestFromNotification(pool, {
+            walletId: wallet.id,
+            paymentHash: tx.payment_hash,
+            preimage,
+            feesPaidMsats:
+              typeof feesPaid === 'number' &&
+              Number.isSafeInteger(feesPaid) &&
+              feesPaid >= 0
+                ? feesPaid
+                : undefined
+          })
+      )
+    }
+    return isNew
   }
 }

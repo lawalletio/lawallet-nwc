@@ -58,7 +58,10 @@ const boolEnv = (fallback: boolean) =>
 export function isPoolerHost(databaseUrl: string): boolean {
   try {
     const { hostname, port } = new URL(databaseUrl)
-    return hostname.split('.')[0].endsWith('-pooler') || port === '6543'
+    return (
+      hostname.split('.')[0].toLowerCase().endsWith('-pooler') ||
+      port === '6543'
+    )
   } catch {
     return false
   }

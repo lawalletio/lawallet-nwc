@@ -562,9 +562,11 @@ that arrives while 32 deliveries are already in flight is shed: it stays
 `pending` and the sweep delivers it. Each shed event logs `webhook.shed` and
 counts in `/status` `counters.webhooksShed`.
 
-If Postgres rejects the insert of an incoming event (a stall, a failover), the
-insert is retried three times (after 1 s, 5 s and 15 s) before the event is
-given up with a `notification.store_failed` error naming its event key.
+If Postgres rejects a write for an incoming event (a stall, a failover), it is
+retried three times (after 1 s, 5 s and 15 s) before it is given up with a
+`notification.store_failed` error naming the event key and the write: `event`
+(the insert) or `request` (the journal row that a `payment_sent` preimage
+settles). The event is stored and sent to web before the journal row is tried.
 Catch-up reads it again later for wallets that support `list_transactions`.
 
 Observability: `/status` `counters.webhooksPending` is a live gauge of

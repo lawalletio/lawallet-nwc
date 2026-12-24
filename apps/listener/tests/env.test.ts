@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { getEnv, resetEnv } from '../src/env.js'
+import { getEnv, isPoolerHost, resetEnv } from '../src/env.js'
 
 /**
  * The four values an operator genuinely has to supply. Everything else must
@@ -129,6 +129,12 @@ describe('listener env', () => {
     })
 
     expect(() => getEnv()).not.toThrow()
+  })
+
+  it('recognises a pooler host whatever its case', () => {
+    expect(
+      isPoolerHost('postgresql://u:pw@EP-Cool-123-POOLER.aws.neon.tech/db')
+    ).toBe(true)
   })
 
   it('tells a transaction pooler from a session pooler on the same host', () => {

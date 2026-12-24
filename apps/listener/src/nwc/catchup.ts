@@ -321,7 +321,7 @@ export class CatchupRunner {
                     )
                     if (isNew) recovered++
                   } catch (err) {
-                    log.debug(
+                    log.warn(
                       { err, walletId: wallet.id },
                       'catchup.relay_replay_event_skipped'
                     )
