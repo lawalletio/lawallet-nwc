@@ -160,11 +160,13 @@ describe('validateNip98', () => {
   })
 
   it('throws when event data is empty', async () => {
+    // A real Request trims header values, so the scheme arrives without its
+    // trailing space and the empty token is refused one check earlier.
     const request = new Request('http://localhost/api/test', {
       headers: { Authorization: 'Nostr ' }
     })
     await expect(validateNip98(request)).rejects.toThrow(
-      'Event data is required'
+      'Authorization header must start with "Nostr "'
     )
   })
 
