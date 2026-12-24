@@ -16,10 +16,10 @@ const mocks = vi.hoisted(() => ({
   driverForWallet: vi.fn(),
   driverPay: vi.fn(),
   getInFlight: vi.fn(),
-  reconcileDirect: vi.fn(),
+  lookupDirect: vi.fn(),
   resolveListener: vi.fn(),
   prepareListener: vi.fn(),
-  getListenerPayment: vi.fn(),
+  readJournal: vi.fn(),
   submitListenerPayment: vi.fn(),
   canSend: vi.fn(),
   activity: vi.fn(),
@@ -67,13 +67,13 @@ vi.mock('@/lib/wallet/drivers', async () => ({
   )),
   driverForWallet: mocks.driverForWallet,
   getInFlightDirectPayment: mocks.getInFlight,
-  reconcileDirectNwcPayment: mocks.reconcileDirect
+  lookupDirectNwcPayment: mocks.lookupDirect
 }))
 
 vi.mock('@/lib/wallet/drivers/listener-transport', () => ({
   resolveListenerBridge: mocks.resolveListener,
   prepareListenerPaymentFastPath: mocks.prepareListener,
-  getListenerNwcPayment: mocks.getListenerPayment,
+  readListenerJournal: mocks.readJournal,
   listenerNwcPayment: mocks.submitListenerPayment
 }))
 
@@ -197,21 +197,36 @@ beforeEach(() => {
   vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockImplementation(
     (async () => (row ? { ...row } : null)) as never
   )
-  // Applies the lifecycle's own guard: a write lands only on the stored row,
-  // while it is still unresolved and still on the transport the writer names.
+  // Applies the lifecycle's own guard: a write lands only on the stored row, in
+  // a state, on a transport and with an error code the writer asks for.
   vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mockImplementation(
     (async ({
       where,
       data
     }: {
-      where: { id: string; transport?: string; status?: { in: string[] } }
+      where: {
+        id: string
+        transport?: string
+        status: string | { in: string[] }
+        OR?: { errorCode: null | { not: string } }[]
+      }
       data: Partial<CardPaymentAttempt>
     }) => {
       if (!row || where.id !== row.id) return { count: 0 }
-      if (where.status && !where.status.in.includes(row.status)) {
-        return { count: 0 }
-      }
-      if (where.transport && where.transport !== row.transport) {
+      const { errorCode, status, transport } = row
+      const statuses =
+        typeof where.status === 'string' ? [where.status] : where.status.in
+      if (
+        !statuses.includes(status) ||
+        (where.transport && where.transport !== transport) ||
+        // As in SQL: `not` alone never matches a NULL column.
+        (where.OR &&
+          !where.OR.some(({ errorCode: wanted }) =>
+            wanted === null
+              ? errorCode === null
+              : errorCode !== null && errorCode !== wanted.not
+          ))
+      ) {
         return { count: 0 }
       }
       Object.assign(row, data)
@@ -232,8 +247,8 @@ beforeEach(() => {
   mocks.resolveListener.mockResolvedValue(listenerOff)
   mocks.prepareListener.mockResolvedValue(true)
   mocks.getInFlight.mockReturnValue(null)
-  mocks.getListenerPayment.mockResolvedValue(null)
-  mocks.reconcileDirect.mockResolvedValue(null)
+  mocks.readJournal.mockResolvedValue('no_record')
+  mocks.lookupDirect.mockResolvedValue(null)
   mocks.probeBalance.mockResolvedValue(null)
 })
 
@@ -295,11 +310,15 @@ describe('a new card payment whose wallet answer cannot be trusted', () => {
     }
   )
 
-  // Wrong in the source: the check that keeps such a code open applies to the
-  // direct transport only.
-  it.fails.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
-    'keeps the attempt unknown when a payment sent through the listener fails with code %s, so the card cannot pay twice',
+  // None of these codes proves that nothing left the wallet.
+  it.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
+    'keeps the attempt open when a payment sent through the listener fails with code %s, and a repeated tap only asks the wallet',
     async code => {
+      mocks.resolveListener.mockResolvedValue(listenerOn)
+      mocks.claim.mockImplementationOnce(async () => ({
+        outcome: 'CREATED',
+        attempt: storeAttempt({ transport: 'LISTENER' })
+      }))
       mocks.driverPay.mockRejectedValue(
         new PaymentRejectedError('NWC wallet rejected payment', {
           code,
@@ -307,14 +326,33 @@ describe('a new card payment whose wallet answer cannot be trusted', () => {
         })
       )
 
-      const response = await tap()
+      const first = await tap()
+      // The lookup behind the answer finds nothing.
+      await mocks.after.mock.calls[0][0]
 
+      expect(await first.json()).toEqual(STILL_RESOLVING)
+      expect(first.headers.get('Retry-After')).toBe('1')
+      expect(row).toMatchObject({
+        status: 'UNKNOWN',
+        errorCode: 'WALLET_ERROR_UNPROVEN',
+        transport: 'LISTENER',
+        resolvedAt: null
+      })
+
+      mocks.claim.mockImplementationOnce(async () => ({
+        outcome: 'EXISTING',
+        attempt: { ...row }
+      }))
+      mocks.lookupDirect.mockResolvedValue(paid('DIRECT'))
+
+      expect(await (await tap()).json()).toEqual({ status: 'OK' })
+      expect(row).toMatchObject({
+        status: 'SUCCEEDED',
+        preimage: invoice.preimage,
+        transport: 'LISTENER'
+      })
       expect(mocks.driverPay).toHaveBeenCalledTimes(1)
-      expect({
-        body: await response.json(),
-        retryAfter: response.headers.get('Retry-After'),
-        status: row!.status
-      }).toEqual({ body: STILL_RESOLVING, retryAfter: '1', status: 'UNKNOWN' })
+      expect(mocks.submitListenerPayment).not.toHaveBeenCalled()
     }
   )
 
@@ -363,7 +401,7 @@ describe('a replayed tap of a payment pinned to the listener', () => {
   })
 
   it('releases the attempt when the listener reports the wallet rejected it', async () => {
-    mocks.getListenerPayment.mockResolvedValue({
+    mocks.readJournal.mockResolvedValue({
       ok: false,
       status: 'rejected',
       requestId: 'request-1',
@@ -400,12 +438,10 @@ describe('a replayed tap of a payment pinned to the listener', () => {
     expect(mocks.driverPay).not.toHaveBeenCalled()
   })
 
-  // Wrong in the source: only the direct path keeps a rejection open when its
-  // code does not prove that nothing was sent; the listener path rejects on any.
-  it.fails.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
-    'keeps the attempt unknown when the listener reports a rejection with code %s, so the card cannot pay twice',
+  it.each(['PAYMENT_FAILED', 'INTERNAL', 'OTHER', undefined])(
+    'keeps the attempt open when the listener reports a rejection with code %s, until the wallet itself rules it out',
     async walletErrorCode => {
-      mocks.getListenerPayment.mockResolvedValue({
+      mocks.readJournal.mockResolvedValue({
         ok: false,
         status: 'rejected',
         requestId: 'request-1',
@@ -416,18 +452,35 @@ describe('a replayed tap of a payment pinned to the listener', () => {
 
       const response = await tap()
 
+      expect(await response.json()).toEqual(STILL_RESOLVING)
+      expect(response.headers.get('Retry-After')).toBe('1')
+      expect(row).toMatchObject({
+        status: 'UNKNOWN',
+        errorCode: 'WALLET_ERROR_UNPROVEN',
+        resolvedAt: null
+      })
+      expect(mocks.activity).not.toHaveBeenCalled()
+
+      mocks.claim.mockImplementationOnce(async () => ({
+        outcome: 'EXISTING',
+        attempt: { ...row }
+      }))
+      mocks.lookupDirect.mockResolvedValue('rejected')
+
+      expect(await (await tap()).json()).toEqual(REJECTED)
+      expect(row).toMatchObject({
+        status: 'REJECTED',
+        errorCode: 'LOOKUP_REJECTED'
+      })
+      // The listener has nothing to add after its first answer.
+      expect(mocks.readJournal).toHaveBeenCalledTimes(1)
       expect(mocks.submitListenerPayment).not.toHaveBeenCalled()
       expect(mocks.driverPay).not.toHaveBeenCalled()
-      expect({
-        body: await response.json(),
-        retryAfter: response.headers.get('Retry-After'),
-        status: row!.status
-      }).toEqual({ body: STILL_RESOLVING, retryAfter: '1', status: 'UNKNOWN' })
     }
   )
 
   it('never downgrades a settled attempt when the listener reports a rejection', async () => {
-    mocks.getListenerPayment.mockImplementation(async () => {
+    mocks.readJournal.mockImplementation(async () => {
       Object.assign(row!, { status: 'SUCCEEDED', preimage: invoice.preimage })
       return { ok: false, status: 'rejected', requestId: 'request-1' }
     })
@@ -442,7 +495,7 @@ describe('a replayed tap of a payment pinned to the listener', () => {
   it.each(['pending', 'unknown'] as const)(
     'rejoins the same request while the listener reports it %s and keeps the attempt unresolved',
     async status => {
-      mocks.getListenerPayment.mockResolvedValue({
+      mocks.readJournal.mockResolvedValue({
         ok: false,
         status,
         requestId: 'request-1'
@@ -476,7 +529,7 @@ describe('a replayed tap of a payment pinned to the listener', () => {
   )
 
   it('never falls back to a direct payment when the listener lost the journal of a pinned attempt', async () => {
-    mocks.getListenerPayment.mockResolvedValue(null)
+    mocks.readJournal.mockResolvedValue('no_record')
     mocks.submitListenerPayment.mockResolvedValue({
       ok: false,
       status: 'not_started',
@@ -494,7 +547,7 @@ describe('a replayed tap of a payment pinned to the listener', () => {
       transport: 'LISTENER'
     })
     expect(mocks.driverPay).not.toHaveBeenCalled()
-    expect(mocks.reconcileDirect).not.toHaveBeenCalled()
+    expect(mocks.lookupDirect).not.toHaveBeenCalled()
     expect(mocks.getInFlight).not.toHaveBeenCalled()
   })
 
@@ -506,7 +559,11 @@ describe('a replayed tap of a payment pinned to the listener', () => {
     async ({ fails }) => {
       mocks.submitListenerPayment.mockImplementation(async () => {
         // The listener webhook landed while this retry was in the air.
-        Object.assign(row!, { status: 'SUCCEEDED', preimage: invoice.preimage })
+        Object.assign(row!, {
+          status: 'SUCCEEDED',
+          preimage: invoice.preimage,
+          errorCode: null
+        })
         if (fails) throw new Error('connection reset after POST')
         return { ok: false, status: 'pending', requestId: 'request-1' }
       })
@@ -534,7 +591,7 @@ describe('a replayed tap of a payment sent directly to the wallet', () => {
   ])(
     'resolves a wallet lookup that says "rejected" when $name',
     async ({ settledFirst }) => {
-      mocks.reconcileDirect.mockImplementation(async () => {
+      mocks.lookupDirect.mockImplementation(async () => {
         if (settledFirst) Object.assign(row!, { status: 'SUCCEEDED' })
         return 'rejected'
       })
@@ -561,7 +618,7 @@ describe('a replayed tap of a payment sent directly to the wallet', () => {
           })
         )
       }
-      expect(mocks.reconcileDirect).toHaveBeenCalledWith(
+      expect(mocks.lookupDirect).toHaveBeenCalledWith(
         walletConfig.connectionString,
         invoice.paymentHash
       )
@@ -573,7 +630,7 @@ describe('a replayed tap of a payment sent directly to the wallet', () => {
     { name: 'neither finds nor rules out the payment', fails: false },
     { name: 'cannot be reached', fails: true }
   ])('keeps waiting when the wallet lookup $name', async ({ fails }) => {
-    if (fails) mocks.reconcileDirect.mockRejectedValue(new Error('relay down'))
+    if (fails) mocks.lookupDirect.mockRejectedValue(new Error('relay down'))
 
     const response = await tap()
 
@@ -603,7 +660,7 @@ describe('a replayed tap of a payment sent directly to the wallet', () => {
       expect(await response.json()).toEqual(STILL_RESOLVING)
       expect(response.headers.get('Retry-After')).toBe('1')
       expect(row).toMatchObject({ status: 'PENDING' })
-      expect(mocks.reconcileDirect).not.toHaveBeenCalled()
+      expect(mocks.lookupDirect).not.toHaveBeenCalled()
       expect(mocks.driverPay).not.toHaveBeenCalled()
     }
   )
@@ -625,7 +682,7 @@ describe('a replayed tap of a payment sent directly to the wallet', () => {
       resolvedAt: null
     })
     // The retry waited on the running payment instead of looking up or paying.
-    expect(mocks.reconcileDirect).not.toHaveBeenCalled()
+    expect(mocks.lookupDirect).not.toHaveBeenCalled()
     expect(mocks.driverPay).not.toHaveBeenCalled()
   })
 
@@ -643,7 +700,7 @@ describe('a replayed tap of a payment sent directly to the wallet', () => {
     expect(await response.json()).toEqual(REJECTED)
     expect(response.headers.get('Retry-After')).toBeNull()
     expect(mocks.getInFlight).not.toHaveBeenCalled()
-    expect(mocks.reconcileDirect).not.toHaveBeenCalled()
+    expect(mocks.lookupDirect).not.toHaveBeenCalled()
     expect(mocks.driverPay).not.toHaveBeenCalled()
   })
 })
