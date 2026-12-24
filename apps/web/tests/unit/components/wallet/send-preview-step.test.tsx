@@ -74,10 +74,7 @@ function quote(comment: string | null): PaymentQuote {
 function ResultProbe() {
   const flow = useSendFlow()
   return (
-    <div
-      data-testid="send-result"
-      data-comment={flow.result?.comment ?? ''}
-    />
+    <div data-testid="send-result" data-comment={flow.result?.comment ?? ''} />
   )
 }
 
