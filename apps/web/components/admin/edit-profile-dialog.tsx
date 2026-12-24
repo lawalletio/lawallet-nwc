@@ -17,6 +17,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import type { NostrProfile } from '@/lib/client/nostr-profile'
@@ -35,11 +36,30 @@ import { hasNip05Claim } from '@/lib/nostr/identity-claims'
 import { cn } from '@/lib/utils'
 
 // The cropper (react-image-crop and its stylesheet) is only needed once an
-// image has been picked, so it downloads then.
+// image has been picked, so it downloads then. Its dialog opens at once with
+// a spinner, so the pick is answered while the chunk is on its way. The
+// spinner's dialog is uncontrolled: it can be dismissed, and the cropper
+// still opens when it arrives.
 const ImageCropDialog = dynamic(
   () =>
     import('@/components/admin/image-crop-dialog').then(m => m.ImageCropDialog),
-  { ssr: false }
+  {
+    ssr: false,
+    loading: () => (
+      <Dialog defaultOpen>
+        <DialogContent className="max-w-xl" aria-describedby={undefined}>
+          <DialogTitle className="sr-only">Crop image</DialogTitle>
+          <div
+            role="status"
+            aria-label="Loading image cropper"
+            className="flex justify-center py-24"
+          >
+            <Spinner />
+          </div>
+        </DialogContent>
+      </Dialog>
+    )
+  }
 )
 
 interface EditProfileDialogProps {
