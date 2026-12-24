@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server'
 import { mockLightningAddressData } from '@/mocks/lightning-address'
-import { validateAdminAuth } from '@/lib/admin-auth'
+import { validateRoleAuth } from '@/lib/admin-auth'
+import { Role } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
 
 export const dynamic = 'force-dynamic'
 
 export const GET = withErrorHandling(async (request: Request) => {
-  await validateAdminAuth(request)
+  await validateRoleAuth(request, Role.ADMIN)
   const relays = new Set<string>()
 
   mockLightningAddressData.forEach(addr => {
