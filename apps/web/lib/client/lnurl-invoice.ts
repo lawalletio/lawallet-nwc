@@ -54,7 +54,13 @@ async function fetchCallbackInvoice(url: string): Promise<string> {
     headers: { accept: 'application/json' }
   })
   if (!cbRes.ok) {
-    throw new Error(`Recipient callback returned ${cbRes.status}`)
+    // Many services, this one included, send the LNURL reason with a 4xx/5xx.
+    const refusal: LnurlPayCallbackResponse | null = await cbRes
+      .json()
+      .catch(() => null)
+    throw new Error(
+      refusal?.reason || `Recipient callback returned ${cbRes.status}`
+    )
   }
   const cbJson = (await cbRes.json()) as LnurlPayCallbackResponse
   if (cbJson.status === 'ERROR' || !cbJson.pr) {
