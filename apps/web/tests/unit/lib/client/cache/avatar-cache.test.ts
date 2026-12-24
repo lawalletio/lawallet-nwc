@@ -51,7 +51,11 @@ describe('avatar cache', () => {
   it('ignores entries written by an older schema', () => {
     window.localStorage.setItem(
       'lawallet-avatar:satoshi@lawallet.io',
-      JSON.stringify({ avatarUrl: 'x', fetchedAt: Date.now(), schemaVersion: 0 })
+      JSON.stringify({
+        avatarUrl: 'x',
+        fetchedAt: Date.now(),
+        schemaVersion: 0
+      })
     )
 
     expect(readAvatar('satoshi@lawallet.io')).toBeNull()
