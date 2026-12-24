@@ -49,6 +49,7 @@ import {
   Notice
 } from '@/components/admin/settings/settings-layout'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 const DOMAIN_PATTERN =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
@@ -303,8 +304,8 @@ function PlatformBadge({
 
 function WordPressPluginCallout({ endpoint }: { endpoint: string }) {
   async function copyEndpoint() {
-    await navigator.clipboard.writeText(endpoint)
-    toast.success('Instance URL copied')
+    if (await copyText(endpoint)) toast.success('Instance URL copied')
+    else toast.error('Could not copy')
   }
 
   return (
@@ -921,8 +922,8 @@ export function DomainOnboardingWizard({
 
   async function copySnippet() {
     if (!selectedInstruction) return
-    await navigator.clipboard.writeText(selectedInstruction.snippet)
-    toast.success('Copied')
+    if (await copyText(selectedInstruction.snippet)) toast.success('Copied')
+    else toast.error('Could not copy')
   }
 
   function resetAndClose(nextOpen: boolean) {

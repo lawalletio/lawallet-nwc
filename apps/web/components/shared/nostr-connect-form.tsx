@@ -36,6 +36,7 @@ import {
   hasBrowserExtension
 } from '@/lib/client/nostr-signer'
 import { useT, type Dict } from '@/lib/client/i18n'
+import { copyText } from '@/components/ui/copy-text'
 
 /**
  * Callback signature for consumers that want to reuse the NIP-07/nsec/bunker
@@ -436,8 +437,7 @@ function BunkerQRMode({
   useReportBusy(status === 'connecting', onBusyChange)
 
   async function handleCopy() {
-    if (!uri) return
-    await navigator.clipboard.writeText(uri)
+    if (!uri || !(await copyText(uri))) return
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }

@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { ApiClientError } from '@/lib/client/api-client'
+import { copyText } from '@/components/ui/copy-text'
 
 type MintState = 'loading' | 'ready' | 'blocked' | 'error'
 
@@ -117,10 +118,9 @@ export function CardActivationDialog({
 
   async function handleCopy() {
     if (!url) return
-    try {
-      await navigator.clipboard.writeText(url)
+    if (await copyText(url)) {
       toast.success('Activation link copied')
-    } catch {
+    } else {
       toast.error('Could not copy')
     }
   }
