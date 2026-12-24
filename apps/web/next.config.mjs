@@ -97,6 +97,11 @@ const nextConfig = {
   },
   allowedDevOrigins,
   experimental: {
+    // Off: with it on, `next dev` writes a block into AGENTS.md telling coding
+    // agents to follow the upgrade reminders the Next CLI prints, and a
+    // reminder can stop `next dev` or `next build` when an agent runs it.
+    // Upgrades here go through the dependency audit and a reviewed PR.
+    agentUpgrade: false,
     // Barrel-heavy packages: import only the modules actually used.
     optimizePackageImports: ['nostr-tools', '@nostrify/nostrify']
   },

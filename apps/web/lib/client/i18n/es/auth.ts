@@ -25,7 +25,9 @@ export const auth: typeof En = {
   signingIn: 'Iniciando sesión...',
   privateKeyTab: 'Clave privada',
   orContinueWith: 'O continúa con',
+  nsecLabel: 'Clave privada (nsec o hex)',
   nsecPlaceholder: 'nsec o clave privada en hex...',
+  bunkerUrlLabel: 'URL del bunker',
   toggleKeyVisibility: 'Mostrar u ocultar clave privada',
   toggleUrlVisibility: 'Mostrar u ocultar URL',
   loginFailed: 'No se pudo iniciar sesión',
@@ -39,6 +41,8 @@ export const auth: typeof En = {
   connectFailed: 'No se pudo conectar',
   connectTimedOut:
     'Se agotó el tiempo de conexión. Asegúrate de que tu app firmante haya escaneado el código QR.',
+  signerNoAnswer:
+    'Tu firmante no respondió. Aprueba la solicitud en tu app firmante y vuelve a intentarlo.',
   generatingConnection: 'Generando conexión...',
   signerConnected: 'Firmante conectado, iniciando sesión...',
   tryAgain: 'Reintentar',
@@ -46,6 +50,7 @@ export const auth: typeof En = {
   waitingForSigner: 'Esperando que el firmante se conecte...',
   scanWithSignerPrefix: 'Escanea con tu app firmante (',
   scanWithSignerSuffix: ', Amber, etc.)',
+  loginWithAmber: 'Entrar con Amber',
   bunkerConnectFailed: 'No se pudo conectar al bunker',
   extensionConnectFailed: 'No se pudo conectar con la extensión',
   connecting: 'Conectando...',

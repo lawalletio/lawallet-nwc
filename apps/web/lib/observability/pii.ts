@@ -38,8 +38,9 @@ const SCRUB_PATTERNS: RegExp[] = [
   /\blw(?:ac|at|rt)_[\w-]{20,}/g
 ]
 
+/** Redacts every secret embedded in free text, link tokens included. */
 export function scrubPii(text: string): string {
-  let out = text
+  let out = redactBearerText(text)
   for (const pattern of SCRUB_PATTERNS) {
     out = out.replace(pattern, '[redacted]')
   }
@@ -132,11 +133,33 @@ export function redactPathBearerTokens(
   return pathname
 }
 
+// A path inside free text, after its `//host` when it belongs to a full URL.
+const EMBEDDED_PATH = /(\/\/[^\s/?#"'`<>(),\\]+)?(\/[^\s?#"'`<>(),\\]*)/g
+const EMBEDDED_BEARER_QUERY = new RegExp(
+  `\\b(${BEARER_QUERY_PARAMS.join('|')})=[^\\s&#"'\`<>(),\\\\]+`,
+  'g'
+)
+
+/**
+ * `redactPathBearerTokens` and `BEARER_QUERY_PARAMS` applied to every path and
+ * query embedded in free text (`GET https://host/w/<token>`): span
+ * descriptions, messages and exception values carry them in that shape.
+ */
+function redactBearerText(text: string): string {
+  return text
+    .replace(
+      EMBEDDED_PATH,
+      (_, host: string | undefined, path: string) =>
+        `${host ?? ''}${redactPathBearerTokens(path)}`
+    )
+    .replace(EMBEDDED_BEARER_QUERY, '$1=[redacted]')
+}
+
 /**
  * `scrubPii` plus bearer-path redaction for a value that may be a full URL or
- * a bare path (`url.full`, `http.target`, breadcrumb `to`, …). Bearer ids are
- * 32-hex, which `scrubPii` alone does not match. Free text that merely
- * contains a path (e.g. `GET /api/...`) is left to `scrubPii`.
+ * a bare path (`url.full`, `http.target`, breadcrumb `to`, …). Parsing it also
+ * catches a percent-encoded parameter name. Free text that merely contains a
+ * path (e.g. `GET /api/...`) is left to `scrubPii`.
  */
 function scrubUrl(value: string): string {
   try {
