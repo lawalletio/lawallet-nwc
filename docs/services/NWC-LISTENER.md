@@ -466,7 +466,15 @@ tapped. The attempt is settled by that lookup or by a `payment_sent` event with
 the preimage, also while the listener is down.
 
 An unresolved attempt whose invoice has expired is never posted again. If the
-listener has no final answer for it, web asks the wallet.
+listener has no final answer for it, web asks the wallet, unless the journal
+still says `pending`: the listener may be waiting for the wallet's reply.
+
+The journal row is written before anything is sent, so for such an attempt a
+`request_not_found` about that request id proves nothing went out. Web then
+closes it as `NOT_STARTED` when the invoice expired at least five minutes ago,
+the attempt is younger than the journal's retention
+(`NWC_REQUEST_RETENTION_DAYS`, with a day to spare) and the wallet has no record
+of the payment. An unreachable listener or any other `404` closes nothing.
 
 Network timeout/reset after POST, an unparseable response, and any unexpected
 listener response are ambiguous from web's perspective: it must keep the

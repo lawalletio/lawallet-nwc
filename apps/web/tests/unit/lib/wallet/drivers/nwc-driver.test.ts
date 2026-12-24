@@ -74,7 +74,11 @@ import {
   PaymentOutcomeUnknownError,
   PaymentRejectedError
 } from '@/lib/wallet/drivers/errors'
-import { nwcDriver } from '@/lib/wallet/drivers/nwc-driver'
+import {
+  lookupDirectNwcPayment,
+  nwcDriver,
+  reconcileDirectNwcPayment
+} from '@/lib/wallet/drivers/nwc-driver'
 import {
   closeAllServerNwcClients,
   closeServerNwcClient,
@@ -713,6 +717,34 @@ describe('nwcDriver', () => {
       })
       // Must not propagate — best-effort teardown.
       expect(() => closeAllServerNwcClients()).not.toThrow()
+    })
+  })
+
+  describe('lookupDirectNwcPayment', () => {
+    it.each([
+      [{ state: 'pending' }, 'recorded'],
+      [{ state: 'expired' }, 'recorded'],
+      [{ state: 'settled' }, 'recorded'],
+      [{ state: 'settled', preimage: 'b2'.repeat(32) }, 'recorded'],
+      [{ state: 'failed' }, 'rejected'],
+      [{ state: 'pending', type: 'incoming' }, null]
+    ])('reads %o as %s', async (tx, expected) => {
+      lookupInvoiceMock.mockResolvedValue(tx)
+      const hash = 'c3'.repeat(32)
+      expect(await lookupDirectNwcPayment(CONFIG.connectionString, hash)).toBe(
+        expected
+      )
+      // Its older sibling has no word for "there is a record".
+      expect(
+        await reconcileDirectNwcPayment(CONFIG.connectionString, hash)
+      ).toBe(expected === 'recorded' ? null : expected)
+    })
+
+    it('reads an error as no answer', async () => {
+      lookupInvoiceMock.mockRejectedValueOnce(new Error('NOT_FOUND'))
+      expect(
+        await lookupDirectNwcPayment(CONFIG.connectionString, 'c3'.repeat(32))
+      ).toBeNull()
     })
   })
 

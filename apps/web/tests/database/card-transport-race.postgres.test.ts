@@ -380,6 +380,67 @@ describe.skipIf(!runDatabaseTests)(
       })
     }, 20_000)
 
+    it('frees the card when the submit got lost and the listener never saw it', async () => {
+      const { sections } = mocks.decode()
+      const amountAndHash = sections.slice(0, 2)
+      const invoiceExpiredFor = (seconds: number) =>
+        mocks.decode.mockReturnValue({
+          sections: [
+            ...amountAndHash,
+            {
+              name: 'timestamp',
+              value: Math.floor(Date.now() / 1000) - 3_600 - seconds
+            }
+          ],
+          expiry: 3_600
+        })
+      let journal = () => new Response('Not found', { status: 404 })
+      const posts: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: URL, init?: RequestInit) => {
+          if (init?.method !== 'POST') return journal()
+          posts.push(String(init.body))
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' })
+          })
+        })
+      )
+      await callback()
+      expect(await attempt()).toMatchObject({ status: 'UNKNOWN' })
+
+      // Another service's 404, then the listener's own, too soon.
+      invoiceExpiredFor(600)
+      await callback()
+      const { requestId } = await attempt()
+      journal = () =>
+        Response.json(
+          {
+            ok: false,
+            status: 'unknown',
+            requestId,
+            error: { code: 'request_not_found', message: 'not found' }
+          },
+          { status: 404 }
+        )
+      invoiceExpiredFor(60)
+      await callback()
+      expect(await attempt()).toMatchObject({ status: 'UNKNOWN' })
+
+      invoiceExpiredFor(600)
+      expect(await callback()).toMatchObject({
+        status: 'ERROR',
+        reason: 'Payment was not sent'
+      })
+      expect(await attempt()).toMatchObject({
+        status: 'REJECTED',
+        transport: 'LISTENER',
+        errorCode: 'NOT_STARTED'
+      })
+      expect(posts).toHaveLength(1)
+      expect(mocks.payInvoice).not.toHaveBeenCalled()
+    }, 20_000)
+
     it('does not close a payment when the listener cannot be reached', async () => {
       const failure = (code: string) =>
         new TypeError('fetch failed', {

@@ -204,8 +204,11 @@ describe.skipIf(!runDatabaseTests)(
     })
 
     it('keeps the wallet-error marker, and stores proof with an oversized fee', async () => {
-      const { markCardPaymentUnknown, succeedCardPaymentAttempt } =
-        await import('@/lib/card-payments/lifecycle')
+      const {
+        markCardPaymentUnknown,
+        rejectCardPaymentAttempt,
+        succeedCardPaymentAttempt
+      } = await import('@/lib/card-payments/lifecycle')
       const preimage = 'cd'.repeat(32)
       const claim = await claimCardPaymentAttempt({
         ...input(6, 'f'),
@@ -221,6 +224,13 @@ describe.skipIf(!runDatabaseTests)(
       expect(await mark('PAYMENT_OUTCOME_UNKNOWN')).toBe(true)
       expect(await mark('WALLET_ERROR_UNPROVEN')).toBe(true)
       expect(await mark('LISTENER_PAYMENT_PENDING')).toBe(false)
+      expect(
+        await rejectCardPaymentAttempt(
+          claim.attempt.id,
+          'NOT_STARTED',
+          'DIRECT'
+        )
+      ).toBe(false)
       expect(
         await prisma.cardPaymentAttempt.findUniqueOrThrow({
           where: { id: claim.attempt.id }

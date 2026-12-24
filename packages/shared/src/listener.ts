@@ -339,6 +339,13 @@ export const nwcPaymentResponseSchema = z.union([
 ])
 export type NwcPaymentResponse = z.infer<typeof nwcPaymentResponseSchema>
 
+/**
+ * How long the listener keeps finished rows of its payment journal. Web reads
+ * "no row" as "never sent" only for a payment younger than this. `pending` and
+ * `unknown` rows are never pruned.
+ */
+export const NWC_REQUEST_RETENTION_DAYS = 30
+
 // ── GET {listener}/status ────────────────────────────────────────────────────
 
 export const listenerConnectionSchema = z.object({

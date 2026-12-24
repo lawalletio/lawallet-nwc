@@ -17,6 +17,14 @@ const UNRESOLVED_STATUSES = ['PENDING', 'UNKNOWN'] as const
  */
 export const WALLET_ERROR_UNPROVEN = 'WALLET_ERROR_UNPROVEN'
 
+/** `errorCode` of an attempt closed because nothing was ever sent to the wallet. */
+export const NOT_STARTED = 'NOT_STARTED'
+
+// Spelled out because `not` alone never matches a NULL column.
+const WITHOUT_WALLET_ERROR = {
+  OR: [{ errorCode: null }, { errorCode: { not: WALLET_ERROR_UNPROVEN } }]
+}
+
 // `feesPaidMsats` is a 32-bit column and the wallet picks the number. A fee
 // that does not fit must not stop the proof of payment from being stored.
 const MAX_FEES_MSATS = 2_147_483_647
@@ -80,6 +88,10 @@ export async function succeedCardPaymentAttempt(
   return late.count === 1 && 'after_rejection'
 }
 
+/**
+ * Closes an unresolved attempt. `NOT_STARTED` never closes one whose wallet
+ * answered (`WALLET_ERROR_UNPROVEN`): that one did reach the wallet.
+ */
 export async function rejectCardPaymentAttempt(
   attemptId: string,
   errorCode: string,
@@ -89,7 +101,8 @@ export async function rejectCardPaymentAttempt(
     where: {
       id: attemptId,
       ...(transport ? { transport } : {}),
-      status: { in: [...UNRESOLVED_STATUSES] }
+      status: { in: [...UNRESOLVED_STATUSES] },
+      ...(errorCode === NOT_STARTED ? WITHOUT_WALLET_ERROR : {})
     },
     data: {
       status: 'REJECTED',
@@ -116,8 +129,7 @@ export async function markCardPaymentUnknown(
       id: attemptId,
       ...(transport ? { transport } : {}),
       status: { in: [...UNRESOLVED_STATUSES] },
-      // Spelled out because `not` alone never matches a NULL column.
-      OR: [{ errorCode: null }, { errorCode: { not: WALLET_ERROR_UNPROVEN } }]
+      ...WITHOUT_WALLET_ERROR
     },
     data: {
       status: 'UNKNOWN',

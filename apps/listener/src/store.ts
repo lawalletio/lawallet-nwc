@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { NWC_REQUEST_RETENTION_DAYS } from '@lawallet-nwc/shared'
 import type pg from 'pg'
 
 /**
@@ -823,13 +824,11 @@ export async function undeliveredEvents(
 }
 
 /**
- * Finished payment-journal rows kept this long. A request id is only reused by
- * web's own retry of an unresolved attempt, which happens within minutes, so a
- * month of terminal history is generous. `pending`/`unknown` rows are never
+ * Drops finished payment-journal rows past the retention. A request id is only
+ * reused by web's own retry of an unresolved attempt, which happens within
+ * minutes, so a month of terminal history is generous. `pending`/`unknown` rows are never
  * pruned — they are the idempotency guard for a payment still in doubt.
  */
-export const NWC_REQUEST_RETENTION_DAYS = 30
-
 export async function pruneNwcRequests(
   pool: pg.Pool,
   retentionDays = NWC_REQUEST_RETENTION_DAYS
