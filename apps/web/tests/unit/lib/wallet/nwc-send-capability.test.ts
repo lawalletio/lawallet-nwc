@@ -10,12 +10,7 @@ vi.mock('@/lib/wallet/drivers/nwc-client-cache', () => ({
 }))
 
 vi.mock('@/lib/prisma', () => ({
-  prisma: {
-    remoteWallet: {
-      findUnique: vi.fn(),
-      update: vi.fn()
-    }
-  }
+  prisma: { $executeRaw: vi.fn() }
 }))
 
 import { prisma } from '@/lib/prisma'
@@ -31,12 +26,8 @@ const RECEIVE_ONLY = { methods: ['get_info', 'make_invoice'] }
 
 beforeEach(() => {
   getInfo.mockReset()
-  vi.mocked(prisma.remoteWallet.findUnique).mockReset()
-  vi.mocked(prisma.remoteWallet.update).mockReset()
-  vi.mocked(prisma.remoteWallet.findUnique).mockResolvedValue({
-    config: { connectionString: 'lwrw1:sealed', mode: 'RECEIVE' }
-  } as never)
-  vi.mocked(prisma.remoteWallet.update).mockResolvedValue({} as never)
+  vi.mocked(prisma.$executeRaw).mockReset()
+  vi.mocked(prisma.$executeRaw).mockResolvedValue(1)
 })
 
 describe('probeNwcCanSend', () => {
@@ -92,14 +83,27 @@ describe('nwcWalletCanSend', () => {
     })
 
     expect(canSend).toBe(true)
-    // The sealed connection string is carried over untouched — only `mode`
-    // changes, so the repair never needs (or risks re-sealing) the plaintext.
-    expect(prisma.remoteWallet.update).toHaveBeenCalledWith({
-      where: { id: 'stale-wallet' },
-      data: {
-        config: { connectionString: 'lwrw1:sealed', mode: 'SEND_RECEIVE' }
-      }
-    })
+    // One statement that names only the `mode` key: the connection string is
+    // never read back and rewritten, so a rotation in between survives. What
+    // the statement does to a row is covered in the Postgres tier.
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1)
+    const [sql, ...params] = vi.mocked(prisma.$executeRaw).mock.calls[0]
+    expect((sql as unknown as string[]).join('?')).toContain(
+      `jsonb_set("config", '{mode}', '"SEND_RECEIVE"')`
+    )
+    expect(params).toEqual(['stale-wallet'])
+  })
+
+  it('still lets the payment through when the repair cannot be saved', async () => {
+    getInfo.mockResolvedValue(SENDABLE)
+    vi.mocked(prisma.$executeRaw).mockRejectedValue(new Error('db down'))
+
+    expect(
+      await nwcWalletCanSend({
+        walletId: 'stale-wallet',
+        config: { connectionString: CONNECTION, mode: 'RECEIVE' }
+      })
+    ).toBe(true)
   })
 
   it('still refuses a genuinely receive-only wallet, and caches that', async () => {
@@ -116,7 +120,7 @@ describe('nwcWalletCanSend', () => {
 
     expect(first).toBe(false)
     expect(second).toBe(false)
-    expect(prisma.remoteWallet.update).not.toHaveBeenCalled()
+    expect(prisma.$executeRaw).not.toHaveBeenCalled()
     // Second call served from the negative cache — no extra relay round-trip.
     expect(getInfo).toHaveBeenCalledTimes(1)
   })
@@ -130,7 +134,7 @@ describe('nwcWalletCanSend', () => {
     })
 
     expect(canSend).toBe(false)
-    expect(prisma.remoteWallet.update).not.toHaveBeenCalled()
+    expect(prisma.$executeRaw).not.toHaveBeenCalled()
   })
 })
 
