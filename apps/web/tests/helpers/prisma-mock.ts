@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 import type { PrismaClient } from '@/lib/generated/prisma'
-import { accountLookupFrom, meFrom } from './account-lookup'
+import { accountLookupFrom, lud16AddressFrom, meFrom } from './account-lookup'
 
 // Deep mock of PrismaClient for unit tests
 // Each model gets its own set of mock methods
@@ -25,9 +25,10 @@ function createModelMock() {
 
 /**
  * The raw statements the fake database answers from the per-model stubs: the
- * account lookup behind every sign-in and `loadMe` (see `accountLookupFrom`
- * and `meFrom`). Any other raw query answers `undefined`. A test that stubs
- * `$queryRaw` itself replaces this: use `mockRawQueryRows` to keep signing in.
+ * account lookup behind every sign-in, `loadMe` and `loadLud16Address` (see
+ * `tests/helpers/account-lookup.ts`). Any other raw query answers `undefined`.
+ * A test that stubs `$queryRaw` itself replaces this: use `mockRawQueryRows`
+ * to keep signing in.
  */
 export async function answerRawQuery(
   query: unknown,
@@ -35,7 +36,8 @@ export async function answerRawQuery(
 ): Promise<unknown> {
   return (
     (await accountLookupFrom(prismaMock)(query, ...values)) ??
-    (await meFrom(prismaMock)(query, ...values))
+    (await meFrom(prismaMock)(query, ...values)) ??
+    (await lud16AddressFrom(prismaMock)(query, ...values))
   )
 }
 

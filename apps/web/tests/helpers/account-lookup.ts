@@ -95,3 +95,48 @@ export function meFrom(db: {
     ]
   }
 }
+
+/**
+ * `loadLud16Address` (`app/api/lud16/[username]/load-address.ts`), answered
+ * from the `lightningAddress.findUnique` stub its Prisma read used, with the
+ * bound wallet and the owner nested. Checked against Postgres in
+ * `tests/database/lud16-address.postgres.test.ts`.
+ */
+export function lud16AddressFrom(db: {
+  lightningAddress: { findUnique: FindUnique }
+}) {
+  return async (query: unknown, ...values: unknown[]): Promise<unknown> => {
+    const sql = Array.isArray(query) ? query.join('?') : ''
+    if (!sql.includes('FROM "LightningAddress" AS la')) return undefined
+
+    const username = values[0]
+    const address = (await db.lightningAddress.findUnique({
+      where: { username },
+      include: {
+        remoteWallet: {
+          select: { id: true, type: true, config: true, status: true }
+        },
+        user: { select: { id: true, pubkey: true, allowVouchers: true } }
+      }
+    } as never)) as Record<string, any> | null | undefined
+    if (!address) return []
+    const wallet = address.remoteWallet
+
+    return [
+      {
+        username: address.username ?? username,
+        mode: address.mode,
+        redirect: address.redirect ?? null,
+        isPrimary: address.isPrimary,
+        usdtPolygonAddress: address.usdtPolygonAddress ?? null,
+        userId: address.user?.id ?? address.userId,
+        pubkey: address.user?.pubkey,
+        allowVouchers: address.user?.allowVouchers,
+        walletId: wallet?.id ?? null,
+        walletType: wallet?.type ?? null,
+        walletConfig: wallet?.config ?? null,
+        walletStatus: wallet?.status ?? null
+      }
+    ]
+  }
+}
