@@ -895,6 +895,7 @@ describe('wallet_pay_invoice preconditions', () => {
     expect(error.message).toMatch(/cannot send payments/)
     expect(mocks.canSend).toHaveBeenCalledWith({
       walletId: WALLET_ID,
+      userId: USER_ID,
       config: CONFIG
     })
     expect(prismaMock.mcpPayment.create).not.toHaveBeenCalled()
@@ -1744,6 +1745,10 @@ describe('wallet_list_payments', () => {
       take: 5
     })
     expect(mocks.reconcile).toHaveBeenCalledWith(CONNECTION, stale.paymentHash)
+    expect(prismaMock.remoteWallet.findUnique).toHaveBeenCalledWith({
+      where: { id: WALLET_ID },
+      select: { id: true, userId: true, type: true, config: true }
+    })
     expect(updates()[0]).toMatchObject({
       where: { id: 'pay-stale' },
       data: { status: 'FAILED', error: 'LOOKUP_FAILED' }
