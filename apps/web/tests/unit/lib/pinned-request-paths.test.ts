@@ -13,6 +13,14 @@ vi.mock('node:dns/promises', async importOriginal => {
     default: { ...actual, lookup: lookupMock }
   }
 })
+vi.mock('node:http', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:http')>()
+  return {
+    ...actual,
+    request: requestMock,
+    default: { ...actual, request: requestMock }
+  }
+})
 vi.mock('node:https', async importOriginal => {
   const actual = await importOriginal<typeof import('node:https')>()
   return {
@@ -73,6 +81,22 @@ function answer(
   )
 }
 
+/** The socket fails before any response arrives. */
+function socketError() {
+  requestMock.mockImplementation(() => {
+    let onError: (error: Error) => void = () => {}
+    return {
+      once(event: string, handler: (error: Error) => void) {
+        if (event === 'error') onError = handler
+        return this
+      },
+      end() {
+        onError(new Error('ECONNRESET'))
+      }
+    }
+  })
+}
+
 /** `public.example` is on the internet, `internal.example` is not. */
 function resolveByName() {
   lookupMock.mockImplementation(async (hostname: string) =>
@@ -123,6 +147,49 @@ describe('pinnedRequest', () => {
       )
     )
     expect(pinned).toBe('93.184.216.34')
+  })
+
+  it('cuts a response off at the size limit', async () => {
+    requestMock.mockImplementation(
+      (_url: unknown, _opts: unknown, onResponse: (res: unknown) => void) => ({
+        once() {
+          return this
+        },
+        end() {
+          let onError: (error: Error) => void = () => {}
+          const res = {
+            statusCode: 200,
+            headers: {},
+            destroy: (error: Error) => onError(error),
+            on(event: string, handler: (chunk: string) => void) {
+              // A string chunk, as a stream with an encoding set would send.
+              if (event === 'data')
+                queueMicrotask(() => handler('x'.repeat(17)))
+              return res
+            },
+            once(event: string, handler: (error: Error) => void) {
+              if (event === 'error') onError = handler
+              return res
+            }
+          }
+          onResponse(res)
+        }
+      })
+    )
+
+    await expect(
+      pinnedRequest(
+        new URL('http://public.example/x'),
+        { address: '93.184.216.34', family: 4 },
+        {
+          method: 'GET',
+          headers: {},
+          timeoutMs: 1000,
+          maxBytes: 16,
+          label: 'Peer'
+        }
+      )
+    ).rejects.toThrow('Peer response is too large')
   })
 })
 
@@ -218,6 +285,15 @@ describe('voucher delivery', () => {
     expect(requestMock).toHaveBeenCalledTimes(1)
   })
 
+  it('reports a recipient that cannot be reached', async () => {
+    resolveByName()
+    socketError()
+
+    await expect(
+      deliverVoucher({ ...input, address: 'alice@public.example' })
+    ).rejects.toThrow('Could not reach the recipient')
+  })
+
   it('gives up on a DNS lookup that never answers', async () => {
     vi.useFakeTimers()
     lookupMock.mockReturnValue(new Promise(() => {}))
@@ -270,6 +346,26 @@ describe('coupon service', () => {
     ).rejects.toThrow('Coupon service responded 302')
     expect(requestMock).toHaveBeenCalledTimes(2)
     expect(lookupMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a service that cannot be reached, or that answers something other than JSON', async () => {
+    resolveByName()
+    const status = () =>
+      fetchVoucherStatus({
+        claimUrl: 'https://public.example/claim',
+        nonce: 'nonce'
+      })
+
+    socketError()
+    await expect(status()).rejects.toThrow('Could not reach the coupon service')
+
+    answer({ status: 200, body: '<html>' })
+    await expect(status()).rejects.toThrow(
+      'Coupon service returned invalid JSON'
+    )
+
+    answer({ status: 200, body: '{}' })
+    await expect(status()).resolves.toMatchObject({ status: null })
   })
 
   it('gives up on a DNS lookup that never answers', async () => {
