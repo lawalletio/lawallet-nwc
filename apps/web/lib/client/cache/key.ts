@@ -47,6 +47,3 @@ export function nwcCacheKey(nwcString: string): string {
 export function clearNwcCacheKeyMemo(): void {
   cache.clear()
 }
-
-/** Test-only alias retained for existing cache-isolation tests. */
-export const __resetNwcCacheKeyMemoForTests = clearNwcCacheKeyMemo
