@@ -119,32 +119,9 @@ export async function checkRequestLimits(
     return
   }
 
-  // No Content-Length: if there's a body, read and check
-  if (request.body) {
-    const clone = request.clone()
-    const buffer = await clone.arrayBuffer()
-    const actualSize = buffer.byteLength
-
-    if (actualSize > maxBodySize) {
-      logger.warn(
-        {
-          actualSize,
-          maxBodySize,
-          method,
-          url: request.url
-        },
-        'request.body_too_large'
-      )
-      throw new PayloadTooLargeError(
-        `Request body too large. Maximum size is ${formatBytes(maxBodySize)}.`,
-        {
-          maxBodySize,
-          actualSize,
-          maxBodySizeHuman: formatBytes(maxBodySize)
-        }
-      )
-    }
-  }
+  // No Content-Length: read a copy, stopping at the first byte over the limit
+  // so an oversized chunked body is never buffered whole.
+  if (request.body) await readRawBodyWithLimit(request.clone(), maxBodySize)
 }
 
 /**
@@ -210,7 +187,9 @@ export async function readRawBodyWithLimit(
       result += decoder.decode(value, { stream: true })
     }
   } finally {
-    await reader.cancel().catch(() => {})
+    // Not awaited: on a clone, cancel settles only once the original is
+    // cancelled too, which a rejected request never does.
+    void reader.cancel().catch(() => {})
   }
   result += decoder.decode()
   return result
