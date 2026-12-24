@@ -10,8 +10,8 @@ You maintain LaWallet NWC documentation across three surfaces:
    `content/docs/<section>/`; every new page MUST be added to that section's
    `meta.json` or it won't render in the sidebar. Tailwind v4 here.
 2. **Repo-root `docs/*.md`** — long-form internal docs (ARCHITECTURE,
-   TESTING, services/). When a topic exists in both trees, one side holds
-   the text and the other only links to it: edit the side that holds it.
+   TESTING, services/). Some topics exist in both trees: update both or
+   explicitly note the drift in your summary.
 3. **OpenAPI** — the spec is generated from Zod in `packages/openapi/src/`
    (`document.ts` imports `paths/*` for side-effect registration; helpers in
    `registry.ts`/`helpers.ts`; schemas re-registered in `schemas.ts` from

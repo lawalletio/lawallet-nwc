@@ -14,8 +14,8 @@ LaWallet NWC is an open-source Lightning Address platform with Nostr Wallet
 Connect. Communities give members lightning addresses, integrated wallets and
 Nostr identity on custom domains, on a progressive self-custody model.
 
-**Status**: released and versioned (v2.x; every release has notes in
-`docs/changelogs/`). Funded by an OpenSats grant, Dec 2025–September 2026.
+**Status**: Pre-alpha (OpenSats grant, Dec 2025–September 2026). Releases are
+versioned (v2.x) and each has notes in `docs/changelogs/`.
 
 ## 2. Monorepo map
 
@@ -33,6 +33,11 @@ packages/
   openapi/      Zod → OpenAPI 3.1 document generation
 ```
 
+Courtesy NWC wallets are minted by an external LNCurl server (the
+`lncurl_server_url` setting, `apps/web/lib/wallet/lncurl-wallet.ts`); no proxy
+is vendored here. `docs/services/NWC-PROXY.md` describes a service that is not
+built.
+
 ## 3. Environment
 
 - **Node v24.22.1** (`.nvmrc`) and **pnpm 11.26.0** (`packageManager`). A shell
@@ -44,6 +49,9 @@ packages/
   To work on something in parallel: create or enter a worktree →
   `pnpm start:dev-server` → the printed URL is that worktree's own port.
   Re-runs never wipe data; `pnpm dev:db:reset` does, on purpose.
+- **Required env** (`apps/web/.env.example` lists every option):
+  `DATABASE_URL` and `JWT_SECRET`, which must be at least 32 characters or the
+  app refuses to start.
 - **The dev database may be in use by a person.** Never write `Settings` rows
   and never reset the database to make a check pass; stub the call instead.
 
@@ -65,7 +73,7 @@ One test file or one test name (web):
 
 ```bash
 pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
-pnpm --filter @lawallet-nwc/web exec vitest run -t "validates NIP-98"
+pnpm --filter @lawallet-nwc/web exec vitest run -t "encodes userId in the payload"
 ```
 
 Do not use `pnpm … test -- <file>`: pnpm hands the `--` on to Vitest, which
@@ -202,8 +210,8 @@ Never trade one of these for a green test.
   `meta.json`.
 - `docs/*.md` and `docs/services/*.md` are the contributor reference:
   architecture, testing, releasing, service contracts.
-- When a topic appears in both trees, one side holds the text and the other
-  only links to it. Do not maintain two copies.
+- Some topics exist in both trees with their own text. When you change one,
+  update the other or name the drift in the PR.
 - `docs/changelogs/` holds the release notes (see section 6).
 - The API reference is generated from the OpenAPI document; do not hand-write
   it.
@@ -228,5 +236,7 @@ checklist. `.claude/commands/<name>.md` are the repeatable procedures.
 | Benchmarks, release             |                        | `perf`, `release`                    |
 
 Reference skills live in `.agents/skills/<name>/SKILL.md` (Next.js, Vitest,
-Prisma, shadcn, Tailwind v4, Node backend patterns, SEO, accessibility). Read
+Prisma, shadcn, Tailwind v4, Node backend patterns, SEO, accessibility; the
+`shadcn` one runs the shadcn CLI from npm, so it is not linked into
+`.claude/skills/`). Read
 the one that matches the task before starting.

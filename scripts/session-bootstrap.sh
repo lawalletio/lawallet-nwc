@@ -15,7 +15,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # for this script, and (through CLAUDE_ENV_FILE) for every shell command of the
 # session. A shell that starts on an older Node otherwise fails in ways that
 # look like code errors.
-node_version="$(tr -d '[:space:]' <"$root/.nvmrc")"
+node_version="$(tr -d '[:space:]' 2>/dev/null <"$root/.nvmrc" || true)"
 node_bin="${NVM_DIR:-$HOME/.nvm}/versions/node/v${node_version#v}/bin"
 if [[ -x "$node_bin/node" ]]; then
   export PATH="$node_bin:$PATH"

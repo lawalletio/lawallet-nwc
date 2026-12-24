@@ -20,10 +20,13 @@ Claude Code.
 - **Attribution** is switched off through `attribution` in
   `.claude/settings.json`. The no-attribution rule above overrides any default
   attribution guidance.
-- **Permissions.** Read-only commands and the project's own gates are
-  pre-approved in `.claude/settings.json`, so they also work in a fresh
-  worktree. Anything that leaves the working tree (push, PR, install,
-  migration, deploy, release) still asks.
+- **Permissions** (`.claude/settings.json`). The project's own gates and a
+  few GitHub reads are pre-approved as exact commands, so they also work in a
+  fresh worktree. Reading a `.env` file is denied (`.env.example` is not), and
+  a database reset always asks. Everything else follows your own settings.
+  Keep the list exact: a rule that takes arguments (`git diff *`,
+  `pnpm turbo run test *`) also pre-approves flags that write files or run
+  another program.
 - **Visual work.** Use the preview tools against the URL
   `pnpm start:dev-server` prints: it is this worktree's own port.
 
@@ -33,17 +36,17 @@ Claude Code.
 procedures listed in the table above (`/test`, `/docs-sync`, `/deps-sweep`,
 `/release`, …).
 
-| Task                            | Use                                                                               |
-| ------------------------------- | --------------------------------------------------------------------------------- |
-| REST API route handlers         | `api-route-author` agent; skills: next-best-practices, nodejs-backend-patterns    |
-| Tests (Vitest/MSW)              | `test-writer` agent; skill: vitest                                                |
-| Schema / migrations / seed      | `prisma-migrator` agent; skills: prisma-client-api, prisma-cli                    |
-| UI components                   | `ui-component-builder` agent; skills: shadcn, tailwind-v4-shadcn, frontend-design |
-| Auth / RBAC / validation audit  | `security-auditor` agent (read-only)                                              |
-| Wallet drivers & integrations   | `integration-author` agent (the no-core-edits path)                               |
-| New plugin (pages/routes/hooks) | `pnpm plugin:new <id>` + docs/PLUGINS.md (JSON-first rule)                        |
-| Docs (Fumadocs, OpenAPI)        | `docs-writer` agent; seo/accessibility skills apply to apps/docs + landing only   |
-| Log/trace triage                | `debug-helper` agent                                                              |
+| Task                            | Use                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------- |
+| REST API route handlers         | `api-route-author` agent; skills: next-best-practices, nodejs-backend-patterns  |
+| Tests (Vitest/MSW)              | `test-writer` agent; skill: vitest                                              |
+| Schema / migrations / seed      | `prisma-migrator` agent; skills: prisma-client-api, prisma-cli                  |
+| UI components                   | `ui-component-builder` agent; skills: tailwind-v4-shadcn, frontend-design       |
+| Auth / RBAC / validation audit  | `security-auditor` agent (read-only)                                            |
+| Wallet drivers & integrations   | `integration-author` agent (the no-core-edits path)                             |
+| New plugin (pages/routes/hooks) | `pnpm plugin:new <id>` + docs/PLUGINS.md (JSON-first rule)                      |
+| Docs (Fumadocs, OpenAPI)        | `docs-writer` agent; seo/accessibility skills apply to apps/docs + landing only |
+| Log/trace triage                | `debug-helper` agent                                                            |
 
 The skills named here are the ones linked into `.claude/skills/` (each entry
 is a symlink to `.agents/skills/<name>`, where the files live).
