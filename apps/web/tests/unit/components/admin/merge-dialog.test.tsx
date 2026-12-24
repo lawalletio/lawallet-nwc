@@ -63,12 +63,15 @@ vi.mock('sonner', () => ({
 // real form's behaviour of swallowing handler rejections into its own toast.
 vi.mock('@/components/shared/nostr-connect-form', () => ({
   NostrConnectForm: ({
-    handleSigner
+    handleSigner,
+    persistSecret = false
   }: {
     handleSigner: (signer: unknown, method: string) => Promise<void>
+    persistSecret?: boolean
   }) => (
     <button
       type="button"
+      data-persist-secret={persistSecret}
       onClick={() =>
         void handleSigner({ fake: 'signer' }, 'nsec').catch(() => {})
       }
@@ -245,6 +248,10 @@ describe('MergeDialog', () => {
     })
     const { onOpenChange } = renderDialog()
 
+    // Proving a key is not a sign-in: the form is not asked for the secret.
+    expect(
+      screen.getByRole('button', { name: 'mock-nostr-prove' })
+    ).toHaveAttribute('data-persist-secret', 'false')
     await user.click(screen.getByRole('button', { name: 'mock-nostr-prove' }))
 
     await waitFor(() =>
