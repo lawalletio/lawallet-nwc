@@ -148,8 +148,7 @@ describe.skipIf(!runDatabaseTests)('OAuth grants against PostgreSQL', () => {
 
     const { code, exchange } = await authorize(client.client_id, {
       scopes: ['read', 'write', 'spend'],
-      spendLimitSats: 5000,
-      walletIds: null
+      spendLimitSats: 5000
     })
     const tokens = await exchange()
 
