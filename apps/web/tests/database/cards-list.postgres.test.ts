@@ -29,18 +29,34 @@ vi.mock('@/lib/auth/unified-auth', () => ({
 /** Marks this run's rows: the table is shared with the other tier tests. */
 const tag = `clist${randomUUID().replace(/-/g, '').slice(0, 12)}`
 const cardId = (n: number) => `${tag}-card-${n}`
+/** Matches the five cards of `beforeAll` and none a test adds. */
+const five = `${tag}-card-`
 const designA = `${tag}-design-a`
 const designB = `${tag}-design-b`
 const alice = `${tag}-user-alice`
 const bob = `${tag}-user-bob`
 
 type Row = { id: string; masterCardId: string | null; username?: string }
+type Page = { items: Row[]; nextCursor: string | null }
 
-async function get(path: string) {
+async function get(path: string, status = 200) {
   const { GET } = await import('@/app/api/cards/route')
   const res = await GET(new Request(`http://localhost${path}`))
-  expect(res.status).toBe(200)
+  expect(res.status).toBe(status)
   return res.json()
+}
+
+/** Six cards of their own, newest first, so a test can change one freely. */
+async function sixCards(mark: string) {
+  const ids = [1, 2, 3, 4, 5, 6].map(n => `${mark}${n}`)
+  await mocks.db.card.createMany({
+    data: ids.map((id, i) => ({
+      id,
+      designId: designA,
+      createdAt: new Date(Date.UTC(2025, 0, 6 - i))
+    }))
+  })
+  return ids
 }
 
 describe.skipIf(!runDatabaseTests)('GET /api/cards against PostgreSQL', () => {
@@ -98,7 +114,7 @@ describe.skipIf(!runDatabaseTests)('GET /api/cards against PostgreSQL', () => {
     let cursor: string | null = null
     for (let page = 0; page < 5; page++) {
       const body: { items: Row[]; nextCursor: string | null } = await get(
-        `/api/cards?limit=2&q=${tag}${cursor ? `&cursor=${cursor}` : ''}`
+        `/api/cards?limit=2&q=${five}${cursor ? `&cursor=${cursor}` : ''}`
       )
       expect(body.items.length).toBeLessThanOrEqual(2)
       seen.push(...body.items)
@@ -127,7 +143,7 @@ describe.skipIf(!runDatabaseTests)('GET /api/cards against PostgreSQL', () => {
   })
 
   it('returns the same rows unpaged', async () => {
-    const all: Row[] = await get(`/api/cards?q=${tag}`)
+    const all: Row[] = await get(`/api/cards?q=${five}`)
     expect(all.map(card => [card.id, card.masterCardId])).toEqual([
       [cardId(1), null],
       [cardId(0), cardId(3)],
@@ -152,5 +168,58 @@ describe.skipIf(!runDatabaseTests)('GET /api/cards against PostgreSQL', () => {
       items: [{ id: cardId(4) }],
       nextCursor: null
     })
+  })
+
+  it('carries on when the cursor row was deleted between two pages', async () => {
+    const mark = `${tag}-del-`
+    const [c1, c2, c3, c4, c5, c6] = await sixCards(mark)
+    const page = (cursor?: string | null): Promise<Page> =>
+      get(`/api/cards?limit=2&q=${mark}${cursor ? `&cursor=${cursor}` : ''}`)
+
+    const first = await page()
+    expect(first.items.map(c => c.id)).toEqual([c1, c2])
+    await mocks.db.card.delete({ where: { id: c2 } })
+
+    const second = await page(first.nextCursor)
+    expect(second.items.map(c => c.id)).toEqual([c3, c4])
+    const third = await page(second.nextCursor)
+    expect(third.items.map(c => c.id)).toEqual([c5, c6])
+    expect(third.nextCursor).toBeNull()
+  })
+
+  it('skips nothing when the cursor row stops matching the filter', async () => {
+    const mark = `${tag}-use-`
+    const [c1, c2, c3, c4] = await sixCards(mark)
+    const path = `/api/cards?limit=2&used=false&q=${mark}`
+
+    const first: Page = await get(path)
+    expect(first.items.map(c => c.id)).toEqual([c1, c2])
+    // The second card is tapped: it is no longer an unused one.
+    await mocks.db.card.update({
+      where: { id: c2 },
+      data: { lastUsedAt: new Date() }
+    })
+
+    const second: Page = await get(`${path}&cursor=${first.nextCursor}`)
+    expect(second.items.map(c => c.id)).toEqual([c3, c4])
+  })
+
+  it('matches the search literally: `_` is not a wildcard', async () => {
+    const [literal, lookalike] = [`${tag}-a_1`, `${tag}-ax1`]
+    await mocks.db.card.createMany({
+      data: [literal, lookalike].map(id => ({ id, designId: designA }))
+    })
+
+    const found: Row[] = await get(`/api/cards?q=${literal}`)
+    expect(found.map(c => c.id)).toEqual([literal])
+  })
+
+  it('answers 400, not an empty page, to a cursor it did not issue', async () => {
+    const usersCursor = Buffer.from(
+      JSON.stringify(['users', new Date(), cardId(0)])
+    ).toString('base64url')
+    await get(`/api/cards?limit=2&cursor=${usersCursor}`, 400)
+    await get(`/api/cards?limit=2&cursor=${cardId(0)}`, 400)
+    await get(`/api/cards?limit=2&q=a%00b`, 400)
   })
 })

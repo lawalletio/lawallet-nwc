@@ -12,6 +12,14 @@ import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
+import { defineKeyset, escapeLike } from '@/lib/validation/keyset'
+import type { Prisma } from '@/lib/generated/prisma'
+
+// `id` breaks ties so a page boundary never repeats or skips a row.
+const keyset = defineKeyset('cards', [
+  { field: 'createdAt', dir: 'desc', type: 'date' },
+  { field: 'id', dir: 'desc', type: 'string' }
+])
 
 interface CardFilters {
   paired?: boolean
@@ -24,13 +32,14 @@ interface CardFilters {
  * Without `limit` the whole list comes back as an array (the original
  * contract, kept for existing clients). With `limit` it is one keyset page,
  * `{ items, nextCursor }`. `paired`, `used`, `designId` and `q` filter either
- * shape.
+ * shape; `q` is matched literally.
  */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticateWithPermission(request, Permission.CARDS_READ)
 
   const query = validateQuery(request.url, cardListQuerySchema)
-  const { limit, cursor, q, designId } = query
+  const { limit, cursor, designId } = query
+  const page = keyset.page<Prisma.CardWhereInput>({ limit, cursor })
 
   // Parse filters from query params
   const filters: CardFilters = {
@@ -39,7 +48,7 @@ export const GET = withErrorHandling(async (request: Request) => {
   }
 
   // Build where clause based on filters
-  const where: any = {}
+  const where: Prisma.CardWhereInput = {}
 
   // "Paired" === the card has an owner (`userId`). `otc` is unrelated — every
   // card is minted with one — so it must not drive this filter.
@@ -63,16 +72,17 @@ export const GET = withErrorHandling(async (request: Request) => {
 
   // What the admin table matches: card id, owner pubkey, owner's primary
   // lightning address.
-  if (q) {
+  const contains = query.q && escapeLike(query.q)
+  if (contains) {
     where.OR = [
-      { id: { contains: q, mode: 'insensitive' } },
-      { user: { pubkey: { contains: q, mode: 'insensitive' } } },
+      { id: { contains, mode: 'insensitive' } },
+      { user: { pubkey: { contains, mode: 'insensitive' } } },
       {
         user: {
           lightningAddresses: {
             some: {
               isPrimary: true,
-              username: { contains: q, mode: 'insensitive' }
+              username: { contains, mode: 'insensitive' }
             }
           }
         }
@@ -93,7 +103,7 @@ export const GET = withErrorHandling(async (request: Request) => {
 
   const [rows, allMasters] = await Promise.all([
     prisma.card.findMany({
-      where,
+      where: page.after ? { AND: [where, page.after] } : where,
       select: {
         id: true,
         createdAt: true,
@@ -134,16 +144,16 @@ export const GET = withErrorHandling(async (request: Request) => {
           }
         }
       },
-      // `id` breaks ties so a page boundary never repeats or skips a row.
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      ...(limit ? { take: limit + 1 } : {}),
-      ...(limit && cursor ? { cursor: { id: cursor }, skip: 1 } : {})
+      orderBy: page.orderBy,
+      take: page.take
     }),
     // Unpaged: every master, independent of the list read, so both share one
     // round-trip. Paged: only the page's holders, once the page is known.
     limit ? null : findMasters({ not: null })
   ])
-  const cards = limit ? rows.slice(0, limit) : rows
+  const { items: cards, nextCursor } = limit
+    ? keyset.cut(rows, limit)
+    : { items: rows, nextCursor: null }
   const holderIds = [...new Set(cards.flatMap(card => card.userId ?? []))]
   const masterCards =
     allMasters ?? (holderIds.length ? await findMasters({ in: holderIds }) : [])
@@ -178,10 +188,7 @@ export const GET = withErrorHandling(async (request: Request) => {
 
   if (!limit) return NextResponse.json(transformedCards)
 
-  return NextResponse.json({
-    items: transformedCards,
-    nextCursor: rows.length > limit ? cards[cards.length - 1].id : null
-  })
+  return NextResponse.json({ items: transformedCards, nextCursor })
 })
 
 export const POST = withErrorHandling(async (request: Request) => {

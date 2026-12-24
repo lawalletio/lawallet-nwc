@@ -7,6 +7,7 @@ import {
   createNtag424Fixture
 } from '@/tests/helpers/fixtures'
 import { AuthorizationError } from '@/types/server/errors'
+import { getOpenApiDocument } from '@lawallet-nwc/openapi'
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
@@ -153,10 +154,14 @@ describe('GET /api/cards', () => {
 })
 
 describe('GET /api/cards paging', () => {
+  const createdAt = new Date('2026-01-02T03:04:05.000Z')
+  const cursorFor = (list: string, id: string) =>
+    Buffer.from(JSON.stringify([list, createdAt, id])).toString('base64url')
+
   function row(id: string, userId: string | null = null) {
     return {
       id,
-      createdAt: new Date('2026-01-02T03:04:05.000Z'),
+      createdAt,
       title: null,
       lastUsedAt: null,
       username: null,
@@ -228,7 +233,8 @@ describe('GET /api/cards paging', () => {
       ['c1', 'c2'],
       ['c2', 'c2']
     ])
-    expect(body.nextCursor).toBe('c2')
+    // Opaque: the last row's whole sort key, tagged with the list it is for.
+    expect(body.nextCursor).toBe(cursorFor('cards', 'c2'))
     // Masters only for the holders on the page: u3 belongs to the look-ahead
     // row, which is not part of it.
     expect(masterArgs().where).toEqual({
@@ -261,13 +267,52 @@ describe('GET /api/cards paging', () => {
     ] as any)
 
     const body = await assertResponse(
-      await GET(createNextRequest('/api/cards?limit=2&cursor=c2')),
+      await GET(
+        createNextRequest(
+          `/api/cards?limit=2&designId=d1&cursor=${cursorFor('cards', 'c2')}`
+        )
+      ),
       200
     )
 
-    expect(listArgs().cursor).toEqual({ id: 'c2' })
-    expect(listArgs().skip).toBe(1)
+    // "Sorts after c2", next to the list's own filter: no row is re-read.
+    expect(listArgs().cursor).toBeUndefined()
+    expect(listArgs().skip).toBeUndefined()
+    expect(listArgs().where).toEqual({
+      AND: [
+        { designId: 'd1' },
+        {
+          OR: [
+            { AND: [{ createdAt: { lt: createdAt } }] },
+            { AND: [{ createdAt }, { id: { lt: 'c2' } }] }
+          ]
+        }
+      ]
+    })
     expect(body).toMatchObject({ items: [{ id: 'c3' }], nextCursor: null })
+  })
+
+  it.each([
+    ['a cursor without a limit', `cursor=${cursorFor('cards', 'c2')}`],
+    ['a cursor of another list', `limit=2&cursor=${cursorFor('users', 'c2')}`],
+    ['a cursor that does not decode', 'limit=2&cursor=c2'],
+    ['a NUL byte in q', 'limit=2&q=a%00b']
+  ])('rejects %s', async (_, qs) => {
+    await assertResponse(await GET(createNextRequest(`/api/cards?${qs}`)), 400)
+    expect(prismaMock.card.findMany).not.toHaveBeenCalled()
+  })
+
+  it('matches q literally: LIKE wildcards are escaped', async () => {
+    vi.mocked(prismaMock.card.findMany).mockResolvedValue([] as any)
+
+    await assertResponse(
+      await GET(createNextRequest('/api/cards?q=a_b%25')),
+      200
+    )
+
+    expect(listArgs().where.OR[0]).toEqual({
+      id: { contains: 'a\\_b\\%', mode: 'insensitive' }
+    })
   })
 
   it('searches id, owner pubkey and primary address, and filters by design, on the server', async () => {
@@ -300,6 +345,35 @@ describe('GET /api/cards paging', () => {
         }
       ]
     })
+  })
+
+  it('returns rows that are what the OpenAPI document says', async () => {
+    const full = {
+      ...row('c1', 'u1'),
+      title: 'Front desk',
+      lastUsedAt: createdAt,
+      otc: 'otc-1',
+      remoteWalletId: 'w1',
+      ntag424: { cid: 'AABBCCDDEE1122', ctr: 3, createdAt },
+      user: { pubkey: 'pk-u1', lightningAddresses: [{ username: 'alice' }] }
+    }
+    vi.mocked(prismaMock.card.findMany)
+      .mockResolvedValueOnce([full, row('c2')] as any)
+      .mockResolvedValueOnce([] as any)
+
+    const [everything, bare] = (await assertResponse(
+      await GET(createNextRequest('/api/cards')),
+      200
+    )) as Record<string, unknown>[]
+
+    const documented = (getOpenApiDocument().paths as any)['/api/cards'].get
+      .responses[200].content['application/json'].schema.anyOf[0].items
+    // Every field a card can carry is documented; a card with none of the
+    // optional ones still has all the required ones.
+    expect(Object.keys(documented.properties).sort()).toEqual(
+      Object.keys(everything).sort()
+    )
+    expect([...documented.required].sort()).toEqual(Object.keys(bare).sort())
   })
 
   it.each(['0', '101', 'abc'])('rejects limit=%s', async limit => {

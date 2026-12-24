@@ -52,6 +52,64 @@ const cardSchema = z
     description: 'Card resource as returned by /api/cards endpoints.'
   })
 
+// One row of GET /api/cards, as its route builds it. Optional fields are left
+// out of the row (not sent as null) when the card has no value for them.
+const cardListRowSchema = z
+  .object({
+    id: z.string(),
+    design: z.object({
+      id: z.string(),
+      imageUrl: z.string(),
+      description: z.string(),
+      createdAt: z.string().datetime()
+    }),
+    ntag424: z
+      .object({
+        cid: z.string(),
+        ctr: z.number().int(),
+        createdAt: z.string().datetime()
+      })
+      .optional()
+      .openapi({ description: 'Chip UID and tap counter; never the keys.' }),
+    createdAt: z.string().datetime(),
+    title: z.string().optional(),
+    lastUsedAt: z.string().datetime().optional(),
+    pubkey: z
+      .string()
+      .optional()
+      .openapi({ description: 'Owner pubkey; absent on an unpaired card.' }),
+    username: z.string().optional().openapi({
+      description: 'Owner’s primary lightning address, when they have one.'
+    }),
+    otc: z.string().optional(),
+    remoteWalletId: z.string().nullable().openapi({
+      description: 'Wallet the card spends from; null when unbound.'
+    }),
+    kind: z.enum(['SIMPLE', 'MASTER']).openapi({
+      description:
+        'MASTER designates the holder’s account-recovery card. At most ' +
+        'one per holder.'
+    }),
+    masterCardId: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'Id of the holder’s current MASTER card — this card’s own id when ' +
+          'it holds the designation, a sibling’s when another does, null ' +
+          'when the holder has none or the card is unpaired.'
+      }),
+    blocked: z.boolean().openapi({
+      description:
+        'True once the card’s reset (wipe) keys were exported — ' +
+        'decommissioned and pending delete; can no longer be re-used.'
+    }),
+    disabled: z.boolean().openapi({
+      description: 'True while the owner has paused tap-to-pay.'
+    })
+  })
+  .openapi({ description: 'Card as listed by GET /api/cards.' })
+
 registry.registerPath({
   ...withRole('VIEWER'),
   method: 'get',
@@ -62,18 +120,25 @@ registry.registerPath({
   description:
     'Without `limit` the whole list is returned as an array. With `limit` the ' +
     'response is one page, `{ items, nextCursor }`: pass `nextCursor` back as ' +
-    '`cursor` for the next page; `null` means there is none. `q` searches the ' +
-    'card id, the owner pubkey and the owner’s primary lightning address, ' +
-    'case-insensitively. `paired`, `used` and `designId` filter either shape.',
+    '`cursor` for the next page; `null` means there is none. The cursor is ' +
+    'opaque and holds a position in the order (newest first), not a row: the ' +
+    'next page is right whether or not the last row still exists or still ' +
+    'matches the filters. A `cursor` without `limit`, or one this list did ' +
+    'not issue, is a 400. Cards are never reordered, so a walk neither ' +
+    'repeats nor skips a card that exists and matches throughout it; a card ' +
+    'created during it is not shown. `q` searches the card id, the owner ' +
+    'pubkey and the owner’s primary lightning address, case-insensitively ' +
+    'and literally (`%` and `_` are not wildcards). `paired`, `used` and ' +
+    '`designId` filter either shape.',
   security: protectedSecurity,
   request: { query: schemas.CardListQuery },
   responses: {
     200: inlineJsonResponse(
       'Cards: an array, or one page when `limit` is sent.',
       z.union([
-        z.array(cardSchema),
+        z.array(cardListRowSchema),
         z.object({
-          items: z.array(cardSchema),
+          items: z.array(cardListRowSchema),
           nextCursor: z.string().nullable()
         })
       ])
