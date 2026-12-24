@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { AuthorizationError } from '@/types/server/errors'
+import { AuthenticationError, AuthorizationError } from '@/types/server/errors'
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
@@ -25,7 +25,8 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
   RateLimitPresets: { auth: {}, cardScan: {}, sensitive: {}, default: {} }
 }))
 
-vi.mock('@/lib/auth/unified-auth', () => ({
+vi.mock('@/lib/auth/unified-auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/auth/unified-auth')>()),
   authenticateWithPermission: vi.fn()
 }))
 
@@ -39,9 +40,16 @@ import {
   GET as ListTokens
 } from '@/app/api/cards/[id]/activation-tokens/route'
 import { POST as RescueCard } from '@/app/api/cards/[id]/rescue/route'
-import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import {
+  authenticateWithPermission,
+  authHasPermission,
+  type AuthResult
+} from '@/lib/auth/unified-auth'
+import { Permission, Role } from '@/lib/auth/permissions'
+import { logActivity } from '@/lib/activity-log'
 
 const ADMIN_PUBKEY = 'a'.repeat(64)
+const logged = vi.spyOn(logActivity, 'fireAndForget')
 
 beforeEach(() => {
   resetPrismaMock()
@@ -54,6 +62,29 @@ function mockAuth() {
     role: 'OPERATOR' as any,
     method: 'jwt'
   })
+}
+
+/** Lets the caller through only if it really holds the route's permission. */
+function mockCaller(caller: Pick<AuthResult, 'role' | 'scopes'>) {
+  const auth: AuthResult = {
+    pubkey: ADMIN_PUBKEY,
+    method: 'jwt',
+    deviceToken: !!caller.scopes,
+    ...caller
+  }
+  vi.mocked(authenticateWithPermission).mockImplementation(
+    async (_request, permission) => {
+      if (!authHasPermission(auth, permission)) {
+        throw new AuthorizationError('Not authorized')
+      }
+      return auth
+    }
+  )
+}
+
+/** Metadata of every activity entry the request wrote. */
+function loggedMetadata() {
+  return logged.mock.calls.map(([entry]) => entry.metadata)
 }
 
 function mockAuthReject() {
@@ -97,6 +128,7 @@ describe('POST /api/cards/[id]/activation-tokens', () => {
       })
     )
     expect(prismaMock.cardActivationToken.create).toHaveBeenCalled()
+    expect(loggedMetadata()).toEqual([{ cardId: 'card1', qrKind: 'ONE_TIME' }])
   })
 
   it('rejects FOREVER QRs as not yet supported (400)', async () => {
@@ -182,6 +214,72 @@ describe('GET /api/cards/[id]/activation-tokens', () => {
     expect(body[0].qrPayload).toMatch(/\/wallet\/activate\/live\?tag=recover$/)
     expect(body[0]).not.toHaveProperty('purpose')
   })
+
+  it('answers 401 without credentials', async () => {
+    vi.mocked(authenticateWithPermission).mockRejectedValue(
+      new AuthenticationError('Authentication required')
+    )
+
+    const res = await ListTokens(
+      createNextRequest('/api/cards/card1/activation-tokens'),
+      createParamsPromise({ id: 'card1' })
+    )
+
+    expect(res.status).toBe(401)
+    expect(prismaMock.cardActivationToken.findMany).not.toHaveBeenCalled()
+  })
+
+  it('asks only for activation tokens', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
+      id: 'card1'
+    } as any)
+    vi.mocked(prismaMock.cardActivationToken.findMany).mockResolvedValue([])
+
+    await ListTokens(
+      createNextRequest('/api/cards/card1/activation-tokens'),
+      createParamsPromise({ id: 'card1' })
+    )
+
+    expect(prismaMock.cardActivationToken.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { cardId: 'card1', status: 'PENDING', purpose: 'ACTIVATE' }
+      })
+    )
+  })
+
+  it.each([
+    ['ADMIN', { role: Role.ADMIN }, 200],
+    ['OPERATOR', { role: Role.OPERATOR }, 200],
+    ['VIEWER', { role: Role.VIEWER }, 403],
+    ['USER', { role: Role.USER }, 403],
+    [
+      'a device token with cards:write',
+      { role: Role.USER, scopes: [Permission.CARDS_WRITE] },
+      200
+    ],
+    [
+      'an admin device token with only cards:read',
+      { role: Role.ADMIN, scopes: [Permission.CARDS_READ] },
+      403
+    ]
+  ])('answers %s with the right status', async (_name, caller, status) => {
+    mockCaller(caller)
+    vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
+      id: 'card1'
+    } as any)
+    vi.mocked(prismaMock.cardActivationToken.findMany).mockResolvedValue([])
+
+    const res = await ListTokens(
+      createNextRequest('/api/cards/card1/activation-tokens'),
+      createParamsPromise({ id: 'card1' })
+    )
+
+    expect(res.status).toBe(status)
+    expect(prismaMock.cardActivationToken.findMany).toHaveBeenCalledTimes(
+      status === 200 ? 1 : 0
+    )
+  })
 })
 
 describe('POST /api/cards/[id]/rescue', () => {
@@ -221,6 +319,7 @@ describe('POST /api/cards/[id]/rescue', () => {
         }
       })
     )
+    expect(loggedMetadata()).toEqual([{ cardId: 'card1' }])
   })
 
   it('returns 404 when the card does not exist', async () => {

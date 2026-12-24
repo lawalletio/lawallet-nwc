@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildPublicHost,
   buildPublicUrl,
+  isLanHostname,
   isLocalHost,
   parseEndpoint,
   platformOrigins,
@@ -133,5 +134,24 @@ describe('parseEndpoint', () => {
       protocol: 'https:',
       host: 'example.com'
     })
+  })
+})
+
+describe('isLocalHost and isLanHostname', () => {
+  it.each([
+    ['localhost', true, true],
+    ['app.localhost', true, true],
+    ['127.0.0.1', true, true],
+    ['127.0.0.1:3000', true, true],
+    ['umbrel.local', false, true],
+    ['192.168.1.10', false, true],
+    ['example.com', false, false],
+    // Public names that start like a local address.
+    ['127.example.com', false, false],
+    ['127.0.0.1.example.com', false, false],
+    ['192.168.1.10.example.com', false, false]
+  ])('%s is this machine: %s, on the local network: %s', (host, self, lan) => {
+    expect(isLocalHost(host)).toBe(self)
+    expect(isLanHostname(host)).toBe(lan)
   })
 })

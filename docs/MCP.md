@@ -66,7 +66,8 @@ address in your browser's address bar.
   instance endpoint**) to the instance's public URL, exactly as clients reach
   it: scheme, host and port. The MCP URL, the OAuth issuer and metadata, and
   every access token are derived from it.
-  - When `endpoint` is unset, each request's `Host` header is used instead,
+  - When `endpoint` is unset, `PUBLIC_URL` is used. With neither set, each
+    request's `Host` header is used instead,
     with `https://` unless the host is `localhost`. That works for an instance
     served under a single hostname, but set the value explicitly.
   - For an instance served over plain HTTP on a local network (other than
@@ -586,7 +587,9 @@ A token in a configuration file is a credential:
   carries admin powers. Prefer OAuth: its access is scoped, revocable, and
   refreshes itself.
 - Session JWTs cannot be revoked before they expire (only
-  rotating `JWT_SECRET` ends them all). Use the shortest workable lifetime.
+  rotating `JWT_SECRET` ends them all, and that also destroys any email-login
+  key sealed while `KEY_VAULT_SECRET` was unset). Use the shortest workable
+  lifetime.
 - Keep tokens out of shared or committed configuration: reference an
   environment variable (`${LAWALLET_MCP_TOKEN}` in Claude Code's `.mcp.json`,
   `${env:LAWALLET_MCP_TOKEN}` in Cursor's `mcp.json`).
@@ -803,12 +806,12 @@ elsewhere.
 
 ### Payment status
 
-| Status      | Meaning                                                                                                                                                                                                                                                                   | Daily limit | What the agent must do                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
-| `SUCCEEDED` | Paid. The result includes `preimage` (proof of payment, only to the connection that paid) and `feesPaidSats`.                                                                                                                                                             | Charged     | Nothing. Repeating returns the stored result.                                                         |
-| `FAILED`    | The wallet refused the payment before sending anything (`INSUFFICIENT_BALANCE`, `QUOTA_EXCEEDED`, `RESTRICTED`, `UNAUTHORIZED`, `NOT_IMPLEMENTED` or `RATE_LIMITED`), or a later lookup proved it failed. No funds left. Returned as an error result with the error code. | Released    | Fix the cause (for example the balance). Calling again retries the payment.                           |
-| `PENDING`   | Another call is paying this invoice right now.                                                                                                                                                                                                                            | Charged     | Do not retry. Check `wallet_list_payments` in a few minutes.                                          |
-| `UNKNOWN`   | The outcome could not be confirmed: no answer within 45 seconds, a lost connection, any other wallet rejection (including `PAYMENT_FAILED`, `INTERNAL` or no error code), an unexpected error, or a preimage that does not match. The funds may have left.                | Charged     | Do not retry and do not pay another invoice for the same purpose. Check `wallet_list_payments` later. |
+| Status      | Meaning                                                                                                                                                                                                                                                                                                                         | Daily limit | What the agent must do                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
+| `SUCCEEDED` | Paid. The result includes `preimage` (proof of payment, only to the connection that paid) and `feesPaidSats`.                                                                                                                                                                                                                   | Charged     | Nothing. Repeating returns the stored result.                                                         |
+| `FAILED`    | The wallet refused the payment before sending anything (`INSUFFICIENT_BALANCE`, `QUOTA_EXCEEDED`, `RESTRICTED`, `UNAUTHORIZED`, `NOT_IMPLEMENTED` or `RATE_LIMITED`), no relay of the wallet could be reached (`NOT_SENT`), or a later lookup proved it failed. No funds left. Returned as an error result with the error code. | Released    | Fix the cause (for example the balance). Calling again retries the payment.                           |
+| `PENDING`   | Another call is paying this invoice right now.                                                                                                                                                                                                                                                                                  | Charged     | Do not retry. Check `wallet_list_payments` in a few minutes.                                          |
+| `UNKNOWN`   | The outcome could not be confirmed: no answer within 45 seconds, a lost connection, any other wallet rejection (including `PAYMENT_FAILED`, `INTERNAL` or no error code), an unexpected error, or a preimage that does not match. The funds may have left.                                                                      | Charged     | Do not retry and do not pay another invoice for the same purpose. Check `wallet_list_payments` later. |
 
 The instance re-checks unresolved payments with the wallet — a read-only
 lookup, for payments older than a minute — when the agent calls

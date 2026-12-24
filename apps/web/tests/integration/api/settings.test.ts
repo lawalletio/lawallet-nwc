@@ -12,6 +12,12 @@ vi.mock('node:dns/promises', () => {
   const lookup = async () => [{ address: '93.184.216.34', family: 4 }]
   return { lookup, default: { lookup } }
 })
+// The probe's requests leave on a pinned socket; answer them from `fetch`.
+vi.mock('node:https', async importOriginal =>
+  (await import('@/tests/helpers/https-from-fetch')).httpsFromFetchStub(
+    importOriginal
+  )
+)
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
