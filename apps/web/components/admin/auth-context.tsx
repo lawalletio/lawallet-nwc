@@ -6,6 +6,7 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef
 } from 'react'
@@ -32,6 +33,7 @@ import {
   clearSessionCaches,
   waitForSessionCacheCleanup
 } from '@/lib/client/cache/session-cache'
+import { claimPaymentDestinations } from '@/lib/client/payment-destinations'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { closeAllNwcClients } from '@/lib/client/nwc/nwc-client'
 import { AnalyticsEvent } from '@/lib/analytics/events'
@@ -312,6 +314,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // the same ensureFreshSession() that visibility/pageshow/focus use.
   const ensureFreshSessionRef = useRef<() => Promise<void>>(async () => {})
 
+  // Before paint, so a different account never renders the previous one's
+  // payment destinations.
+  useLayoutEffect(() => {
+    if (state.pubkey) claimPaymentDestinations(state.pubkey)
+  }, [state.pubkey])
+
   // Logout - clear everything
   const logout = useCallback(() => {
     trackEvent(AnalyticsEvent.LOGOUT)
@@ -349,7 +357,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       refreshTimerRef.current = null
     }
     localStorage.removeItem(JWT_STORAGE_KEY)
-    void clearSessionCaches()
+    // The same account is expected back, possibly offline: keep the one store
+    // that exists only on this device.
+    void clearSessionCaches({ keepPaymentDestinations: true })
     signerRef.current = null
     setState({
       status: 'unauthenticated',
