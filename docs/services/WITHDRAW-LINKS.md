@@ -99,7 +99,8 @@ Why that wait: the payee picks the invoice's expiry, so the expiry alone could
 be a one-minute wait. The invoice also carries the final timeout
 (`min_final_cltv_expiry`), the blocks its last hop may take to settle, so the
 wait covers it: 24 hours for up to 96 blocks, 36 for 144, and 72 for 288, the
-most a claim accepts (`MAX_FINAL_CLTV_BLOCKS`). Known requests: 18 (BOLT-11's
+most a claim accepts (`MAX_FINAL_CLTV_BLOCKS`). An invoice that carries the
+field more than once counts with its highest value. Known requests: 18 (BOLT-11's
 default, Core Lightning), 30 (Eclair), 42 (LDK), 80 (LND), 144 (Phoenix), 147
 (Electrum), and about 160 to 180 for a swap service such as Boltz.
 
@@ -126,8 +127,10 @@ tick. These leave the claim PENDING until the wallet says more, or for good:
   so it waits for the wallet to report `failed` again.
 
 It runs lazily from the public preview, the owner list/detail, and repeat
-claims. An atomic `nextReconcileAt` marker throttles it to one lookup per 15
-seconds, however many tabs are polling. The NWC `payment_sent` webhook settles
+claims. An atomic `nextReconcileAt` marker throttles it, however many tabs are
+polling: the next lookup is due 15 seconds after this one stops waiting. The
+marker also tells lookups apart, because the one after an uncertain error does
+not wait its turn: only the last to start may note a failure or release. The NWC `payment_sent` webhook settles
 it immediately when the listener sees the payment.
 
 With the NWC listener enabled, a claim nobody opens again is still resolved:
@@ -176,10 +179,15 @@ goes unnoticed.
   instead of being freed.
 - **A second claim was already paid**: a double payment. Nothing can undo it.
 
-The last two raise `withdraw_link.paid_after_reclaim`: an `ERROR` activity
-entry (with `linkId`, `paymentHash`, `amountSats`, `linkStatus`) and a Sentry
-event. The
-ledger row keeps the preimage either way:
+**A card tried the same invoice.** If a card of the same wallet has an attempt
+at it that may have been paid, the proof settles that attempt. It is recorded on
+the link too, as above, because the link had sent the invoice and must not pay
+again. The exception is a claim released on a pre-flight rejection (`notSent` on
+the ledger row): that one sent nothing, so only the card is settled.
+
+The two double-claim cases above raise `withdraw_link.paid_after_reclaim`: an
+`ERROR` activity entry (with `linkId`, `paymentHash`, `amountSats`,
+`linkStatus`) and a Sentry event. The ledger row keeps the preimage either way:
 `SELECT * FROM "WithdrawLinkAttempt" WHERE preimage IS NOT NULL`.
 
 ### Repeats
