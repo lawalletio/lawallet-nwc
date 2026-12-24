@@ -407,7 +407,7 @@ export function ProxyServiceSection() {
                       )}
                     </TableCell>
                     <TableCell className="text-right">
-                      {!['COMPLETED', 'EXPIRED'].includes(payment.status) && (
+                      {payment.status !== 'COMPLETED' && (
                         <Button
                           size="sm"
                           variant="ghost"

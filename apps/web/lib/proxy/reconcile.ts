@@ -36,8 +36,8 @@ import {
   PROXY_LEASE_MS,
   PROXY_RETRY_INTERVAL_MS
 } from './constants'
+import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
 import { fetchDestinationMetadata, requestDestinationInvoice } from './lnurl'
-import { isDestinationInvoiceAmountAcceptable } from './money'
 import { publishZapReceipt } from './nostr'
 
 type PaymentWithAttempts = ProxyPayment & {
@@ -519,8 +519,19 @@ async function reconcileSourceInvoice(
     connectionString,
     method: 'lookup_invoice',
     params: { payment_hash: payment.invoice.paymentHash }
+  }).catch(error => {
+    // An expired invoice this wallet no longer knows (it dropped it, or the
+    // proxy wallet was replaced) will never settle here. It expires.
+    if (
+      payment.invoice.expiresAt <= new Date() &&
+      error instanceof DriverRemoteError &&
+      error.code === 'NOT_FOUND'
+    ) {
+      return null
+    }
+    throw error
   })
-  if (tx.state !== 'settled') {
+  if (tx?.state !== 'settled') {
     // Always ask NWC first: a source invoice may have settled before expiry
     // while its live webhook was missed or delayed until after the timestamp.
     if (payment.invoice.expiresAt <= new Date()) {
@@ -530,7 +541,11 @@ async function reconcileSourceInvoice(
           data: { status: 'EXPIRED' }
         }),
         prisma.proxyPayment.updateMany({
-          where: { id: payment.id, status: 'PENDING_INBOUND' },
+          where: {
+            id: payment.id,
+            status: 'PENDING_INBOUND',
+            sourcePaidAt: null
+          },
           data: {
             status: 'EXPIRED',
             leaseOwner: null,
@@ -774,10 +789,10 @@ async function finishForwarding(
 ): Promise<boolean> {
   if (
     payment.invoice.status !== 'PAID' ||
-    !isDestinationInvoiceAmountAcceptable(
-      payment.destinationAmountMsats,
-      attempt.amountMsats
-    ) ||
+    // Only the ceiling: this attempt is already paid, and one accepted under a
+    // wider shortfall allowance must still complete.
+    attempt.amountMsats <= BigInt(0) ||
+    attempt.amountMsats > payment.destinationAmountMsats ||
     !attempt.preimage ||
     !preimageMatchesPaymentHash(attempt.preimage, attempt.paymentHash)
   ) {

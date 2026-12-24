@@ -204,7 +204,7 @@ export async function settleInvoiceFromWallet(
       await database.proxyPayment.updateMany({
         where: {
           id: proxyPaymentId,
-          status: { in: ['PENDING_INBOUND', 'BLOCKED'] }
+          status: { in: ['PENDING_INBOUND', 'BLOCKED', 'EXPIRED'] }
         },
         data: { status: 'READY_TO_FORWARD' }
       })

@@ -31,8 +31,9 @@ largest-remainder allocation distributes every millisatoshi deterministically.
 Before requesting a destination invoice, the engine keeps a routing reserve
 of **1% + 1 sat** for that leg; the percentage is rounded up to whole sats.
 The planned reserve, actual routing fee, unused reserve and any overage are
-audited separately. A destination invoice may be up to 10 sats smaller than
-that reduced request, but never larger; that separate shortfall is also
+audited separately. A destination invoice may be up to a tenth smaller than
+that reduced request, with a maximum of 10 sats (dropping only the sub-sat part
+is always fine), but never larger; that separate shortfall is also
 recorded and retained.
 
 Whatever the reserve did not spend on routing is still owed to the destination,
