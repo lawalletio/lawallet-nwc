@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountId } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { getSettings } from '@/lib/settings'
 import type { LncurlWallet } from '@/lib/lncurl'
 import {
@@ -11,7 +10,6 @@ import { toRemoteWalletDto } from '@/lib/remote-wallets/dto'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
   ConflictError,
-  NotFoundError,
   ServiceUnavailableError,
   ValidationError
 } from '@/types/server/errors'
@@ -23,12 +21,6 @@ import { eventBus } from '@/lib/events/event-bus'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
-
-async function resolveUserId(pubkey: string): Promise<string> {
-  const userId = await resolveAccountId(pubkey)
-  if (!userId) throw new NotFoundError('User not found')
-  return userId
-}
 
 /**
  * `POST /api/remote-wallets/lncurl` — provision a fresh LNCurl custodial wallet.
@@ -44,8 +36,7 @@ async function resolveUserId(pubkey: string): Promise<string> {
 export const POST = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
 
-  const auth = await authenticate(request)
-  const userId = await resolveUserId(auth.pubkey)
+  const userId = await requireUserId(request)
 
   const { lncurl_enabled, lncurl_server_url } = await getSettings([
     'lncurl_enabled',
