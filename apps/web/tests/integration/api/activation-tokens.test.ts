@@ -40,8 +40,10 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { createNewUser } from '@/lib/user'
 import { createLncurlRemoteWallet } from '@/lib/wallet/lncurl-wallet'
 import { driverForWallet } from '@/lib/wallet/drivers'
+import { logActivity } from '@/lib/activity-log'
 
 const CLAIMER_PUBKEY = 'b'.repeat(64)
+const logged = vi.spyOn(logActivity, 'fireAndForget')
 
 beforeEach(() => {
   resetPrismaMock()
@@ -236,6 +238,10 @@ describe('POST /api/activation-tokens/[id]/claim', () => {
     )
     // Preview-safe card response — no NTAG keys.
     expect(JSON.stringify(body)).not.toContain('k0')
+    // The activity entry names the card, not the token.
+    const entry = logged.mock.calls[0][0]
+    expect(entry.metadata).toMatchObject({ cardId: 'card1' })
+    expect(JSON.stringify(entry)).not.toContain('tok1')
   })
 
   it('refuses to claim a blocked card and does not burn the token', async () => {
