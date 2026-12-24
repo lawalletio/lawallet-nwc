@@ -4,6 +4,7 @@ import { withSpan } from '@/lib/observability/timing'
 import { logger } from '@/lib/logger'
 import {
   DriverRemoteError,
+  NOT_SENT,
   PaymentOutcomeUnknownError,
   PaymentRejectedError
 } from './errors'
@@ -14,7 +15,11 @@ import {
   ListenerUnavailableError,
   resolveListenerBridge
 } from './listener-transport'
-import { getServerNwcClient, isNip47WalletError } from './nwc-client-cache'
+import {
+  getServerNwcClient,
+  isNip47NetworkError,
+  isNip47WalletError
+} from './nwc-client-cache'
 import type {
   LookupPaymentResult,
   BalanceResult,
@@ -478,6 +483,16 @@ async function executeDirectPayInvoice(
         code: errorCode(err),
         transport: 'DIRECT'
       })
+    }
+    if (await isNip47NetworkError(err)) {
+      throw new PaymentRejectedError(
+        'NWC relay unreachable, nothing was sent',
+        {
+          cause: err,
+          code: NOT_SENT,
+          transport: 'DIRECT'
+        }
+      )
     }
     throw new PaymentOutcomeUnknownError(
       'Direct NWC payment outcome is unknown',

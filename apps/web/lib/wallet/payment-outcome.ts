@@ -1,4 +1,4 @@
-import { PaymentRejectedError } from '@/lib/wallet/drivers/errors'
+import { NOT_SENT, PaymentRejectedError } from '@/lib/wallet/drivers/errors'
 
 export const TIMED_OUT = Symbol('timed out')
 
@@ -27,7 +27,8 @@ export async function withTimeout<T>(
 }
 
 /**
- * NIP-47 errors a wallet returns before any HTLC leaves it. Only these prove a
+ * NIP-47 errors a wallet returns before any HTLC leaves it, and our own
+ * `NOT_SENT` for a wallet that never got the request. Only these prove a
  * payment did not happen. Everything else — PAYMENT_FAILED, INTERNAL, OTHER,
  * a timeout, no code — may come from a wallet that gave up waiting while the
  * payment was still in flight (a payee can hold an HTLC open on purpose), so
@@ -39,7 +40,8 @@ export const PRE_FLIGHT_REJECTIONS: ReadonlySet<string> = new Set([
   'RESTRICTED',
   'UNAUTHORIZED',
   'NOT_IMPLEMENTED',
-  'RATE_LIMITED'
+  'RATE_LIMITED',
+  NOT_SENT
 ])
 
 /** The rejection code when `error` proves nothing was sent, else null. */
