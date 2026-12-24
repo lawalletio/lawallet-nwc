@@ -295,6 +295,13 @@ async function handlePaymentSent(
       preimageMatchesPaymentHash(proxyPreimage, proxyAttempt.paymentHash)
     ) {
       const transitioned = await prisma.$transaction(async tx => {
+        // Payment row before its attempt, the order the owner's destination
+        // change locks them in. Taking the attempt first lets the two wait
+        // on each other until Postgres aborts one.
+        await tx.$queryRaw`
+          SELECT 1 FROM "ProxyPayment"
+           WHERE "id" = ${proxyAttempt.proxyPayment.id} FOR UPDATE
+        `
         const result = await tx.proxyForwardAttempt.updateMany({
           where: {
             id: proxyAttempt.id,
