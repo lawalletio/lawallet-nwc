@@ -30,7 +30,11 @@ export function requestFromFetchStub(
           }
           const incoming = {
             statusCode: res.status ?? (res.ok ? 200 : 500),
-            headers: { location: res.headers?.get('location') ?? undefined },
+            headers: {
+              location: res.headers?.get('location') ?? undefined,
+              'content-encoding':
+                res.headers?.get('content-encoding') ?? undefined
+            },
             on: listen,
             once: listen
           }

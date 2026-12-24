@@ -31,6 +31,8 @@ export function NostrLoginMethods() {
           <NostrConnectForm
             submitLabel={t.submit}
             loadingLabel={t.loading}
+            // The wallet keeps the key so a reload does not ask for it again.
+            persistSecret
             onSuccess={() => router.replace(postAuthPath('/wallet'))}
           />
         </div>
