@@ -352,7 +352,8 @@ async function safeHttpsGet(
  * The outbound client for a host that came from user input. The socket is
  * pinned to `pinned`, the address the caller resolved and checked, so the
  * hostname is never resolved a second time and no socket is reused; redirects
- * are not followed; the response is cut off at `maxBytes`. TLS still validates the original host.
+ * are not followed; the response is cut off at `maxBytes`. TLS still validates
+ * the original host.
  */
 export function pinnedRequest(
   url: URL,
