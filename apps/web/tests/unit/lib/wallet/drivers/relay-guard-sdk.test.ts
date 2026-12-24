@@ -1,4 +1,5 @@
 // @vitest-environment node
+import nodeDns from 'node:dns'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
@@ -30,6 +31,8 @@ vi.mock('node:dns/promises', async importOriginal => {
     async resolve6(): Promise<string[]> {
       throw new Error('ENODATA')
     }
+    getServers = () => ['192.0.2.53']
+    setServers = () => {}
     cancel() {}
   }
   return { ...actual, Resolver, default: { ...actual, Resolver } }
@@ -79,8 +82,10 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+  systemResolvesToLoopback()
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   closeAllServerNwcClients()
   resetRelayGuardForTests()
   vi.unstubAllEnvs()
@@ -103,31 +108,51 @@ const dial = (client: Client, host: string) =>
     .ensureRelay(`ws://${host}:${port}`)
     .catch(() => undefined)
 
-// `localhost` on purpose: the system resolver answers 127.0.0.1, so a socket
-// that resolves the name by itself does reach the server.
+/** Makes the system resolver answer loopback, whatever the name. */
+const systemResolvesToLoopback = () =>
+  vi
+    .spyOn(nodeDns, 'lookup')
+    .mockImplementation(((
+      _host: string,
+      options: { all?: boolean },
+      done: (...args: unknown[]) => void
+    ) =>
+      options.all
+        ? done(null, [{ address: '127.0.0.1', family: 4 }])
+        : done(null, '127.0.0.1', 4)) as never)
+
+// The system resolver leads to the server, so a socket that resolves the name
+// by itself does reach it.
 describe('relay sockets of the real SDK client', () => {
   it('reach the server when private relays are allowed (it is live)', async () => {
     vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'true')
-    await dial(await getServerNwcClient(connection('localhost')), 'localhost')
+    await dial(
+      await getServerNwcClient(connection('relay.example')),
+      'relay.example'
+    )
     expect(upgrades).toBe(1)
   })
 
   it('connect to the address the guard returned, not to one of their own', async () => {
     classifier.loopbackIsPublic = true
     dns.answers = [['127.0.0.1']]
-    // Exists in no DNS: only the guard's answer can lead anywhere.
+    vi.mocked(nodeDns.lookup).mockImplementation(((
+      _host: string,
+      _options: object,
+      done: (error: Error) => void
+    ) => done(new Error('ENOTFOUND'))) as never)
     await dial(
-      await getServerNwcClient(connection('relay.invalid')),
-      'relay.invalid'
+      await getServerNwcClient(connection('relay.example')),
+      'relay.example'
     )
     expect(upgrades).toBe(1)
   })
 
   it('never reach a name that turns private after the check', async () => {
     dns.answers = [['93.184.216.34'], ['127.0.0.1']]
-    const client = await getServerNwcClient(connection('localhost'))
+    const client = await getServerNwcClient(connection('relay.example'))
     resetRelayGuardForTests() // the 30 s a passed check is reused are over
-    await dial(client, 'localhost')
+    await dial(client, 'relay.example')
 
     expect(dns.asked).toBe(2) // the socket asked again
     expect(upgrades).toBe(0)
@@ -136,22 +161,22 @@ describe('relay sockets of the real SDK client', () => {
   it('refuse a name whose first lookup fails and whose second is private', async () => {
     dns.answers = [[], ['127.0.0.1']]
     await expect(
-      getServerNwcClient(connection('localhost'))
+      getServerNwcClient(connection('relay.example'))
     ).rejects.toMatchObject({ reason: 'unresolved' })
     await expect(
-      getServerNwcClient(connection('localhost'))
+      getServerNwcClient(connection('relay.example'))
     ).rejects.toMatchObject({ reason: 'private' })
     expect(upgrades).toBe(0)
   })
 
   it('close a cached client whose relay is private now', async () => {
     dns.answers = [['93.184.216.34'], ['127.0.0.1']]
-    const client = await getServerNwcClient(connection('localhost'))
+    const client = await getServerNwcClient(connection('relay.example'))
     const close = vi.spyOn(client, 'close')
     resetRelayGuardForTests()
 
     await expect(
-      getServerNwcClient(connection('localhost'))
+      getServerNwcClient(connection('relay.example'))
     ).rejects.toMatchObject({ reason: 'private' })
     expect(close).toHaveBeenCalledOnce()
   })

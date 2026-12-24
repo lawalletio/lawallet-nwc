@@ -15,13 +15,16 @@ vi.mock('@getalby/sdk', () => {
   return { NWCClient: FakeNWCClient }
 })
 
-const dns = vi.hoisted(() => ({ asked: 0, cancelled: 0 }))
+const dns = vi.hoisted(() => ({ asked: 0, cancelled: 0, down: false }))
 vi.mock('node:dns/promises', () => {
-  // `slow*` never answers; every other name is public.
+  // `slow*` never answers, `gone*` has no address; every other name is public.
   class Resolver {
     private giveUp: (() => void)[] = []
     resolve4(host: string) {
       dns.asked++
+      if (dns.down || host.startsWith('gone')) {
+        return Promise.reject(new Error('ENOTFOUND'))
+      }
       if (!host.startsWith('slow')) return Promise.resolve(['93.184.216.34'])
       return new Promise((_, reject) =>
         this.giveUp.push(() => reject(new Error('ECANCELLED')))
@@ -30,6 +33,8 @@ vi.mock('node:dns/promises', () => {
     resolve6() {
       return Promise.reject(new Error('ENODATA'))
     }
+    getServers = () => ['192.0.2.53']
+    setServers = () => {}
     cancel() {
       dns.cancelled++
       for (const reject of this.giveUp) reject()
@@ -84,6 +89,7 @@ describe('getServerNwcClient relay check', () => {
     vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
     resetRelayGuardForTests()
     dns.asked = dns.cancelled = 0
+    dns.down = false
   })
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -92,9 +98,10 @@ describe('getServerNwcClient relay check', () => {
 
   it.each([
     'ws://127.0.0.1:7777',
-    'ws://10.0.0.5/admin?reboot=1',
-    'ws://169.254.169.254/latest',
-    'ws://[::1]:7777'
+    'ws://10.0.0.5',
+    'ws://169.254.169.254',
+    'ws://[::1]:7777',
+    'ws://localhost:7777'
   ])('refuses a relay on a private network: %s', async relay => {
     await expect(getServerNwcClient(nwc(relay))).rejects.toThrow(
       'is on a private network'
@@ -128,6 +135,60 @@ describe('getServerNwcClient relay check', () => {
       )
     ).rejects.toThrow('more than 5 relays')
     expect(dns.asked).toBe(0)
+  })
+
+  it('opens a wallet with one relay that does not resolve, not with none that does', async () => {
+    const two = (a: string, b: string) =>
+      `${nwc(a)}&relay=${encodeURIComponent(b)}`
+    const url = two('wss://gone.example', 'wss://relay.example')
+    expect(await getServerNwcClient(url)).toMatchObject({ url })
+    await expect(
+      getServerNwcClient(two('wss://gone.example', 'wss://gone2.example'))
+    ).rejects.toMatchObject({ reason: 'unresolved' })
+    await expect(
+      getServerNwcClient(two('wss://relay.example', 'ws://10.0.0.5'))
+    ).rejects.toMatchObject({ reason: 'private' })
+  })
+
+  it('keeps a wallet working for ten minutes when DNS stops answering', async () => {
+    vi.useFakeTimers()
+    const url = nwc('wss://relay.example')
+    const client = await getServerNwcClient(url)
+    dns.down = true
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
+    expect(await getServerNwcClient(url)).toBe(client)
+    expect(dns.asked).toBe(2) // it did ask again
+
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    await expect(getServerNwcClient(url)).rejects.toMatchObject({
+      reason: 'unresolved'
+    })
+  })
+
+  it('never lets a relay socket go through a proxy from the environment', async () => {
+    await fetch('data:,') // Node installs its dispatcher on first use
+    const installed = (globalThis as unknown as Record<symbol, object>)[
+      Symbol.for('undici.globalDispatcher.1')
+    ]
+    const built: object[] = []
+    Object.defineProperty(installed, 'constructor', {
+      configurable: true,
+      value: class {
+        constructor(options: object) {
+          built.push(options)
+        }
+      }
+    })
+    vi.resetModules()
+    const guard = await import('@/lib/wallet/relay-guard')
+    try {
+      new guard.PublicOnlyWebSocket('ws://relay.example')
+    } catch {
+      // Not a dispatcher a socket can use: only its options matter here.
+    } finally {
+      delete (installed as { constructor?: unknown }).constructor
+    }
+    expect(built).toEqual([expect.objectContaining({ noProxy: '*' })])
   })
 
   it('asks about a relay once for as long as a passed check is reused', async () => {

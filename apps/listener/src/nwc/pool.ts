@@ -285,15 +285,16 @@ export class NwcPool {
   }
 
   /**
-   * True when this service itself refuses the wallet's relays right now. Then
-   * its silence says nothing about whether the wallet is alive.
+   * True when this service does not connect to the wallet's relays right now:
+   * it refuses them, or none of their names resolves. Then its silence says
+   * nothing about whether the wallet is alive.
    */
   async refusesRelays(wallet: DesiredWallet): Promise<boolean> {
     try {
       await this.deps.relayGuard?.check(wallet)
       return false
     } catch (err) {
-      return err instanceof RelayRefusedError && err.isPolicy
+      return err instanceof RelayRefusedError
     }
   }
 

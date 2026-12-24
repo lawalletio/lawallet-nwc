@@ -67,7 +67,15 @@ export interface RemoteWalletBalance {
   /** False when the wallet did not answer (balance then reads 0). */
   reachable?: boolean
   /** This server refuses the wallet's relays; the wallet itself may be fine. */
-  reason?: 'relay_refused'
+  reason?: 'relay_refused' | 'relay_unresolved'
+}
+
+/** Why there is no balance to show, or null when the wallet answered. */
+export function unreachableLabel(balance: RemoteWalletBalance): string | null {
+  if (balance.reachable !== false) return null
+  if (balance.reason === 'relay_refused') return 'Relay refused'
+  if (balance.reason === 'relay_unresolved') return 'Relay not found'
+  return 'Unreachable'
 }
 
 /** Shape of `GET /api/remote-wallets/[id]/connection-string`. */

@@ -770,7 +770,7 @@ describe('card payment callback action', () => {
 
     expect(await responseBody(response)).toMatchObject({
       status: 'ERROR',
-      reason: 'Payment was rejected by the wallet'
+      reason: 'Payment was rejected'
     })
     expect(mocks.reject).toHaveBeenCalledWith(
       created.id,
@@ -882,7 +882,7 @@ describe('card payment callback action', () => {
 
         expect(await responseBody(response)).toEqual({
           status: 'ERROR',
-          reason: 'Payment was rejected by the wallet',
+          reason: 'Payment was rejected',
           ...(balanceMsats === null ? {} : { balance: balanceMsats })
         })
         expect(mocks.after).not.toHaveBeenCalled()

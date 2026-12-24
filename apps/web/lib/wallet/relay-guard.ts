@@ -6,16 +6,13 @@ import { withTimeout } from '@/lib/wallet/payment-outcome'
 import { ValidationError } from '@/types/server/errors'
 
 /*
- * A wallet's connection string names its own relays, and whoever adds the
- * wallet picks them. Left unchecked, a relay URL on a private network makes
- * this server open a socket (an HTTP upgrade request, path included) to a host
- * only it can reach.
+ * Relay names come from the wallet's owner, so this server connects only to
+ * relays on public addresses.
  *
  * One function decides where a relay name may lead: `resolvePublicRelay`. The
  * check before a wallet is used calls it, and so does every socket that dials
  * a relay (`PublicOnlyWebSocket`), first connect and reconnect alike. The
- * socket connects to the addresses that function returned and to nothing
- * else, so the name is never resolved a second time behind the check.
+ * socket connects to the addresses that function returned and to nothing else.
  *
  * apps/listener/src/nwc/private-relay.ts is the same guard for the listener.
  */
@@ -44,16 +41,20 @@ export function relayRefusal(error: unknown): RelayRefusedError | null {
 // Under the SDK's 3 s relay connect timeout, so a slow name fails as a
 // refusal and not as a connect that timed out for an unknown reason.
 const LOOKUP_TIMEOUT_MS = 2000
+// Per nameserver and try, so a silent first one leaves time to ask the next.
+const SERVER_TIMEOUT_MS = 600
+const LOOKUP_TRIES = 3
 // How long a passed check is reused. Bounds the queries a busy wallet causes
 // and is how soon a relay that moved is noticed.
 const CHECK_TTL_MS = 30_000
+// How long the last public addresses stand in when a new lookup gets no answer,
+// so a DNS outage does not stop wallets that work.
+const STALE_TTL_MS = 10 * 60_000
 const MAX_CHECKED_HOSTS = 1000
 // Real connection strings name one to three relays.
 export const MAX_RELAY_HOSTS = 5
-// ponytail: one cap for the whole process. Lookups are async queries that are
-// cancelled at the deadline, so a slot is held for 2 s at most; enough slow
-// names at once still refuse other new lookups for that long. A per-owner
-// share is the upgrade (the listener has one).
+// ponytail: one cap for the whole process. A per-owner share is the upgrade
+// (the listener has one).
 const MAX_PENDING_LOOKUPS = 64
 
 /** The operator runs a relay on a private network and has said so. */
@@ -68,17 +69,57 @@ const refusedPrivate = () =>
   )
 
 const checked = new Map<string, { at: number; addresses: Promise<string[]> }>()
+/** The last answer of each host that passed, for `STALE_TTL_MS`. */
+const lastPassed = new Map<string, { at: number; addresses: string[] }>()
 let pendingLookups = 0
 
 /**
- * The public addresses of a relay host, or a `RelayRefusedError`. A name that
- * does not resolve is refused too: "no answer" from a DNS server its owner
- * controls must not count as "safe".
+ * Every address of a host, in both families. Goes on to the next nameserver
+ * when one is silent (the resolver does that) or answers with a failure (it
+ * does not), as the system resolver would.
+ */
+async function queryDns(resolver: Resolver, host: string): Promise<string[]> {
+  let servers = resolver.getServers()
+  for (;;) {
+    const answers = await Promise.allSettled([
+      resolver.resolve4(host),
+      resolver.resolve6(host)
+    ])
+    const found = answers.flatMap(answer =>
+      answer.status === 'fulfilled' ? answer.value : []
+    )
+    const errors = answers.map(answer =>
+      answer.status === 'rejected' ? answer.reason?.code : null
+    )
+    const askNext =
+      (errors.includes('ESERVFAIL') || errors.includes('EREFUSED')) &&
+      !errors.includes('ECANCELLED') // the deadline has passed
+    if (found.length > 0 || !askNext || servers.length < 2) return found
+    servers = servers.slice(1)
+    resolver.setServers(servers)
+  }
+}
+
+function remember<T>(cache: Map<string, T>, host: string, entry: T): void {
+  cache.delete(host)
+  cache.set(host, entry)
+  if (cache.size > MAX_CHECKED_HOSTS) cache.delete(cache.keys().next().value!)
+}
+
+/** The addresses that passed last, while they may stand in for an answer. */
+function recentlyPassed(host: string): string[] | null {
+  const last = lastPassed.get(host)
+  return last && Date.now() - last.at < STALE_TTL_MS ? last.addresses : null
+}
+
+/**
+ * The public addresses of a relay host, or a `RelayRefusedError`. Without an
+ * answer, the addresses that passed in the last ten minutes are used; without
+ * those the name is refused.
  *
- * Uses its own resolver, not `dns.lookup`: that one runs on a four-thread pool
- * the whole process shares and cannot be cancelled, so a few slow names would
- * stall every other lookup. The price: names that exist only in `/etc/hosts`
- * are not found. Those are private addresses, which need the opt-out anyway.
+ * Uses its own resolver, whose queries can be cancelled at the deadline, not
+ * `dns.lookup`. Names that exist only in `/etc/hosts` are not found. Those are
+ * private addresses, which need the opt-out anyway.
  */
 export function resolvePublicRelay(rawHost: string): Promise<string[]> {
   const host = rawHost.replace(/^\[|\]$/g, '').toLowerCase()
@@ -87,29 +128,39 @@ export function resolvePublicRelay(rawHost: string): Promise<string[]> {
       ? Promise.reject(refusedPrivate())
       : Promise.resolve([host])
   }
+  if (/(^|\.)localhost\.?$/.test(host)) {
+    return Promise.reject(refusedPrivate())
+  }
   const hit = checked.get(host)
   if (hit && Date.now() - hit.at < CHECK_TTL_MS) return hit.addresses
   if (pendingLookups >= MAX_PENDING_LOOKUPS) {
-    return Promise.reject(
-      new RelayRefusedError('busy', 'NWC relay lookup is busy')
-    )
+    const last = recentlyPassed(host)
+    return last
+      ? Promise.resolve(last)
+      : Promise.reject(
+          new RelayRefusedError('busy', 'NWC relay lookup is busy')
+        )
   }
 
   pendingLookups++
-  const resolver = new Resolver({ timeout: LOOKUP_TIMEOUT_MS, tries: 1 })
+  const resolver = new Resolver({
+    timeout: SERVER_TIMEOUT_MS,
+    tries: LOOKUP_TRIES
+  })
   const deadline = setTimeout(() => resolver.cancel(), LOOKUP_TIMEOUT_MS)
-  const addresses = Promise.allSettled([
-    resolver.resolve4(host),
-    resolver.resolve6(host)
-  ])
-    .then(answers => {
-      const found = answers.flatMap(answer =>
-        answer.status === 'fulfilled' ? answer.value : []
-      )
+  const addresses = queryDns(resolver, host)
+    .catch((): string[] => []) // a server list the resolver does not take back
+    .then(found => {
       if (found.length === 0) {
+        const last = recentlyPassed(host)
+        if (last) return last
         throw new RelayRefusedError('unresolved', 'NWC relay does not resolve')
       }
-      if (found.some(isPrivateNetworkAddress)) throw refusedPrivate()
+      if (found.some(isPrivateNetworkAddress)) {
+        lastPassed.delete(host)
+        throw refusedPrivate()
+      }
+      remember(lastPassed, host, { at: Date.now(), addresses: found })
       return found
     })
     .finally(() => {
@@ -117,11 +168,7 @@ export function resolvePublicRelay(rawHost: string): Promise<string[]> {
       pendingLookups--
     })
 
-  checked.delete(host)
-  checked.set(host, { at: Date.now(), addresses })
-  if (checked.size > MAX_CHECKED_HOSTS) {
-    checked.delete(checked.keys().next().value!)
-  }
+  remember(checked, host, { at: Date.now(), addresses })
   // A refusal is not remembered: the next use asks again.
   addresses.catch(() => {
     if (checked.get(host)?.addresses === addresses) checked.delete(host)
@@ -149,8 +196,23 @@ function relayHosts(connectionString: string): string[] {
 }
 
 /**
- * Throws `RelayRefusedError` unless every relay of the connection string
- * resolves to public addresses only. Runs before each use of a wallet, not
+ * One private relay refuses the wallet. One that does not resolve does not, as
+ * long as another does: a wallet works with one of its relays down, and each
+ * socket still checks its own.
+ */
+function assertUsable(checks: PromiseSettledResult<string[]>[]): void {
+  const refusals = checks.flatMap(check =>
+    check.status === 'rejected' ? [check.reason as RelayRefusedError] : []
+  )
+  const refused =
+    refusals.find(refusal => refusal.reason === 'private') ??
+    (refusals.length === checks.length ? refusals[0] : undefined)
+  if (refused) throw refused
+}
+
+/**
+ * Throws `RelayRefusedError` when a relay of the connection string is on a
+ * private network, or when none of them can be resolved. Runs before each use of a wallet, not
  * only when its client is created.
  */
 export async function assertPublicRelays(
@@ -164,7 +226,7 @@ export async function assertPublicRelays(
       `NWC connection string names more than ${MAX_RELAY_HOSTS} relays.`
     )
   }
-  await Promise.all(hosts.map(resolvePublicRelay))
+  assertUsable(await Promise.allSettled(hosts.map(resolvePublicRelay)))
 }
 
 /**
@@ -225,7 +287,12 @@ function relayDispatcher(): unknown {
       'This runtime cannot pin relay sockets to checked addresses. Set NWC_ALLOW_PRIVATE_RELAYS=true to connect without the check.'
     )
   }
-  pinnedDispatcher = new Agent({ connect: { lookup: pinnedLookup } })
+  pinnedDispatcher = new Agent({
+    connect: { lookup: pinnedLookup },
+    // With NODE_USE_ENV_PROXY the class sends connections through the proxy,
+    // which resolves the name itself. Relay sockets always dial directly.
+    noProxy: '*'
+  })
   return pinnedDispatcher
 }
 
@@ -284,4 +351,5 @@ export async function publishToPublicRelays(
 /** Test seam: forget every passed check. */
 export function resetRelayGuardForTests(): void {
   checked.clear()
+  lastPassed.clear()
 }

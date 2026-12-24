@@ -1,3 +1,4 @@
+import { Resolver } from 'node:dns/promises'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
@@ -59,6 +60,7 @@ const { fetchDestinationPayRequest, fetchDestinationMetadata } = vi.hoisted(
   })
 )
 vi.mock('@/lib/proxy/lnurl', () => ({
+  isPrivateNetworkAddress: () => false,
   fetchDestinationPayRequest,
   fetchDestinationMetadata
 }))
@@ -1954,6 +1956,58 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(res.status).toBe(503)
     expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
     expect(makeInvoiceMock).not.toHaveBeenCalled()
+  })
+
+  it('replaces an LNCurl wallet whose relay name no longer resolves', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    vi.spyOn(Resolver.prototype, 'resolve4').mockImplementation((async (
+      host: string
+    ) => {
+      if (host.startsWith('dead-')) throw new Error('ENOTFOUND')
+      return ['93.184.216.34']
+    }) as never)
+    vi.spyOn(Resolver.prototype, 'resolve6').mockRejectedValue(new Error('x'))
+    mockPrimaryAddressWallet(LNCURL_DEFAULT_WALLET as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: LNCURL_DEFAULT_WALLET,
+      nwcConnection: null,
+      user: { id: 'user-1', remoteWallets: [LNCURL_DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      lncurl_auto_recreate: 'true',
+      lncurl_server_url: 'https://my.lncurl.example'
+    })
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
+      id: 'invoice-1',
+      paymentHash: 'a'.repeat(64)
+    } as any)
+    vi.mocked(createLncurlRemoteWallet).mockResolvedValue({
+      id: 'wallet-fresh',
+      type: 'NWC',
+      config: {
+        connectionString: FRESH_LNCURL_NWC_URI,
+        mode: 'SEND_RECEIVE',
+        provider: 'lncurl'
+      },
+      status: 'ACTIVE'
+    } as any)
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '10000' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+
+    expect(res.status).toBe(200)
+    expect(createLncurlRemoteWallet).toHaveBeenCalledOnce()
   })
 
   it('self-heals an LNCurl wallet: re-provisions, retries, returns 200 with bolt11', async () => {

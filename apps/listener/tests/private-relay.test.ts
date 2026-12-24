@@ -1,10 +1,14 @@
+import { execFile } from 'node:child_process'
+import nodeDns from 'node:dns'
 import { readFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { BlockList, type AddressInfo } from 'node:net'
+import { promisify } from 'node:util'
 import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -19,6 +23,8 @@ const dns = vi.hoisted(() => ({
 vi.mock('node:dns/promises', () => ({
   Resolver: class {
     private giveUp: (() => void)[] = []
+    getServers = () => ['192.0.2.53']
+    setServers = () => {}
     private answer(host: string, family: 4 | 6): Promise<string[]> {
       const found: Answer = dns.resolve(host)
       if (found === 'silent') {
@@ -40,6 +46,7 @@ vi.mock('node:dns/promises', () => ({
   }
 }))
 
+import { NWCClient } from '@getalby/sdk'
 import {
   assertPublicRelays,
   isPrivateNetworkAddress,
@@ -79,13 +86,15 @@ const outcomeOf = (check: Promise<unknown>) =>
 describe('assertPublicRelays', () => {
   it.each([
     'ws://127.0.0.1:7777',
-    'ws://10.0.0.5/admin?reboot=1',
+    'ws://10.0.0.5',
     'wss://192.168.1.1',
-    'ws://169.254.169.254/latest/meta-data',
+    'ws://169.254.169.254',
     'ws://[::1]:7777',
     'ws://[fd00::1]',
-    'ws://[::ffff:10.0.0.5]'
-  ])('refuses the literal private address %s', async relay => {
+    'ws://[::ffff:10.0.0.5]',
+    'ws://localhost:7777',
+    'ws://relay.localhost'
+  ])('refuses %s without a lookup', async relay => {
     await expect(assertPublicRelays(wallet([relay]))).rejects.toThrow(
       'private network'
     )
@@ -119,6 +128,69 @@ describe('assertPublicRelays', () => {
 
     dns.resolve.mockReturnValue([PUBLIC])
     expect(await again()).toBe('passed')
+  })
+
+  it('accepts a wallet when one of its relays does not resolve', async () => {
+    dns.resolve.mockImplementation(host =>
+      host === 'gone.example' ? [] : [PUBLIC]
+    )
+    const relays = ['wss://gone.example', 'wss://relay.example']
+    expect(await outcomeOf(assertPublicRelays(wallet(relays)))).toBe('passed')
+
+    dns.resolve.mockReturnValue([])
+    resetRelayGuardForTests()
+    expect(await outcomeOf(assertPublicRelays(wallet(relays)))).toBe(
+      'unresolved'
+    )
+    // One that is private refuses it, whatever the others say.
+    dns.resolve.mockImplementation(host =>
+      host === 'gone.example' ? [] : ['10.0.0.5']
+    )
+    expect(await outcomeOf(assertPublicRelays(wallet(relays)))).toBe('private')
+  })
+
+  it('uses the last public addresses for ten minutes when DNS stops answering', async () => {
+    vi.useFakeTimers()
+    dns.resolve.mockReturnValue([PUBLIC])
+    await resolvePublicRelay('relay.example')
+
+    dns.resolve.mockReturnValue([])
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
+    await expect(resolvePublicRelay('relay.example')).resolves.toEqual([PUBLIC])
+    expect(dns.resolve).toHaveBeenCalledTimes(4) // it did ask again
+
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(await outcomeOf(resolvePublicRelay('relay.example'))).toBe(
+      'unresolved'
+    )
+  })
+
+  it('uses them too when no lookup can be made', async () => {
+    vi.useFakeTimers()
+    dns.resolve.mockReturnValue([PUBLIC])
+    await resolvePublicRelay('relay.example')
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    dns.resolve.mockReturnValue('silent')
+    const slow = Array.from({ length: 64 }, (_, i) =>
+      outcomeOf(resolvePublicRelay(`slow${i}.test`))
+    )
+    await expect(resolvePublicRelay('relay.example')).resolves.toEqual([PUBLIC])
+    expect(await outcomeOf(resolvePublicRelay('new.example'))).toBe('busy')
+    await vi.advanceTimersByTimeAsync(2000)
+    await Promise.all(slow)
+  })
+
+  it('forgets them when the name turns private', async () => {
+    vi.useFakeTimers()
+    const answer = async (addresses: string[]) => {
+      dns.resolve.mockReturnValue(addresses)
+      await vi.advanceTimersByTimeAsync(31_000)
+      return outcomeOf(resolvePublicRelay('relay.example'))
+    }
+    expect(await answer([PUBLIC])).toBe('passed')
+    expect(await answer(['10.0.0.5'])).toBe('private')
+    expect(await answer([])).toBe('unresolved')
   })
 
   it('refuses more than five relay hosts without a lookup', async () => {
@@ -199,10 +271,22 @@ describe('isPrivateNetworkAddress', () => {
   })
 })
 
+/** Makes the system resolver answer loopback, whatever the name. */
+const systemResolvesToLoopback = () =>
+  vi
+    .spyOn(nodeDns, 'lookup')
+    .mockImplementation(((
+      _host: string,
+      options: { all?: boolean },
+      done: (...args: unknown[]) => void
+    ) =>
+      options.all
+        ? done(null, [{ address: '127.0.0.1', family: 4 }])
+        : done(null, '127.0.0.1', 4)) as never)
+
 /**
- * Real sockets against a server on loopback. `localhost` on purpose: the
- * system resolver answers 127.0.0.1, so a socket that resolves the name by
- * itself does reach the server.
+ * Real sockets against a server on loopback, which is also where the system
+ * resolver leads: a socket that resolves the name by itself does reach it.
  */
 describe('relay sockets', () => {
   let server: Server
@@ -219,6 +303,9 @@ describe('relay sockets', () => {
     port = (server.address() as AddressInfo).port
   })
   afterAll(() => new Promise(resolve => server.close(resolve)))
+  beforeEach(() => {
+    systemResolvesToLoopback()
+  })
   afterEach(() => {
     upgrades = 0
   })
@@ -230,31 +317,86 @@ describe('relay sockets', () => {
   }
 
   it('reach the server without the guard (it is live)', async () => {
-    await dial('localhost')
+    await dial('relay.example')
     expect(upgrades).toBe(1)
   })
 
   it('connect to the address the guard returned, not to one of their own', async () => {
     vi.spyOn(BlockList.prototype, 'check').mockReturnValue(false)
     dns.resolve.mockReturnValue(['127.0.0.1'])
-    // Exists in no DNS: only the guard's answer can lead anywhere.
-    await dial('relay.invalid', PublicOnlyWebSocket)
+    vi.mocked(nodeDns.lookup).mockImplementation(((
+      _host: string,
+      _options: object,
+      done: (error: Error) => void
+    ) => done(new Error('ENOTFOUND'))) as never)
+    await dial('relay.example', PublicOnlyWebSocket)
     expect(upgrades).toBe(1)
   })
 
   it('never reach a name that turned private after the check', async () => {
     dns.resolve.mockReturnValue([PUBLIC])
-    await assertPublicRelays(wallet([`ws://localhost:${port}`]))
+    await assertPublicRelays(wallet([`ws://relay.example:${port}`]))
     resetRelayGuardForTests() // the 30 s a passed check is reused are over
 
     dns.resolve.mockReturnValue(['127.0.0.1'])
-    await dial('localhost', PublicOnlyWebSocket)
-    expect(dns.resolve).toHaveBeenLastCalledWith('localhost')
+    await dial('relay.example', PublicOnlyWebSocket)
+    expect(dns.resolve).toHaveBeenLastCalledWith('relay.example')
     expect(upgrades).toBe(0)
   })
 
   it('never reach a literal private address', async () => {
     await dial('127.0.0.1', PublicOnlyWebSocket)
     expect(upgrades).toBe(0)
+  })
+
+  it('never go through a proxy from the environment', async () => {
+    let proxied = 0
+    const proxy = createServer()
+    for (const event of ['connect', 'upgrade', 'request']) {
+      proxy.on(event, (req: IncomingMessage) => {
+        proxied++
+        req.socket.destroy()
+      })
+    }
+    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve))
+    const address = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+
+    // Node reads these variables at start, so this needs a process of its own.
+    const guard = new URL('../src/nwc/private-relay.ts', import.meta.url).href
+    const dial = `
+      const { PublicOnlyWebSocket } = await import(${JSON.stringify(guard)})
+      const socket = new PublicOnlyWebSocket('ws://relay.localhost:8099')
+      await new Promise(done => { socket.onerror = done; setTimeout(done, 3000) })
+      console.log('dialled')
+      process.exit(0)`
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '--experimental-transform-types',
+        '--no-warnings',
+        '--input-type=module',
+        '-e',
+        dial
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          NODE_USE_ENV_PROXY: '1',
+          HTTP_PROXY: address,
+          HTTPS_PROXY: address
+        }
+      }
+    )
+    await new Promise(resolve => proxy.close(resolve))
+    expect(stdout).toContain('dialled')
+    expect(proxied).toBe(0)
+  }, 15_000)
+
+  it('are opened by the shared pool for a client of the installed SDK', () => {
+    const client = new NWCClient({
+      nostrWalletConnectUrl: wallet(['wss://relay.example']).connectionString
+    }) as unknown as { pool: unknown }
+    new SharedRelayHub(100, PublicOnlyWebSocket).adopt(client)
+    expect(client.pool).toBeInstanceOf(ClientRelayPool)
   })
 })

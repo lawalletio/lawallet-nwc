@@ -495,7 +495,7 @@ async function settle(
 function logOutcome(payment: McpPayment, grant: SpendGrant): void {
   const failed = payment.status === 'FAILED'
   const what = failed
-    ? 'rejected by the wallet'
+    ? 'rejected'
     : payment.status === 'SUCCEEDED'
       ? 'sent'
       : 'sent, outcome unknown'

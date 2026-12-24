@@ -307,8 +307,7 @@ async function resumeAttempt(
   attempt: CardPaymentAttempt
 ): Promise<NextResponse> {
   if (attempt.status === 'SUCCEEDED') return ludSuccess()
-  if (attempt.status === 'REJECTED')
-    return ludError('Payment was rejected by the wallet')
+  if (attempt.status === 'REJECTED') return ludError('Payment was rejected')
 
   if (attempt.transport === 'LISTENER') {
     const bridge = await resolveListenerBridge()
@@ -367,7 +366,7 @@ async function resumeAttempt(
       )
       if (transitioned) recordFailure(attempt, 'NWC', result.error?.message)
       return transitioned
-        ? ludError('Payment was rejected by the wallet')
+        ? ludError('Payment was rejected')
         : responseFromCurrentAttempt(attempt.id)
     }
     const transitioned = await markCardPaymentUnknown(
@@ -415,7 +414,7 @@ async function resumeAttempt(
       if (transitioned)
         recordFailure(attempt, wallet.type, 'Wallet lookup rejected payment')
       return transitioned
-        ? ludError('Payment was rejected by the wallet')
+        ? ludError('Payment was rejected')
         : responseFromCurrentAttempt(attempt.id)
     }
     if (result) return handleSuccess(attempt, result, wallet.type)
@@ -503,7 +502,7 @@ async function handleDispatchError(
       )
     }
     return transitioned
-      ? ludError('Payment was rejected by the wallet')
+      ? ludError('Payment was rejected')
       : responseFromCurrentAttempt(attempt.id)
   }
 
@@ -547,7 +546,7 @@ async function responseFromCurrentAttempt(
   })
   if (current?.status === 'SUCCEEDED') return ludSuccess()
   if (current?.status === 'REJECTED') {
-    return ludError('Payment was rejected by the wallet')
+    return ludError('Payment was rejected')
   }
   return ludError('Payment outcome is still being resolved', true)
 }

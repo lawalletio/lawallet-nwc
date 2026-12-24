@@ -210,7 +210,7 @@ const envFields = z.object({
   ),
 
   NWC_ALLOW_PRIVATE_RELAYS: boolEnv(false).describe(
-    'Connect to NWC relays on a private network (loopback, RFC 1918, link-local). Off by default: a wallet names its own relays'
+    'Connect to NWC relays on a private network (loopback, RFC 1918, link-local). Off by default'
   ),
 
   CATCHUP_ENABLED: boolEnv(true).describe(

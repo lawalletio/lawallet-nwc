@@ -340,9 +340,11 @@ export default async function pay(
         // get_balance is alive, and one that may hold funds is never swapped
         // out automatically — either way this payer just gets a 503.
         // A relay this server refuses is not a dead wallet: a replacement from
-        // the same LNCurl server is refused too, one per payer request.
+        // the same LNCurl server is refused too, one per payer request. A relay
+        // that no longer resolves may be one that is gone.
+        const refusal = relayRefusal(err)?.reason
         const replaceable =
-          !relayRefusal(err) &&
+          (!refusal || refusal === 'unresolved') &&
           lncurl_auto_recreate === 'true' &&
           deadWalletId != null &&
           (await isReplaceableLncurlWallet(deadWalletId))

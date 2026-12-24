@@ -30,7 +30,8 @@ export const revalidate = 0
  * `balanceSats: 0, reachable: false` — nothing is spendable right now.
  * When this server refused the wallet's relays, `reason: 'relay_refused'` says
  * so: the wallet may be fine, and only the operator or a new connection string
- * changes it.
+ * changes it. `relay_unresolved` is a relay name with no address: a DNS problem
+ * that passes, a name only this machine knows, or a relay that is gone.
  * Every successful read is remembered as the wallet's last balance, which
  * protects it from automatic archival.
  */
@@ -59,7 +60,9 @@ export const GET = withErrorHandling(
           reachable: false,
           ...(refusal === 'private' || refusal === 'too_many'
             ? { reason: 'relay_refused' }
-            : {})
+            : refusal === 'unresolved'
+              ? { reason: 'relay_unresolved' }
+              : {})
         })
       }
       throw err

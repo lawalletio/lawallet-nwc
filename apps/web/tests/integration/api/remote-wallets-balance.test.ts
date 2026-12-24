@@ -1,3 +1,4 @@
+import { Resolver } from 'node:dns/promises'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
@@ -238,6 +239,39 @@ describe('GET /api/remote-wallets/[id]/balance', () => {
       reason: 'relay_refused'
     })
     expect(getBalanceMock).not.toHaveBeenCalled()
+  })
+
+  it('says so when no relay name of the wallet has an address', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    vi.spyOn(Resolver.prototype, 'resolve4').mockRejectedValue(new Error('x'))
+    vi.spyOn(Resolver.prototype, 'resolve6').mockRejectedValue(new Error('x'))
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'ACTIVE',
+        config: {
+          connectionString: `nostr+walletconnect://${'a'.repeat(64)}?relay=wss%3A%2F%2Fgone.example&secret=${'b'.repeat(64)}`,
+          mode: 'RECEIVE'
+        }
+      }) as never
+    )
+
+    const res = await balanceHandler(
+      createNextRequest('/api/remote-wallets/w1/balance'),
+      createParamsPromise({ id: 'w1' })
+    )
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+
+    expect(await assertResponse(res, 200)).toEqual({
+      balanceSats: 0,
+      reachable: false,
+      reason: 'relay_unresolved'
+    })
   })
 
   it('returns 0 when the stored vault envelope cannot be decrypted', async () => {

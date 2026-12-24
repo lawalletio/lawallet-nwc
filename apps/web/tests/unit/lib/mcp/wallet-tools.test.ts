@@ -1447,7 +1447,7 @@ describe('wallet_pay_invoice', () => {
         expect.objectContaining({
           event: 'nwc.mcp_payment_failed',
           level: 'WARN',
-          message: 'MCP payment of 100 sats rejected by the wallet'
+          message: 'MCP payment of 100 sats rejected'
         })
       )
       expect(driver.payInvoice).toHaveBeenCalledTimes(1)

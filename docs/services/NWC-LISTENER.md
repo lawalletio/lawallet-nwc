@@ -315,12 +315,16 @@ archival (issue #279, LAWALLET-LISTENER-1/2).
   Wallets in `connecting` / `negotiating` are never archived — a queued startup
   warm-up looks exactly like that.
 
-A wallet whose relays this service refuses (`src/nwc/private-relay.ts`: a relay
-on a private network, or more than five of them) is never reported on this
-path. The refusal is our rule, not a sign of the wallet, so the sweep skips it
-and restarts its idle clock; once `NWC_ALLOW_PRIVATE_RELAYS` is set it has a
-fresh window. A relay name that does not resolve is an ordinary connect failure
-and does count.
+A wallet this service does not connect to (`src/nwc/private-relay.ts`: a relay
+on a private network, more than five of them, or no relay name that resolves) is
+never reported on this path. Its silence is ours, so the sweep skips it and
+restarts its idle clock; once a relay can be used it has a fresh window. One
+relay that does not resolve is not enough: the others are used.
+
+So a wallet whose relay domain is gone for good stays in the list. Its owner
+sees it as unreachable, with `reason: 'relay_unresolved'` on the balance
+endpoint, and the operator gets one `NWC listener error` activity entry per
+listener start.
 
 ### Report → archive → reconcile
 

@@ -294,10 +294,12 @@ describe('NwcPool — relay check', () => {
     expect(pool.livenessSnapshot()[0]).toMatchObject({ state: 'error' })
     await expect(pool.refusesRelays(wallet)).resolves.toBe(true)
 
-    // A name that does not resolve may be a wallet that is gone: not policy.
+    // Nor does silence say anything while no relay name resolves.
     check.mockRejectedValueOnce(
       new RelayRefusedError('unresolved', 'no answer')
     )
+    await expect(pool.refusesRelays(wallet)).resolves.toBe(true)
+    check.mockResolvedValueOnce(undefined as never)
     await expect(pool.refusesRelays(wallet)).resolves.toBe(false)
 
     await pool.closeAll()
