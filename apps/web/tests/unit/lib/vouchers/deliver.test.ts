@@ -170,9 +170,9 @@ describe('deliverVoucher', () => {
   it('reports an answer that is neither ACCEPTED nor ERROR as an unknown outcome', async () => {
     recipient(undefined, { status: 'OK' })
 
-    await expect(deliverVoucher(voucher)).rejects.toMatchObject({
-      statusCode: 503,
-      message: 'Recipient returned an unrecognized response'
+    await expect(deliverVoucher(voucher)).resolves.toEqual({
+      status: 'UNKNOWN',
+      reason: 'Recipient returned an unrecognized response'
     })
   })
 
@@ -206,9 +206,9 @@ describe('deliverVoucher', () => {
         })
       )
 
-      await expect(deliverVoucher(voucher)).rejects.toMatchObject({
-        statusCode: 503,
-        message: 'Could not reach the recipient'
+      await expect(deliverVoucher(voucher)).resolves.toEqual({
+        status: 'UNKNOWN',
+        reason: 'Could not reach the recipient'
       })
       expect(posted).toHaveLength(1)
     }
@@ -337,9 +337,10 @@ describe('deliverVoucher', () => {
         })
       )
 
-      await expect(deliverVoucher(voucher)).rejects.toThrow(
-        'Recipient address resolves to a private network'
-      )
+      await expect(deliverVoucher(voucher)).resolves.toEqual({
+        status: 'UNKNOWN',
+        reason: 'Recipient address resolves to a private network'
+      })
       expect(posted).toEqual([])
     })
   })

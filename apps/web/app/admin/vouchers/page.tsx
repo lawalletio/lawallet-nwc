@@ -9,6 +9,10 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { VoucherCard } from '@/components/admin/vouchers/voucher-card'
 import { VoucherSettingsDialog } from '@/components/admin/vouchers/voucher-settings-dialog'
+import {
+  canRefresh,
+  uncheckedMessage
+} from '@/components/admin/vouchers/voucher-status-badge'
 import { DevCreateVoucher } from '@/components/admin/vouchers/dev-create-voucher'
 import {
   useVoucherMutations,
@@ -72,7 +76,7 @@ export default function VouchersPage() {
       try {
         const { voucher: updated, checked } = await refreshVoucher(voucher.id)
         if (!checked) {
-          toast.info('Already up to date')
+          toast.info(uncheckedMessage(updated.status))
         } else if (updated.status !== voucher.status) {
           toast.success(
             `${voucher.name} is now ${updated.status.toLowerCase()}`
@@ -92,7 +96,7 @@ export default function VouchersPage() {
   )
 
   const refreshable = React.useMemo(
-    () => (vouchers ?? []).filter(v => v.status === 'MINTED'),
+    () => (vouchers ?? []).filter(v => canRefresh(v.status)),
     [vouchers]
   )
   const [refreshingAll, setRefreshingAll] = React.useState(false)

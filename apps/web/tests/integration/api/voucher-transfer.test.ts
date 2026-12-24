@@ -194,6 +194,7 @@ describe('POST {lud16 callback} action=voucher', () => {
     mockKnownService()
     vi.mocked(prismaMock.voucherTransfer.findUnique).mockResolvedValue({
       id: 'wa-1',
+      userId: 'user-1',
       idempotencyKey: 'key-1',
       completedAt: new Date()
     } as any)
@@ -209,8 +210,12 @@ describe('POST {lud16 callback} action=voucher', () => {
     mockKnownService()
     vi.mocked(prismaMock.voucherTransfer.findUnique).mockResolvedValue({
       id: 'wa-1',
+      userId: 'user-1',
       idempotencyKey: 'key-from-first-try',
       completedAt: null
+    } as any)
+    vi.mocked(prismaMock.voucherTransfer.updateMany).mockResolvedValue({
+      count: 1
     } as any)
 
     await transfer()
@@ -218,6 +223,17 @@ describe('POST {lud16 callback} action=voucher', () => {
     expect(vi.mocked(refreshVoucherAtService).mock.calls[0][0]).toMatchObject({
       idempotencyKey: 'key-from-first-try'
     })
+  })
+
+  it('answers a database failure as an error, not as a voucher that is taken', async () => {
+    mockRecipient()
+    mockKnownService()
+    vi.mocked(prismaMock.voucherTransfer.create).mockRejectedValue(
+      new Error('db down')
+    )
+
+    expect((await transfer()).status).toBe(500)
+    expect(refreshVoucherAtService).not.toHaveBeenCalled()
   })
 
   it('only trusts endpoints from a row the service deposited itself', async () => {

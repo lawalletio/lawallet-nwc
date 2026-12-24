@@ -88,7 +88,9 @@ moments before expiry can be reported late.
 
 Two short-circuits skip the network entirely: a terminal status, and a check
 within the 30-second cooldown. The cooldown is about not hammering somebody
-else's service; the rate limiter is what protects this instance.
+else's service; the rate limiter is what protects this instance. A voucher in
+`TRANSFER_PENDING` waits 90 seconds instead: see
+[An attempt that may still land](#an-attempt-that-may-still-land).
 
 ## UI
 
@@ -169,8 +171,8 @@ The CMS swap is irreversible; everything else is bookkeeping. So:
 3. Store the replacement, then answer `ACCEPTED`.
 
 `VoucherTransfer` is unique on `(servicePubkey, oldNonce)`, so a retried
-delivery replays the stored answer without touching the service, and a row
-left without `newNonce` is a completed burn that can be replayed — refresh is
+delivery to the same recipient replays the stored answer without touching the
+service, and a row left without `newNonce` is a completed burn that can be replayed — refresh is
 idempotent on its `Idempotency-Key`.
 
 The sender claims the send with a conditional `MINTED → TRANSFER_PENDING`
@@ -178,6 +180,31 @@ update so an honest double-send cannot start, and **re-reads the service on
 any refusal**: a recipient can swap the nonce and then answer `ERROR`, and the
 service is the only authority on who holds the coupon now. The sender's row is
 never deleted — it is the only record of where the coupon went.
+
+### An attempt that may still land
+
+`minted` from the service means "not swapped yet". While a swap may still be on
+its way it does not mean "never swapped", so both sides wait
+`TRANSFER_SETTLE_MS` (90 seconds, `lib/vouchers/transition.ts`) before they act
+on it. The bound covers a delivery (up to 40 seconds on the sender) plus the
+recipient's own swap (up to 20).
+
+- **Sender.** Claiming the send stamps `statusCheckedAt`. If the voucher was
+  never posted (`deliverVoucher` threw), `minted` makes it sendable again at
+  once. If it was posted and the recipient refused or did not answer, the row
+  stays `TRANSFER_PENDING`, and a status refresh settles it after the wait. The
+  UI offers Refresh on a voucher that is being sent for that reason. Every
+  write compares the stamp, so an answer about one send cannot settle the next.
+- **Recipient.** `claimTransfer` (`lib/vouchers/transfer.ts`) stamps
+  `VoucherTransfer.createdAt` before each swap. The same recipient retries
+  under the same key. A different recipient on this instance is refused when the
+  transfer is complete. When it is not, they take the row over only if the last
+  attempt is older than the wait **and** the service says `minted` **and** the
+  stamp has not moved since, and they swap under a key of their own.
+
+The wait bounds a LaWallet recipient. Other wallets may take longer to swap. In
+that case the sender can send the voucher again while the first swap is still on
+its way, and the service gives it to whoever swaps first.
 
 ### Receiving is opt-in
 
