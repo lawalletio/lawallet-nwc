@@ -100,6 +100,8 @@ registry.registerPath({
     'whether or not the last voucher still exists or still has the `status` ' +
     'asked for. It only ever positions inside the caller’s own vouchers. A ' +
     '`cursor` without `limit`, or one this list did not issue, is a 400. ' +
+    'It is not signed and grants nothing: the same owner filter applies ' +
+    'whatever it holds. ' +
     'Vouchers are never reordered, so a walk neither repeats nor skips one; ' +
     'a voucher deposited during it is not shown. `status` filters either shape.',
   operationId: 'wallet.vouchers.list',

@@ -182,9 +182,14 @@ describe('GET /api/wallet/vouchers paging', () => {
       AND: [
         { userId: 'user-1', status: 'MINTED' },
         {
-          OR: [
-            { AND: [{ createdAt: { lt: CREATED_AT } }] },
-            { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'v2' } }] }
+          AND: [
+            { createdAt: { lte: CREATED_AT } },
+            {
+              OR: [
+                { AND: [{ createdAt: { lt: CREATED_AT } }] },
+                { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'v2' } }] }
+              ]
+            }
           ]
         }
       ]

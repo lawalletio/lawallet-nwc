@@ -103,9 +103,14 @@ describe('GET /api/withdraw-links paging', () => {
         AND: [
           { userId: 'owner-user' },
           {
-            OR: [
-              { AND: [{ createdAt: { lt: CREATED_AT } }] },
-              { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'l2' } }] }
+            AND: [
+              { createdAt: { lte: CREATED_AT } },
+              {
+                OR: [
+                  { AND: [{ createdAt: { lt: CREATED_AT } }] },
+                  { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'l2' } }] }
+                ]
+              }
             ]
           }
         ]

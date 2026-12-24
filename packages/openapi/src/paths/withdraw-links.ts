@@ -86,7 +86,10 @@ registry.registerPath({
     'position in the order (newest first), not a row: the next page is right ' +
     'whether or not the last link still exists. It only ever positions inside ' +
     'the caller’s own links. A `cursor` without `limit`, or one this list did ' +
-    'not issue, is a 400. Links are never reordered, so a walk neither repeats ' +
+    'not issue, is a 400. ' +
+    'It is not signed and grants nothing: the same owner filter applies ' +
+    'whatever it holds. ' +
+    'Links are never reordered, so a walk neither repeats ' +
     'nor skips one; a link created during it is not shown. Up to five pending ' +
     'claims per request are reconciled, taken from the links returned.',
   operationId: 'withdrawLinks.list',
