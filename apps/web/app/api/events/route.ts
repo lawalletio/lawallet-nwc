@@ -82,11 +82,14 @@ export async function GET(request: NextRequest) {
     let pubkey: string
     try {
       ;({ pubkey } = await validateNip98QueryToken(request, token))
-    } catch {
+    } catch (error) {
+      const unavailable = error instanceof ApiError && error.statusCode === 503
       return new Response(
-        JSON.stringify({ error: 'Invalid or expired token' }),
+        JSON.stringify({
+          error: unavailable ? error.message : 'Invalid or expired token'
+        }),
         {
-          status: 401,
+          status: unavailable ? 503 : 401,
           headers: { 'Content-Type': 'application/json' }
         }
       )

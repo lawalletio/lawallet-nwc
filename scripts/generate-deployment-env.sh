@@ -114,9 +114,9 @@ POSTGRES_PASSWORD=$postgres_password
 JWT_SECRET=$jwt_secret
 
 # The address people open this instance at, e.g. https://wallet.example.com.
-# Until this or the \`endpoint\` setting is set, Nostr sign-in and email magic
-# links are refused. For a LAN-only install set NIP98_ALLOW_LAN_ORIGINS=true
-# instead.
+# Until this or the \`endpoint\` setting is set, Nostr sign-in and emailed
+# links are refused. A LAN-only install can set NIP98_ALLOW_LAN_ORIGINS=true
+# for Nostr sign-in alone; emailed links still need PUBLIC_URL.
 PUBLIC_URL=
 NIP98_ALLOW_LAN_ORIGINS=
 

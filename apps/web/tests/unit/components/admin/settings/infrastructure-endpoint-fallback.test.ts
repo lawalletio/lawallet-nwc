@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { resolveEndpointValue } from '@/components/admin/settings/infrastructure-tab'
 
-// The endpoint field must never render blank — see resolveEndpointValue.
+// The suggestion behind an unset endpoint (placeholder, wizard start value) —
+// see resolveEndpointValue. The field itself shows the stored value only.
 describe('resolveEndpointValue', () => {
   it('keeps a stored endpoint verbatim', () => {
     expect(resolveEndpointValue('https://app.example.com', 'example.com')).toBe(

@@ -88,6 +88,9 @@ export async function register() {
     throw error
   }
 
+  // Not awaited: it only logs, and must not hold the first request back.
+  void import('@/lib/public-url').then(m => m.warnIfNoPublicAddress())
+
   // Cash-out swap status cron. Only where a server process lives on;
   // serverless (Vercel) relies on the NWC listener's swap tick instead.
   if (!process.env.VERCEL) {

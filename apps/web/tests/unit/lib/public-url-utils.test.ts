@@ -1,10 +1,43 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildPublicHost,
   buildPublicUrl,
   isLocalHost,
-  parseEndpoint
+  parseEndpoint,
+  platformOrigins,
+  publicUrlNotConfigured
 } from '@/lib/public-url-utils'
+
+describe('platformOrigins', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('lists the URLs Vercel assigned', () => {
+    vi.stubEnv('VERCEL_ENV', 'production')
+    vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'Wallet.example.com')
+    vi.stubEnv('VERCEL_URL', 'abc.vercel.app')
+    expect(platformOrigins()).toEqual([
+      'https://wallet.example.com',
+      'https://abc.vercel.app'
+    ])
+  })
+
+  it('leaves the production domain out of a preview deployment', () => {
+    vi.stubEnv('VERCEL_ENV', 'preview')
+    vi.stubEnv('VERCEL_PROJECT_PRODUCTION_URL', 'wallet.example.com')
+    vi.stubEnv('VERCEL_BRANCH_URL', 'branch.vercel.app')
+    expect(platformOrigins()).toEqual(['https://branch.vercel.app'])
+  })
+})
+
+describe('publicUrlNotConfigured', () => {
+  it('is a 503 with its own code, naming what to set', () => {
+    expect(publicUrlNotConfigured()).toMatchObject({
+      statusCode: 503,
+      code: 'PUBLIC_URL_NOT_CONFIGURED',
+      message: expect.stringMatching(/endpoint in Settings or PUBLIC_URL/)
+    })
+  })
+})
 
 describe('isLocalHost', () => {
   it.each(['localhost', 'localhost:3000', 'app.localhost', '127.0.0.1:2288'])(

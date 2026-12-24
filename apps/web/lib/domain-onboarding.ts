@@ -1,4 +1,4 @@
-import { parseEndpoint } from '@/lib/public-url-utils'
+import { isLocalHost, parseEndpoint } from '@/lib/public-url-utils'
 
 export type ProbeState = 'pass' | 'fail' | 'skip'
 export type PlatformKind =
@@ -94,14 +94,6 @@ function cleanHost(value: string): string {
     .replace(/^https?:\/\//i, '')
     .replace(/\/.*$/, '')
     .toLowerCase()
-}
-
-function isLocalHost(host: string): boolean {
-  return (
-    host === 'localhost' ||
-    host.startsWith('localhost:') ||
-    host.startsWith('127.')
-  )
 }
 
 export function normalizeDomainProbeInput(input: DomainProbeRequest): {

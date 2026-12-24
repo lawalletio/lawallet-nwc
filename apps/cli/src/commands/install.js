@@ -217,14 +217,33 @@ export async function runInstallCommand(args) {
 
   console.log(`\nPreparing LaWallet in ${target.targetDir}`)
 
+  const dockerEnvironment =
+    options.mode === 'native' ? null : await detectDockerEnvironment()
+  const installMode = detectRequestedMode(options.mode, dockerEnvironment)
+  const appPort =
+    options.appPort ||
+    (await findAvailablePort(
+      installMode === 'docker' ? DEFAULT_APP_PORT : DEFAULT_WEB_PORT
+    ))
+
+  // Asked and checked before anything is cloned: a mistyped address must not
+  // leave a half-made install behind.
+  const localUrl = `http://127.0.0.1:${appPort}`
+  const publicUrl =
+    options.publicUrl ||
+    parsePublicUrl(
+      await promptText({
+        message:
+          'Address this instance will be opened at (sign-in is only accepted there)',
+        defaultValue: localUrl,
+        skipPrompt: options.yes
+      })
+    )
+
   await ensureGitInstalled({ packageManager, autoApprove: options.yes })
   await ensureCloneTargetAvailable(target.targetDir)
   await mkdir(target.baseDir, { recursive: true })
   await cloneRepository(options.repo, target.targetDir)
-
-  const dockerEnvironment =
-    options.mode === 'native' ? null : await detectDockerEnvironment()
-  const installMode = detectRequestedMode(options.mode, dockerEnvironment)
 
   await ensurePnpmInstalled()
 
@@ -245,11 +264,6 @@ export async function runInstallCommand(args) {
   }
 
   const instanceId = createInstanceId(target.targetDir)
-  const appPort =
-    options.appPort ||
-    (await findAvailablePort(
-      installMode === 'docker' ? DEFAULT_APP_PORT : DEFAULT_WEB_PORT
-    ))
   const reservedPorts = new Set([appPort])
   const docsPort =
     options.docsPort ||
@@ -267,18 +281,6 @@ export async function runInstallCommand(args) {
           reservedPorts
         ))
       : DEFAULT_DOCKER_POSTGRES_PORT
-
-  const localUrl = `http://127.0.0.1:${appPort}`
-  const publicUrl =
-    options.publicUrl ||
-    parsePublicUrl(
-      await promptText({
-        message:
-          'Address this instance will be opened at (sign-in is only accepted there)',
-        defaultValue: localUrl,
-        skipPrompt: options.yes
-      })
-    )
 
   assertDistinctPorts([
     ['The web app port', appPort],

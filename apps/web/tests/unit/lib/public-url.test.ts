@@ -3,12 +3,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
+vi.mock('@/lib/logger', async () =>
+  (await import('@/tests/helpers/module-mocks')).loggerMock()
+)
 
+import { logger } from '@/lib/logger'
 import {
   resolveApiUrl,
   resolveAddressDomain,
   resolveConfiguredApiUrl,
-  resolvePublicEndpoint
+  resolveDomainUrl,
+  resolvePublicEndpoint,
+  warnIfNoPublicAddress
 } from '@/lib/public-url'
 import { getSettings } from '@/lib/settings'
 
@@ -230,5 +236,100 @@ describe('resolvePublicEndpoint — configuredOnly', () => {
         })
       ).url
     ).toBe('http://localhost:3000')
+  })
+})
+
+describe('emailed links and sign-in agree on the address', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('prefers PUBLIC_URL to the domain for an emailed link', async () => {
+    // domain=example.com is what addresses are called; the app is opened at
+    // PUBLIC_URL, and that is the only place sign-in accepts a token.
+    vi.stubEnv('PUBLIC_URL', 'https://app.example.com')
+    vi.mocked(getSettings).mockResolvedValue({ domain: 'example.com' })
+
+    expect(
+      (await resolvePublicEndpoint(req('evil.test'), { configuredOnly: true }))
+        .url
+    ).toBe('https://app.example.com')
+    // LNURL callbacks keep their order: the domain first.
+    expect((await resolvePublicEndpoint(req('evil.test'))).url).toBe(
+      'https://example.com'
+    )
+  })
+
+  it('still prefers the endpoint setting to both', async () => {
+    vi.stubEnv('PUBLIC_URL', 'https://env.example.com')
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'example.com',
+      endpoint: 'https://api.example.com'
+    })
+    expect(
+      (await resolvePublicEndpoint(req('evil.test'), { configuredOnly: true }))
+        .url
+    ).toBe('https://api.example.com')
+  })
+
+  it('falls back to the domain for an emailed link, and says where that is', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.mocked(getSettings).mockResolvedValue({ domain: 'Example.com' })
+
+    expect(
+      (await resolvePublicEndpoint(req('evil.test'), { configuredOnly: true }))
+        .url
+    ).toBe('https://example.com')
+    expect(await resolveDomainUrl()).toBe('https://example.com')
+
+    vi.mocked(getSettings).mockResolvedValue({})
+    expect(await resolveDomainUrl()).toBeNull()
+  })
+
+  it('refuses with PUBLIC_URL_NOT_CONFIGURED when there is nothing at all', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.mocked(getSettings).mockResolvedValue({})
+    await expect(
+      resolvePublicEndpoint(req('evil.test'), { configuredOnly: true })
+    ).rejects.toMatchObject({ code: 'PUBLIC_URL_NOT_CONFIGURED' })
+  })
+})
+
+describe('warnIfNoPublicAddress', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.mocked(logger.warn).mockClear()
+  })
+
+  it('warns in production when nobody could sign in', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.mocked(getSettings).mockResolvedValue({})
+    await warnIfNoPublicAddress()
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('No public address is configured')
+    )
+  })
+
+  it.each([
+    ['a domain setting', { domain: 'example.com' }, {}],
+    ['PUBLIC_URL', {}, { PUBLIC_URL: 'https://app.example.com' }],
+    ['a platform URL', {}, { VERCEL_URL: 'abc.vercel.app' }],
+    ['the LAN opt-in', {}, { NIP98_ALLOW_LAN_ORIGINS: 'true' }]
+  ])('stays quiet with %s', async (_name, settings, env) => {
+    vi.stubEnv('NODE_ENV', 'production')
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
+    vi.mocked(getSettings).mockResolvedValue(settings)
+    await warnIfNoPublicAddress()
+    expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('stays quiet outside production and never throws', async () => {
+    vi.mocked(getSettings).mockResolvedValue({})
+    await warnIfNoPublicAddress()
+    expect(logger.warn).not.toHaveBeenCalled()
+
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.mocked(getSettings).mockRejectedValue(new Error('db down'))
+    await expect(warnIfNoPublicAddress()).resolves.toBeUndefined()
   })
 })

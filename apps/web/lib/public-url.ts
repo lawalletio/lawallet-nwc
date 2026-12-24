@@ -1,11 +1,11 @@
 import { getSettings } from '@/lib/settings'
-import { ServiceUnavailableError } from '@/types/server/errors'
 import {
   buildPublicHost,
   buildPublicUrl,
   mayTrustRequestHost,
   parseEndpoint,
-  platformOrigins
+  platformOrigins,
+  publicUrlNotConfigured
 } from '@/lib/public-url-utils'
 
 export interface PublicEndpoint {
@@ -44,9 +44,13 @@ function configuredEndpoint(endpoint?: string | null) {
  *    admin configures afterwards must win.
  * 4. Request `host` header (fallback for local/dev).
  *
- * @param options.configuredOnly - For URLs that end up in a credential (a
- *   magic link): in production, step 4 is replaced by a URL the hosting
- *   platform assigned (`platformOrigins`), and a 503 when there is none.
+ * @param options.configuredOnly - For URLs that end up in an email (a
+ *   sign-in or link-this-email token, the brand link). Two differences. The
+ *   order is `endpoint`, `PUBLIC_URL`, then `domain`: the same order sign-in
+ *   accepts a NIP-98 token in (`lib/nip98.ts`), so the link opens where
+ *   the browser can then sign in. And in production step 4 is replaced by a
+ *   URL the hosting platform assigned (`platformOrigins`), or a 503 when
+ *   there is none.
  */
 export async function resolvePublicEndpoint(
   request?: {
@@ -61,7 +65,9 @@ export async function resolvePublicEndpoint(
   const domainHost = buildPublicHost(settings.domain)
   const parsed =
     parseEndpoint(settings.endpoint) ??
-    (domainHost ? null : parseEndpoint(process.env.PUBLIC_URL))
+    (options.configuredOnly || !domainHost
+      ? parseEndpoint(process.env.PUBLIC_URL)
+      : null)
   if (parsed) {
     return {
       host: parsed.host,
@@ -79,11 +85,7 @@ export async function resolvePublicEndpoint(
     const platform = platformOrigins()
     const requested = `https://${request?.headers.get('host')?.toLowerCase()}`
     const url = platform.find(origin => origin === requested) ?? platform[0]
-    if (!url) {
-      throw new ServiceUnavailableError(
-        'This instance has no public URL configured. Set PUBLIC_URL or the endpoint setting.'
-      )
-    }
+    if (!url) throw publicUrlNotConfigured()
     return { host: new URL(url).host, url }
   }
 
@@ -163,4 +165,34 @@ export async function resolveConfiguredApiUrl(): Promise<string | null> {
   const { endpoint } = await getSettings(['endpoint'], { cache: 'hot' })
   const parsed = configuredEndpoint(endpoint)
   return parsed ? `${parsed.protocol}//${parsed.host}` : null
+}
+
+/**
+ * `https://<domain>` when the `domain` setting is set, else `null`: where an
+ * emailed link points when neither `endpoint` nor `PUBLIC_URL` is set, and so
+ * an address sign-in has to accept then.
+ */
+export async function resolveDomainUrl(): Promise<string | null> {
+  const { domain } = await getSettings(['domain'], { cache: 'hot' })
+  return buildPublicUrl(buildPublicHost(domain)) || null
+}
+
+/**
+ * Says once at boot that nobody can sign in: a production instance with no
+ * `endpoint`, `domain`, `PUBLIC_URL`, platform URL or LAN opt-in refuses every
+ * sign-in. Never throws.
+ */
+export async function warnIfNoPublicAddress(): Promise<void> {
+  if (mayTrustRequestHost()) return
+  if (process.env.NIP98_ALLOW_LAN_ORIGINS === 'true') return
+  if (platformOrigins().length > 0) return
+  try {
+    if ((await resolveConfiguredApiUrl()) || (await resolveDomainUrl())) return
+    const { logger } = await import('@/lib/logger')
+    logger.warn(
+      'No public address is configured (endpoint or domain setting, PUBLIC_URL): sign-in and emailed links are refused until one is set.'
+    )
+  } catch {
+    // Settings unreadable at boot: the request path reports that itself.
+  }
 }

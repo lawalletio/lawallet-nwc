@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { nip98, NostrEvent } from 'nostr-tools'
-import { resolveConfiguredApiUrl } from '@/lib/public-url'
+import { resolveConfiguredApiUrl, resolveDomainUrl } from '@/lib/public-url'
 import {
   isLocalHost,
   mayTrustRequestHost,
-  platformOrigins
+  platformOrigins,
+  publicUrlNotConfigured
 } from '@/lib/public-url-utils'
 import { ApiError } from '@/types/server/errors'
 
@@ -89,15 +90,18 @@ function requestOrigins(request: Request): string[] {
  *
  * Without a configured URL the instance has no other notion of its own
  * address. Outside production the request headers are used — the local-dev
- * path. In production they are not: what is left is the URLs the hosting
- * platform assigned (`platformOrigins`, Vercel) and the LAN origins of a
- * home-node install; with neither, the token is refused until `PUBLIC_URL` or
- * `endpoint` is set.
+ * path. In production they are not: what is left is `https://<domain>` (where
+ * emailed links point when only the `domain` setting exists), the URLs the
+ * hosting platform assigned (`platformOrigins`, Vercel) and the LAN origins of
+ * a home-node install; with none of them, the token is refused with
+ * `PUBLIC_URL_NOT_CONFIGURED` until `PUBLIC_URL` or `endpoint` is set.
  */
 async function resolveCandidateOrigins(request: Request): Promise<Set<string>> {
   let configured: string | null = null
+  let domainUrl: string | null = null
   try {
     configured = await resolveConfiguredApiUrl()
+    if (!configured) domainUrl = await resolveDomainUrl()
   } catch (cause) {
     // Settings unavailable. Outside production (fresh install, unit context)
     // the request headers stand in below. In production that would trust a
@@ -116,17 +120,17 @@ async function resolveCandidateOrigins(request: Request): Promise<Set<string>> {
     return new Set(requestOrigins(request))
   }
 
-  const origins = new Set(configured ? [configured] : platformOrigins())
+  const origins = new Set(
+    configured
+      ? [configured]
+      : [...(domainUrl ? [domainUrl] : []), ...platformOrigins()]
+  )
   if (process.env.NIP98_ALLOW_LAN_ORIGINS === 'true') {
     for (const origin of requestOrigins(request)) {
       if (isLanHostname(new URL(origin).hostname)) origins.add(origin)
     }
   }
-  if (origins.size === 0) {
-    throw new Error(
-      'This instance has no public URL configured. Set PUBLIC_URL or the endpoint setting.'
-    )
-  }
+  if (origins.size === 0) throw publicUrlNotConfigured()
   return origins
 }
 

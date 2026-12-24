@@ -147,11 +147,13 @@ type DomainProbeState =
   | { status: 'problem'; result?: DomainProbeResult; error?: string }
 
 /**
- * The endpoint field is never shown blank. An unset endpoint falls back to the
- * configured domain — the same default `POST /api/settings` persists — and,
- * before a domain exists, to the origin this page is served from, which is by
- * definition where the instance is reachable. Reads `window` directly so
- * hydration never races the mount effect that captures the origin.
+ * What an unset endpoint would be saved as: the configured domain — the same
+ * default `POST /api/settings` persists — and, before a domain exists, the
+ * origin this page is served from, which is by definition where the instance
+ * is reachable. It is the field's placeholder and the setup wizard's starting
+ * value, never the field's value: an empty setting has to look empty, because
+ * sign-in only falls back to this address outside production. Reads `window`
+ * directly so hydration never races the mount effect that captures the origin.
  */
 export function resolveEndpointValue(
   endpoint?: string,
@@ -237,7 +239,7 @@ export function InfrastructureTab() {
   const loadFromSettings = useCallback(() => {
     if (!settings) return
     setDomain(settings.domain ?? '')
-    setEndpoint(resolveEndpointValue(settings.endpoint, settings.domain))
+    setEndpoint(settings.endpoint?.trim() ? settings.endpoint : '')
     setRelays(parseStringArray(settings.relays))
     setBlossomServers(
       parseStringArray(settings.blossom_servers, DEFAULT_BLOSSOM_SERVERS)
@@ -528,7 +530,7 @@ export function InfrastructureTab() {
         open={domainWizardOpen}
         onOpenChange={setDomainWizardOpen}
         initialDomain={domain}
-        initialEndpoint={endpoint}
+        initialEndpoint={resolveEndpointValue(endpoint, domain)}
         currentOrigin={currentOrigin}
         latestProbeResult={latestDomainProbeResult}
         latestProbeError={latestDomainProbeError}
@@ -639,11 +641,16 @@ export function InfrastructureTab() {
                 endpointInvalid &&
                 'Enter a full URL or hostname (e.g. app.example.com).'
               }
-              hint="Public URL where this instance is running. Defaults to https:// if no protocol is provided."
+              hint={
+                (savedEndpoint ? '' : 'Not set. ') +
+                'Public URL where this instance is running. Defaults to https:// if no protocol is provided.'
+              }
             >
               <Input
                 id="infra-endpoint"
-                placeholder={currentOrigin || 'https://app.domain.com'}
+                placeholder={
+                  resolveEndpointValue('', domain) || 'https://app.domain.com'
+                }
                 value={endpoint}
                 onChange={e => setEndpoint(e.target.value)}
                 aria-invalid={endpointInvalid || undefined}

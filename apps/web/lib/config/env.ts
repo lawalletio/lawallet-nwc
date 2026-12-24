@@ -157,7 +157,7 @@ const envSchema = z.object({
       .url('PUBLIC_URL must be a valid URL')
       .optional()
       .describe(
-        'Public URL of this instance (e.g. https://wallet.example.com). Stands in for the `endpoint` setting until an admin sets it. In production, NIP-98 sign-in and email magic links are refused when neither is set.'
+        'Public URL of this instance (e.g. https://wallet.example.com). Stands in for the `endpoint` setting until an admin sets it. In production, NIP-98 sign-in and emailed links are refused when neither is set and there is no `domain` setting.'
       )
   ),
 
