@@ -31,7 +31,7 @@ and is recorded on the leg.
 
 Routing usually costs less than the reserve. The leftover is still owed to the
 destination, so it is **carried forward as pending balance** rather than kept
-in the source wallet: on completion the engine parks it on a *residual* leg —
+in the source wallet: on completion the engine parks it on a _residual_ leg —
 one per destination per action — which the next batch to that destination picks
 up. A residual leg is real pending balance and shows up in the pending amount,
 but it never holds the originating receipt open, so a forward still reports
@@ -59,7 +59,18 @@ sha256(walletId|destinationPaymentHash|legId|attemptNo)
 
 An ambiguous `PENDING` or `UNKNOWN` result is never paid again until a
 listener journal result, `payment_sent` notification, or wallet lookup proves
-success or rejection/expiry. Legs run sequentially within a receipt; separate
+success or rejection/expiry. A `not_started` answer to a resubmission is
+ambiguous too: it may come from this app's own circuit rather than the
+listener's journal, and it only says that submission was not dispatched, so
+the wallet is asked first.
+
+A `payment_sent` notification can settle an attempt while a pass is working on
+it, or settle an older attempt after a newer one was created. The pass looks
+for a settled attempt again right before creating another one: if it finds one
+it completes the legs that attempt covered and pays nothing. Legs that joined
+the batch after that attempt go back to `READY` for a batch of their own.
+
+Legs run sequentially within a receipt; separate
 receipts may run concurrently. Succeeded legs are never reversed.
 
 Database triggers serialize ownership of every destination payment hash

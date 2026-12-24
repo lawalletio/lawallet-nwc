@@ -32,7 +32,8 @@ This is separate from the courtesy NWC provisioning service described in
      does not support it, or returns the unpaid invoice it issued itself): a
      failure the wallet reported itself stands and is retried. An attempt whose
      outcome is unknown, expired or not, keeps waiting; that includes a
-     resubmission the listener answers with `not_started`.
+     resubmission answered with `not_started`, which may come from this app's
+     own circuit rather than the listener's journal.
    - The payment is in flight, settled without a provable preimage, or the
      wallet cannot be asked (busy, timeout, listener down): nothing is paid.
 
