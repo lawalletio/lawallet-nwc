@@ -5,9 +5,17 @@ import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { validateQuery } from '@/lib/validation/middleware'
 import { listPageQuerySchema } from '@/lib/validation/schemas'
+import { defineKeyset, escapeLike } from '@/lib/validation/keyset'
+import type { Prisma } from '@/lib/generated/prisma'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
+
+// `id` breaks ties so a page boundary never repeats or skips a row.
+const keyset = defineKeyset('users', [
+  { field: 'createdAt', dir: 'desc', type: 'date' },
+  { field: 'id', dir: 'desc', type: 'string' }
+])
 
 /**
  * GET /api/users
@@ -19,33 +27,35 @@ export const revalidate = 0
  *
  * Without `limit` the whole list comes back as an array (the original
  * contract, kept for existing clients). With `limit` it is one keyset page,
- * `{ items, nextCursor }`; `q` searches pubkey and primary address.
+ * `{ items, nextCursor }`; `q` searches pubkey and primary address, literally.
  */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticateWithPermission(request, Permission.USERS_READ)
 
   const { limit, cursor, q } = validateQuery(request.url, listPageQuerySchema)
 
-  const users = await prisma.user.findMany({
-    where: q
-      ? {
-          OR: [
-            { pubkey: { contains: q, mode: 'insensitive' } },
-            {
-              lightningAddresses: {
-                some: {
-                  isPrimary: true,
-                  username: { contains: q, mode: 'insensitive' }
-                }
+  const page = keyset.page<Prisma.UserWhereInput>({ limit, cursor })
+  const contains = q && escapeLike(q)
+  const search: Prisma.UserWhereInput = contains
+    ? {
+        OR: [
+          { pubkey: { contains, mode: 'insensitive' } },
+          {
+            lightningAddresses: {
+              some: {
+                isPrimary: true,
+                username: { contains, mode: 'insensitive' }
               }
             }
-          ]
-        }
-      : undefined,
-    // `id` breaks ties so a page boundary never repeats or skips a row.
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    ...(limit ? { take: limit + 1 } : {}),
-    ...(limit && cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+          }
+        ]
+      }
+    : {}
+
+  const users = await prisma.user.findMany({
+    where: page.after ? { AND: [search, page.after] } : search,
+    orderBy: page.orderBy,
+    take: page.take,
     select: {
       id: true,
       pubkey: true,
@@ -66,7 +76,7 @@ export const GET = withErrorHandling(async (request: Request) => {
     }
   })
 
-  const transformed = users.map(user => ({
+  const transform = (user: (typeof users)[number]) => ({
     id: user.id,
     pubkey: user.pubkey,
     role: user.role,
@@ -74,13 +84,10 @@ export const GET = withErrorHandling(async (request: Request) => {
     primaryAddress: user.lightningAddresses[0]?.username ?? null,
     addressCount: user._count.lightningAddresses,
     hasNwc: user._count.remoteWallets > 0
-  }))
-
-  if (!limit) return NextResponse.json(transformed)
-
-  const items = transformed.slice(0, limit)
-  return NextResponse.json({
-    items,
-    nextCursor: transformed.length > limit ? items[items.length - 1].id : null
   })
+
+  if (!limit) return NextResponse.json(users.map(transform))
+
+  const { items, nextCursor } = keyset.cut(users, limit)
+  return NextResponse.json({ items: items.map(transform), nextCursor })
 })

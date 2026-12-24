@@ -83,12 +83,18 @@ describe('GET /api/users', () => {
     ])
   })
 
+  const CREATED_AT = new Date('2026-01-02T03:04:05.000Z')
+  const cursorAt = (id: string) =>
+    Buffer.from(
+      JSON.stringify(['users', CREATED_AT.toISOString(), id])
+    ).toString('base64url')
+
   function row(id: string) {
     return {
       id,
       pubkey: `pk-${id}`,
       role: 'USER',
-      createdAt: new Date('2026-01-02T03:04:05.000Z'),
+      createdAt: CREATED_AT,
       lightningAddresses: [],
       _count: { lightningAddresses: 0, remoteWallets: 0 }
     }
@@ -107,8 +113,7 @@ describe('GET /api/users', () => {
 
     const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
     expect(args.take).toBeUndefined()
-    expect(args.cursor).toBeUndefined()
-    expect(args.where).toBeUndefined()
+    expect(args.where).toEqual({})
     expect(body.map(u => u.id)).toEqual(['u1', 'u2'])
   })
 
@@ -127,23 +132,35 @@ describe('GET /api/users', () => {
 
     const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
     expect(args.take).toBe(3)
-    expect(args.cursor).toBeUndefined()
+    expect(args.where).toEqual({})
     expect(args.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }])
     expect(body.items.map(u => u.id)).toEqual(['u1', 'u2'])
-    expect(body.nextCursor).toBe('u2')
+    expect(body.nextCursor).toBe(cursorAt('u2'))
   })
 
   it('continues after the cursor and ends with a null cursor', async () => {
     vi.mocked(prismaMock.user.findMany).mockResolvedValue([row('u3')] as any)
 
     const body = await assertResponse(
-      await GET(createNextRequest('/api/users?limit=2&cursor=u2')),
+      await GET(
+        createNextRequest(`/api/users?limit=2&q=ali&cursor=${cursorAt('u2')}`)
+      ),
       200
     )
 
+    // The position is a predicate on the sort key, next to the search: the
+    // cursor row is never looked up, so it may be gone or no longer match.
     const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
-    expect(args.cursor).toEqual({ id: 'u2' })
-    expect(args.skip).toBe(1)
+    expect(args.cursor).toBeUndefined()
+    expect(args.skip).toBeUndefined()
+    expect(args.where.AND).toHaveLength(2)
+    expect(args.where.AND[0].OR).toHaveLength(2)
+    expect(args.where.AND[1]).toEqual({
+      OR: [
+        { AND: [{ createdAt: { lt: CREATED_AT } }] },
+        { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'u2' } }] }
+      ]
+    })
     expect(body).toEqual({
       items: [expect.objectContaining({ id: 'u3' })],
       nextCursor: null
@@ -172,6 +189,34 @@ describe('GET /api/users', () => {
         }
       ]
     })
+  })
+
+  it('matches the search text literally, not as a LIKE pattern', async () => {
+    vi.mocked(prismaMock.user.findMany).mockResolvedValue([] as any)
+
+    await assertResponse(
+      await GET(createNextRequest('/api/users?q=bob_1%25%5C')),
+      200
+    )
+
+    const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
+    expect(args.where.OR[0].pubkey.contains).toBe('bob\\_1\\%\\\\')
+  })
+
+  it.each([
+    ['a cursor that is not one of ours', 'limit=2&cursor=u2'],
+    [
+      'a cursor of another list',
+      `limit=2&cursor=${Buffer.from(JSON.stringify(['cards', CREATED_AT.toISOString(), 'u2'])).toString('base64url')}`
+    ],
+    ['a cursor without a limit', `cursor=${cursorAt('u2')}`],
+    ['a NUL byte in the search', 'q=ali%00ce']
+  ])('answers 400 to %s', async (_, query) => {
+    await assertResponse(
+      await GET(createNextRequest(`/api/users?${query}`)),
+      400
+    )
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled()
   })
 
   it.each(['0', '101', 'abc'])('rejects limit=%s', async limit => {
