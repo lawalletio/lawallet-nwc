@@ -68,13 +68,15 @@ beforeEach(() => {
 describe('refreshSwap with the provider integration switched off', () => {
   beforeEach(() => integrations({ wapu: false }))
 
-  it('leaves a pending order exactly as it is, however recently it expired', async () => {
+  it('leaves a pending order open, however recently it expired', async () => {
     const store = swapStore(swapRow({ expiresAt: hoursAgo(2) }))
 
     const out = await refreshSwap(store.get())
 
-    expect(out.status).toBe('PENDING')
-    expect(store.writes()).toEqual([])
+    expect(out).toMatchObject({
+      status: 'PENDING',
+      providerStatus: 'Awaiting transfer'
+    })
     expect(provider.status).not.toHaveBeenCalled()
   })
 

@@ -45,18 +45,26 @@ provider's invoice from their **own** wallet.
 pass asks the provider (Wapu `my_transactions`, Bull Bitcoin
 `getOrderSummary`) and updates the local status: payment it saw (Wapu
 deposit completed / Bull Bitcoin `payinStatus: Completed`), delivered,
-failed, and **expired** — an unpaid order past its deadline (Bull Bitcoin
-gives ~5 min, `confirmationDeadline`; Wapu follows the 24 h invoice) flips to
-`EXPIRED` once the provider confirms it was never paid. Every pending swap of
-the last 3 days is followed, plus overdue unpaid ones of any age. If the
-provider stays disabled or unreachable, an unpaid order is expired locally 24 h
-past its deadline (14 days for on-chain Bitcoin); its status says that nobody
-could check it, and the activity log gets a `user.swap_needs_review` warning.
-Changes push `swaps:updated`.
+failed, and **expired**. Changes push `swaps:updated`.
 
-An order is never expired or canceled while there is any sign of a payment:
-proof of it, a USDT transfer seen on chain, or a pay-in the provider has not
-settled. A USDT order also needs a chain scan that reached the latest block.
+An order is closed as unpaid, by the provider, the timer or the user, only while
+nothing speaks of a payment: no proof of it, no USDT transfer on chain, and no
+pay-in the provider has started. If the answer does not tell (an unfamiliar
+status, a deposit missing from the list, a chain scan that did not reach the
+latest block) the order stays open and a cancel answers `503`. A payment found
+on an order that was just closed reopens it.
+
+- **Lightning**: expires one hour after its invoice does, not at the provider's
+  deadline (Bull Bitcoin gives ~5 min, `confirmationDeadline`; Wapu ~15 min on a
+  24 h invoice), because the invoice can still be paid.
+- **On-chain Bitcoin and USDT**: expires when the provider says so.
+- **Provider disabled or unreachable**: expires 24 h after it could last be paid
+  (14 days for on-chain Bitcoin). Its status says that nobody could check it.
+
+Every pending order is followed until it ends: on every pass for its first 7
+days, then once a day. The activity log gets a `user.swap_needs_review` warning
+for an order that was closed unchecked, and for one with a payment that its
+provider failed, closed or cannot confirm.
 
 Two schedulers run the same pass (`reconcilePendingSwaps`):
 

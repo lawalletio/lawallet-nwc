@@ -32,6 +32,9 @@ describe.skipIf(!runDatabaseTests)(
     const watchUsdtDeposit = vi.fn()
     /** Runs once the provider answered, right before the order is locked. */
     let beforeLock: (() => Promise<unknown>) | undefined
+    /** Runs once, right after the locked order was read and before its write. */
+    let afterRead: (() => Promise<unknown>) | undefined
+    const providerOff = new Set<string>()
 
     const newOrder = (data: Partial<Swap> = {}) =>
       prisma.swap.create({
@@ -58,7 +61,10 @@ describe.skipIf(!runDatabaseTests)(
     /** The provider answers `answer`, but only after `meanwhile` is done. */
     const answersAfter = (
       meanwhile: () => Promise<unknown>,
-      answer = { status: 'PENDING', providerStatus: 'Awaiting transfer' }
+      answer: object = {
+        status: 'PENDING',
+        providerStatus: 'Awaiting transfer'
+      }
     ) =>
       status.mockImplementationOnce(async () => {
         await meanwhile()
@@ -73,6 +79,15 @@ describe.skipIf(!runDatabaseTests)(
           async $queryRaw({ args, query }) {
             await beforeLock?.()
             return query(args)
+          },
+          swap: {
+            async findUniqueOrThrow({ args, query }) {
+              const row = await query(args)
+              const run = afterRead
+              afterRead = undefined
+              await run?.()
+              return row
+            }
           }
         }
       })
@@ -89,8 +104,8 @@ describe.skipIf(!runDatabaseTests)(
         logActivity: { fireAndForget: vi.fn() }
       }))
       vi.doMock('@/lib/integrations/server', () => ({
-        getIntegrationConfig: vi.fn(async () => ({
-          enabled: true,
+        getIntegrationConfig: vi.fn(async (id: string) => ({
+          enabled: !providerOff.has(id),
           configured: true,
           values: { wapu_api_key: 'k' }
         }))
@@ -121,6 +136,8 @@ describe.skipIf(!runDatabaseTests)(
       status.mockReset()
       watchUsdtDeposit.mockReset()
       beforeLock = undefined
+      afterRead = undefined
+      providerOff.clear()
     })
 
     it('refuses the cancel and keeps the proof when the order is paid while the provider is asked', async () => {
@@ -149,6 +166,54 @@ describe.skipIf(!runDatabaseTests)(
       })
       expect(await stored(order.id)).toMatchObject({
         status: 'PENDING',
+        paidAt: expect.any(Date)
+      })
+    })
+
+    // The proof lands between the read and the write of the same transaction, so
+    // only the row lock makes it wait.
+    it('does not close an order paid between the read and the write of its status', async () => {
+      const order = await newOrder()
+      status.mockResolvedValue({
+        status: 'PENDING',
+        providerStatus: 'Awaiting transfer'
+      })
+      let proof: Promise<unknown> | undefined
+      afterRead = async () => {
+        proof = prove(order.id)
+        // Without the lock it finishes here; with it, it waits for the write.
+        await Promise.race([proof, new Promise(r => setTimeout(r, 500))])
+      }
+
+      await swaps.cancelSwap(order)
+      expect(proof).toBeDefined()
+      await proof
+
+      expect(await stored(order.id)).toMatchObject({
+        status: 'PENDING',
+        paidAt: expect.any(Date)
+      })
+    })
+
+    it('reopens an order canceled while a refresh was being told that it is paid', async () => {
+      const order = await newOrder()
+      answersAfter(
+        async () => {
+          status.mockResolvedValueOnce({
+            status: 'PENDING',
+            providerStatus: 'Awaiting transfer'
+          })
+          const canceled = await swaps.cancelSwap(await stored(order.id))
+          expect(canceled.status).toBe('CANCELED')
+        },
+        { status: 'PENDING', providerStatus: 'Sats received', paid: true }
+      )
+
+      await swaps.refreshSwap(order)
+
+      expect(await stored(order.id)).toMatchObject({
+        status: 'PENDING',
+        providerStatus: 'Sats received',
         paidAt: expect.any(Date)
       })
     })
@@ -289,6 +354,51 @@ describe.skipIf(!runDatabaseTests)(
         paidAt: expect.any(Date),
         externalId: order.externalId,
         receiptUrl: null
+      })
+    })
+
+    describe('the reconcile pass', () => {
+      const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 3600_000)
+      const followed = async (data: Partial<Swap>) => {
+        const before = await swaps.countFollowedSwaps()
+        await newOrder(data)
+        return (await swaps.countFollowedSwaps()) - before
+      }
+
+      it.each([
+        ['a recent order', 6, 0.01, 1],
+        ['an old one checked in the last day', 8, 0.5, 0],
+        ['an old one checked more than a day ago', 8, 1.1, 1],
+        ['one of any age', 400, 1.1, 1]
+      ])('counts %s', async (_label, created, checked, count) => {
+        for (const paidAt of [null, daysAgo(created)]) {
+          expect(
+            await followed({
+              createdAt: daysAgo(created),
+              updatedAt: daysAgo(checked),
+              paidAt
+            })
+          ).toBe(count)
+        }
+      })
+
+      it('reaches a live order behind a full batch of a disabled provider', async () => {
+        await prisma.swap.deleteMany({ where: { userId } })
+        providerOff.add('bullbitcoin')
+        for (let i = 0; i < 25; i++) {
+          await newOrder({ provider: 'bullbitcoin', updatedAt: daysAgo(2) })
+        }
+        const live = await newOrder({ updatedAt: daysAgo(1) })
+        status.mockResolvedValue({
+          status: 'COMPLETED',
+          providerStatus: 'Completed',
+          paid: true
+        })
+
+        await swaps.reconcilePendingSwaps()
+        await swaps.reconcilePendingSwaps()
+
+        expect((await stored(live.id)).status).toBe('COMPLETED')
       })
     })
   }

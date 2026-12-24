@@ -45,14 +45,20 @@ const DECIMALS = 1e6
 const CHUNK = 5_000
 /** Per check, so a far-behind scan catches up over a few ticks. */
 const MAX_CHUNKS = 4
-/** Start a little before the order, for clock skew. */
+/**
+ * Start a little before the order, for clock skew, and before the last check:
+ * a node can list a block's logs some time after it reports the block.
+ */
 const LOOKBACK_MS = 2 * 60_000
 const TIMEOUT_MS = 10_000
 
 export interface UsdtWatch {
   /** Last block scanned (inclusive). */
   scannedTo: number
-  /** Transfers into the address; `id` is `hash:logIndex`. */
+  /**
+   * Transfers into the address; `id` is `hash:logIndex`. Read them with
+   * `usdtDeposits`: anyone can send one of zero.
+   */
   txs: { id: string; hash: string; amount: number; block: number }[]
   /** Of the newest transfer, at the last check. */
   confirmations: number
@@ -98,12 +104,12 @@ export async function watchUsdtDeposit(
 ): Promise<UsdtWatch> {
   const chain = CHAINS[network]
   const latest = parseInt(await rpc<string>(network, 'eth_blockNumber', []), 16)
-  const from = prev
-    ? prev.scannedTo + 1
-    : Math.max(
-        0,
-        latest - Math.ceil((Date.now() - sinceMs + LOOKBACK_MS) / chain.blockMs)
-      )
+  const from = Math.max(
+    0,
+    prev
+      ? prev.scannedTo + 1 - Math.ceil(LOOKBACK_MS / chain.blockMs)
+      : latest - Math.ceil((Date.now() - sinceMs + LOOKBACK_MS) / chain.blockMs)
+  )
   const to = Math.min(latest, from + CHUNK * MAX_CHUNKS - 1)
   const txs = [...(prev?.txs ?? [])]
   const to32 = `0x${address.slice(2).toLowerCase().padStart(64, '0')}`
@@ -134,14 +140,20 @@ export async function watchUsdtDeposit(
       })
     }
   }
-  const newest = Math.max(0, ...txs.map(t => t.block))
+  const deposits = usdtDeposits({ txs })
+  const newest = Math.max(0, ...deposits.map(t => t.block))
   return {
     scannedTo: Math.max(to, prev?.scannedTo ?? 0),
     txs,
-    confirmations: txs.length ? Math.max(0, latest - newest + 1) : 0,
+    confirmations: deposits.length ? Math.max(0, latest - newest + 1) : 0,
     caughtUp: to >= latest
   }
 }
+
+/** The transfers that carry USDT. */
+export const usdtDeposits = (
+  watch: Pick<UsdtWatch, 'txs'> | null | undefined
+) => watch?.txs.filter(t => t.amount > 0) ?? []
 
 /** Two checks of one address, in any order: no transfer seen is ever lost. */
 export function mergeUsdtWatch(
@@ -165,12 +177,13 @@ export function usdtPayinDto(
   network: UsdtNetwork,
   watch: UsdtWatch | null | undefined
 ) {
-  if (!watch?.txs.length) return null
-  const newest = watch.txs.reduce((a, b) => (b.block > a.block ? b : a))
+  const deposits = usdtDeposits(watch)
+  if (!watch || !deposits.length) return null
+  const newest = deposits.reduce((a, b) => (b.block > a.block ? b : a))
   return {
     hash: newest.hash,
     amountUsdt:
-      Math.round(watch.txs.reduce((s, t) => s + t.amount, 0) * DECIMALS) /
+      Math.round(deposits.reduce((s, t) => s + t.amount, 0) * DECIMALS) /
       DECIMALS,
     confirmations: watch.confirmations,
     explorerUrl: CHAINS[network].explorer + newest.hash

@@ -57,7 +57,11 @@ import {
 } from '@/lib/integrations/swaps'
 import { getIntegrationConfig } from '@/lib/integrations/server'
 import { isClosedUnchecked } from '@/lib/integrations/swap-provider'
-import { extractAmountSats, extractPaymentHash } from '@/lib/invoice-utils'
+import {
+  extractAmountSats,
+  extractExpiry,
+  extractPaymentHash
+} from '@/lib/invoice-utils'
 
 const on = {
   enabled: true,
@@ -367,7 +371,7 @@ describe('refreshSwap', () => {
     const lapsed = {
       ...swap,
       paidAt: null,
-      expiresAt: new Date(Date.now() - 1)
+      expiresAt: new Date(Date.now() - 2 * 3600_000)
     }
     expect((await refreshed(lapsed)).status).toBe('EXPIRED')
     // On-chain: a transaction broadcast before the deadline may still be
@@ -384,10 +388,37 @@ describe('refreshSwap', () => {
     provider.status.mockResolvedValue({
       status: 'PENDING',
       providerStatus: 'In progress',
-      payinStarted: true
+      payin: 'started'
     })
     expect((await refreshed(lapsed)).status).toBe('PENDING')
   })
+
+  // The provider's deadline is not the invoice's: until that one is over, and
+  // a while after, a wallet can still pay it.
+  it.each([
+    { invoice: 'can still be paid', ends: 3600_000, status: 'PENDING' },
+    { invoice: 'ended a minute ago', ends: -60_000, status: 'PENDING' },
+    { invoice: 'ended hours ago', ends: -2 * 3600_000, status: 'EXPIRED' }
+  ])(
+    'leaves an overdue order $status when its invoice $invoice',
+    async ({ ends, status }) => {
+      vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+      vi.mocked(extractExpiry).mockReturnValue(new Date(Date.now() + ends))
+      const overdue = {
+        ...swap,
+        bolt11: 'lnbc',
+        paidAt: null,
+        expiresAt: new Date(Date.now() - 24 * 3600_000)
+      }
+      for (const answer of ['PENDING', 'EXPIRED']) {
+        provider.status.mockResolvedValue({
+          status: answer,
+          providerStatus: answer
+        })
+        expect((await refreshed(overdue)).status).toBe(status)
+      }
+    }
+  )
 
   // EXPIRED reads "we saw no payment", and ends the polling.
   it.each([
@@ -636,7 +667,7 @@ describe('closing an order as unpaid', () => {
     provider.status.mockResolvedValue({
       status: 'EXPIRED',
       providerStatus: 'Payment deadline expired',
-      payinStarted: true
+      payin: 'started'
     })
     const first = await refreshed(lightning)
     expect(first.status).toBe('PENDING')
@@ -653,6 +684,31 @@ describe('closing an order as unpaid', () => {
       expect(row.status).toBe('PENDING')
     }
     expect(logActivity).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an order when the provider does not say whether it was paid', async () => {
+    provider.status.mockResolvedValue({
+      status: 'EXPIRED',
+      providerStatus: 'Payment deadline expired',
+      payin: 'unknown'
+    })
+    const row = await refreshed(lightning)
+    expect(row.status).toBe('PENDING')
+
+    // Not a sign of a payment: once the provider says, it can be closed.
+    expiredByProvider()
+    expect((await refreshed({ ...row, updatedAt: new Date(0) })).status).toBe(
+      'EXPIRED'
+    )
+  })
+
+  it('does not take a transfer of zero for a payment', async () => {
+    expiredByProvider()
+    watchUsdtDeposit.mockResolvedValue({
+      ...seen,
+      txs: [{ ...seen.txs[0], amount: 0 }]
+    })
+    expect((await refreshed(usdt)).status).toBe('EXPIRED')
   })
 
   it.each(closers.slice(1))(
@@ -673,6 +729,139 @@ describe('closing an order as unpaid', () => {
       )
     }
   )
+})
+
+// The order was read while PENDING and closed before the answer came.
+describe('a payment found on an order that was just closed as unpaid', () => {
+  const read = {
+    id: 's1',
+    userId: 'u1',
+    provider: 'wapu',
+    externalId: 'dep',
+    network: 'polygon',
+    payinAddress: '0x' + 'a1b2c3d4e5'.repeat(4),
+    payinWatch: null,
+    amountArs: 20_000,
+    status: 'PENDING',
+    receiptUrl: null,
+    providerStatus: 'Awaiting transfer',
+    paidAt: null,
+    expiresAt: new Date(Date.now() + 3600_000),
+    createdAt: new Date(),
+    updatedAt: new Date(Date.now() - 60_000)
+  } as any
+  const empty = { scannedTo: 120, txs: [], confirmations: 0, caughtUp: true }
+  const seen = {
+    ...empty,
+    txs: [{ id: '0xt:0', hash: '0xt', amount: 29.3, block: 98 }]
+  }
+  const unpaid = { status: 'PENDING', providerStatus: 'Awaiting transfer' }
+
+  describe.each(['CANCELED', 'EXPIRED'])('%s', status => {
+    const refreshClosed = async (answer: object | Error, scan: object) => {
+      vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+      if (answer instanceof Error) provider.status.mockRejectedValue(answer)
+      else provider.status.mockResolvedValue(answer)
+      watchUsdtDeposit.mockResolvedValue(scan)
+      const store = swapStore({ ...read, status, providerStatus: 'Closed' })
+      await refreshSwap(read)
+      return store.get()
+    }
+
+    it('reopens as paid when the provider reports the payment', async () => {
+      expect(
+        await refreshClosed(
+          { ...unpaid, providerStatus: 'USDT received', paid: true },
+          empty
+        )
+      ).toMatchObject({
+        status: 'PENDING',
+        providerStatus: 'USDT received',
+        paidAt: expect.any(Date)
+      })
+    })
+
+    it('reopens when the provider sees a pay-in it has not settled', async () => {
+      expect(
+        (await refreshClosed({ ...unpaid, payin: 'started' }, empty)).status
+      ).toBe('PENDING')
+    })
+
+    it.each([
+      ['the provider still waits for it', unpaid],
+      ['the provider is down', new Error('down')]
+    ])('reopens with the deposit seen on chain when %s', async (_, answer) => {
+      const row = await refreshClosed(answer, seen)
+      expect(row).toMatchObject({ status: 'PENDING', payinWatch: seen })
+      expect(row.providerStatus).not.toBe('Closed')
+    })
+
+    it.each([
+      ['nothing was paid', unpaid],
+      ['the provider does not say', { ...unpaid, payin: 'unknown' }],
+      ['the provider is down', new Error('down')]
+    ])('stays closed when %s', async (_, answer) => {
+      expect(await refreshClosed(answer, empty)).toMatchObject({
+        status,
+        providerStatus: 'Closed'
+      })
+    })
+  })
+})
+
+describe('an order the provider fails after it was paid', () => {
+  const swap = {
+    id: 's1',
+    userId: 'u1',
+    provider: 'bullbitcoin',
+    externalId: 'dep',
+    network: 'lightning',
+    bolt11: 'lnbc',
+    amountArs: 20_000,
+    status: 'PENDING',
+    receiptUrl: null,
+    providerStatus: 'In progress',
+    paidAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(Date.now() - 60_000)
+  } as any
+  const warned = () =>
+    expect(logActivity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        level: 'WARN',
+        event: 'user.swap_needs_review'
+      })
+    )
+
+  it('ends as failed and tells the operator', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    provider.status.mockResolvedValue({
+      status: 'FAILED',
+      providerStatus: 'Canceled',
+      paid: true
+    })
+    expect(await refreshed(swap)).toMatchObject({
+      status: 'FAILED',
+      paidAt: expect.any(Date)
+    })
+    warned()
+  })
+
+  it('tells the operator, once, when the proof arrives afterwards', async () => {
+    const preimage = 'ab'.repeat(32)
+    vi.mocked(extractPaymentHash).mockReturnValue(
+      createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex')
+    )
+    const failed = { ...swap, status: 'FAILED' }
+    swapStore(failed)
+    expect(await markSwapPaid(failed, preimage)).toMatchObject({
+      status: 'FAILED',
+      paidAt: expect.any(Date)
+    })
+    // A repeated proof, read before the first one was stored.
+    await markSwapPaid(failed, preimage)
+    warned()
+  })
 })
 
 describe('a transfer already recorded on another order', () => {
@@ -728,6 +917,27 @@ describe('a transfer already recorded on another order', () => {
     await refreshSwap(next)
     expect(store.get().status).toBe('PENDING')
     expect(logActivity).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not count as paid an order that only had that transfer by its amount', async () => {
+    provider.status.mockResolvedValue({
+      status: 'COMPLETED',
+      providerStatus: 'Completed',
+      externalId: 'fiat-1',
+      paid: true,
+      paidByMatch: true
+    })
+    const store = swapStore(swap)
+    vi.mocked(prismaMock.swap.update).mockRejectedValueOnce(taken)
+
+    await refreshSwap(swap)
+
+    expect(store.get()).toMatchObject({
+      status: 'PENDING',
+      paidAt: null,
+      externalId: 'dep'
+    })
+    expect(logActivity).not.toHaveBeenCalled()
   })
 
   it('refuses to cancel it', async () => {
@@ -883,7 +1093,7 @@ describe('live updates', () => {
     expect(emit).not.toHaveBeenCalled()
   })
 
-  it('follows every recent pending swap plus overdue unpaid ones of any age', async () => {
+  it('follows every recent pending swap, plus older ones not checked lately', async () => {
     vi.mocked(prismaMock.swap.findMany).mockResolvedValue([])
     await reconcilePendingSwaps()
     const where = (vi.mocked(prismaMock.swap.findMany).mock.calls[0][0] as any)
@@ -891,7 +1101,7 @@ describe('live updates', () => {
     expect(where.status).toBe('PENDING')
     expect(where.OR).toEqual([
       { createdAt: { gte: expect.any(Date) } },
-      { paidAt: null, expiresAt: { lt: expect.any(Date) } }
+      { updatedAt: { lt: expect.any(Date) } }
     ])
   })
 

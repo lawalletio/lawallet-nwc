@@ -55,10 +55,16 @@ export interface SwapProvider {
     /** The provider has the sats (even if we never got the preimage). */
     paid?: boolean
     /**
-     * The provider sees a pay-in it cannot rule out yet, short of `paid`.
-     * Such an order must not be canceled or expired on our side.
+     * `paid` rests only on a transfer matched by amount and time, so it does
+     * not hold if another order has that transfer.
      */
-    payinStarted?: boolean
+    paidByMatch?: boolean
+    /**
+     * Short of `paid`: the provider sees a pay-in (`started`), or its answer
+     * does not tell (`unknown`). Such an order must not be canceled or expired
+     * on our side. Absent only when the provider says nobody has paid.
+     */
+    payin?: 'started' | 'unknown'
     /** The provider's own order deadline, when it states one. */
     expiresAt?: Date | null
   }>

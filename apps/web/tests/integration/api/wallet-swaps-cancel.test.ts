@@ -171,7 +171,7 @@ describe('POST /api/wallet/swaps/[id]/cancel', () => {
 
   it('reports an order whose invoice already lapsed as expired, not canceled', async () => {
     const store = swapStore(
-      swapRow({ expiresAt: new Date(Date.now() - 60_000) })
+      swapRow({ expiresAt: new Date(Date.now() - 2 * 3600_000) })
     )
 
     const res = await cancel()
@@ -241,13 +241,42 @@ describe('POST /api/wallet/swaps/[id]/cancel', () => {
       status: 'PENDING',
       providerStatus: 'In progress',
       paid: false,
-      payinStarted: true
+      payin: 'started'
     })
 
     const res = await cancel()
 
     expect(res.status).toBe(409)
     expect(store.get().status).toBe('PENDING')
+  })
+
+  it('answers 503 and leaves the order open when the provider does not say whether it was paid', async () => {
+    const store = swapStore(swapRow())
+    provider.status.mockResolvedValue({
+      status: 'PENDING',
+      providerStatus: 'PROCESSING',
+      payin: 'unknown'
+    })
+
+    const res = await cancel()
+
+    expect(res.status).toBe(503)
+    expect(store.get().status).toBe('PENDING')
+  })
+
+  it('cancels an unpaid order past the provider deadline', async () => {
+    const store = swapStore(
+      swapRow({ expiresAt: new Date(Date.now() - 60_000) })
+    )
+    provider.status.mockResolvedValue({
+      status: 'EXPIRED',
+      providerStatus: 'Payment deadline expired'
+    })
+
+    const res = await cancel()
+
+    expect(res.status).toBe(200)
+    expect(store.get().status).toBe('CANCELED')
   })
 
   describe('for a USDT order', () => {

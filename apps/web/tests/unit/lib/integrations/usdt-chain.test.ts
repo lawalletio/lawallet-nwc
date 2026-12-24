@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
 import {
   mergeUsdtWatch,
+  usdtDeposits,
   usdtPayinDto,
   watchUsdtDeposit
 } from '@/lib/integrations/usdt-chain'
@@ -74,7 +75,7 @@ describe('watchUsdtDeposit', () => {
     // Its own timeout: it went past the default 5 s on a loaded machine.
   }, 20_000)
 
-  it('resumes after the last scanned block and keeps earlier transfers', async () => {
+  it('resumes two minutes before the last scanned block and keeps earlier transfers', async () => {
     const calls = polygon(1_000_020, [
       { block: 999_990, usdt: 20 },
       { block: 1_000_015, usdt: 9.3 }
@@ -89,7 +90,7 @@ describe('watchUsdtDeposit', () => {
     }
     const watch = await watchUsdtDeposit('polygon', ADDR, 0, prev)
     const logs = calls.find(c => c.method === 'eth_getLogs')!.params[0]
-    expect(parseInt(logs.fromBlock, 16)).toBe(1_000_001)
+    expect(parseInt(logs.fromBlock, 16)).toBe(999_941)
     expect(watch.txs.map(t => t.amount)).toEqual([20, 9.3])
     expect(watch.confirmations).toBe(6)
     expect(usdtPayinDto('polygon', watch)).toEqual({
@@ -109,7 +110,7 @@ describe('watchUsdtDeposit', () => {
       caughtUp: true
     })
     expect(calls.filter(c => c.method === 'eth_getLogs')).toHaveLength(4)
-    expect(watch.scannedTo).toBe(920_000)
+    expect(watch.scannedTo).toBe(919_940)
     // 80,000 blocks to go: an empty result says nothing about them.
     expect(watch.caughtUp).toBe(false)
   })
@@ -144,6 +145,31 @@ describe('watchUsdtDeposit', () => {
     expect(watch.txs).toHaveLength(1)
     expect(watch.scannedTo).toBe(1_000_010)
     expect(watch.confirmations).toBe(6)
+  })
+
+  // The node reported block 1,000,000 before it could list its logs.
+  it('finds a transfer in a block whose logs came late', async () => {
+    const logs: { block: number; usdt: number }[] = []
+    polygon(1_000_000, logs)
+    const first = await watchUsdtDeposit('polygon', ADDR, Date.now())
+    expect(first.txs).toEqual([])
+
+    logs.push({ block: 999_999, usdt: 29.3 })
+    polygon(1_000_003, logs)
+    const second = await watchUsdtDeposit('polygon', ADDR, 0, first)
+    const third = await watchUsdtDeposit('polygon', ADDR, 0, second)
+
+    expect(second.txs.map(t => t.amount)).toEqual([29.3])
+    expect(third.txs).toHaveLength(1)
+  })
+
+  // Anyone can send one, to any address.
+  it('does not take a transfer of zero for a deposit', async () => {
+    polygon(1_000_000, [{ block: 999_999, usdt: 0 }])
+    const watch = await watchUsdtDeposit('polygon', ADDR, Date.now())
+    expect(usdtDeposits(watch)).toEqual([])
+    expect(watch.confirmations).toBe(0)
+    expect(usdtPayinDto('polygon', watch)).toBeNull()
   })
 
   it('throws on an HTTP error from the node', async () => {
