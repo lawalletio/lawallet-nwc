@@ -391,6 +391,21 @@ describe('card payment callback action', () => {
     expect(mocks.reconcileDirect).not.toHaveBeenCalled()
   })
 
+  it('does not resubmit to the listener an attempt that is no longer pinned to it', async () => {
+    mocks.claim.mockResolvedValue({
+      outcome: 'EXISTING',
+      attempt: attempt({ transport: 'LISTENER' })
+    })
+    mocks.getListenerPayment.mockResolvedValue(null)
+    mocks.markUnknown.mockResolvedValue(false)
+    mocks.findAttempt.mockResolvedValue(attempt({ transport: 'DIRECT' }))
+
+    const response = await pay(request(), card, 7)
+
+    expect(await responseBody(response)).toMatchObject({ status: 'ERROR' })
+    expect(mocks.submitListenerPayment).not.toHaveBeenCalled()
+  })
+
   it('keeps a resumed LISTENER attempt pinned when the idempotent POST is ambiguous', async () => {
     const existing = attempt({
       requestId: '22'.repeat(32),

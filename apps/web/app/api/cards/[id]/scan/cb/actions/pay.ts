@@ -323,6 +323,16 @@ async function resumeAttempt(
       (!result.ok &&
         (result.status === 'pending' || result.status === 'unknown'))
     ) {
+      // The callback that claimed the attempt may still be waiting for its own
+      // POST, and falls back to DIRECT if that one never arrived. Leaving
+      // PENDING first rules that out: whichever write lands second matches
+      // nothing, so only one transport ever publishes the invoice.
+      const pinned = await markCardPaymentUnknown(
+        attempt.id,
+        'LISTENER_PAYMENT_PENDING',
+        'LISTENER'
+      )
+      if (!pinned) return responseFromCurrentAttempt(attempt.id)
       try {
         result = await listenerNwcPayment(bridge, {
           requestId: attempt.requestId,

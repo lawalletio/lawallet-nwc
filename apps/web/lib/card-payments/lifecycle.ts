@@ -94,7 +94,11 @@ export async function markCardPaymentUnknown(
   return updated.count === 1
 }
 
-/** Persist listener's explicit not_started hand-off before direct NWC runs. */
+/**
+ * Persist listener's explicit not_started hand-off before direct NWC runs.
+ * PENDING only: an attempt that is already UNKNOWN has been submitted to the
+ * listener again by a repeated callback.
+ */
 export async function switchCardPaymentAttemptToDirect(
   attemptId: string
 ): Promise<boolean> {
@@ -102,7 +106,7 @@ export async function switchCardPaymentAttemptToDirect(
     where: {
       id: attemptId,
       transport: 'LISTENER',
-      status: { in: [...UNRESOLVED_STATUSES] }
+      status: 'PENDING'
     },
     data: { transport: 'DIRECT', errorCode: null }
   })
