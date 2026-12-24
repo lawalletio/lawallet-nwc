@@ -13,12 +13,13 @@ const LazyQRCodeSVG = lazy(() =>
  * no page needs the encoder for its first paint. Until it arrives, an empty
  * box of the same size holds the layout: that needs the `size` prop, which
  * is why this is `lazy` + `Suspense` and not `next/dynamic`, whose `loading`
- * fallback gets no props.
+ * fallback gets no props. The box is not an `<svg>`, so code that looks for
+ * the QR's `<svg>` (printing) finds nothing until the real one is there.
  */
 export function QRCodeSVG(props: ComponentProps<typeof QRCodeSVGImpl>) {
   return (
     <Suspense
-      fallback={<svg width={props.size} height={props.size} aria-hidden />}
+      fallback={<div style={{ width: props.size, height: props.size }} />}
     >
       <LazyQRCodeSVG {...props} />
     </Suspense>
