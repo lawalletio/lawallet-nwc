@@ -186,19 +186,6 @@ export default function CardsPage() {
     ? (adminCards.data?.items ?? [])
     : filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
 
-  // Rendered under the table, and under the empty state too: a page emptied
-  // by a delete must still offer the way back.
-  const cursorPager = viewingAll && (
-    <CursorPagination
-      label="cards"
-      page={pagination.page}
-      hasNext={Boolean(adminCards.data?.nextCursor)}
-      loading={adminCards.loading}
-      onPrevious={pagination.previous}
-      onNext={() => pagination.next(adminCards.data?.nextCursor)}
-    />
-  )
-
   /** A cursor belongs to the search and filter it was issued for. */
   function resetPaging() {
     setPage(1)
@@ -358,7 +345,7 @@ export default function CardsPage() {
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle" />
             <Input
-              placeholder="Search cards by title or pubkey..."
+              placeholder="Search cards by ID, pubkey or address..."
               className="pl-11"
               value={search}
               onChange={e => handleSearchChange(e.target.value)}
@@ -432,14 +419,11 @@ export default function CardsPage() {
         {cardsLoading ? (
           <TableSkeleton rows={5} columns={5} />
         ) : !rows.length ? (
-          <>
-            <EmptyState icon={<CreditCard className="size-5" />}>
-              {search || designFilter !== 'all'
-                ? 'No cards match your filters'
-                : 'No cards found'}
-            </EmptyState>
-            {cursorPager}
-          </>
+          <EmptyState icon={<CreditCard className="size-5" />}>
+            {search || designFilter !== 'all'
+              ? 'No cards match your filters'
+              : 'No cards found'}
+          </EmptyState>
         ) : (
           <>
             <div className="lw-card overflow-hidden rounded-3xl">
@@ -563,7 +547,6 @@ export default function CardsPage() {
                   })}
                 </TableBody>
               </Table>
-              {cursorPager}
             </div>
 
             {!viewingAll && (
@@ -575,6 +558,22 @@ export default function CardsPage() {
               />
             )}
           </>
+        )}
+
+        {/* Outside the branches above so it stays mounted (and keeps keyboard
+            focus) while a page loads, and under the empty state too: a page
+            emptied by a delete must still offer the way back. */}
+        {viewingAll && (
+          <CursorPagination
+            label="cards"
+            page={pagination.page}
+            hasNext={Boolean(adminCards.data?.nextCursor)}
+            // The cursor on screen belongs to `query`: until the debounce
+            // catches up, Next would pair it with a different search.
+            loading={adminCards.loading || search !== query}
+            onPrevious={pagination.previous}
+            onNext={() => pagination.next(adminCards.data?.nextCursor)}
+          />
         )}
 
         {/* Designs Section — instance-wide template management, shown only in

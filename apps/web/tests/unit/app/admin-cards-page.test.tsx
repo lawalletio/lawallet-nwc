@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
     items: [],
     nextCursor: null
   }),
+  /** Cursors whose page is still on its way. */
+  pending: new Set<string | null>(),
   own: [] as unknown[]
 }))
 
@@ -34,9 +36,10 @@ vi.mock('@/lib/client/hooks/use-cards', () => ({
   useCardsPage: (params: PageParams, options?: { enabled?: boolean }) => {
     const enabled = options?.enabled ?? true
     mocks.pageCalls.push({ params, enabled })
+    const loading = enabled && mocks.pending.has(params.cursor)
     return {
-      data: enabled ? mocks.page(params) : null,
-      loading: false,
+      data: enabled && !loading ? mocks.page(params) : null,
+      loading,
       refetch: vi.fn()
     }
   },
@@ -158,6 +161,7 @@ async function showAllCards() {
 
 beforeEach(() => {
   mocks.pageCalls.length = 0
+  mocks.pending.clear()
   mocks.page = ({ cursor }) =>
     cursor === 'card-a'
       ? { items: [card('card-b')], nextCursor: null }
@@ -215,7 +219,7 @@ describe('CardsPage', () => {
     expect(lastCall().params.cursor).toBe('card-a')
 
     await userEvent.type(
-      screen.getByPlaceholderText('Search cards by title or pubkey...'),
+      screen.getByPlaceholderText('Search cards by ID, pubkey or address...'),
       'ali'
     )
 
@@ -240,5 +244,38 @@ describe('CardsPage', () => {
       cursor: null,
       designId: 'design-1'
     })
+  })
+
+  it('keeps the pager, and the focus on Next, while the next page loads', async () => {
+    render(<CardsPage />)
+    await showAllCards()
+    mocks.pending.add('card-a')
+
+    const next = screen.getByRole('button', { name: /next/i })
+    await userEvent.click(next)
+
+    expect(lastCall().params.cursor).toBe('card-a')
+    expect(shown('card-a')).toBe(false)
+    expect(next).toBeInTheDocument()
+    expect(next).toHaveFocus()
+    expect(next).toBeDisabled()
+  })
+
+  it('keeps Next off until the typed search is the one on screen', async () => {
+    render(<CardsPage />)
+    await showAllCards()
+    const next = () => screen.getByRole('button', { name: /next/i })
+    expect(next()).toBeEnabled()
+
+    await userEvent.type(
+      screen.getByPlaceholderText('Search cards by ID, pubkey or address...'),
+      'ali'
+    )
+
+    // The list and its cursor still belong to the previous search.
+    expect(lastCall().params.q).toBe('')
+    expect(next()).toBeDisabled()
+    await waitFor(() => expect(next()).toBeEnabled())
+    expect(lastCall().params.q).toBe('ali')
   })
 })
