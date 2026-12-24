@@ -42,7 +42,7 @@ import { isPasskeySupported } from '@/lib/client/passkey-api'
 import { SecretKeyReveal } from '@/components/shared/secret-key-reveal'
 import {
   NostrConnectForm,
-  type NostrSignerHandler
+  type NostrAttemptReporter
 } from '@/components/shared/nostr-connect-form'
 import { BrandLogotype } from '@/components/ui/brand-logotype'
 import { trackEvent } from '@/lib/analytics/gtag'
@@ -248,7 +248,7 @@ function ChooseMethodStep({
       <MethodButton
         icon={<KeyRound />}
         title="Nostr"
-        subtitle="Secret key, bunker, or a new key"
+        subtitle="Private key, bunker, or a new key"
         onClick={() => onPick('nostr')}
       />
       {passkeySupported && (
@@ -440,28 +440,26 @@ function NostrMethods({
   onBunkerBusyChange: (busy: boolean) => void
   onCreateNew: () => void
 }) {
-  const { login } = useAuth()
-  // The form's credentials (third argument) are deliberately not forwarded:
-  // this modal has never stored the key, so a reload asks for it again.
-  const handleSigner = useCallback<NostrSignerHandler>(
-    async (signer, method) => {
-      trackEvent(AnalyticsEvent.LOGIN_STARTED, { method })
-      try {
-        await login(signer, method)
-      } catch (error) {
-        trackEvent(AnalyticsEvent.LOGIN_FAILED, { method })
-        throw error
-      }
-    },
-    [login]
+  const reportAttempt = useCallback<NostrAttemptReporter>(
+    (outcome, method, flow) =>
+      trackEvent(
+        outcome === 'started'
+          ? AnalyticsEvent.LOGIN_STARTED
+          : AnalyticsEvent.LOGIN_FAILED,
+        flow ? { method, flow } : { method }
+      ),
+    []
   )
 
   return (
     <>
+      {/* No `persistSecret`: a key or bunker URL typed here is not stored, so
+          a reload asks for it again. "Generate a new key" below is the one
+          path of this modal that stores the key it creates. */}
       <NostrConnectForm
         submitLabel="Sign in"
         loadingLabel="Signing in…"
-        handleSigner={handleSigner}
+        onAttempt={reportAttempt}
         showExtension={false}
         onBusyChange={onBunkerBusyChange}
         signerAppLink
