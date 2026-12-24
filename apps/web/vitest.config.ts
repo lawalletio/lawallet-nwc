@@ -1,13 +1,38 @@
 import { defineConfig } from 'vitest/config'
 import path from 'path'
 
+// `.ts` tests that need a browser: everything else in a `.ts` file is server
+// code and runs in plain Node, without happy-dom, jest-dom or IndexedDB.
+const domTests = [
+  'tests/unit/lib/client/**/*.test.ts',
+  'tests/unit/components/**/*.test.ts',
+  'tests/unit/app/api-docs-normalize-request.test.ts'
+]
+
 export default defineConfig({
   test: {
     globals: true,
-    environment: 'happy-dom',
-    setupFiles: ['./tests/setup.ts'],
-    include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
-    exclude: ['node_modules', '.next', 'dist'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          setupFiles: ['./tests/setup.node.ts'],
+          include: ['tests/**/*.test.ts'],
+          exclude: domTests
+        }
+      },
+      {
+        extends: true,
+        test: {
+          name: 'dom',
+          environment: 'happy-dom',
+          setupFiles: ['./tests/setup.ts'],
+          include: ['tests/**/*.test.tsx', ...domTests]
+        }
+      }
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary', 'html', 'lcov'],
@@ -50,20 +75,20 @@ export default defineConfig({
           lines: 89
         },
         'lib/!(client)/**': {
-          statements: 87,
+          statements: 88,
           branches: 82,
           functions: 89,
-          lines: 88
+          lines: 89
         },
         'lib/client/**': {
           statements: 65,
-          branches: 57,
+          branches: 58,
           functions: 61,
-          lines: 67
+          lines: 68
         },
         'components/**': {
           statements: 32,
-          branches: 29,
+          branches: 30,
           functions: 29,
           lines: 33
         }
