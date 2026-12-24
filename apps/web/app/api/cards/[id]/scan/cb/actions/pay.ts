@@ -155,6 +155,7 @@ export default async function pay(
     route.type === 'NWC' &&
     !(await nwcWalletCanSend({
       walletId: route.walletId,
+      userId: card.userId,
       config: resolved.config
     }))
   ) {
@@ -234,7 +235,7 @@ export default async function pay(
       result => handleSuccess(claim.attempt, result, route.type),
       error => handleDispatchError(claim.attempt, error, route.type)
     )
-  const balance = probeCardBalanceMsats(route)
+  const balance = probeCardBalanceMsats({ ...route, userId: card.userId })
   const shared = card.user?.cardBalanceShared ?? false
 
   const first = await Promise.race([
@@ -524,7 +525,7 @@ async function settleFromLookup(
 ): Promise<NextResponse> {
   const wallet = await prisma.remoteWallet.findUnique({
     where: { id: attempt.walletId },
-    select: { id: true, type: true, config: true }
+    select: { id: true, userId: true, type: true, config: true }
   })
   if (!wallet || wallet.type !== 'NWC') {
     return neverSent

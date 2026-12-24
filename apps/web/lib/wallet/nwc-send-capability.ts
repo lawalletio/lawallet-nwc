@@ -90,7 +90,7 @@ export async function resolveNwcModeForCreate(
  */
 export async function nwcWalletCanSend(input: {
   walletId: string | null
-  userId?: string | null
+  userId: string | null
   config: unknown
 }): Promise<boolean> {
   const config = input.config as { connectionString?: string; mode?: string }

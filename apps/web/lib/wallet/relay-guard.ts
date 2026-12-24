@@ -87,7 +87,7 @@ const owners = new Map<string, string>()
  */
 export function noteRelayOwner(
   connectionString: string,
-  owner: { userId?: string | null; walletId?: string | null }
+  owner: { userId: string | null; walletId?: string | null }
 ): void {
   const known = owner.userId ?? owners.get(connectionString) ?? owner.walletId
   if (known) remember(owners, connectionString, known)

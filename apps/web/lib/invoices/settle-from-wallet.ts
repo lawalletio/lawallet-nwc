@@ -266,6 +266,7 @@ async function resolveSettlementWallet(
     const proxy = await getProxySettlementConfig()
     if (!proxy?.connectionString) return null
     return driverForWallet({
+      userId: null,
       type: 'NWC',
       config: { connectionString: proxy.connectionString }
     })

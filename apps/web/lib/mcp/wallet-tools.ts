@@ -539,7 +539,7 @@ async function reconcile(
   try {
     const wallet = await prisma.remoteWallet.findUnique({
       where: { id: payment.walletId },
-      select: { id: true, type: true, config: true }
+      select: { id: true, userId: true, type: true, config: true }
     })
     if (wallet?.type !== 'NWC') return payment
     const { config } = driverForWallet(wallet)
@@ -642,7 +642,11 @@ async function payWithinBudget(
   const { driver, config } = walletDriver(wallet)
   if (
     wallet.type === 'NWC' &&
-    !(await nwcWalletCanSend({ walletId: wallet.id, config }))
+    !(await nwcWalletCanSend({
+      walletId: wallet.id,
+      userId: wallet.userId,
+      config
+    }))
   ) {
     throw new McpToolError(
       `Wallet "${wallet.name}" cannot send payments: its connection does not grant pay_invoice, or the wallet could not be reached to confirm it.`

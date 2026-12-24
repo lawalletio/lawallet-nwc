@@ -158,6 +158,7 @@ export const PUT = withErrorHandling(async (request: NextRequest) => {
   if (nextNwc) {
     try {
       driverForWallet({
+        userId: null,
         type: 'NWC',
         config: { connectionString: nextNwc, mode: 'SEND_RECEIVE' }
       })

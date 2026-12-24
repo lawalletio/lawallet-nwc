@@ -593,6 +593,7 @@ async function isReplaceableLncurlWallet(walletId: string): Promise<boolean> {
     where: { id: walletId },
     select: {
       id: true,
+      userId: true,
       type: true,
       config: true,
       lastBalanceSats: true,

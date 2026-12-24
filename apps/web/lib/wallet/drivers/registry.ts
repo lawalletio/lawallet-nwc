@@ -56,8 +56,11 @@ export function getDriver(type: RemoteWalletType): RemoteWalletDriver {
 export function driverForWallet(wallet: {
   /** Required for decrypting a persisted NWC config. */
   id?: string
-  /** Whose wallet it is: relay lookups are limited per user. */
-  userId?: string | null
+  /**
+   * Whose wallet it is: relay lookups are limited per user. Null only when no
+   * user owns it, such as the instance's proxy wallet or an unowned card's.
+   */
+  userId: string | null
   type: RemoteWalletType
   config: unknown
 }): { driver: RemoteWalletDriver<unknown>; config: unknown } {
