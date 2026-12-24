@@ -164,6 +164,8 @@ service worker serves logos and icons cache-first at fixed URLs.
 - A timeout or unknown error keeps a claim PENDING; only
   `PRE_FLIGHT_REJECTIONS` (`lib/wallet/payment-outcome.ts`) or a lookup proving
   failure may release it. Never weaken this: it is the double-spend guard.
+  A claim the server itself refused before dispatch (nothing was sent) is
+  released the same way as a pre-flight rejection.
 
 ## MCP server + OAuth (reference: `docs/MCP.md`)
 
