@@ -277,7 +277,7 @@ async function readJson<T extends object>(
   what: string
 ): Promise<T> {
   const body: unknown = await res.json().catch(() => null)
-  if (typeof body !== 'object' || body === null) {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     throw new ValidationError(`${what} did not return valid JSON`)
   }
   return body as T

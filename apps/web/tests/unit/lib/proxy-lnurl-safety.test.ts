@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   createPinnedLookup,
   fetchDestinationMetadata,
+  isEncoded,
   isPrivateNetworkAddress
 } from '@/lib/proxy/lnurl'
 
@@ -145,5 +146,31 @@ describe('proxy LNURL network safety', () => {
     })
 
     expect(result).toEqual({ address: '1.1.1.1', family: 4 })
+  })
+
+  it('tries four addresses at most', async () => {
+    const addresses = [1, 2, 3, 4, 5].map(n => ({
+      address: `1.1.1.${n}`,
+      family: 4 as const
+    }))
+    const given = vi.fn()
+    createPinnedLookup(addresses)('destination.example', { all: true }, given)
+    expect(given).toHaveBeenCalledWith(null, addresses.slice(0, 4))
+  })
+
+  it.each([
+    ['gzip', true],
+    ['x-gzip', true],
+    ['BR', true],
+    ['identity, zstd', true],
+    // A plain body with a wrong label.
+    ['utf-8', false],
+    ['base64', false],
+    ['aws-chunked', false],
+    ['none', false],
+    ['identity', false],
+    [undefined, false]
+  ])('content-encoding %s means a compressed body: %s', (value, encoded) => {
+    expect(isEncoded({ 'content-encoding': value })).toBe(encoded)
   })
 })

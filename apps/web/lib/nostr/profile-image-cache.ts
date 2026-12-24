@@ -53,16 +53,27 @@ interface PrecacheOptions {
 
 let running = 0
 const waiting: (() => void)[] = []
+const underway = new Set<string>()
 
-/** Runs `load` once one of the {@link MAX_PARALLEL_IMAGES} slots is free. */
+/**
+ * Loads an image once one of the {@link MAX_PARALLEL_IMAGES} slots is free,
+ * unless the same one is already waiting or loading.
+ */
 // ponytail: first come first served, and the queue has no limit of its own
-// (it holds URLs only); share it out per caller if slow hosts ever starve it.
-async function inImageSlot(load: () => Promise<void>): Promise<void> {
+// (it holds URLs only); share it out per caller if one ever holds up others.
+async function loadInSlot(
+  input: PrecacheImageInput,
+  options: PrecacheOptions
+): Promise<void> {
+  const key = JSON.stringify([input.npub, input.kind, input.remoteUrl])
+  if (underway.has(key)) return
+  underway.add(key)
   if (running < MAX_PARALLEL_IMAGES) running++
   else await new Promise<void>(resolve => waiting.push(resolve))
   try {
-    await load()
+    await precacheProfileImage(input, options)
   } finally {
+    underway.delete(key)
     // Hand the slot over, or give it back when nobody waits.
     const next = waiting.shift()
     if (next) next()
@@ -75,32 +86,19 @@ export async function precacheProfileImages(
   options: PrecacheOptions = {}
 ) {
   const tasks: Promise<void>[] = []
-  const { picture, banner } = profile
-  if (picture) {
+  if (profile.picture) {
     tasks.push(
-      inImageSlot(() =>
-        precacheProfileImage(
-          {
-            npub: profile.npub,
-            kind: 'AVATAR',
-            remoteUrl: picture
-          },
-          options
-        )
+      loadInSlot(
+        { npub: profile.npub, kind: 'AVATAR', remoteUrl: profile.picture },
+        options
       )
     )
   }
-  if (banner) {
+  if (profile.banner) {
     tasks.push(
-      inImageSlot(() =>
-        precacheProfileImage(
-          {
-            npub: profile.npub,
-            kind: 'COVER',
-            remoteUrl: banner
-          },
-          options
-        )
+      loadInSlot(
+        { npub: profile.npub, kind: 'COVER', remoteUrl: profile.banner },
+        options
       )
     )
   }

@@ -502,3 +502,48 @@ describe('voucher services on this machine, in development', () => {
     }
   })
 })
+
+describe('a private address in fifth place', () => {
+  it.each([
+    [
+      'the LUD-16 proxy',
+      () => fetchDestinationMetadata('alice@destination.example')
+    ],
+    [
+      'the notification webhook',
+      () =>
+        postNotificationWebhook({
+          url: 'https://destination.example/hook',
+          requestId: 'r',
+          eventKey: 'k',
+          body: '{}'
+        })
+    ],
+    [
+      'voucher delivery',
+      () =>
+        deliverVoucher({
+          nonce: 'nonce',
+          voucherEvent: { id: 'event' },
+          address: 'alice@destination.example'
+        })
+    ],
+    [
+      'the coupon service',
+      () =>
+        fetchVoucherStatus({
+          claimUrl: 'https://destination.example/claim',
+          nonce: 'nonce'
+        })
+    ]
+  ])('still refuses the name: %s', async (_, send) => {
+    lookupMock.mockResolvedValue([
+      ...Array.from({ length: 4 }, () => PUBLIC[0]),
+      ...PRIVATE
+    ])
+    answer({ status: 200, body: '{}' })
+
+    await expect(send()).rejects.toThrow(/private/i)
+    expect(requestMock).not.toHaveBeenCalled()
+  })
+})

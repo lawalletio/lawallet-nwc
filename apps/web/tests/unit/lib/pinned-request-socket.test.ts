@@ -141,7 +141,7 @@ describe('pinnedRequest on a real socket', () => {
           label: 'Peer'
         }
       )
-    ).rejects.toThrow('Peer could not be connected to')
+    ).rejects.toThrow('Peer could not be connected to (ECONNREFUSED)')
   })
 
   it('settles when the peer answers with a protocol switch', async () => {

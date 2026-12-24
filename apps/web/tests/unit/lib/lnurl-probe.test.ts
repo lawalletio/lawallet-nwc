@@ -517,7 +517,7 @@ describe('SSRF guard', () => {
     )
   })
 
-  it.each(['<p>inside</p>', 'null', '"text"'])(
+  it.each(['<p>inside</p>', 'null', '[]', '"text"'])(
     'says the same when the callback answers %s instead of an object',
     async body => {
       mockFetchSequence([
@@ -546,6 +546,20 @@ describe('SSRF guard', () => {
     ).rejects.toThrow(UNREACHABLE)
     expect(loggedReason()).toBe('Unrequested content-encoding: gzip')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads a plain answer that a server labels with a charset', async () => {
+    stubFetch(
+      async () =>
+        ({
+          ...payRequest('https://example.com/cb'),
+          headers: new Headers({ 'content-encoding': 'utf-8' })
+        }) as unknown as Response
+    )
+
+    const { checks } =
+      await probeLightningAddressCapabilities('admin@example.com')
+    expect(checks.lud16.ok).toBe(true)
   })
 
   it('refuses a plain-HTTP callback', async () => {

@@ -19,6 +19,10 @@ const FETCH_TIMEOUT_MS = 7000
 const MAX_REDIRECTS = 3
 // Room for one SYN retransmit before the next address is tried.
 const CONNECT_ATTEMPT_TIMEOUT_MS = 2000
+const MAX_CONNECT_ADDRESSES = 4
+// What `Content-Encoding` can really mean. Some servers put a charset or
+// another label there on a plain body.
+const CONTENT_CODINGS = ['gzip', 'x-gzip', 'deflate', 'br', 'zstd', 'compress']
 const blockedNetworks = new BlockList()
 for (const [network, prefix] of [
   ['0.0.0.0', 8],
@@ -360,8 +364,8 @@ async function safeHttpsGet(
  * are not followed; the response is cut off at `maxBytes`. TLS still validates
  * the original host.
  *
- * Node tries the addresses in turn until one connects. Nothing is sent before
- * that, so a POST reaches one of them at most.
+ * Node tries the first four addresses in turn until one connects. Nothing is
+ * sent before that, so a POST reaches one of them at most.
  */
 export function pinnedRequest(
   url: URL,
@@ -423,13 +427,14 @@ export function pinnedRequest(
       }
     )
     // When every address fails, Node's AggregateError has an empty message.
-    request.once('error', error =>
+    request.once('error', (error: NodeJS.ErrnoException) =>
       reject(
         error.message
           ? error
-          : new Error(`${options.label} could not be connected to`, {
-              cause: error
-            })
+          : new Error(
+              `${options.label} could not be connected to (${error.code})`,
+              { cause: error }
+            )
       )
     )
     // A `101` ends the request with neither a response nor an error, and stops
@@ -446,8 +451,10 @@ export function pinnedRequest(
  * hands the bytes over as they came, so they would be read as something else.
  */
 export function isEncoded(headers: IncomingHttpHeaders): boolean {
-  const encoding = headers['content-encoding']
-  return !!encoding && encoding.toLowerCase() !== 'identity'
+  return (headers['content-encoding'] ?? '')
+    .toLowerCase()
+    .split(',')
+    .some(coding => CONTENT_CODINGS.includes(coding.trim()))
 }
 
 /**
@@ -458,7 +465,7 @@ export function isEncoded(headers: IncomingHttpHeaders): boolean {
 export function createPinnedLookup(pinned: SafeAddress[]): LookupFunction {
   return (_hostname, options, callback) => {
     if (options.all) {
-      callback(null, pinned)
+      callback(null, pinned.slice(0, MAX_CONNECT_ADDRESSES))
       return
     }
     callback(null, pinned[0].address, pinned[0].family)
