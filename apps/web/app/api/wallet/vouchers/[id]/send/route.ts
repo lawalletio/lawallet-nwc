@@ -134,10 +134,8 @@ export const POST = withErrorHandling(
  * Ask the coupon service what actually happened and write that down.
  *
  * Used on every unhappy path, because the recipient's answer is not evidence:
- * only the service knows whether the nonce is still live. Falls back to
- * MINTED when the service is unreachable — the optimistic answer, but a
- * subsequent refresh will correct it and the alternative (stranding the row in
- * TRANSFER_PENDING on a transient network blip) is worse.
+ * only the service knows whether the nonce is still live. When the service is
+ * unreachable the row stays TRANSFER_PENDING, and a later refresh settles it.
  */
 async function settleFromService(
   voucherId: string,

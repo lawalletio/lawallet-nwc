@@ -17,6 +17,12 @@ import { remoteHopHeaders, selfCallHeaders } from './self-call'
 const MAX_RESPONSE_BYTES = 64 * 1024
 const FETCH_TIMEOUT_MS = 7000
 const MAX_REDIRECTS = 3
+// Room for one SYN retransmit before the next address is tried.
+const CONNECT_ATTEMPT_TIMEOUT_MS = 2000
+const MAX_CONNECT_ADDRESSES = 4
+// What `Content-Encoding` can really mean. Some servers put a charset or
+// another label there on a plain body.
+const CONTENT_CODINGS = ['gzip', 'x-gzip', 'deflate', 'br', 'zstd', 'compress']
 const blockedNetworks = new BlockList()
 for (const [network, prefix] of [
   ['0.0.0.0', 8],
@@ -254,13 +260,13 @@ interface SafeResponse {
 
 /**
  * Resolve once, reject every private answer, then pin the HTTPS socket to the
- * checked address. This closes the classic resolve-check-fetch DNS rebinding
+ * checked addresses. This closes the classic resolve-check-fetch DNS rebinding
  * gap while preserving TLS hostname validation and SNI for the original host.
  */
 export async function resolveSafeAddress(
   url: URL,
   blockedHosts: string[]
-): Promise<SafeAddress> {
+): Promise<SafeAddress[]> {
   if (url.protocol !== 'https:' || !url.hostname) {
     throw new Error('Destination LNURL must use HTTPS')
   }
@@ -290,7 +296,7 @@ export async function resolveSafeAddress(
   ) {
     throw new Error('Destination LNURL resolves to a private network')
   }
-  return addresses[0]
+  return addresses
 }
 
 /**
@@ -353,14 +359,17 @@ async function safeHttpsGet(
 
 /**
  * The outbound client for a host that came from user input. The socket is
- * pinned to `pinned`, the address the caller resolved and checked, so the
+ * pinned to `pinned`, the addresses the caller resolved and checked, so the
  * hostname is never resolved a second time and no socket is reused; redirects
  * are not followed; the response is cut off at `maxBytes`. TLS still validates
  * the original host.
+ *
+ * Node tries the first four addresses in turn until one connects. Nothing is
+ * sent before that, so a POST reaches one of them at most.
  */
 export function pinnedRequest(
   url: URL,
-  pinned: SafeAddress,
+  pinned: SafeAddress[],
   options: {
     method: 'GET' | 'POST'
     headers: OutgoingHttpHeaders
@@ -381,6 +390,8 @@ export function pinnedRequest(
         headers: { 'accept-encoding': 'identity', ...options.headers },
         signal: AbortSignal.timeout(options.timeoutMs),
         lookup: createPinnedLookup(pinned),
+        // An option of `net.connect` that the request types leave out.
+        ...{ autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT_MS },
         // The shared agent keeps sockets by hostname: a request pinned to a
         // new address could ride a socket opened to an old one.
         agent: false
@@ -415,7 +426,17 @@ export function pinnedRequest(
         response.once('error', reject)
       }
     )
-    request.once('error', reject)
+    // When every address fails, Node's AggregateError has an empty message.
+    request.once('error', (error: NodeJS.ErrnoException) =>
+      reject(
+        error.message
+          ? error
+          : new Error(
+              `${options.label} could not be connected to (${error.code})`,
+              { cause: error }
+            )
+      )
+    )
     // A `101` ends the request with neither a response nor an error, and stops
     // the timeout with it. After a normal answer this changes nothing.
     request.once('close', () =>
@@ -426,17 +447,28 @@ export function pinnedRequest(
 }
 
 /**
- * Pin the request to the address that passed the SSRF checks. Recent Node
- * versions may ask custom lookup functions for every address (`all: true`)
- * when auto-family selection is enabled; that callback must receive an array.
+ * Whether the peer compressed a body it was asked not to. {@link pinnedRequest}
+ * hands the bytes over as they came, so they would be read as something else.
  */
-export function createPinnedLookup(pinned: SafeAddress): LookupFunction {
+export function isEncoded(headers: IncomingHttpHeaders): boolean {
+  return (headers['content-encoding'] ?? '')
+    .toLowerCase()
+    .split(',')
+    .some(coding => CONTENT_CODINGS.includes(coding.trim()))
+}
+
+/**
+ * Pin the request to the addresses that passed the SSRF checks. Node asks
+ * custom lookup functions for every address (`all: true`) when auto-family
+ * selection is enabled, its default; that callback must receive an array.
+ */
+export function createPinnedLookup(pinned: SafeAddress[]): LookupFunction {
   return (_hostname, options, callback) => {
     if (options.all) {
-      callback(null, [pinned])
+      callback(null, pinned.slice(0, MAX_CONNECT_ADDRESSES))
       return
     }
-    callback(null, pinned.address, pinned.family)
+    callback(null, pinned[0].address, pinned[0].family)
   }
 }
 

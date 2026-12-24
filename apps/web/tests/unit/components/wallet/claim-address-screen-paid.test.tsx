@@ -104,7 +104,7 @@ describe('ClaimAddressScreen — paid registration', () => {
     postMock.mockRejectedValueOnce(
       new ApiClientError(
         503,
-        'Lightning address callback failed (This operation was aborted)',
+        'Lightning address callback is not reachable',
         'SERVICE_UNAVAILABLE'
       )
     )
@@ -117,7 +117,7 @@ describe('ClaimAddressScreen — paid registration', () => {
         name: /payment couldn’t be started/i
       })
     ).toBeTruthy()
-    expect(screen.getByText(/This operation was aborted/)).toBeTruthy()
+    expect(screen.getByText(/callback is not reachable/)).toBeTruthy()
 
     // Retrying re-mints without making the user re-pick a username.
     postMock.mockResolvedValueOnce(INVOICE)

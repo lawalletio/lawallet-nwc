@@ -25,7 +25,9 @@ export const auth = {
   signingIn: 'Signing in...',
   privateKeyTab: 'Private key',
   orContinueWith: 'Or continue with',
+  nsecLabel: 'Private key (nsec or hex)',
   nsecPlaceholder: 'nsec or hex private key...',
+  bunkerUrlLabel: 'Bunker URL',
   toggleKeyVisibility: 'Show or hide private key',
   toggleUrlVisibility: 'Show or hide URL',
   loginFailed: 'Failed to login',
@@ -38,6 +40,8 @@ export const auth = {
   connectFailed: 'Failed to connect',
   connectTimedOut:
     'Connection timed out. Make sure your signer app scanned the QR code.',
+  signerNoAnswer:
+    'Your signer did not answer. Approve the request in your signer app and try again.',
   generatingConnection: 'Generating connection...',
   signerConnected: 'Signer connected, logging in...',
   tryAgain: 'Try again',
@@ -45,6 +49,7 @@ export const auth = {
   waitingForSigner: 'Waiting for signer to connect...',
   scanWithSignerPrefix: 'Scan with your signer app (',
   scanWithSignerSuffix: ', Amber, etc.)',
+  loginWithAmber: 'Log in with Amber',
   bunkerConnectFailed: 'Failed to connect to bunker',
   extensionConnectFailed: 'Failed to connect with extension',
   connecting: 'Connecting...',

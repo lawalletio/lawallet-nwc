@@ -71,13 +71,13 @@ function toDate(value: string | number | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function get(url: URL, pinned: SafeAddress): Promise<unknown> {
+function get(url: URL, pinned: SafeAddress[]): Promise<unknown> {
   return send(url, pinned, 'GET')
 }
 
 async function send(
   url: URL,
-  pinned: SafeAddress,
+  pinned: SafeAddress[],
   method: 'GET' | 'POST',
   payload?: { body: string; idempotencyKey: string }
 ): Promise<unknown> {
@@ -184,7 +184,7 @@ export async function refreshVoucherAtService(input: {
  * address that passed. Closes the resolve-check-fetch rebinding gap while
  * keeping TLS hostname validation intact for the original host.
  */
-async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
+async function resolveSafeAddress(hostname: string): Promise<SafeAddress[]> {
   const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '')
   const loopback =
     normalized === 'localhost' ||
@@ -194,7 +194,7 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
   // Dev instances point `claimUrl` at a service on the same machine. That is
   // the one case where a private answer is expected rather than an attack.
   if (loopback && allowsInsecureServiceUrls()) {
-    return { address: '127.0.0.1', family: 4 }
+    return [{ address: '127.0.0.1', family: 4 }]
   }
   if (loopback) {
     throw new ServiceUnavailableError(
@@ -229,5 +229,5 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
       'Coupon service URL resolves to a private network'
     )
   }
-  return addresses[0]
+  return addresses
 }

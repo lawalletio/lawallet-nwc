@@ -41,7 +41,10 @@ vi.mock('@/lib/proxy/local-destination', () => ({
 }))
 
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
-import { precacheProfileImage } from '@/lib/nostr/profile-image-cache'
+import {
+  precacheProfileImage,
+  precacheProfileImages
+} from '@/lib/nostr/profile-image-cache'
 
 const NPUB = 'npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdl7y9r'
 const IMAGE_URL = 'https://images.example/avatar.png'
@@ -197,6 +200,18 @@ describe('precacheProfileImage', () => {
     expect(recorded().lastError).toContain('Private image hosts')
   })
 
+  it('checks every answer, also those it would not connect to', async () => {
+    lookupMock.mockResolvedValue([
+      ...[1, 2, 3, 4].map(n => ({ address: `93.184.216.${n}`, family: 4 })),
+      { address: '10.0.0.5', family: 4 }
+    ])
+
+    await precache()
+
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded().lastError).toContain('Private image hosts')
+  })
+
   it('stops at a redirect to a private address', async () => {
     answer(redirectTo('https://internal.example/secret'), {
       status: 200,
@@ -311,6 +326,21 @@ describe('precacheProfileImage', () => {
     })
   })
 
+  it('records an image sent with a content-encoding as a cache failure', async () => {
+    answer({
+      status: 200,
+      body: new Uint8Array([1]),
+      headers: { ...PNG, 'content-encoding': 'gzip' }
+    })
+
+    await precache()
+
+    expect(recorded()).toMatchObject({
+      cachePath: null,
+      lastError: 'Image was sent with a content-encoding'
+    })
+  })
+
   it('records a failed status', async () => {
     answer({ status: 404 })
 
@@ -347,5 +377,76 @@ describe('precacheProfileImage', () => {
 
     expect(requestMock).toHaveBeenCalledTimes(1)
     expect(recorded().lastError).toBe('Image DNS lookup timed out')
+  })
+})
+
+describe('precacheProfileImages', () => {
+  it('loads six images at a time, however many profiles were asked for', async () => {
+    let open = 0
+    let most = 0
+    const answers: (() => void)[] = []
+    lookupMock.mockImplementation(async () => {
+      most = Math.max(most, ++open)
+      await new Promise<void>(resolve => answers.push(resolve))
+      open--
+      throw new Error('no such host')
+    })
+
+    const all = Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        precacheProfileImages(
+          {
+            npub: `${NPUB}${i}`,
+            picture: IMAGE_URL,
+            banner: 'https://cdn.example/banner.png'
+          },
+          { cacheDir: tempDir }
+        )
+      )
+    )
+    for (let i = 0; i < 20; i++) {
+      await vi.waitFor(() => expect(answers.length).toBeGreaterThan(0))
+      answers.shift()!()
+    }
+    await all
+
+    expect(most).toBe(6)
+    expect(lookupMock).toHaveBeenCalledTimes(20)
+
+    // The slots are free again.
+    lookupMock.mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
+    answer({ status: 200, body: new Uint8Array([1]), headers: PNG })
+    vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockClear()
+    await precacheProfileImages(
+      { npub: NPUB, picture: IMAGE_URL },
+      { cacheDir: tempDir }
+    )
+    expect(recorded().lastError).toBeNull()
+  })
+
+  it('does not load an image again while it waits or loads', async () => {
+    let answerDns: (value: unknown) => void = () => {}
+    lookupMock.mockReturnValue(
+      new Promise(resolve => {
+        answerDns = resolve
+      })
+    )
+    answer({ status: 200, body: new Uint8Array([1]), headers: PNG })
+    const load = () =>
+      precacheProfileImages(
+        { npub: NPUB, picture: IMAGE_URL },
+        { cacheDir: tempDir }
+      )
+
+    const first = load()
+    await load()
+    answerDns([{ address: '93.184.216.34', family: 4 }])
+    await first
+    expect(requestMock).toHaveBeenCalledTimes(1)
+
+    // Once done, it can be loaded again.
+    answer({ status: 200, body: new Uint8Array([1]), headers: PNG })
+    await load()
+    expect(requestMock).toHaveBeenCalledTimes(2)
   })
 })

@@ -177,6 +177,20 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
       expect(localStorage.getItem(SECRET_KEY)).toBe(DERIVED_SECRET)
     })
 
+    it('drops a secret an earlier sign-in stored when this one brings none', async () => {
+      localStorage.setItem(SECRET_KEY, 'left-by-an-earlier-sign-in')
+      localStorage.setItem(METHOD_KEY, 'nsec')
+      renderProvider()
+      await waitFor(() => expect(held.ctx).not.toBeNull())
+
+      await act(async () => {
+        await held.ctx!.login(STUB_SIGNER, 'nsec')
+      })
+
+      expect(screen.getByTestId('status')).toHaveTextContent('authenticated')
+      expect(localStorage.getItem(SECRET_KEY)).toBeNull()
+    })
+
     it('drops payment destinations left by a different account, and keeps its own', async () => {
       const DESTINATIONS = 'lawallet-payment-destinations'
       const OWNER = 'lawallet-payment-destinations-owner'

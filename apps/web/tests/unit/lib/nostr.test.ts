@@ -97,6 +97,11 @@ describe('parseBunkerUrl', () => {
     expect(result.secret).toBe('mysecret')
   })
 
+  it('lower-cases the signer key, the form relays match replies by', () => {
+    const url = `bunker://${'AB'.repeat(32)}?relay=wss://relay.example.com`
+    expect(parseBunkerUrl(url).remoteUserPubkey).toBe('ab'.repeat(32))
+  })
+
   it('throws for missing relays', () => {
     const pubkey = 'c'.repeat(64)
     expect(() => parseBunkerUrl(`bunker://${pubkey}`)).toThrow(

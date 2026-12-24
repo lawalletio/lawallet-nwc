@@ -365,7 +365,8 @@ describe('mergeAccounts', () => {
         'remoteWalletNotificationDelivery',
         prismaMock.remoteWalletNotificationDelivery
       ],
-      ['cardActivationBonus', prismaMock.cardActivationBonus]
+      ['cardActivationBonus', prismaMock.cardActivationBonus],
+      ['withdrawLink', prismaMock.withdrawLink]
     ] as const) {
       const updateMany = vi.mocked(model.updateMany)
       expect(updateMany, name).toHaveBeenCalledWith({
