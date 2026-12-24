@@ -15,6 +15,14 @@ import { AuthenticationError } from '@/types/server/errors'
 // rate-limit middleware are stubbed to no-ops so we only test the route
 // logic, not the full middleware chain.
 
+const noteRelayOwnerMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/wallet/relay-guard', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@/lib/wallet/relay-guard')>()
+  noteRelayOwnerMock.mockImplementation(actual.noteRelayOwner)
+  return { ...actual, noteRelayOwner: noteRelayOwnerMock }
+})
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },
@@ -440,6 +448,9 @@ describe('POST /api/remote-wallets', () => {
 
     expect(body.name).toBe('My Wallet')
     expect(body.type).toBe('NWC')
+    expect(noteRelayOwnerMock).toHaveBeenCalledWith(VALID_NWC, {
+      userId: user.id
+    })
   })
 
   it.each([

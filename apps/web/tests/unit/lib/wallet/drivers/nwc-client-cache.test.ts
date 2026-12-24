@@ -49,7 +49,9 @@ import {
   MAX_CACHED_NWC_CLIENTS
 } from '@/lib/wallet/drivers/nwc-client-cache'
 
+import { driverForWallet } from '@/lib/wallet/drivers'
 import {
+  noteRelayOwner,
   resetRelayGuardForTests,
   type RelayRefusedError,
   PublicOnlyWebSocket
@@ -204,14 +206,103 @@ describe('getServerNwcClient relay check', () => {
     const url = nwc('wss://relay.example')
     const client = await getServerNwcClient(url)
     await vi.advanceTimersByTimeAsync(60_000)
-    const slow = Array.from({ length: 64 }, (_, i) =>
-      getServerNwcClient(nwc(`wss://slow${i}.example`)).catch(() => {})
-    )
+    const slow = Array.from({ length: 64 }, (_, i) => {
+      const other = nwc(`wss://slow${i}.example`)
+      noteRelayOwner(other, { walletId: `wallet-${i}` })
+      return getServerNwcClient(other).catch(() => {})
+    })
     const asked = dns.asked
     expect(await getServerNwcClient(url)).toBe(client)
     expect(dns.asked).toBe(asked)
     await vi.advanceTimersByTimeAsync(2000)
     await Promise.all(slow)
+  })
+
+  describe('with one owner whose relays never answer', () => {
+    const stored = (id: string, userId: string | undefined, relay: string) => {
+      const { config } = driverForWallet({
+        id,
+        userId,
+        type: 'NWC',
+        config: { connectionString: nwc(relay), mode: 'RECEIVE' }
+      })
+      return (config as { connectionString: string }).connectionString
+    }
+    /** Eight wallets, one slow relay each. */
+    const useSlowWallets = (userId?: string) =>
+      Array.from({ length: 8 }, (_, i) =>
+        getServerNwcClient(
+          stored(`slow-${i}`, userId, `wss://slow${i}.example`)
+        ).then(
+          () => 'opened',
+          (error: RelayRefusedError) => error.reason
+        )
+      )
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    it('stops that owner at five lookups and nobody else', async () => {
+      const slow = useSlowWallets('user-slow')
+      await expect(
+        getServerNwcClient(stored('new', 'user-new', 'wss://relay.example'))
+      ).resolves.toBeDefined()
+
+      await vi.advanceTimersByTimeAsync(2000)
+      const reasons = await Promise.all(slow)
+      expect(reasons.filter(reason => reason === 'unresolved')).toHaveLength(5)
+      expect(reasons.filter(reason => reason === 'busy')).toHaveLength(3)
+
+      // Their places are free again.
+      await expect(
+        getServerNwcClient(stored('late', 'user-slow', 'wss://late.example'))
+      ).resolves.toBeDefined()
+    })
+
+    it("does not stop that owner's wallet that already works", async () => {
+      const url = stored('works', 'user-slow', 'wss://relay.example')
+      const client = await getServerNwcClient(url)
+      await vi.advanceTimersByTimeAsync(31_000) // past the reuse of its check
+      const slow = useSlowWallets('user-slow')
+      const asked = dns.asked
+
+      expect(await getServerNwcClient(url)).toBe(client)
+      expect(dns.asked).toBe(asked) // no lookup was free: the last addresses
+      expect(closed).toEqual([])
+      await vi.advanceTimersByTimeAsync(2000)
+      await Promise.all(slow)
+    })
+
+    it('counts per wallet when the user is not known, and keeps a known user', async () => {
+      const slow = useSlowWallets()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await Promise.all(slow)).toEqual(Array(8).fill('unresolved'))
+
+      useSlowWallets('user-slow')
+      await vi.advanceTimersByTimeAsync(2000)
+      const again = useSlowWallets()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await Promise.all(again)).toContain('busy')
+    })
+
+    it('gives lookups without an owner half of the places', async () => {
+      const slow = Array.from({ length: 40 }, (_, i) =>
+        getServerNwcClient(nwc(`wss://slow${i}.example`)).then(
+          () => 'opened',
+          (error: RelayRefusedError) => error.reason
+        )
+      )
+      // A wallet known only by its id has places of its own.
+      await expect(
+        getServerNwcClient(stored('by-id', undefined, 'wss://relay.example'))
+      ).resolves.toBeDefined()
+
+      await vi.advanceTimersByTimeAsync(2000)
+      const reasons = await Promise.all(slow)
+      expect(reasons.filter(reason => reason === 'unresolved')).toHaveLength(32)
+      expect(reasons.filter(reason => reason === 'busy')).toHaveLength(8)
+    })
   })
 
   it('asks about a relay once for as long as a passed check is reused', async () => {
@@ -223,12 +314,14 @@ describe('getServerNwcClient relay check', () => {
 
   it('cancels a slow lookup after two seconds, and has 64 out at most', async () => {
     vi.useFakeTimers()
-    const outcomes = Array.from({ length: 70 }, (_, i) =>
-      getServerNwcClient(nwc(`wss://slow${i}.example`)).then(
+    const outcomes = Array.from({ length: 70 }, (_, i) => {
+      const url = nwc(`wss://slow${i}.example`)
+      noteRelayOwner(url, { walletId: `wallet-${i}` })
+      return getServerNwcClient(url).then(
         () => 'opened',
         (error: RelayRefusedError) => error.reason
       )
-    )
+    })
     await vi.advanceTimersByTimeAsync(2000)
     const reasons = await Promise.all(outcomes)
 

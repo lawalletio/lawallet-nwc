@@ -132,6 +132,7 @@ const NOW_SECONDS = 2_000_000_000
 
 const card: CardPaymentActionCard = {
   id: 'card-1',
+  userId: 'user-1',
   ntag424Cid: 'ntag-cid-1',
   remoteWallet: {
     id: 'wallet-1',
@@ -649,6 +650,14 @@ describe('card payment callback action', () => {
       )
       expect(mocks.driverPay).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it("counts the wallet's relay lookups for the card's user", async () => {
+    mocks.claim.mockResolvedValue({ outcome: 'STALE_COUNTER' })
+    await pay(request(), card, 7)
+    expect(mocks.driverForWallet).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'wallet-1', userId: 'user-1' })
+    )
   })
 
   it('rejects a receive-only wallet before consuming the tap', async () => {

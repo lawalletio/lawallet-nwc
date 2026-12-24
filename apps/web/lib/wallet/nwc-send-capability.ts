@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
 import { getServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { noteRelayOwner } from '@/lib/wallet/relay-guard'
 
 /**
  * Whether an NWC connection may be spent from.
@@ -89,6 +90,7 @@ export async function resolveNwcModeForCreate(
  */
 export async function nwcWalletCanSend(input: {
   walletId: string | null
+  userId?: string | null
   config: unknown
 }): Promise<boolean> {
   const config = input.config as { connectionString?: string; mode?: string }
@@ -99,6 +101,7 @@ export async function nwcWalletCanSend(input: {
   const until = receiveOnlyUntil.get(cacheKey)
   if (until !== undefined && until > Date.now()) return false
 
+  noteRelayOwner(config.connectionString, input)
   const canSend = await probeNwcCanSend(config.connectionString)
   if (canSend === null) return false
 

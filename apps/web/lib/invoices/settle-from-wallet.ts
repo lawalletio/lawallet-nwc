@@ -275,6 +275,7 @@ async function resolveSettlementWallet(
   if (route.kind !== 'wallet') return null
   return driverForWallet({
     id: route.walletId ?? undefined,
+    userId: invoice.userId,
     type: route.type,
     config: route.config
   })

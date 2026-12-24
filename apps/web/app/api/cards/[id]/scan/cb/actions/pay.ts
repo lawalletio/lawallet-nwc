@@ -55,6 +55,7 @@ type StoredWallet = Required<Pick<RemoteWalletRef, 'id'>> & RemoteWalletRef
 
 export interface CardPaymentActionCard {
   id: string
+  userId: string | null
   ntag424Cid: string | null
   remoteWallet: StoredWallet | null
   user: {
@@ -117,6 +118,7 @@ export default async function pay(
   try {
     resolved = driverForWallet({
       id: route.walletId ?? undefined,
+      userId: card.userId,
       type: route.type,
       config: route.config
     })

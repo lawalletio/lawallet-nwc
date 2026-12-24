@@ -9,6 +9,7 @@ import {
   resolveListenerBridge
 } from '@/lib/wallet/drivers/listener-transport'
 import { getServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
+import { noteRelayOwner } from '@/lib/wallet/relay-guard'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import { captureForwardingReceipt } from './service'
 
@@ -86,7 +87,9 @@ export async function sweepMissedPayments(
       remoteWalletId: true,
       enabledAt: true,
       lastSweepAt: true,
-      remoteWallet: { select: { id: true, type: true, config: true } }
+      remoteWallet: {
+        select: { id: true, userId: true, type: true, config: true }
+      }
     },
     orderBy: { lastSweepAt: { sort: 'asc', nulls: 'first' } },
     take: MAX_ACTIONS_PER_SWEEP
@@ -117,7 +120,7 @@ type SweepableAction = {
   remoteWalletId: string
   enabledAt: Date | null
   lastSweepAt: Date | null
-  remoteWallet: { id: string; type: string; config: unknown }
+  remoteWallet: { id: string; userId: string; type: string; config: unknown }
 }
 
 async function sweepAction(action: SweepableAction): Promise<number> {
@@ -132,6 +135,7 @@ async function sweepAction(action: SweepableAction): Promise<number> {
     'NWC',
     action.remoteWallet.config
   ) as { connectionString: string }
+  noteRelayOwner(connectionString, { userId: action.remoteWallet.userId })
 
   const transactions = await listIncoming(connectionString, {
     from: Math.floor(floor / 1000),

@@ -9,6 +9,14 @@ const { createProxyPayRequestMock } = vi.hoisted(() => ({
   createProxyPayRequestMock: vi.fn()
 }))
 
+const noteRelayOwnerMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/wallet/relay-guard', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@/lib/wallet/relay-guard')>()
+  noteRelayOwnerMock.mockImplementation(actual.noteRelayOwner)
+  return { ...actual, noteRelayOwner: noteRelayOwnerMock }
+})
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },
@@ -1812,6 +1820,11 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(res.status).toBe(503)
     const body = (await res.json()) as { error: { message: string } }
     expect(body.error.message).toBe('Wallet is currently unavailable')
+    // The wallet's relay lookups count for the address's user.
+    expect(noteRelayOwnerMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ userId: 'user-1' })
+    )
     expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 

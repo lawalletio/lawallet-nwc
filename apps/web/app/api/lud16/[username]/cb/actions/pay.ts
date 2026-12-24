@@ -304,6 +304,7 @@ export default async function pay(
   try {
     const { driver, config } = driverForWallet({
       id: mintRoute.walletId ?? undefined,
+      userId: lightningAddress.user.id,
       type: mintRoute.type,
       config: mintRoute.config
     })
@@ -368,6 +369,7 @@ export default async function pay(
             eventBus.emit({ type: 'users:updated', timestamp: Date.now() })
             const { driver, config } = driverForWallet({
               id: replacement.id,
+              userId: lightningAddress.user.id,
               type: replacement.type,
               config: replacement.config
             })

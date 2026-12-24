@@ -53,9 +53,13 @@ const STALE_TTL_MS = 10 * 60_000
 const MAX_CHECKED_HOSTS = 1000
 // Real connection strings name one to three relays.
 export const MAX_RELAY_HOSTS = 5
-// ponytail: one cap for the whole process. A per-owner share is the upgrade
-// (the listener has one).
 const MAX_PENDING_LOOKUPS = 64
+// Slow names from one owner hold up only that owner's other wallets.
+const MAX_PENDING_PER_OWNER = 5
+// Lookups nobody can be named for share one allowance, half of the total: a
+// socket that dials, the relays of a payer's zap request, the proxy wallet.
+const NO_OWNER = 'no-owner'
+const MAX_PENDING_NO_OWNER = 32
 
 /** The operator runs a relay on a private network and has said so. */
 export function privateRelaysAllowed(): boolean {
@@ -72,6 +76,22 @@ const checked = new Map<string, { at: number; addresses: Promise<string[]> }>()
 /** The last answer of each host that passed, for `STALE_TTL_MS`. */
 const lastPassed = new Map<string, { at: number; addresses: string[] }>()
 let pendingLookups = 0
+const pendingByOwner = new Map<string, number>()
+/** Whose wallet a connection string is, for the per-owner limit. */
+const owners = new Map<string, string>()
+
+/**
+ * Says whose wallet a connection string is before it is used. Without a user
+ * the wallet itself counts as the owner. A caller that knows only the wallet
+ * does not undo what another one said about its user.
+ */
+export function noteRelayOwner(
+  connectionString: string,
+  owner: { userId?: string | null; walletId?: string | null }
+): void {
+  const known = owner.userId ?? owners.get(connectionString) ?? owner.walletId
+  if (known) remember(owners, connectionString, known)
+}
 
 /**
  * Every address of a host, in both families. Goes on to the next nameserver
@@ -120,8 +140,13 @@ function recentlyPassed(host: string): string[] | null {
  * Uses its own resolver, whose queries can be cancelled at the deadline, not
  * `dns.lookup`. Names that exist only in `/etc/hosts` are not found. Those are
  * private addresses, which need the opt-out anyway.
+ *
+ * @param owner whose wallet asks: five lookups at once each.
  */
-export function resolvePublicRelay(rawHost: string): Promise<string[]> {
+export function resolvePublicRelay(
+  rawHost: string,
+  owner = NO_OWNER
+): Promise<string[]> {
   const host = rawHost.replace(/^\[|\]$/g, '').toLowerCase()
   if (isIP(host)) {
     return isPrivateNetworkAddress(host)
@@ -133,7 +158,12 @@ export function resolvePublicRelay(rawHost: string): Promise<string[]> {
   }
   const hit = checked.get(host)
   if (hit && Date.now() - hit.at < CHECK_TTL_MS) return hit.addresses
-  if (pendingLookups >= MAX_PENDING_LOOKUPS) {
+  const ownPending = pendingByOwner.get(owner) ?? 0
+  if (
+    pendingLookups >= MAX_PENDING_LOOKUPS ||
+    ownPending >=
+      (owner === NO_OWNER ? MAX_PENDING_NO_OWNER : MAX_PENDING_PER_OWNER)
+  ) {
     const last = recentlyPassed(host)
     return last
       ? Promise.resolve(last)
@@ -143,6 +173,7 @@ export function resolvePublicRelay(rawHost: string): Promise<string[]> {
   }
 
   pendingLookups++
+  pendingByOwner.set(owner, ownPending + 1)
   const resolver = new Resolver({
     timeout: SERVER_TIMEOUT_MS,
     tries: LOOKUP_TRIES
@@ -166,6 +197,9 @@ export function resolvePublicRelay(rawHost: string): Promise<string[]> {
     .finally(() => {
       clearTimeout(deadline)
       pendingLookups--
+      const left = (pendingByOwner.get(owner) ?? 1) - 1
+      if (left > 0) pendingByOwner.set(owner, left)
+      else pendingByOwner.delete(owner)
     })
 
   remember(checked, host, { at: Date.now(), addresses })
@@ -226,7 +260,10 @@ export async function assertPublicRelays(
       `NWC connection string names more than ${MAX_RELAY_HOSTS} relays.`
     )
   }
-  assertUsable(await Promise.allSettled(hosts.map(resolvePublicRelay)))
+  const owner = owners.get(connectionString)
+  assertUsable(
+    await Promise.allSettled(hosts.map(host => resolvePublicRelay(host, owner)))
+  )
 }
 
 /**
@@ -352,4 +389,5 @@ export async function publishToPublicRelays(
 export function resetRelayGuardForTests(): void {
   checked.clear()
   lastPassed.clear()
+  owners.clear()
 }

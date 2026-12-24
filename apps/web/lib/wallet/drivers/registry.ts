@@ -1,5 +1,6 @@
 import type { RemoteWalletType } from '@/lib/generated/prisma'
 import { decryptRemoteWalletConfigForDriver } from '@/lib/wallet/remote-wallet-vault'
+import { noteRelayOwner } from '@/lib/wallet/relay-guard'
 import { DriverConfigError, UnsupportedDriverError } from './errors'
 import type { RemoteWalletDriver } from './types'
 
@@ -55,6 +56,8 @@ export function getDriver(type: RemoteWalletType): RemoteWalletDriver {
 export function driverForWallet(wallet: {
   /** Required for decrypting a persisted NWC config. */
   id?: string
+  /** Whose wallet it is: relay lookups are limited per user. */
+  userId?: string | null
   type: RemoteWalletType
   config: unknown
 }): { driver: RemoteWalletDriver<unknown>; config: unknown } {
@@ -65,6 +68,13 @@ export function driverForWallet(wallet: {
   const parsed = driver.configSchema.safeParse(config)
   if (!parsed.success) {
     throw new DriverConfigError(wallet.type, parsed.error.issues)
+  }
+  const { connectionString } = parsed.data as { connectionString?: string }
+  if (connectionString) {
+    noteRelayOwner(connectionString, {
+      userId: wallet.userId,
+      walletId: wallet.id
+    })
   }
   return { driver, config: parsed.data }
 }
