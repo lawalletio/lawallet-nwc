@@ -22,6 +22,7 @@ vi.mock('@/lib/withdraw-links/source-wallet', () => ({
 import { claimWithdrawLink, PAY_WAIT_MS } from '@/lib/withdraw-links/claim'
 import { markPaid, releaseClaim } from '@/lib/withdraw-links/lifecycle'
 import { ClaimRejection } from '@/lib/withdraw-links/invoice'
+import { RECONCILE_AFTER_MS } from '@/lib/withdraw-links/reconcile'
 import { loadSourceWallet } from '@/lib/withdraw-links/source-wallet'
 import { PaymentRejectedError } from '@/lib/wallet/drivers/errors'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -92,6 +93,45 @@ describe('claimWithdrawLink', () => {
     expect(prismaMock.$queryRaw).toHaveBeenCalledOnce()
     expect(prismaMock.$transaction).not.toHaveBeenCalled()
     expect(prismaMock.withdrawLink.findUnique).not.toHaveBeenCalled()
+
+    // The store's fake applies the guard itself, so the statement's own
+    // predicates are checked here: dropping one would reopen a closed link.
+    const [strings] = vi.mocked(prismaMock.$queryRaw).mock
+      .calls[0] as unknown as [TemplateStringsArray]
+    const sql = strings.join('?').replace(/\s+/g, ' ')
+    expect(sql).toContain(
+      `WHERE "id" = ? AND "status" = 'ACTIVE' AND "revokedAt" IS NULL AND "expiresAt" > ?`
+    )
+  })
+
+  it('does not dispatch when the gate answers after the reconcile window', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    const gate = vi.mocked(prismaMock.$queryRaw).getMockImplementation()!
+    // The statement commits, but its reply reaches this request too late:
+    // reconciliation may already own the claim.
+    const clock = vi.spyOn(Date, 'now')
+    vi.mocked(prismaMock.$queryRaw).mockImplementationOnce(((
+      ...args: never[]
+    ) => {
+      const rows = (gate as (...a: never[]) => unknown)(...args)
+      clock.mockReturnValue(Date.now() + RECONCILE_AFTER_MS)
+      return rows
+    }) as never)
+
+    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
+      'PENDING'
+    )
+    clock.mockRestore()
+
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+    // Not released: the row keeps the claim for reconciliation to resolve.
+    expect(store.row).toMatchObject({
+      status: 'PENDING',
+      paymentHash: inv.paymentHash,
+      attempt: 1,
+      lastError: 'OUTCOME_UNKNOWN'
+    })
   })
 
   it('releases a pre-flight rejection so the link can be claimed again', async () => {

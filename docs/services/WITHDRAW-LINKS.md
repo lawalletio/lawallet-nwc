@@ -35,20 +35,27 @@ ever flips state, so a claim can't lose a race with an expiry job.
 
 Every claim path goes through `claimWithdrawLink()` (`claim.ts`), whatever
 the method: landing invoice, Lightning Address, own wallet, or LUD-03
-callback. One conditional `updateMany`
-(`status=ACTIVE AND revokedAt IS NULL AND expiresAt > now`) moves the row to
-`PENDING` and stores the invoice's `paymentHash`. `count === 1` wins. Every
-concurrent caller loses and gets `ALREADY_CLAIMED`. Every later transition is
-guarded on `status=PENDING AND paymentHash=<this claim>`.
+callback. One SQL statement holds a conditional `UPDATE`
+(`status=ACTIVE AND revokedAt IS NULL AND expiresAt > now`) that moves the row
+to `PENDING` and stores the invoice's `paymentHash`. The request that gets the
+row back wins. Every concurrent caller gets no row, loses, and is answered
+`ALREADY_CLAIMED`. Every later transition is guarded on
+`status=PENDING AND paymentHash=<this claim>`.
 
-Every gate winner also records its invoice's hash in `WithdrawLinkAttempt`
-(primary key), inside the gate's transaction. A wallet lookup by hash can't
-tell two attempts apart, so a hash tried once, on any link, is never paid
-again: a reused invoice is refused as `INVOICE_ALREADY_USED` and the gate
-rolls back. `attempt` increments on each gate win and is part of every
-per-attempt guard. The driver `requestId` is `<linkId>:<attempt>`, so a
-retry after a released claim is a new payment, never a replay of an old
-in-flight one.
+The same statement records the winner's invoice hash in `WithdrawLinkAttempt`
+(primary key), so the two writes commit or fail together without a
+transaction of their own. A wallet lookup by hash can't tell two attempts
+apart, so a hash tried once, on any link, is never paid again: a reused
+invoice violates the primary key, the whole statement fails, the link stays
+`ACTIVE`, and the claim is refused as `INVOICE_ALREADY_USED`. `attempt`
+increments on each gate win and is part of every per-attempt guard. The driver
+`requestId` is `<linkId>:<attempt>`, so a retry after a released claim is a
+new payment, never a replay of an old in-flight one.
+
+The winner pays from what the statement returned; it does not read the row
+again. If that reply takes longer than the reconcile delay (25 s), the request
+does not pay: by then reconciliation may own the claim. The row stays
+`PENDING` and resolves like any unknown outcome.
 
 ### Timeouts are not failures
 

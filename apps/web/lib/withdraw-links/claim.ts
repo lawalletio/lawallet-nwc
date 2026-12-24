@@ -170,6 +170,20 @@ export async function claimWithdrawLink(
     { linkId: claim.id, attempt: claim.attempt },
     'withdraw_link.claimed'
   )
+
+  // The row went PENDING at `now` and reconciliation takes over
+  // RECONCILE_AFTER_MS later. A gate reply slower than that means the claim
+  // may already have been looked up and released, and the link claimed again:
+  // dispatching now could pay twice. Nothing was sent, so nothing is released
+  // here either; the row resolves the way any unknown outcome does.
+  if (Date.now() - now.getTime() >= RECONCILE_AFTER_MS) {
+    logger.warn(
+      { linkId: claim.id, attempt: claim.attempt },
+      'withdraw_link.gate_reply_too_late'
+    )
+    await noteUnresolved(claim, 'OUTCOME_UNKNOWN')
+    return 'PENDING'
+  }
   return pay(claim, source, invoice.bolt11)
 }
 
