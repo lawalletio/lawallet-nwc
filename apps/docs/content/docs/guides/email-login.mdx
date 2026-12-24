@@ -1,0 +1,134 @@
+---
+title: 'Email login'
+description: 'Let members sign in or sign up with an email magic link. Configure SMTP, AWS SES or Resend in the admin settings, and know what the server stores and refuses.'
+---
+
+With email login on, a member types an email address and receives a
+single-use link. Opening it signs them in. An address the instance has never
+seen gets a new account.
+
+Every account still authenticates with a Nostr key. For an email account the
+server generates that key, stores it encrypted, and hands it to the browser
+when the link is opened. This is the one login method where the instance holds
+a member's secret key. Available since v2.10.0.
+
+## Prerequisites
+
+Email login is on only when all three hold:
+
+1. **A working email provider and a "from" address**, set in the admin
+   settings (below).
+2. **A key vault secret.** `KEY_VAULT_SECRET` (32 characters or more), or, when
+   it is unset, a key derived from `JWT_SECRET`.
+3. **The Email login switch** turned on.
+
+Also set the instance's public URL (the `endpoint` setting, or `domain`) before
+you turn it on: the link in the email is built from it. With neither set, the
+link uses the `Host` header of the request.
+
+### About the key vault secret
+
+| Variable           | Role                                                                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KEY_VAULT_SECRET` | Optional. Encrypts every server-held Nostr key (AES-256-GCM). Back it up: without it those keys cannot be decrypted.                          |
+| `JWT_SECRET`       | The vault key is derived from it when `KEY_VAULT_SECRET` is unset. A key sealed that way can only ever be opened with that same `JWT_SECRET`. |
+
+**Never change `JWT_SECRET` while any key sealed under it exists.** A key is
+sealed once, when the account is created or an email is linked, with whichever
+secret is active at that moment. Nothing re-seals it later. Setting
+`KEY_VAULT_SECRET` afterwards only changes which secret seals **new** keys: the
+older ones stay readable because the server also tries the current
+`JWT_SECRET`, and they are lost for good the day that value changes. There is
+no tool to re-seal them.
+
+If email login was ever on without `KEY_VAULT_SECRET`, treat `JWT_SECRET` as a
+vault secret too: back it up and keep it. Set `KEY_VAULT_SECRET` before you
+turn email login on to avoid the situation. See
+[Environment variables](/docs/deploy/environment#vault-secrets-are-not-rotatable).
+
+## Configure a provider
+
+Sign in as an ADMIN and open **Settings**, then the **Infrastructure** tab.
+The **Email** section is on that page.
+
+1. Fill in **From address**. **From name** is optional and defaults to the
+   community name.
+2. Open one provider and fill in its fields:
+
+   | Provider    | Fields                                   | Counts as configured when |
+   | ----------- | ---------------------------------------- | ------------------------- |
+   | **SMTP**    | Host, Port, Username, Password           | Host is set               |
+   | **AWS SES** | Region, Access key ID, Secret access key | All three are set         |
+   | **Resend**  | API key                                  | The key is set            |
+
+   SMTP uses port 587 when Port is empty, and implicit TLS when the port is 465. Username and Password are optional. AWS SES is called through its v2
+   HTTP API, not SMTP.
+
+3. Click **Make default** on the provider to send with. You can configure
+   several; only the default one sends.
+4. Type an address in **Send test emails to** and click **Send test email**.
+   A failure shows the provider's own error message.
+
+Passwords and keys are write-only. Once saved, the field shows
+"(configured)" and the settings API never returns the value.
+
+## Turn it on
+
+In the same section, switch on **Email login**. The switch is disabled, with a
+note, until a default provider and a from address are configured and a vault
+secret is available.
+
+Once it is on:
+
+- The admin login dialog offers **Email** ("Get a magic sign-in link").
+- The wallet sign-in screen shows an email field with **Continue with email**.
+- **Account settings** (`/admin/account`), under **Emails**, lets a signed-in
+  member add an email to an existing account.
+
+## What a member sees
+
+1. They submit their email. The response is the same whether or not an account
+   exists.
+2. They receive a "sign in" email for a known address or a "sign up" email
+   for a new one.
+3. The link opens `/admin/auth/email` or `/wallet/auth/email`, depending on
+   where they started. Opening it on another device works.
+4. A new address gets an account, and the instance provisions it like any
+   other signup.
+
+A member can reveal and copy their secret key in the wallet under
+**Settings**, **Security**, to use the identity in other Nostr apps.
+
+## Adding an email to an existing account
+
+In **Account settings**, **Emails**, a member types an address and gets a
+confirmation link.
+
+- An unclaimed address is linked to the account. If the account had no
+  server-held key, one is created and linked as a secondary identity labelled
+  "Email sign-in".
+- An address that already signs in to another account starts a merge instead.
+  See [Multi-pubkey accounts](/docs/guides/multi-pubkey-accounts#merge-two-accounts).
+
+## Limits and failure modes
+
+| Situation                                                                     | What happens                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Email login off, provider not configured, or no vault secret                  | The request and verify endpoints answer `404 Email login is not enabled`.                                                                                                                                                       |
+| More than 3 link requests for one address in 15 minutes                       | `429`. This is per address, on top of the per-IP limit.                                                                                                                                                                         |
+| The link is older than 15 minutes, already used, or malformed                 | `401 This sign-in link is invalid or has expired`. All three look the same.                                                                                                                                                     |
+| The provider rejects the message or does not answer within 10 seconds         | `503` with the provider's reason. No email is sent and there is no retry.                                                                                                                                                       |
+| Removing an account's last email while its primary key is the server-held one | `409`. Add another email first, or make another linked identity the primary. With another primary, removing the last email deletes the server-held key and its identity for good, so [copy the key](#what-a-member-sees) first. |
+| An email is linked but the account has no server-held key                     | `409` on sign-in. The data is inconsistent, for example after a database restore that dropped the key.                                                                                                                          |
+
+Things to know before you rely on it:
+
+- The secret key travels to the browser each time a link is opened. Anyone who
+  can read a member's inbox within 15 minutes can sign in as them.
+- Server-held keys and linked emails are **not** part of
+  [Backup and restore](/docs/guides/backup-and-restore). Only a database dump
+  plus the vault secret preserves email accounts.
+- Losing the vault secret makes every server-held key unreadable. Members who
+  never copied their key lose that identity.
+- Each sign-in is written to the activity log as `USER_EMAIL_LOGIN`, with the
+  pubkey and whether the account is new.
