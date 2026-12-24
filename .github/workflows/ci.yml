@@ -18,7 +18,9 @@ env:
 
 jobs:
   # A docs-only pull request skips the jobs that carry `needs: changes`.
-  # Lint, Type Check and Docs Drift read documentation and always run.
+  # Lint (format check) and Docs Drift read documentation; they and Type Check
+  # always run. Type Check does not cover apps/docs, which has no typecheck
+  # script: the Vercel build of the docs site is what type checks it.
   changes:
     name: Changes
     uses: ./.github/workflows/changes.yml

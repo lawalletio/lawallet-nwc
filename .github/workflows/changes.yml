@@ -3,8 +3,9 @@ name: Changes
 # Called by ci.yml and e2e.yml. Says whether a pull request touches anything
 # besides documentation, so the jobs that only exercise code can be skipped on
 # a docs-only pull request. Those jobs run unless this workflow answers
-# `code=false`: a push to main, a manual run, a diff that cannot be computed
-# and a failure of this job all leave them running.
+# `code=false`: a push to main, a manual run, a pull request into any branch
+# but main, a diff that cannot be computed and a failure of this job all leave
+# them running.
 on:
   workflow_call:
     outputs:
@@ -30,11 +31,15 @@ jobs:
       - id: classify
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           code=true
+          # Only a pull request into main can be docs-only. One stacked on a
+          # code branch would be classified against that branch, and moving
+          # it to main later starts no new run: its skipped checks would stay.
           # --no-renames lists both sides of a move, so moving a source file
           # into docs/ still counts as a code change.
-          if [ "$EVENT_NAME" = pull_request ] &&
+          if [ "$EVENT_NAME" = pull_request ] && [ "$BASE_REF" = main ] &&
             git rev-parse -q --verify 'HEAD^2' >/dev/null &&
             files="$(git diff --name-only --no-renames 'HEAD^1' HEAD)" &&
             [ -n "$files" ]; then
