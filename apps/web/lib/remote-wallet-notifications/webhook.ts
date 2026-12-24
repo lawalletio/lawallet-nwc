@@ -6,6 +6,7 @@ import {
   isPrivateNetworkAddress,
   type SafeAddress
 } from '@/lib/proxy/lnurl'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 const FETCH_TIMEOUT_MS = 7000
 const TIMEOUT_MS = 10_000
@@ -106,23 +107,4 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
     throw new Error('Webhook URL resolves to a private network')
   }
   return addresses[0]
-}
-
-async function withTimeout<T>(
-  operation: Promise<T>,
-  timeoutMs: number,
-  message: string
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs)
-        timer.unref?.()
-      })
-    ])
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
 }
