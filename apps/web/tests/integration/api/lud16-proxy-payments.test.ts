@@ -123,6 +123,31 @@ describe('POST /api/settings/lud16-proxy/payments/[id]/retry', () => {
     )
   })
 
+  it('retries an open payment without touching what the payer paid', async () => {
+    vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
+      count: 1
+    })
+
+    const res = await POST(
+      createNextRequest(RETRY, { method: 'POST' }),
+      createParamsPromise({ id: 'pay-1' })
+    )
+
+    expect(res.status).toBe(200)
+    expect(prismaMock.proxyPayment.updateMany).toHaveBeenCalledOnce()
+    const [{ data }] = vi.mocked(prismaMock.proxyPayment.updateMany).mock
+      .calls[0]
+    expect(data).not.toHaveProperty('status')
+    expect(data).not.toHaveProperty('sourcePaidAt')
+    expect(logActivity.fireAndForget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'proxy.forward_retry_requested',
+        level: 'INFO',
+        metadata: expect.objectContaining({ expired: false })
+      })
+    )
+  })
+
   it.each([
     ['is not set', () => Promise.resolve(null)],
     ['cannot be read', () => Promise.reject(new Error('wrong vault key'))]

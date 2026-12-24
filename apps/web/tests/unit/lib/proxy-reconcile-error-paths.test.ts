@@ -599,6 +599,19 @@ describe('proxy reconciler error paths', () => {
       expectNoNewPayment()
     })
 
+    it('leaves the payment open when a settlement lands before it expires', async () => {
+      load(unsettled({ expiresAt: past() }))
+      listenerNwcRequest.mockResolvedValue({ state: 'pending' })
+      vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 0 })
+
+      await run()
+
+      expect(paymentWrites()).not.toContainEqual(
+        expect.objectContaining({ status: 'EXPIRED' })
+      )
+      expectNoNewPayment()
+    })
+
     it.each([
       [
         'is for a different amount',
