@@ -77,6 +77,17 @@ claims. An atomic `nextReconcileAt` marker throttles it to one lookup per 15
 seconds, however many tabs are polling. The NWC `payment_sent` webhook settles
 it immediately when the listener sees the payment.
 
+A claim nobody opens again is still resolved: the internal reconcile tick
+(`POST /api/internal/lud16-proxy/reconcile`, every 10 minutes from the
+listener) calls `reconcileDueWithdrawLinks()`, which looks up the 20 PENDING
+claims that have waited longest past their `nextReconcileAt`. The lookup also
+runs against a wallet that is no longer `ACTIVE` (disabled, revoked or
+archived after the claim); only paying requires an active wallet.
+
+A claim leaves PENDING on proof and on nothing else. While the wallet cannot
+be reached, or answers without a verdict, the link stays PENDING and is asked
+about again on a later tick.
+
 **Hold invoices.** A recipient can hold the HTLC for hours. The row simply
 stays PENDING and nothing else can claim it. We never cancel and never
 re-dispatch. Reconcile finishes the job when the HTLC resolves.
@@ -85,7 +96,9 @@ re-dispatch. Reconcile finishes the job when the HTLC resolves.
 
 The same invoice re-submitted while PENDING or PAID is answered from the row
 (after a reconcile) and never pays again. That makes the LUD-03 callback safe
-for wallets that retry. A _different_ invoice on a non-ACTIVE link gets
+for wallets that retry. A repeat is recognised before the invoice's remaining
+lifetime is checked, so a retry that arrives after the invoice ran out still
+gets the row's answer instead of `INVOICE_EXPIRED`. A _different_ invoice on a non-ACTIVE link gets
 `ALREADY_CLAIMED`. After a claim is released, its invoice is spent for good:
 the recipient needs a fresh one.
 
@@ -95,7 +108,8 @@ the recipient needs a fresh one.
 
 - a signature-verified bolt11;
 - an amount of exactly `amountSats × 1000` msat;
-- at least 30 s left before the invoice expires;
+- at least 30 s left before the invoice expires (not applied to a repeat of
+  the claim already on the row, which is never paid);
 - mainnet (`lnbc`) in production; `lntb`/`lnbcrt` only outside production.
 
 A claim into the caller's own wallet also refuses the source wallet

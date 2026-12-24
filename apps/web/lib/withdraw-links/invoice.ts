@@ -69,11 +69,20 @@ function networkAllowed(bolt11: string): boolean {
  * consumes the link: signature, exact amount, network, remaining lifetime.
  * Hold invoices can't be told apart from ordinary ones; the state machine
  * (PENDING until proven) is what makes them harmless.
+ *
+ * `repeatOf` is the payment hash of the claim already on the row. An invoice
+ * with that hash is a retry: it is answered from the row and never paid, so
+ * how long it has left to live does not matter. Without the exemption a
+ * wallet retrying after the invoice ran out is told `INVOICE_EXPIRED` about a
+ * link that was in fact paid.
  */
 export function validateClaimInvoice(
   raw: string,
   amountSats: number,
-  now: number = Date.now()
+  {
+    now = Date.now(),
+    repeatOf
+  }: { now?: number; repeatOf?: string | null } = {}
 ): ClaimInvoice {
   const bolt11 = raw
     .trim()
@@ -100,7 +109,10 @@ export function validateClaimInvoice(
       `The invoice must be for exactly ${amountSats} sats.`
     )
   }
-  if (invoice.expiresAt - now < MIN_INVOICE_TTL_MS) {
+  if (
+    invoice.paymentHash !== repeatOf &&
+    invoice.expiresAt - now < MIN_INVOICE_TTL_MS
+  ) {
     throw new ClaimRejection(
       'INVOICE_EXPIRED',
       'This invoice has expired or is about to. Create a new one.'

@@ -11,6 +11,7 @@ import { reconcileInvoiceZapReceipts } from '@/lib/nostr/zap-receipts'
 import { settlePendingZapInvoices } from '@/lib/nostr/zap-settlement'
 import { reconcileRemoteWalletNotifications } from '@/lib/remote-wallet-notifications/reconcile'
 import { reconcilePendingSwaps } from '@/lib/integrations/swaps'
+import { reconcileDueWithdrawLinks } from '@/lib/withdraw-links/reconcile'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
 
@@ -47,6 +48,9 @@ export const POST = withErrorHandling(async (request: Request) => {
       // Cash-out swaps: follow the provider's bank transfer so status (and
       // the owner's SSE refresh) moves without anyone polling.
       reconcilePendingSwaps: reconcilePendingSwaps(),
+      // Withdraw-link claims whose outcome is still open: every other lookup
+      // happens on a read, and nobody may ever read these again.
+      reconcileDueWithdrawLinks: reconcileDueWithdrawLinks(),
       // Housekeeping rides the same durable tick: web has no scheduler of its
       // own on serverless. Retention throttles itself to once an hour.
       expireStaleInvoices: expireStaleInvoices(),

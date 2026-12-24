@@ -22,6 +22,8 @@ describe.skipIf(!runDatabaseTests)(
     let prisma: PrismaClient
     let claimWithdrawLink: typeof import('@/lib/withdraw-links/claim').claimWithdrawLink
     let reclaimWithdrawLink: typeof import('@/lib/withdraw-links/manage').reclaimWithdrawLink
+    let reconcileDueWithdrawLinks: typeof import('@/lib/withdraw-links/reconcile').reconcileDueWithdrawLinks
+    const lookupPayment = vi.fn()
     const userId = `withdraw-link-user-${randomUUID()}`
     // The wallet answers slowly, so every racer reaches the gate while the
     // first payment is still in flight.
@@ -72,12 +74,14 @@ describe.skipIf(!runDatabaseTests)(
       vi.doMock('@/lib/withdraw-links/source-wallet', () => ({
         loadSourceWallet: vi.fn(async () => ({
           wallet: { id: 'source-wallet', type: 'NWC', status: 'ACTIVE' },
-          driver: { payInvoice, lookupPayment: vi.fn() },
+          driver: { payInvoice, lookupPayment },
           config: {}
         }))
       }))
       ;({ claimWithdrawLink } = await import('@/lib/withdraw-links/claim'))
       ;({ reclaimWithdrawLink } = await import('@/lib/withdraw-links/manage'))
+      ;({ reconcileDueWithdrawLinks } =
+        await import('@/lib/withdraw-links/reconcile'))
       await prisma.user.create({
         data: { id: userId, pubkey: randomBytes(32).toString('hex') }
       })
@@ -93,6 +97,7 @@ describe.skipIf(!runDatabaseTests)(
 
     beforeEach(() => {
       payInvoice.mockClear()
+      lookupPayment.mockReset()
     })
 
     it('pays exactly one of ten concurrent claims with different invoices', async () => {
@@ -170,6 +175,74 @@ describe.skipIf(!runDatabaseTests)(
         }
       }
       expect(payInvoice.mock.calls.length).toBeLessThanOrEqual(5)
+    })
+
+    it('sweeps due PENDING claims, least recently checked first, and no others', async () => {
+      const minutes = (n: number) => new Date(Date.now() + n * 60_000)
+      const pending = (nextReconcileAt: Date | null) =>
+        prisma.withdrawLink.create({
+          data: {
+            id: randomUUID(),
+            userId,
+            walletId: 'source-wallet',
+            amountSats: 1000,
+            expiresAt: minutes(60),
+            tokenHash: randomBytes(32).toString('hex'),
+            tokenEnc: 'sealed',
+            status: 'PENDING',
+            attempt: 1,
+            paymentHash: randomBytes(32).toString('hex'),
+            nextReconcileAt
+          }
+        })
+      // One more due claim than a sweep takes. The most recently checked of
+      // them is the one that has to wait for the next sweep.
+      const neverChecked = await pending(null)
+      const due = await Promise.all(
+        Array.from({ length: 19 }, (_, i) => pending(minutes(-60 + i)))
+      )
+      const checkedLast = await pending(minutes(-1))
+      const notDueYet = await pending(minutes(10))
+      const idle = await newLink()
+      lookupPayment.mockImplementation(
+        async (_config: unknown, input: { paymentHash: string }) =>
+          input.paymentHash === due[0].paymentHash
+            ? { state: 'failed' }
+            : { state: 'pending' }
+      )
+
+      await expect(reconcileDueWithdrawLinks()).resolves.toBe(20)
+
+      const looked = lookupPayment.mock.calls.map(([, input]) =>
+        String(input.paymentHash)
+      )
+      expect([...looked].sort()).toEqual(
+        [neverChecked, ...due].map(l => l.paymentHash!).sort()
+      )
+      expect(looked).not.toContain(checkedLast.paymentHash)
+      expect(looked).not.toContain(notDueYet.paymentHash)
+      // A proven failure is released; the rest stay PENDING, pushed forward.
+      const rows = await prisma.withdrawLink.findMany({
+        where: { id: { in: [due[0].id, due[1].id, idle.id] } }
+      })
+      const byId = new Map(rows.map(r => [r.id, r]))
+      expect(byId.get(due[0].id)).toMatchObject({
+        status: 'ACTIVE',
+        paymentHash: null
+      })
+      expect(byId.get(due[1].id)!.status).toBe('PENDING')
+      expect(byId.get(due[1].id)!.nextReconcileAt!.getTime()).toBeGreaterThan(
+        Date.now()
+      )
+      expect(byId.get(idle.id)!.status).toBe('ACTIVE')
+      expect(payInvoice).not.toHaveBeenCalled()
+
+      // The claim left out is first in line next time.
+      lookupPayment.mockClear()
+      await reconcileDueWithdrawLinks()
+      expect(
+        lookupPayment.mock.calls.map(([, input]) => input.paymentHash)
+      ).toEqual([checkedLast.paymentHash])
     })
   }
 )

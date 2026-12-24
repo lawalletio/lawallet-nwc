@@ -15,6 +15,7 @@ vi.mock('@/lib/withdraw-links/source-wallet', () => ({
 }))
 
 import {
+  reconcileDueWithdrawLinks,
   reconcilePending,
   reconcileWithdrawLink
 } from '@/lib/withdraw-links/reconcile'
@@ -123,5 +124,83 @@ describe('reconcilePending', () => {
     const list = [withdrawLinkStore().row]
     expect(await reconcilePending(list)).toBe(list)
     expect(loadSourceWallet).not.toHaveBeenCalled()
+  })
+})
+
+describe('reconcileDueWithdrawLinks', () => {
+  it('settles a due PENDING claim nobody read again', async () => {
+    const store = pendingStore({ nextReconcileAt: new Date(Date.now() - 1) })
+    vi.mocked(prismaMock.withdrawLink.findMany).mockResolvedValue([
+      store.row
+    ] as never)
+    driver.lookupPayment.mockResolvedValue({
+      state: 'settled',
+      preimage: inv.preimage
+    })
+
+    await expect(reconcileDueWithdrawLinks()).resolves.toBe(1)
+
+    expect(store.row.status).toBe('PAID')
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('asks for due PENDING claims only, least recently checked first', async () => {
+    vi.mocked(prismaMock.withdrawLink.findMany).mockResolvedValue([])
+    const now = new Date('2026-12-24T12:00:00Z')
+
+    await expect(reconcileDueWithdrawLinks(now)).resolves.toBe(0)
+
+    expect(prismaMock.withdrawLink.findMany).toHaveBeenCalledWith({
+      where: {
+        status: 'PENDING',
+        paymentHash: { not: null },
+        OR: [{ nextReconcileAt: null }, { nextReconcileAt: { lte: now } }]
+      },
+      orderBy: { nextReconcileAt: { sort: 'asc', nulls: 'first' } },
+      take: 20
+    })
+    expect(loadSourceWallet).not.toHaveBeenCalled()
+  })
+
+  it('leaves a claim PENDING when the wallet cannot say, and never pays', async () => {
+    const store = pendingStore({ nextReconcileAt: new Date(Date.now() - 1) })
+    vi.mocked(prismaMock.withdrawLink.findMany).mockResolvedValue([
+      store.row
+    ] as never)
+    driver.lookupPayment.mockRejectedValue(new Error('relay down'))
+
+    await reconcileDueWithdrawLinks()
+
+    expect(store.row.status).toBe('PENDING')
+    // Pushed forward, so the next sweep starts with claims not yet checked.
+    expect(store.row.nextReconcileAt!.getTime()).toBeGreaterThan(Date.now())
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('never runs more than five lookups at once', async () => {
+    const store = pendingStore({ nextReconcileAt: new Date(Date.now() - 1) })
+    // Twelve due rows. The one-row store only backs the first; the others
+    // lose the throttle marker, which is all this test needs from them.
+    vi.mocked(prismaMock.withdrawLink.findMany).mockResolvedValue(
+      Array.from({ length: 12 }, (_, i) => ({
+        ...store.row,
+        id: i === 0 ? store.row.id : `other-${i}`
+      })) as never
+    )
+    let inFlight = 0
+    let peak = 0
+    const updateMany = vi.mocked(prismaMock.withdrawLink.updateMany)
+    const original = updateMany.getMockImplementation()!
+    updateMany.mockImplementation((async (args: never) => {
+      peak = Math.max(peak, ++inFlight)
+      await new Promise(resolve => setTimeout(resolve, 1))
+      inFlight--
+      return original(args)
+    }) as never)
+    driver.lookupPayment.mockResolvedValue({ state: 'pending' })
+
+    await expect(reconcileDueWithdrawLinks()).resolves.toBe(12)
+
+    expect(peak).toBe(5)
   })
 })

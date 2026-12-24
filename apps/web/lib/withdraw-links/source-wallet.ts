@@ -23,7 +23,12 @@ export function canFundWithdrawLinks(
   return typeof driver.lookupPayment === 'function'
 }
 
-/** Resolves the paying wallet, or null when it can't pay right now. */
+/**
+ * Resolves the paying wallet, or null when it can't do what is asked. Paying
+ * (`requireSend`) needs an ACTIVE wallet. A lookup does not: a claim made
+ * while the wallet was ACTIVE still has to be resolved after its owner
+ * disabled it or it was archived, or the link would stay PENDING for good.
+ */
 export async function loadSourceWallet(
   walletId: string,
   options: { requireSend: boolean }
@@ -32,7 +37,8 @@ export async function loadSourceWallet(
     where: { id: walletId },
     select: { id: true, type: true, status: true, config: true }
   })
-  if (!wallet || wallet.status !== 'ACTIVE') return null
+  if (!wallet) return null
+  if (options.requireSend && wallet.status !== 'ACTIVE') return null
   try {
     const { driver, config } = driverForWallet(wallet)
     if (!canFundWithdrawLinks(driver)) return null

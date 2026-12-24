@@ -14,6 +14,9 @@ export const RECONCILE_INTERVAL_MS = 15_000
 export const RECONCILE_AFTER_MS = 25_000
 const LOOKUP_WAIT_MS = 5_000
 const MAX_PER_LIST = 5
+/** Claims one sweep looks up, and how many of those lookups run at once. */
+const SWEEP_BATCH = 20
+const SWEEP_CONCURRENCY = 5
 
 /**
  * Asks the paying wallet, read-only, what became of a PENDING claim and
@@ -82,4 +85,37 @@ export async function reconcilePending(
     (await Promise.all(pending.map(reconcileWithdrawLink))).map(l => [l.id, l])
   )
   return links.map(l => fresh.get(l.id) ?? l)
+}
+
+/**
+ * Looks up the PENDING claims whose next lookup is due, whoever is or is not
+ * watching them. Every other caller reconciles on a read, so a claim nobody
+ * opens again (a wallet that retried once and gave up, an owner with more
+ * links than a list reconciles) would otherwise never leave PENDING.
+ *
+ * Least recently checked first: each lookup pushes its row's
+ * `nextReconcileAt` forward, so claims that never resolve cannot starve the
+ * rest. Returns how many were looked at.
+ *
+ * ponytail: no index on (status, nextReconcileAt) — the table is small and
+ * this runs once per tick. Add a partial index if the scan ever shows up.
+ */
+export async function reconcileDueWithdrawLinks(
+  now: Date = new Date()
+): Promise<number> {
+  const due = await prisma.withdrawLink.findMany({
+    where: {
+      status: 'PENDING',
+      paymentHash: { not: null },
+      OR: [{ nextReconcileAt: null }, { nextReconcileAt: { lte: now } }]
+    },
+    orderBy: { nextReconcileAt: { sort: 'asc', nulls: 'first' } },
+    take: SWEEP_BATCH
+  })
+  for (let i = 0; i < due.length; i += SWEEP_CONCURRENCY) {
+    await Promise.all(
+      due.slice(i, i + SWEEP_CONCURRENCY).map(reconcileWithdrawLink)
+    )
+  }
+  return due.length
 }

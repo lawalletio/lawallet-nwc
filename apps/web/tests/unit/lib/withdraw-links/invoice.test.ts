@@ -74,6 +74,27 @@ describe('validateClaimInvoice', () => {
     ).toBe('INVOICE_EXPIRED')
   })
 
+  it('skips the lifetime check for a repeat of the claim already on the row', () => {
+    const spent = signedInvoice({ expirySeconds: 60, ageSeconds: 120 })
+    // A retry is answered from the row and never paid, so an invoice that
+    // ran out since the first attempt must not be turned away here.
+    expect(
+      validateClaimInvoice(spent.bolt11, 1000, { repeatOf: spent.paymentHash })
+    ).toEqual({ bolt11: spent.bolt11, paymentHash: spent.paymentHash })
+    // Any other hash still gets the full check.
+    expect(
+      rejection(() =>
+        validateClaimInvoice(spent.bolt11, 1000, { repeatOf: 'f'.repeat(64) })
+      )
+    ).toBe('INVOICE_EXPIRED')
+    // And the exemption covers nothing else.
+    expect(
+      rejection(() =>
+        validateClaimInvoice(spent.bolt11, 999, { repeatOf: spent.paymentHash })
+      )
+    ).toBe('WRONG_AMOUNT')
+  })
+
   it('allows test networks in development only', () => {
     const testnet = signedInvoice({ network: 'testnet' }).bolt11
     const regtest = signedInvoice({ network: 'regtest' }).bolt11

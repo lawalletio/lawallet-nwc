@@ -193,6 +193,46 @@ describe('claimWithdrawLink', () => {
     expect(driver.lookupPayment).not.toHaveBeenCalled()
   })
 
+  it('answers a retry from the row after its invoice ran out, PAID or PENDING', async () => {
+    // The first attempt was made while the invoice was alive; the wallet
+    // retries the same callback after it expired.
+    const inv = signedInvoice({ expirySeconds: 60, ageSeconds: 120 })
+    const paid = withdrawLinkStore({
+      status: 'PAID',
+      paymentHash: inv.paymentHash,
+      bolt11: inv.bolt11,
+      preimage: inv.preimage,
+      attempt: 1
+    })
+    await expect(claimWithdrawLink(paid.row, inv.bolt11)).resolves.toBe('PAID')
+
+    const pending = withdrawLinkStore({
+      status: 'PENDING',
+      paymentHash: inv.paymentHash,
+      bolt11: inv.bolt11,
+      attempt: 1,
+      nextReconcileAt: new Date(Date.now() + 60_000)
+    })
+    await expect(claimWithdrawLink(pending.row, inv.bolt11)).resolves.toBe(
+      'PENDING'
+    )
+
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('still refuses an expired invoice on a link with no claim on the row', async () => {
+    const inv = signedInvoice({ expirySeconds: 60, ageSeconds: 120 })
+    // A released claim keeps no hash, but even a stale one must not exempt
+    // an invoice that would go through the gate.
+    const store = withdrawLinkStore({ paymentHash: inv.paymentHash })
+
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'INVOICE_EXPIRED'
+    )
+    expect(store.row.status).toBe('ACTIVE')
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
   it('refuses a different invoice while a claim is in flight or paid', async () => {
     const pending = withdrawLinkStore({
       status: 'PENDING',
