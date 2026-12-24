@@ -78,9 +78,6 @@ function parseStringArray(
 }
 
 // ── Validators ──────────────────────────────────────────────────────────────
-// Hostname only — no protocol, no path. Must include at least one dot and a
-// 2+ character TLD. Labels are 1–63 chars, letters/digits/hyphens, no leading
-// or trailing hyphen.
 function isValidUrlWithProtocol(
   value: string,
   allowed: readonly string[]

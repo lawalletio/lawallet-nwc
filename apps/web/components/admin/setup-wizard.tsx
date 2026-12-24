@@ -21,11 +21,6 @@ import { DEFAULT_ISOTYPO_SRC } from '@/lib/client/hooks/use-brand'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 
-// Hostname only — no protocol, no path. Mirrors the validator used by
-// the Infrastructure settings tab so onboarding rejects the same things
-// the admin form rejects later (e.g. trailing slashes, schemes, IPs).
-// Labels: 1–63 chars, letters/digits/hyphens, no leading/trailing hyphen.
-// Total length 1–253 chars, ≥1 dot, TLD ≥2 letters.
 type WizardStep =
   | 'idle'
   | 'confirm-root'

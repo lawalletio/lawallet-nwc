@@ -90,6 +90,7 @@ function cleanHost(value: string): string {
     .trim()
     .replace(/^https?:\/\//i, '')
     .replace(/\/.*$/, '')
+    .trim()
     .toLowerCase()
 }
 
