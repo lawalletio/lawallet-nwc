@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
-import { AuthorizationError } from '@/types/server/errors'
+import { AuthorizationError, NotFoundError } from '@/types/server/errors'
 import { Role } from '@/lib/auth/permissions'
 
 // What these tests protect: the dev-only routes wipe the database, mint
@@ -23,7 +23,12 @@ vi.mock('@/lib/auth/unified-auth', () => ({
   authenticateWithRole: vi.fn()
 }))
 vi.mock('@/lib/auth/resolve-role', () => ({ resolveRole: vi.fn() }))
-vi.mock('@/lib/auth/account', () => ({ resolveAccountByPubkey: vi.fn() }))
+// The voucher route resolves its caller through `requireUserId`; the lookup it
+// is built from is mocked as well, so either wiring answers the same.
+vi.mock('@/lib/auth/account', () => ({
+  requireUserId: vi.fn(),
+  resolveAccountByPubkey: vi.fn()
+}))
 vi.mock('@/lib/public-url', () => ({
   resolveApiUrl: vi.fn(async () => 'https://wallet.test')
 }))
@@ -36,7 +41,7 @@ import { GET as couponClaim } from '@/app/api/dev/coupons/claim/route'
 import { POST as couponRefresh } from '@/app/api/dev/coupons/refresh/route'
 import { authenticate, authenticateWithRole } from '@/lib/auth/unified-auth'
 import { resolveRole } from '@/lib/auth/resolve-role'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId, resolveAccountByPubkey } from '@/lib/auth/account'
 import { eventBus } from '@/lib/events/event-bus'
 
 const ADMIN = 'a'.repeat(64)
@@ -198,6 +203,7 @@ describe('POST /api/dev/vouchers', () => {
     vi.mocked(resolveAccountByPubkey).mockResolvedValue({
       id: 'user-1'
     } as never)
+    vi.mocked(requireUserId).mockResolvedValue('user-1')
     vi.mocked(prismaMock.voucher.create).mockImplementation((({
       data
     }: {
@@ -223,6 +229,7 @@ describe('POST /api/dev/vouchers', () => {
   it('answers 404 for a caller with no account and creates nothing', async () => {
     enableDevRoutes()
     vi.mocked(resolveAccountByPubkey).mockResolvedValue(null)
+    vi.mocked(requireUserId).mockRejectedValue(new NotFoundError())
 
     const res = await calls.mintVoucher()
 
@@ -237,6 +244,7 @@ describe('dev coupon service', () => {
     vi.mocked(resolveAccountByPubkey).mockResolvedValue({
       id: 'user-1'
     } as never)
+    vi.mocked(requireUserId).mockResolvedValue('user-1')
     vi.mocked(prismaMock.voucher.create).mockResolvedValue({
       id: 'v',
       name: 'n'
