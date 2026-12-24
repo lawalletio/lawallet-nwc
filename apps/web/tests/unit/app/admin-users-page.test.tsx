@@ -9,7 +9,9 @@ const mocks = vi.hoisted(() => ({
   page: (_: PageParams): { items: unknown[]; nextCursor: string | null } => ({
     items: [],
     nextCursor: null
-  })
+  }),
+  error: null as Error | null,
+  refetch: vi.fn()
 }))
 
 vi.mock('next/navigation', () => ({
@@ -19,7 +21,12 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/client/hooks/use-users', () => ({
   useUsersPage: (params: PageParams) => {
     mocks.pageCalls.push(params)
-    return { data: mocks.page(params), loading: false }
+    return {
+      data: mocks.error ? null : mocks.page(params),
+      loading: false,
+      error: mocks.error,
+      refetch: mocks.refetch
+    }
   },
   useUserCounts: () => ({
     data: { total: 41, admins: 2, withAddress: 30, withNwc: 17 },
@@ -56,6 +63,8 @@ const shown = (name: string) => screen.queryAllByText(name).length > 0
 
 beforeEach(() => {
   mocks.pageCalls.length = 0
+  mocks.error = null
+  mocks.refetch.mockClear()
   mocks.page = ({ cursor }) =>
     cursor === 'a'
       ? { items: [user('b', 'bob')], nextCursor: null }
@@ -95,6 +104,26 @@ describe('UsersPage', () => {
     expect(lastCall().cursor).toBeNull()
     await waitFor(() => expect(lastCall().q).toBe('ali'))
     expect(lastCall().cursor).toBeNull()
+  })
+
+  it('shows a failed request as an error, not as an empty list', async () => {
+    mocks.error = new Error('Database unavailable')
+    render(<UsersPage />)
+
+    expect(screen.getByText('Couldn’t load the users')).toBeInTheDocument()
+    expect(screen.getByText('Database unavailable')).toBeInTheDocument()
+    expect(screen.queryByText('No users found.')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(mocks.refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let the search grow past what the server accepts', () => {
+    render(<UsersPage />)
+    expect(screen.getByLabelText('Search users')).toHaveAttribute(
+      'maxlength',
+      '200'
+    )
   })
 
   it('keeps Next off until the typed search is the one on screen', async () => {
