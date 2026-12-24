@@ -31,7 +31,11 @@ describe.skipIf(!runDatabaseTests)('NWC send capability repair', () => {
   const otherWalletId = randomUUID()
 
   beforeAll(async () => {
-    mocks.db = createPrismaClient(databaseUrl!)
+    // A session that is not on UTC, as a server's default may not be: the
+    // statement must still stamp `updatedAt` the way Prisma does, in UTC.
+    const url = new URL(databaseUrl!)
+    url.searchParams.set('options', '-c TimeZone=Asia/Tokyo')
+    mocks.db = createPrismaClient(url.toString())
     await mocks.db.user.create({
       data: { id: userId, pubkey: randomUUID().replace(/-/g, '').repeat(2) }
     })
@@ -93,7 +97,9 @@ describe.skipIf(!runDatabaseTests)('NWC send capability repair', () => {
       mode: 'SEND_RECEIVE',
       relay: 'wss://relay.example'
     })
-    expect(repaired.updatedAt.getTime()).toBeGreaterThan(stale.getTime())
+    expect(Math.abs(repaired.updatedAt.getTime() - Date.now())).toBeLessThan(
+      60_000
+    )
     expect(other.config).toEqual({
       connectionString: 'lwrw1:other',
       mode: 'RECEIVE'

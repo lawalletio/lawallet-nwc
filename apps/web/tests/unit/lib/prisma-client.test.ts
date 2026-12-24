@@ -10,7 +10,13 @@ const h = vi.hoisted(() => ({
   clientOpts: [] as Record<string, unknown>[],
   onQuery: [] as Array<(e: unknown) => void>,
   adapters: [] as Array<{ connect: () => Promise<unknown> }>,
-  pool: { waitingCount: 0 },
+  onRelease: [] as Array<(err: unknown, client: unknown) => void>,
+  pool: {
+    waitingCount: 0,
+    on(_: string, fn: (err: unknown, client: unknown) => void) {
+      h.onRelease.push(fn)
+    }
+  },
   log: {
     isLevelEnabled: vi.fn(() => false),
     warn: vi.fn(),
@@ -59,6 +65,7 @@ beforeEach(() => {
   h.clientOpts.length = 0
   h.onQuery.length = 0
   h.adapters.length = 0
+  h.onRelease.length = 0
   h.pool.waitingCount = 0
   h.log.isLevelEnabled.mockReturnValue(false)
   vi.clearAllMocks()
@@ -90,6 +97,28 @@ describe('lib/prisma pool', () => {
   it('honours DATABASE_POOL_MAX', async () => {
     await load({ VERCEL: '1', DATABASE_POOL_MAX: '7' })
     expect(h.adapterOpts[0].max).toBe(7)
+  })
+})
+
+describe('lib/prisma released connections', () => {
+  const released = (status: string) => {
+    const client = {
+      getTransactionStatus: () => status,
+      end: vi.fn(async () => {})
+    }
+    h.onRelease[0](undefined, client)
+    return client.end
+  }
+
+  it('closes a connection that comes back inside a transaction', async () => {
+    await load()
+    await h.adapters[0].connect()
+    expect(h.onRelease).toHaveLength(1)
+
+    // 'T' in a transaction, 'E' in a failed one: neither may be reused.
+    expect(released('T')).toHaveBeenCalledOnce()
+    expect(released('E')).toHaveBeenCalledOnce()
+    expect(released('I')).not.toHaveBeenCalled()
   })
 })
 

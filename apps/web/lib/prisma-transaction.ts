@@ -70,7 +70,9 @@ const TIMEOUT_PATTERNS = [
   /expired transaction/i,
   /timeout.*transaction/i,
   /transaction.*timeout/i,
-  /idle.*transaction.*timeout/i
+  /idle.*transaction.*timeout/i,
+  // pg's client-side `query_timeout` (lib/prisma.ts)
+  /Query read timeout/i
 ]
 
 const CONNECTION_PATTERNS = [

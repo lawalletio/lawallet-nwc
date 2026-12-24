@@ -128,7 +128,7 @@ async function persistSendReceive(walletId: string): Promise<void> {
     await prisma.$executeRaw`
       UPDATE "RemoteWallet"
          SET "config" = jsonb_set("config", '{mode}', '"SEND_RECEIVE"'),
-             "updatedAt" = NOW()
+             "updatedAt" = NOW() AT TIME ZONE 'UTC'
        WHERE "id" = ${walletId}
     `
     logger.info({ walletId }, 'nwc.send_capability_repaired')

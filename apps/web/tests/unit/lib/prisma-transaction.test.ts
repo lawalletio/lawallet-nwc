@@ -62,6 +62,15 @@ describe('wrapTransactionError', () => {
     expect(wrapped.cause).toBe(original)
   })
 
+  it("wraps the pool's client-side statement timeout", () => {
+    const original = new Error('Query read timeout')
+
+    const wrapped = wrapTransactionError(original)
+
+    expect(wrapped).toBeInstanceOf(TransactionTimeoutError)
+    expect(wrapped.cause).toBe(original)
+  })
+
   it('wraps commit on expired transaction error', () => {
     const original = new Error(
       'Transaction API error: Transaction already closed: A commit cannot be executed on an expired transaction. ' +
