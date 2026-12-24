@@ -8,6 +8,7 @@ import {
   parseExactPaymentInvoice
 } from '@/lib/invoice-utils'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 import { isDestinationInvoiceAmountAcceptable } from './money'
 import { resolveLocalDestination, resolveSelfOrigin } from './local-destination'
 import { remoteHopHeaders, selfCallHeaders } from './self-call'
@@ -415,25 +416,6 @@ function lnurlRefusal(bytes: Uint8Array): string | null {
 
 function firstHeader(value: string | string[] | undefined): string | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
-}
-
-async function withTimeout<T>(
-  operation: Promise<T>,
-  timeoutMs: number,
-  message: string
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs)
-        timer.unref?.()
-      })
-    ])
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
 }
 
 function normalizeHostname(raw: string): string {

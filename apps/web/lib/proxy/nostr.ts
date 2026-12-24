@@ -2,6 +2,7 @@ import { finalizeEvent, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { nip19, SimplePool } from 'nostr-tools'
 import type { Event } from 'nostr-tools'
 import { ValidationError } from '@/types/server/errors'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 const HEX_64 = /^[0-9a-f]{64}$/i
 const MAX_ZAP_SKEW_SECONDS = 10 * 60
@@ -163,20 +164,13 @@ export async function publishZapReceipt(input: {
   const event = createZapReceipt(input)
 
   const pool = new SimplePool()
-  let timeout: ReturnType<typeof setTimeout> | null = null
   try {
-    await Promise.race([
+    await withTimeout(
       Promise.any(pool.publish(relays, event)),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new Error('Zap receipt relay publication timed out')),
-          30_000
-        )
-        timeout.unref?.()
-      })
-    ])
+      30_000,
+      'Zap receipt relay publication timed out'
+    )
   } finally {
-    if (timeout) clearTimeout(timeout)
     pool.close(relays)
   }
   return { event, json: JSON.stringify(event) }
