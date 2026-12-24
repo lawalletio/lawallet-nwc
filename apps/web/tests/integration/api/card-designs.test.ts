@@ -401,6 +401,10 @@ describe('POST /api/card-designs/import', () => {
     expect(body.success).toBe(true)
     expect(body.imported).toBe(2)
     expect(body.designs).toHaveLength(2)
+    // A catalog that never answers must not hold the request open.
+    expect(vi.mocked(globalThis.fetch).mock.calls[0][1]?.signal).toBeInstanceOf(
+      AbortSignal
+    )
   })
 
   it('skips already existing designs', async () => {
@@ -714,6 +718,9 @@ describe('POST /api/card-designs/import-veintiuno', () => {
 
     expect(body.success).toBe(true)
     expect(body.imported).toBe(3) // the 3 valid cards; the malformed one is skipped
+    expect(vi.mocked(globalThis.fetch).mock.calls[0][1]?.signal).toBeInstanceOf(
+      AbortSignal
+    )
     expect(body.updated).toBe(0)
     expect(prismaMock.cardDesign.upsert).toHaveBeenCalledTimes(3)
   })
