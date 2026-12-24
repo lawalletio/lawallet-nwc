@@ -1,10 +1,14 @@
 import pino from 'pino'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type pg from 'pg'
 import type { Nip47Notification } from '@getalby/sdk'
 import type { DesiredWallet } from '../src/db'
 import { metrics as baseMetrics } from '../src/metrics'
-import { createNotificationHandler } from '../src/notification'
+import {
+  createNotificationHandler,
+  EVENT_INSERT_RETRY_DELAYS_MS
+} from '../src/notification'
+import { computeEventKey } from '../src/store'
 
 const wallet: DesiredWallet = {
   id: 'wallet-1',
@@ -29,14 +33,15 @@ function makeHandler(rowCount = 1) {
   const query = vi.fn().mockResolvedValue({ rows: [], rowCount })
   const dispatch = vi.fn().mockResolvedValue(undefined)
   const metrics = { ...baseMetrics, startedAt: new Date() }
+  const log = pino({ level: 'silent' })
   const handle = createNotificationHandler({
     pool: { query } as unknown as pg.Pool,
-    log: pino({ level: 'silent' }),
+    log,
     metrics,
     dispatcher: { dispatch },
     maxAgeMs: 24 * 60 * 60 * 1000
   })
-  return { handle, query, dispatch, metrics }
+  return { handle, query, dispatch, metrics, log }
 }
 
 const sqlOf = (query: ReturnType<typeof vi.fn>) =>
@@ -88,5 +93,57 @@ describe('notification handler', () => {
     ).resolves.toBe(false)
 
     expect(query).not.toHaveBeenCalled()
+  })
+
+  describe('when the database rejects the insert', () => {
+    afterEach(() => vi.useRealTimers())
+
+    const stalled = new Error('Query read timeout')
+
+    it('stores the event on a later attempt instead of losing it', async () => {
+      vi.useFakeTimers()
+      const { handle, query, dispatch } = makeHandler()
+      query
+        .mockRejectedValueOnce(stalled)
+        .mockRejectedValueOnce(stalled)
+        .mockResolvedValue({ rows: [], rowCount: 1 })
+
+      const handled = handle(wallet, received('d'.repeat(64)))
+      await vi.advanceTimersByTimeAsync(
+        EVENT_INSERT_RETRY_DELAYS_MS[0] + EVENT_INSERT_RETRY_DELAYS_MS[1]
+      )
+
+      await expect(handled).resolves.toBe(true)
+      expect(query).toHaveBeenCalledTimes(3)
+      expect(dispatch).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives up after a bounded number of attempts and names the event', async () => {
+      vi.useFakeTimers()
+      const { handle, query, dispatch, log } = makeHandler()
+      const error = vi.spyOn(log, 'error')
+      query.mockRejectedValue(stalled)
+
+      const handled = handle(wallet, received('e'.repeat(64)))
+      const rejection = expect(handled).rejects.toBe(stalled)
+      await vi.runAllTimersAsync()
+      await rejection
+
+      expect(query).toHaveBeenCalledTimes(
+        EVENT_INSERT_RETRY_DELAYS_MS.length + 1
+      )
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          err: stalled,
+          eventKey: computeEventKey(
+            wallet.id,
+            'payment_received',
+            'e'.repeat(64)
+          )
+        }),
+        'notification.store_failed'
+      )
+    })
   })
 })

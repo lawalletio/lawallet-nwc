@@ -57,6 +57,12 @@ export interface HttpServerDeps {
    * health endpoints only judge the database.
    */
   lastReconcileAt?: () => Date
+  /**
+   * The last answer Postgres gave outside the health probe (the LISTEN
+   * heartbeat, a reconcile read). Any answer proves the database is reachable,
+   * so it counts toward the same staleness clock as the probe.
+   */
+  dbAnsweredAt?: () => Date
 }
 
 export function createHttpServer(deps: HttpServerDeps): http.Server {
@@ -92,20 +98,26 @@ export function createHttpServer(deps: HttpServerDeps): http.Server {
   }> {
     const db = await withDeadline(
       pgPool.query('SELECT 1').then(
-        () => true,
+        () => {
+          // Stamped when the answer arrives, not when the probe is read: an
+          // answer that misses the probe's deadline is still an answer, and
+          // dropping it would turn a slow database into a dead one.
+          dbOkAt = Date.now()
+          return true
+        },
         () => false
       ),
       deps.healthDbTimeoutMs ?? DEFAULT_HEALTH_DB_TIMEOUT_MS,
       false
     )
     const now = Date.now()
-    if (db) dbOkAt = now
+    const dbAnsweredAt = Math.max(dbOkAt, deps.dbAnsweredAt?.().getTime() ?? 0)
     const reconcileAgeMs = deps.lastReconcileAt
       ? now - deps.lastReconcileAt().getTime()
       : null
     return {
       healthy:
-        now - dbOkAt < DB_STALE_AFTER_MS &&
+        now - dbAnsweredAt < DB_STALE_AFTER_MS &&
         (reconcileAgeMs === null ||
           reconcileAgeMs <
             RECONCILE_STALE_INTERVALS * env.RECONCILE_INTERVAL_MS),
@@ -220,6 +232,7 @@ export function createHttpServer(deps: HttpServerDeps): http.Server {
           webhooksDelivered: metrics.webhooksDelivered,
           webhooksFailed: metrics.webhooksFailed,
           webhooksPending: metrics.webhooksPending,
+          webhooksShed: metrics.webhooksShed,
           nwcRequests: metrics.nwcRequests,
           nwcRequestErrors: metrics.nwcRequestErrors,
           nwcPayments: metrics.nwcPayments,

@@ -59,6 +59,7 @@ describe('idempotent payment HTTP API', () => {
       nwcRequest?: ReturnType<typeof vi.fn>
       onInvoiceMinted?: () => void
       lastReconcileAt?: () => Date
+      dbAnsweredAt?: () => Date
     } = {}
   ) {
     const server = createHttpServer({
@@ -83,7 +84,8 @@ describe('idempotent payment HTTP API', () => {
       >,
       healthDbTimeoutMs: options.healthDbTimeoutMs,
       statusDbTimeoutMs: options.statusDbTimeoutMs,
-      lastReconcileAt: options.lastReconcileAt
+      lastReconcileAt: options.lastReconcileAt,
+      dbAnsweredAt: options.dbAnsweredAt
     })
     servers.push(server)
     return new Promise<string>((resolve, reject) => {
@@ -238,6 +240,58 @@ describe('idempotent payment HTTP API', () => {
       expect((await fetch(`${origin}/ready`)).status).toBe(200)
     })
 
+    it('stays healthy while a slow database keeps answering after the probe deadline', async () => {
+      // 900 ms per query against the default 750 ms probe deadline: every
+      // probe reads `db: false`, yet Postgres answers each one.
+      const answers: Promise<unknown>[] = []
+      const query = vi.fn(() => {
+        const answer = new Promise(resolve =>
+          setTimeout(() => resolve({ rows: [], rowCount: 1 }), 900)
+        )
+        answers.push(answer)
+        return answer
+      })
+      const origin = await start(payments, {
+        pgPool: { query } as unknown as pg.Pool
+      })
+
+      // An orchestrator probing every 15 s, well past the 45 s staleness.
+      for (let probe = 0; probe < 5; probe++) {
+        const health = await fetch(`${origin}/health`)
+        expect(health.status).toBe(200)
+        await expect(health.json()).resolves.toMatchObject({
+          status: 'ok',
+          db: false
+        })
+        await answers.at(-1)
+        vi.setSystemTime(Date.now() + 15_000)
+      }
+      expect((await fetch(`${origin}/ready`)).status).toBe(200)
+    }, 20_000)
+
+    it('counts an answer Postgres gave elsewhere as the database answering', async () => {
+      // The probe never completes, but the LISTEN heartbeat (or a reconcile
+      // read) keeps getting answers on another connection.
+      let answeredAt = new Date()
+      const origin = await start(payments, {
+        pgPool: {
+          query: vi.fn(() => new Promise(() => undefined))
+        } as unknown as pg.Pool,
+        healthDbTimeoutMs: 5,
+        dbAnsweredAt: () => answeredAt
+      })
+
+      vi.setSystemTime(Date.now() + 60_000)
+      expect((await fetch(`${origin}/health`)).status).toBe(503)
+
+      answeredAt = new Date()
+      expect((await fetch(`${origin}/health`)).status).toBe(200)
+      expect((await fetch(`${origin}/ready`)).status).toBe(200)
+
+      vi.setSystemTime(Date.now() + 60_000)
+      expect((await fetch(`${origin}/health`)).status).toBe(503)
+    })
+
     it('answers 503 when the pool has not been reconciled for three intervals', async () => {
       const reconciledAt = new Date()
       const origin = await start(payments, {
@@ -292,6 +346,24 @@ describe('idempotent payment HTTP API', () => {
 
     expect(body.version).toBe(packageJson.version)
     expect(listenerStatusResponseSchema.safeParse(body).success).toBe(true)
+  })
+
+  it('reports shed catch-up webhooks in the status counters', async () => {
+    const origin = await start(payments)
+
+    const response = await fetch(`${origin}/status`, {
+      headers: { authorization: `Bearer ${REQUEST_SECRET}` }
+    })
+    const body = (await response.json()) as {
+      counters: { webhooksShed?: number }
+    }
+
+    expect(body.counters.webhooksShed).toBe(0)
+    // The shared schema strips what it does not declare: surviving the parse
+    // is what makes the counter part of the contract web reads.
+    expect(listenerStatusResponseSchema.parse(body).counters.webhooksShed).toBe(
+      0
+    )
   })
 
   it('returns 202 after the long-poll budget without cancelling the operation', async () => {

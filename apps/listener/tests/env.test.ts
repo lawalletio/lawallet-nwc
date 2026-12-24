@@ -17,6 +17,7 @@ const OPTIONAL_KEYS = [
   'NODE_ENV',
   'LISTENER_PORT',
   'LISTENER_REQUEST_AUTH_SECRET',
+  'LISTENER_ALLOW_POOLED_DATABASE_URL',
   'PROXY_RECONCILE_INTERVAL_MS',
   'ZAP_SETTLE_INTERVAL_MS',
   'ZAP_SETTLE_MAX_INTERVAL_MS',
@@ -138,6 +139,45 @@ describe('listener env', () => {
     resetEnv()
     bareEnvironment({ DATABASE_URL: `postgresql://u:pw@${host}:5432/postgres` })
     expect(() => getEnv()).not.toThrow()
+  })
+
+  it('refuses port 6543 on any host, as the deploy script does', () => {
+    bareEnvironment({
+      DATABASE_URL: 'postgresql://u:pw@pgbouncer.internal:6543/lawallet'
+    })
+
+    expect(() => getEnv()).toThrow(/pooled endpoint/)
+  })
+
+  it('says how to fix a Supabase URL, and how to keep a session pooler', () => {
+    bareEnvironment({
+      DATABASE_URL:
+        'postgresql://u:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres'
+    })
+
+    expect(() => getEnv()).toThrow(/port 5432/)
+    resetEnv()
+    expect(() => getEnv()).toThrow(/LISTENER_ALLOW_POOLED_DATABASE_URL=true/)
+  })
+
+  it('boots on a pooled-looking endpoint the operator vouches for', () => {
+    const pooled =
+      'postgresql://u:pw@ep-cool-name-123456-pooler.us-east-1.aws.neon.tech/db'
+    bareEnvironment({
+      DATABASE_URL: pooled,
+      LISTENER_ALLOW_POOLED_DATABASE_URL: 'true'
+    })
+
+    expect(getEnv().DATABASE_URL).toBe(pooled)
+  })
+
+  it('keeps refusing a pooled endpoint when the override is blank', () => {
+    bareEnvironment({
+      DATABASE_URL: 'postgresql://u:pw@db-pooler.internal:5432/lawallet',
+      LISTENER_ALLOW_POOLED_DATABASE_URL: ''
+    })
+
+    expect(() => getEnv()).toThrow(/pooled endpoint/)
   })
 
   it('raises a retention below two days instead of refusing every event', () => {

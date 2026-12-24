@@ -242,7 +242,15 @@ CATCHUP_MAX_WINDOW_HOURS)`, `until = now` (after the live subscription is
   cursor would put an event the relay dropped out of reach of every later run.
 - A window with more settled transactions than one run pages through (20 pages
   of 50) does not advance the cursor either. What was read is delivered, and
-  the next run covers the same window again until it fits.
+  the next run reads the newest 1000 again (dedup absorbs them). That only
+  helps a wallet that drops back under the cap: the window never starts
+  earlier than `now − CATCHUP_MAX_WINDOW_HOURS`, so a wallet that stays above
+  1000 settled transactions per window never has its oldest ones read, and
+  they are lost once they age out. Each such run logs
+  `catchup.pagination_capped`.
+- A page ends the scan when the wallet's `total_count` says everything was
+  read, or, for a wallet that sends no total, when the page is shorter than
+  the 50 asked for. An empty page always ends it.
 
 ## Auto-archival (dead and idle wallets)
 
@@ -399,8 +407,12 @@ Both endpoints answer `503` (`status: "unhealthy"` / `"not_ready"`) when the
 service is cut off from its database or its reconcile loop has stopped:
 Postgres unanswered for 45 seconds, or no full reconcile for three
 `RECONCILE_INTERVAL_MS` (15 minutes by default). `/health` also returns `db`
-(this probe's result) and `reconcileAgeSeconds`. A single slow probe does not
-flip the answer. Web reads a non-2xx `/ready` as "pay direct".
+(this probe's result) and `reconcileAgeSeconds`. Any answer from Postgres
+resets the 45 seconds: the probe's own `SELECT 1` (stamped when it arrives,
+even after the probe's 750 ms deadline), the `LISTEN` heartbeat every 30
+seconds, and a reconcile read. So a database that is slow but answering stays
+`200`, and so does a single failed probe. Web reads a non-2xx `/ready` as
+"pay direct".
 
 The HTTP server starts only after database/schema bootstrap and the initial
 wallet reconcile, so a slow start shows up as a refused connection, never as a
@@ -539,11 +551,21 @@ outage heals with zero data loss and no DLQ.
 The backoff only paces retries against a web app that is down. The first 2xx
 of a sweep lifts it for the whole backlog, and the sweep keeps taking rounds
 (50 events, 8 at a time) until nothing is left or a whole round is refused. A
-backlog that is entirely backed off is probed with its oldest event on every
-sweep, so recovery starts within five minutes of web coming back.
+backlog that is entirely backed off is probed on every sweep, oldest event
+first, so recovery starts within five minutes of web coming back. A probe that
+web answers with a 4xx says something about that event only, so the next one
+is tried (up to 8); any other failure means web is still down and ends the
+probe.
 
-At most 32 inline deliveries run at once. Events past that (a catch-up burst)
-stay `pending` and are delivered by the sweep.
+A live event always starts its inline delivery. A recovered (catch-up) event
+that arrives while 32 deliveries are already in flight is shed: it stays
+`pending` and the sweep delivers it. Each shed event logs `webhook.shed` and
+counts in `/status` `counters.webhooksShed`.
+
+If Postgres rejects the insert of an incoming event (a stall, a failover), the
+insert is retried three times (after 1 s, 5 s and 15 s) before the event is
+given up with a `notification.store_failed` error naming its event key.
+Catch-up reads it again later for wallets that support `list_transactions`.
 
 Observability: `/status` `counters.webhooksPending` is a live gauge of
 currently-undelivered webhooks (0 = fully caught up). When the oldest
@@ -663,8 +685,11 @@ Three constraints bite on managed platforms:
   drop `LISTEN/NOTIFY`. Use the unpooled host — Neon exposes it as
   `DATABASE_URL_UNPOOLED`. Symptom: wallets only reconcile on the 5-minute
   `RECONCILE_INTERVAL_MS` safety net instead of instantly. The listener
-  refuses to boot on a host it can recognise as pooled (a Neon `-pooler` host,
-  Supabase's `pooler.supabase.com:6543`).
+  refuses to boot on an endpoint that looks pooled: a host whose first label
+  ends in `-pooler` (Neon), or port `6543` on any host (Supabase's transaction
+  pooler; `pnpm deploy:fly` refuses both as well). Neither tells a transaction
+  pooler from a session one, so a session-mode pooler behind such a name is
+  let through with `LISTENER_ALLOW_POOLED_DATABASE_URL=true`.
 - **On Vercel, add the shared secrets with `--no-sensitive`.** `vercel env add`
   defaults Production variables to sensitive/write-only: `vercel env pull`
   returns them empty and the value is unrecoverable. `NWC_VAULT_SECRET` added

@@ -120,6 +120,27 @@ describe('Postgres connections', () => {
     await listener.stop()
   })
 
+  it('reports every answered heartbeat, and none that failed', async () => {
+    const onHeartbeat = vi.fn()
+    const listener = startWalletChangeListener({
+      env,
+      log: logMock(),
+      onChange: vi.fn(),
+      onHeartbeat
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onHeartbeat).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(LISTEN_HEARTBEAT_INTERVAL_MS * 2)
+    expect(onHeartbeat).toHaveBeenCalledTimes(2)
+
+    pgMock.clients[0].query.mockRejectedValue(new Error('Query read timeout'))
+    await vi.advanceTimersByTimeAsync(LISTEN_HEARTBEAT_INTERVAL_MS)
+    expect(onHeartbeat).toHaveBeenCalledTimes(2)
+
+    await listener.stop()
+  })
+
   it('stops the heartbeat on shutdown', async () => {
     const listener = startWalletChangeListener({
       env,

@@ -21924,6 +21924,10 @@
                                   "type": "integer",
                                   "minimum": 0
                                 },
+                                "webhooksShed": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
                                 "nwcRequests": {
                                   "type": "integer",
                                   "minimum": 0

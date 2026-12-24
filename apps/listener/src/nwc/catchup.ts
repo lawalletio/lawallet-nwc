@@ -86,7 +86,7 @@ export const CATCHUP_CONCURRENCY = 8
  * Both paths feed the normal dedup pipeline, so overlaps (with each other and
  * with the live stream) are free. The cursor only advances after a run that
  * covered its whole window — a failure or a capped scan leaves it in place so
- * the next attempt retries the window. Nothing else moves it.
+ * the next attempt starts from the same point. Nothing else moves it.
  */
 export class CatchupRunner {
   private readonly deps: CatchupDeps
@@ -157,10 +157,14 @@ export class CatchupRunner {
       if (!ledger.complete) {
         // The window holds more than one run can page through, so its oldest
         // part was never read. Leaving the cursor in place keeps that part
-        // inside the next window; moving it would drop it for good.
-        // ponytail: every run rescans the newest MAX_PAGES pages until the
-        // window fits (dedup absorbs them). Resume from the oldest scanned
-        // `created_at` if a wallet ever stays above the cap.
+        // inside the next window; moving it would drop it at once.
+        // ponytail: this only helps a wallet that drops back under the cap.
+        // Each run reads the same newest MAX_PAGES pages again (dedup absorbs
+        // them), and the window never starts earlier than now minus
+        // CATCHUP_MAX_WINDOW_HOURS: a wallet that stays above
+        // MAX_PAGES * PAGE_LIMIT settled transactions per window never has
+        // its oldest ones read, and they are lost once they age out of it.
+        // Resume from the oldest scanned `created_at` if a wallet ever does.
         log.warn(
           { walletId: wallet.id, recovered, ...window },
           'catchup.pagination_capped — cursor not advanced'
@@ -238,9 +242,14 @@ export class CatchupRunner {
 
       offset += transactions.length
       const totalCount = response.total_count
+      // The wallet's own total decides when it gives one: a wallet that caps
+      // its pages below PAGE_LIMIT returns a short page in the middle of the
+      // window. An empty page ends the scan whatever the total says.
       const done =
-        transactions.length < PAGE_LIMIT ||
-        (typeof totalCount === 'number' && offset >= totalCount)
+        transactions.length === 0 ||
+        (typeof totalCount === 'number'
+          ? offset >= totalCount
+          : transactions.length < PAGE_LIMIT)
       if (done) return { recovered, complete: true }
     }
 

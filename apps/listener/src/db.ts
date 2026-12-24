@@ -284,6 +284,8 @@ export function startWalletChangeListener(opts: {
   env: ListenerEnv
   log: Logger
   onChange: (payload: { id: string; op: string } | null) => void
+  /** Called whenever Postgres answers the heartbeat: proof it is reachable. */
+  onHeartbeat?: () => void
 }): WalletChangeListener {
   const { env, log, onChange } = opts
   let client: pg.Client | null = null
@@ -338,13 +340,16 @@ export function startWalletChangeListener(opts: {
       retryDelay = 1000
       log.info('listen.established')
       heartbeat = setInterval(() => {
-        c.query('SELECT 1').catch(err => {
-          // A stale beat from a connection already replaced is not news.
-          if (client !== c) return
-          log.warn({ err }, 'listen.heartbeat_failed')
-          teardown()
-          scheduleReconnect()
-        })
+        c.query('SELECT 1').then(
+          () => opts.onHeartbeat?.(),
+          err => {
+            // A stale beat from a connection already replaced is not news.
+            if (client !== c) return
+            log.warn({ err }, 'listen.heartbeat_failed')
+            teardown()
+            scheduleReconnect()
+          }
+        )
       }, LISTEN_HEARTBEAT_INTERVAL_MS)
       heartbeat.unref()
       // Full reconcile after every (re)connect — the pipe may have been down.
