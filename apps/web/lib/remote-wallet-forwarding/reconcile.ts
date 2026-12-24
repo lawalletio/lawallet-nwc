@@ -661,6 +661,22 @@ async function reconcileLeg(
     where: { legId: batch.anchorId, status: 'SUCCEEDED' }
   })
   if (settledMeanwhile) {
+    // The batch may have grown since that attempt was created. Legs it cannot
+    // have paid for go back to waiting for a batch of their own.
+    await prisma.remoteWalletForwardLeg.updateMany({
+      where: {
+        batchAnchorId: batch.anchorId,
+        status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] },
+        createdAt: { gt: settledMeanwhile.createdAt }
+      },
+      data: {
+        batchAnchorId: null,
+        status: 'READY',
+        routingReserveMsats: BigInt(0),
+        lastError: null,
+        nextRetryAt: new Date()
+      }
+    })
     await completeBatch(receipt.id, batch.anchorId, settledMeanwhile)
     return
   }

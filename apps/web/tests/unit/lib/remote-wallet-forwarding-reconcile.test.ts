@@ -1169,9 +1169,12 @@ describe('remote wallet forwarding safety', () => {
 
   // The rejected attempt was cleared for a retry and a fresh invoice was
   // requested; a settlement landed meanwhile, here on an older attempt than
-  // the latest. The batch completes and nothing is paid again.
+  // the latest. The batch completes and nothing is paid again. Legs that
+  // joined the batch after the settled attempt are released first: it did not
+  // pay for them.
   it('completes instead of paying when an attempt settles before the next one is created', async () => {
     rejectedLeg()
+    const settledAt = new Date(Date.now() - 600_000)
     vi.mocked(
       prismaMock.remoteWalletForwardAttempt.findFirst
     ).mockResolvedValue(
@@ -1180,7 +1183,8 @@ describe('remote wallet forwarding safety', () => {
         attemptNo: 0,
         status: 'SUCCEEDED',
         preimage,
-        routingFeeMsats: BigInt(25)
+        routingFeeMsats: BigInt(25),
+        createdAt: settledAt
       }) as never
     )
 
@@ -1192,11 +1196,23 @@ describe('remote wallet forwarding safety', () => {
     expect(requestDestinationInvoice).toHaveBeenCalledOnce()
     expect(prismaMock.remoteWalletForwardAttempt.create).not.toHaveBeenCalled()
     expect(listenerNwcPayment).not.toHaveBeenCalled()
-    expect(prismaMock.remoteWalletForwardLeg.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ status: 'SUCCEEDED' })
-      })
+    const legWrites = vi.mocked(prismaMock.remoteWalletForwardLeg.updateMany)
+      .mock.calls
+    const released = legWrites.findIndex(
+      ([args]) => (args.data as { status?: string }).status === 'READY'
     )
+    const completed = legWrites.findIndex(
+      ([args]) => (args.data as { status?: string }).status === 'SUCCEEDED'
+    )
+    expect(legWrites[released][0]).toEqual({
+      where: {
+        batchAnchorId: 'leg-1',
+        status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] },
+        createdAt: { gt: settledAt }
+      },
+      data: expect.objectContaining({ batchAnchorId: null, status: 'READY' })
+    })
+    expect(completed).toBeGreaterThan(released)
   })
 
   // `not_started` from a resubmission only says this submission was not
