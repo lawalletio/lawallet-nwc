@@ -520,8 +520,16 @@ export async function getAccountTransferNotice(
     orderBy: { createdAt: 'desc' },
     select: { id: true, createdAt: true, summary: true }
   })
-  if (!row) return null
-  const summary = row.summary as unknown as Partial<RecoverySummary>
+  return row ? toAccountTransferNotice(row) : null
+}
+
+/** The notice the wallet shows, from the recovery row it was read from. */
+export function toAccountTransferNotice(row: {
+  id: string
+  createdAt: Date
+  summary: unknown
+}): AccountTransferNotice {
+  const summary = row.summary as Partial<RecoverySummary>
   return {
     id: row.id,
     transferredAt: row.createdAt.toISOString(),

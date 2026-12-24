@@ -642,7 +642,7 @@ describe('identity mutations', () => {
     expect(prismaMock.nostrIdentity.create).toHaveBeenCalledWith({
       data: { pubkey: PK_B, userId: A, isPrimary: false, label: 'phone' }
     })
-    expect(prismaMock.nostrIdentity.findUnique).toHaveBeenCalledTimes(2)
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2)
     expect(logActivity.fireAndForget).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'user.account_pubkey_linked' })
     )
