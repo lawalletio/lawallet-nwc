@@ -423,6 +423,10 @@ export async function cancelSwap(swap: Swap): Promise<Swap> {
       `This order is already ${fresh.status.toLowerCase()}`
     )
   }
+  // The provider can report the payment while the order is still PENDING.
+  if (fresh.paidAt) {
+    throw new ConflictError('Only an unpaid order can be canceled')
+  }
   const canceled = await prisma.swap.update({
     where: { id: swap.id },
     data: { status: 'CANCELED', providerStatus: 'Canceled by user' }

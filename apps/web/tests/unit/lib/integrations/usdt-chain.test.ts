@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
 import { usdtPayinDto, watchUsdtDeposit } from '@/lib/integrations/usdt-chain'
@@ -42,7 +42,14 @@ function polygon(latest: number, logs: { block: number; usdt: number }[]) {
 }
 
 describe('watchUsdtDeposit', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('scans from just before the order for USDT transfers into the address', async () => {
+    // The window is computed from the clock after an RPC round trip: freeze
+    // it, or a slow machine scans further back than the test expects.
+    vi.useFakeTimers({ toFake: ['Date'] })
     const calls = polygon(1_000_000, [{ block: 999_990, usdt: 29.3 }])
     // Order placed 60s ago: 2s blocks → ~30 blocks, plus a 2 min margin.
     const watch = await watchUsdtDeposit('polygon', ADDR, Date.now() - 60_000)
@@ -55,9 +62,8 @@ describe('watchUsdtDeposit', () => {
     })
     const logs = calls.find(c => c.method === 'eth_getLogs')!.params[0]
     expect(logs.address).toBe(USDT_POLYGON)
-    // 180s / 2s = 90 blocks back (91 if a millisecond ticked over).
-    const back = 1_000_000 - parseInt(logs.fromBlock, 16)
-    expect(back === 90 || back === 91).toBe(true)
+    // 180s / 2s = 90 blocks back.
+    expect(1_000_000 - parseInt(logs.fromBlock, 16)).toBe(90)
     // Transfer(from, to, value), filtered on `to` = the deposit address.
     expect(logs.topics[2]).toBe(`0x${'0'.repeat(24)}${ADDR.slice(2)}`)
   })
