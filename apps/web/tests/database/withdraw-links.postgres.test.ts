@@ -362,6 +362,14 @@ describe.skipIf(!runDatabaseTests)(
       )
     })
 
+    /** How many statements are waiting for a lock right now. */
+    async function waiting() {
+      const [{ n }] = await prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`
+      return Number(n)
+    }
+
     it('settles a link whose second claim is released while the first proof lands', async () => {
       const link = await newLink()
       const first = await claimInFlight(link.id)
@@ -370,12 +378,6 @@ describe.skipIf(!runDatabaseTests)(
 
       // Hold the link's row until the release is waiting for it, and only
       // then let the proof in: the release started before the proof existed.
-      const waiting = async () => {
-        const [{ n }] = await prisma.$queryRaw<{ n: bigint }[]>`
-          SELECT count(*) AS n FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'`
-        return Number(n)
-      }
       let release!: Promise<boolean>
       let proof!: Promise<boolean>
       await prisma.$transaction(
@@ -404,6 +406,66 @@ describe.skipIf(!runDatabaseTests)(
         preimage: first.inv.preimage
       })
     })
+
+    it.each(['proof', 'claim'] as const)(
+      'a second claim and the first proof at once, the %s ahead: never paid again in silence',
+      async ahead => {
+        const link = await newLink()
+        const first = await claimInFlight(link.id)
+        await lifecycle.releaseClaim(first.claim, 'PAYMENT_FAILED')
+        const free = await prisma.withdrawLink.findUniqueOrThrow({
+          where: { id: link.id }
+        })
+        vi.mocked(reportError).mockClear()
+
+        const start = {
+          proof: () =>
+            lifecycle.markPaid(first.claim, { preimage: first.inv.preimage }),
+          claim: () =>
+            claimWithdrawLink(free, invoice()).catch(
+              (err: { reason: string }) => err.reason
+            )
+        }
+        const order =
+          ahead === 'proof'
+            ? (['proof', 'claim'] as const)
+            : (['claim', 'proof'] as const)
+        const running: Promise<unknown>[] = []
+        await prisma.$transaction(
+          async tx => {
+            await tx.$queryRaw`SELECT 1 FROM "WithdrawLink" WHERE id = ${link.id} FOR UPDATE`
+            for (const [i, who] of order.entries()) {
+              running.push(start[who]())
+              await vi.waitFor(async () => expect(await waiting()).toBe(i + 1))
+            }
+          },
+          { timeout: 10_000 }
+        )
+        const results = await Promise.all(running)
+
+        const row = await prisma.withdrawLink.findUniqueOrThrow({
+          where: { id: link.id },
+          include: { attempts: true }
+        })
+        expect(row.status).toBe('PAID')
+        // Either way the first payment is on record.
+        expect(
+          row.attempts.find(a => a.paymentHash === first.inv.paymentHash)
+        ).toMatchObject({ preimage: first.inv.preimage })
+        if (ahead === 'proof') {
+          expect(results).toEqual([true, 'ALREADY_CLAIMED'])
+          expect(row.paymentHash).toBe(first.inv.paymentHash)
+          expect(payInvoice).not.toHaveBeenCalled()
+          expect(reportError).not.toHaveBeenCalled()
+        } else {
+          expect(payInvoice).toHaveBeenCalledOnce()
+          expect(reportError).toHaveBeenCalledWith(
+            'withdraw_link.paid_after_reclaim',
+            'withdraw-link'
+          )
+        }
+      }
+    )
 
     it('never frees a link again once an earlier claim is known to be paid', async () => {
       const link = await newLink()

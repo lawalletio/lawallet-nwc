@@ -38,38 +38,40 @@ const SWEEP_LOOKUP_WAIT_MS = 20_000
  */
 export const RELEASE_AFTER_INVOICE_EXPIRY_MS = 10 * 60_000
 /**
- * How long after the claim itself a reported failure is believed. The payee
- * picks the invoice's expiry, so on its own that wait could be a minute.
- *
- * A payee that holds the payment can settle it until the last hop's timeout:
- * 18 blocks by the BOLT11 default, 80 by LND's. 24 hours is about 144.
+ * How long after the claim itself a reported failure is believed, at least.
+ * The payee picks the invoice's expiry, so on its own that wait could be a
+ * minute.
  */
 export const RELEASE_AFTER_CLAIM_MS = 24 * 3_600_000
+/**
+ * The invoice also says how many blocks its last hop may take to settle. The
+ * wait covers them at 15 minutes each: half as much again as a block takes.
+ */
+const RELEASE_WAIT_PER_BLOCK_MS = 15 * 60_000
 
 /**
- * A wallet's `failed` is its opinion at that moment, and some revise it: a
- * node that restarts while a payment is in flight can record it as failed and
- * settle it afterwards. So a failure frees the link only once the invoice
- * itself can no longer be paid and the claim is a day old. Until then it
- * stays PENDING.
+ * Whether a failure the wallet reported may free the link: the claim is old
+ * enough for the invoice it was made with, and that invoice has expired.
  *
- * What is left: an invoice that asks for a longer timeout than that, held by
- * its payee. Nothing here can rule that out, which is why proof arriving
- * after a release is still recorded (`settleLateProof`).
+ * The evidence is the wallet's own `failed`; the wait only gives it time to
+ * revise it. It is not a proof that nothing settles later: a hop on the way
+ * can pass a settlement back later than the payee took it. So proof that
+ * arrives after a release is still recorded and raised (`settleLateProof`).
  */
 function failureIsFinal(
   link: Pick<WithdrawLink, 'bolt11' | 'claimedAt'>,
   now: Date
 ): boolean {
   if (!link.bolt11 || !link.claimedAt) return false
-  if (now.getTime() < link.claimedAt.getTime() + RELEASE_AFTER_CLAIM_MS) {
-    return false
-  }
   try {
+    const invoice = parseExactPaymentInvoice(link.bolt11)
+    const waitMs = Math.max(
+      RELEASE_AFTER_CLAIM_MS,
+      invoice.minFinalCltvBlocks * RELEASE_WAIT_PER_BLOCK_MS
+    )
     return (
-      now.getTime() >
-      parseExactPaymentInvoice(link.bolt11).expiresAt +
-        RELEASE_AFTER_INVOICE_EXPIRY_MS
+      now.getTime() >= link.claimedAt.getTime() + waitMs &&
+      now.getTime() > invoice.expiresAt + RELEASE_AFTER_INVOICE_EXPIRY_MS
     )
   } catch {
     return false
@@ -136,15 +138,10 @@ export async function reconcileWithdrawLink(
     } else if (found.state === 'expired') {
       // About the invoice, not the payment. What counts is whether this
       // wallet reported a failure before, and nothing since contradicts it.
-      const row = await prisma.withdrawLink.findUnique({
-        where: { id: link.id },
-        select: { lastError: true }
-      })
-      if (
-        row?.lastError === WALLET_REPORTS_FAILED &&
-        failureIsFinal(link, now)
-      ) {
-        await releaseClaim(link, 'PAYMENT_FAILED')
+      if (failureIsFinal(link, now)) {
+        await releaseClaim(link, 'PAYMENT_FAILED', {
+          onlyIfNoted: WALLET_REPORTS_FAILED
+        })
       }
     } else {
       // In flight again: the failure it reported before was wrong.

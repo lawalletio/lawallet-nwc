@@ -161,7 +161,8 @@ describe('parseExactPaymentInvoice', () => {
       paymentHash,
       amountMsats: 1001,
       expiresAt: expect.any(Number),
-      descriptionHash
+      descriptionHash,
+      minFinalCltvBlocks: expect.any(Number)
     })
   })
 

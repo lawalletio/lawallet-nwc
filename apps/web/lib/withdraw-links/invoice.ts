@@ -55,6 +55,15 @@ export const MIN_INVOICE_TTL_MS = 30_000
  */
 export const MAX_INVOICE_TTL_MS = 8 * 24 * 3_600_000
 
+/**
+ * The longest final timeout an invoice may ask for, in blocks. A reported
+ * failure is believed later the longer it is (`failureIsFinal`), so this bounds
+ * that wait to three days. Known requests, all below it: 18 (BOLT-11's
+ * default, Core Lightning), 30 (Eclair), 42 (LDK), 80 (LND), 144 (Phoenix),
+ * 147 (Electrum).
+ */
+export const MAX_FINAL_CLTV_BLOCKS = 288
+
 export interface ClaimInvoice {
   bolt11: string
   paymentHash: string
@@ -131,6 +140,15 @@ export function validateClaimInvoice(
     throw new ClaimRejection(
       'INVALID_INVOICE',
       'This invoice stays valid for too long. Create one that expires within a week.'
+    )
+  }
+  if (
+    invoice.paymentHash !== repeatOf &&
+    invoice.minFinalCltvBlocks > MAX_FINAL_CLTV_BLOCKS
+  ) {
+    throw new ClaimRejection(
+      'INVALID_INVOICE',
+      'This invoice asks for too long a settlement time. Create one with another wallet.'
     )
   }
   return { bolt11, paymentHash: invoice.paymentHash }

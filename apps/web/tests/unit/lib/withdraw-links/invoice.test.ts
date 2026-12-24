@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ClaimRejection,
+  MAX_FINAL_CLTV_BLOCKS,
   validateClaimInvoice
 } from '@/lib/withdraw-links/invoice'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -70,6 +71,25 @@ describe('validateClaimInvoice', () => {
       validateClaimInvoice(long.bolt11, 1000, { repeatOf: long.paymentHash })
         .paymentHash
     ).toBe(long.paymentHash)
+  })
+
+  it('takes the final timeout every known wallet asks for, and refuses one above the cap', () => {
+    const blocks = (n?: number) => signedInvoice({ finalCltvBlocks: n })
+    // None given, Core Lightning, LND, Phoenix, Electrum, and the cap itself.
+    for (const n of [undefined, 18, 80, 144, 147, MAX_FINAL_CLTV_BLOCKS]) {
+      const inv = blocks(n)
+      expect(validateClaimInvoice(inv.bolt11, 1000).paymentHash).toBe(
+        inv.paymentHash
+      )
+    }
+    const over = blocks(MAX_FINAL_CLTV_BLOCKS + 1)
+    expect(rejection(() => validateClaimInvoice(over.bolt11, 1000))).toBe(
+      'INVALID_INVOICE'
+    )
+    expect(
+      validateClaimInvoice(over.bolt11, 1000, { repeatOf: over.paymentHash })
+        .paymentHash
+    ).toBe(over.paymentHash)
   })
 
   it('rejects expired invoices and ones with under 30s left', () => {

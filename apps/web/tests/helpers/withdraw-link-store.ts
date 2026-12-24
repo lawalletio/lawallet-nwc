@@ -100,12 +100,15 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
     store.attemptedHashes.add(data.paymentHash)
     return data
   }) as never)
-  vi.mocked(prismaMock.withdrawLink.findUnique).mockImplementation((async ({
-    where
-  }: {
-    where: Where
-  }) =>
-    matches(store.row, where, hasPaid()) ? { ...store.row } : null) as never)
+  for (const find of [
+    prismaMock.withdrawLink.findUnique,
+    prismaMock.withdrawLink.findUniqueOrThrow
+  ]) {
+    vi.mocked(find as ReturnType<typeof vi.fn>).mockImplementation(
+      async ({ where }: { where: Where }) =>
+        matches(store.row, where, hasPaid()) ? { ...store.row } : null
+    )
+  }
   vi.mocked(prismaMock.withdrawLink.updateMany).mockImplementation((async ({
     where,
     data

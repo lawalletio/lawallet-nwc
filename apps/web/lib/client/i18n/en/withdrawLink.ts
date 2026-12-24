@@ -59,8 +59,8 @@ export const withdrawLink = {
   },
   claiming: 'Sending your sats…',
   pending: {
-    title: 'Payment on its way',
-    body: 'Lightning is routing your sats. This page updates by itself, and you can close it: the result is recorded either way.'
+    title: 'Payment not confirmed yet',
+    body: 'It usually takes seconds, but it can take a day or more. You don’t need to do anything: this page updates by itself, and you can close it.'
   },
   paid: {
     title: 'Sats received.',

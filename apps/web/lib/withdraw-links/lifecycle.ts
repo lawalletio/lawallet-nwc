@@ -220,17 +220,25 @@ async function settleLateProof(
  * all (`settleLateProof`): then this claim failing means the link was paid
  * exactly once, by that one, and it is settled instead of freed. The link's
  * lock makes a proof that is being recorded right now count.
+ *
+ * `onlyIfNoted`: the release rests on this `lastError`, so it must still be on
+ * the row when the release is written.
  */
 export async function releaseClaim(
   link: Claimed,
-  reason: string
+  reason: string,
+  { onlyIfNoted }: { onlyIfNoted?: string } = {}
 ): Promise<boolean> {
   if (!link.paymentHash) return false
+  const claim = {
+    ...ownAttempt(link),
+    ...(onlyIfNoted ? { lastError: onlyIfNoted } : {})
+  }
   const outcome = await prisma.$transaction(async tx => {
     await lockLink(tx, link.id)
     const released = await tx.withdrawLink.updateMany({
       where: {
-        ...ownAttempt(link),
+        ...claim,
         attempts: { none: { preimage: { not: null } } }
       },
       data: {
@@ -242,7 +250,16 @@ export async function releaseClaim(
         nextReconcileAt: null
       }
     })
-    if (released.count === 1) return 'released' as const
+    if (released.count === 1) {
+      const { expiresAt, revokedAt } = await tx.withdrawLink.findUniqueOrThrow({
+        where: { id: link.id },
+        select: { expiresAt: true, revokedAt: true }
+      })
+      if (revokedAt) return 'stays closed'
+      return expiresAt <= new Date()
+        ? 'has expired meanwhile'
+        : 'is claimable again'
+    }
 
     // Usually another path got there first. The other reason is the guard.
     const earlier = await tx.withdrawLinkAttempt.findFirst({
@@ -251,7 +268,7 @@ export async function releaseClaim(
     })
     if (!earlier) return null
     const settled = await tx.withdrawLink.updateMany({
-      where: ownAttempt(link),
+      where: claim,
       data: {
         status: 'PAID',
         paymentHash: earlier.paymentHash,
@@ -264,14 +281,14 @@ export async function releaseClaim(
     })
     return settled.count === 1 ? earlier : null
   })
-  if (outcome === 'released') {
+  if (typeof outcome === 'string') {
     logger.warn({ linkId: link.id, reason }, 'withdraw_link.claim_released')
     logActivity.fireAndForget({
       category: 'NWC',
       event: ActivityEvent.WITHDRAW_LINK_PAYMENT_FAILED,
       level: 'WARN',
       userId: link.userId,
-      message: `Withdraw link payment failed (${reason}); the link is claimable again`,
+      message: `Withdraw link payment failed (${reason}); the link ${outcome}`,
       metadata: { linkId: link.id, reason }
     })
     notifyOwner(link.userId)

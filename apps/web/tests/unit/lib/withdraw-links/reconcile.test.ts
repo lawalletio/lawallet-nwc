@@ -20,6 +20,7 @@ import {
   reconcileWithdrawLink
 } from '@/lib/withdraw-links/reconcile'
 import { loadSourceWallet } from '@/lib/withdraw-links/source-wallet'
+import { logActivity } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 import { withdrawLinkStore } from '@/tests/helpers/withdraw-link-store'
@@ -130,6 +131,71 @@ describe('reconcileWithdrawLink', () => {
       expect(store.row.status).toBe('PENDING')
       await lookups(store, 'expired')
       expect(store.row).toMatchObject({ status: 'ACTIVE', paymentHash: null })
+    })
+
+    it.each([
+      [80, 24],
+      [144, 36],
+      [288, 72]
+    ])(
+      'waits for the %s blocks its invoice asks for: %s hours',
+      async (finalCltvBlocks, hours) => {
+        const slow = signedInvoice({ ageSeconds: 90 * 3600, finalCltvBlocks })
+        const store = oldClaim({
+          paymentHash: slow.paymentHash,
+          bolt11: slow.bolt11,
+          claimedAt: ago(hours * HOUR - 60_000)
+        })
+        await lookups(store, 'failed')
+        expect(store.row.status).toBe('PENDING')
+
+        store.row = { ...store.row, claimedAt: ago(hours * HOUR + 1_000) }
+        await lookups(store, 'failed')
+        expect(store.row.status).toBe('ACTIVE')
+      }
+    )
+
+    it('is not acted on when another lookup sees the payment in flight just before', async () => {
+      const store = oldClaim({ lastError: 'WALLET_REPORTS_FAILED' })
+      // The other lookup writes its note while this release waits for the row.
+      vi.mocked(prismaMock.$queryRaw).mockImplementationOnce((async () => {
+        store.row = { ...store.row, lastError: 'PAYMENT_PENDING' }
+        return []
+      }) as never)
+      await lookups(store, 'expired')
+      expect(store.row).toMatchObject({
+        status: 'PENDING',
+        lastError: 'PAYMENT_PENDING'
+      })
+    })
+
+    it('frees nothing when the note that the payment is in flight cannot be stored', async () => {
+      const store = oldClaim({ lastError: 'WALLET_REPORTS_FAILED' })
+      const updateMany = vi.mocked(prismaMock.withdrawLink.updateMany)
+      updateMany
+        .mockImplementationOnce(updateMany.getMockImplementation()!)
+        .mockRejectedValueOnce(new Error('db away'))
+      await lookups(store, 'pending')
+      expect(store.row.status).toBe('PENDING')
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.anything(),
+        'withdraw_link.note_failed'
+      )
+    })
+
+    it.each([
+      ['is claimable again', {}],
+      ['has expired meanwhile', { expiresAt: ago(HOUR) }],
+      ['stays closed', { revokedAt: ago(HOUR), expiresAt: ago(HOUR) }]
+    ])('tells the owner that the link %s', async (words, overrides) => {
+      const store = oldClaim(overrides)
+      await lookups(store, 'failed')
+      expect(store.row.status).toBe('ACTIVE')
+      expect(logActivity.fireAndForget).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: `Withdraw link payment failed (PAYMENT_FAILED); the link ${words}`
+        })
+      )
     })
 
     it('is never assumed from an expired invoice alone', async () => {

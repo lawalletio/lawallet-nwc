@@ -24,7 +24,8 @@ User guide: `apps/docs/content/docs/guides/withdraw-links.mdx`.
 ```
 ACTIVE ──claim gate──▶ PENDING ──preimage verified──▶ PAID   (final)
   │  ▲                    │
-  │  └── proven failure ──┘   (pre-flight rejection, or lookup says failed
+  │  └── claim released ───┘   (pre-flight rejection: at once. Or the wallet
+  │                            reported failed, the claim is at least 24 h old
   │                            and the invoice has expired)
   └──reclaim──▶ REVOKED   (final; only from ACTIVE)
 ```
@@ -71,35 +72,49 @@ It calls the driver's read-only `lookupPayment` (NWC `lookup_invoice`):
 
 - **settled**: PAID, even after expiry, because paid is final.
 - **failed**: noted at once (`lastError = WALLET_REPORTS_FAILED`), and acted on
-  only when **both** are true: the claim is at least 24 hours old
-  (`RELEASE_AFTER_CLAIM_MS`) and its invoice expired more than ten minutes ago
-  (`RELEASE_AFTER_INVOICE_EXPIRY_MS`). Then the claim is released to ACTIVE,
-  which reads as EXPIRED if the link's own time ran out. A wallet's `failed` is
-  its opinion at that moment: a node that restarts with a payment in flight can
-  record it as failed and settle it afterwards, and a link freed on that word
-  would be paid twice.
+  only when **both** are true: the claim is old enough (24 hours, or 15 minutes
+  per block of the invoice's final timeout if that is longer) and its invoice
+  expired more than ten minutes ago (`RELEASE_AFTER_INVOICE_EXPIRY_MS`). Then
+  the claim is released to ACTIVE, which reads as EXPIRED if the link's own time
+  ran out: `expiresAt` is not extended. A wallet's `failed` is its opinion at
+  that moment: a node that restarts with a payment in flight can record it as
+  failed and settle it afterwards, and a link freed on that word would be paid
+  twice.
 - **expired**: about the invoice, not the payment. It never proves a failure.
   It only lets a failure the wallet reported earlier be acted on, under the
   same two conditions.
 - **pending**: the payment is in flight, so an earlier `failed` is forgotten.
 - **no answer**: untouched. A release always needs an answer at that moment.
 
-Why 24 hours: the payee picks the invoice's expiry, so the expiry alone could
-be a one-minute wait. A payee that holds a payment can settle it until the last
-hop's timeout, which is 18 blocks by the BOLT11 default and 80 by LND's; 24
-hours is about 144 blocks. So a payment that failed for an ordinary reason (no
-route) keeps the link in "Paying" for 24 hours, or until its invoice expires if
-that is later: up to 8 days, the longest a claim accepts.
+Why that wait: the payee picks the invoice's expiry, so the expiry alone could
+be a one-minute wait. The invoice also carries the final timeout
+(`min_final_cltv_expiry`), the blocks its last hop may take to settle, so the
+wait covers it: 24 hours for up to 96 blocks, 36 for 144, and 72 for 288, the
+most a claim accepts (`MAX_FINAL_CLTV_BLOCKS`). Known requests: 18 (BOLT-11's
+default, Core Lightning), 30 (Eclair), 42 (LDK), 80 (LND), 144 (Phoenix), 147
+(Electrum), and about 160 to 180 for a swap service such as Boltz.
 
-What this does not rule out: an invoice that asks for a longer timeout on
-purpose, held by its payee. That case cannot be told apart from a real failure,
-so it is handled on the other side: see "Proof after a release" below.
+So a payment that failed for an ordinary reason (no route) keeps the link in
+"Paying" for at least 24 hours, or until its invoice expires if that is later:
+up to 8 days, the longest a claim accepts.
 
-**A failure has to be seen to count.** The wallet is asked right after an
-uncertain error, on every read, and on every tick. If none of those sees
-`failed` (the claim request died, nobody read the link, and the invoice expired
-before the first tick), a wallet that then only answers `expired` leaves the
-claim PENDING for good.
+The wait gives the wallet time to revise its answer. It is not a proof that
+nothing settles later: a hop on the way can pass a settlement back after the
+last one took it. That case is handled on the other side: see "Proof after a
+release" below.
+
+**When a claim stays in "Paying".** A failure has to be seen to count. The
+wallet is asked right after an uncertain error, on every read, and on every
+tick. These leave the claim PENDING until the wallet says more, or for good:
+
+- the payment failed, but nobody asked before the invoice expired, and the
+  wallet now only answers `expired` (typical with a short invoice);
+- the wallet was offline from the claim until the invoice expired: the same;
+- the wallet does not know the payment, or never gives a verdict;
+- the wallet no longer works (its connection was revoked, its service is gone).
+  This also blocks deleting it permanently;
+- the claim is older than this rule: a failure reported before was not noted,
+  so it waits for the wallet to report `failed` again.
 
 It runs lazily from the public preview, the owner list/detail, and repeat
 claims. An atomic `nextReconcileAt` marker throttles it to one lookup per 15
@@ -178,6 +193,9 @@ the recipient needs a fresh one.
   to a repeat of the claim already on the row, which is never paid). The upper
   bound is there because a failed payment keeps the link closed until the
   invoice expires; the longest default we know of is 7 days (Core Lightning);
+- a final timeout of at most 288 blocks, with the same exception. It bounds how
+  long a reported failure has to wait, and leaves room for every value listed
+  above;
 - mainnet (`lnbc`) in production; `lntb`/`lnbcrt` only outside production.
 
 A claim into the caller's own wallet also refuses the source wallet

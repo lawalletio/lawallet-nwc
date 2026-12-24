@@ -26,12 +26,15 @@ export function signedInvoice({
   msats,
   expirySeconds = 3600,
   ageSeconds = 0,
+  finalCltvBlocks,
   network = 'bitcoin'
 }: {
   sats?: number | null
   msats?: string
   expirySeconds?: number
   ageSeconds?: number
+  /** `min_final_cltv_expiry`; the tag is left out by default. */
+  finalCltvBlocks?: number
   network?: keyof typeof NETWORKS
 } = {}) {
   const preimage = crypto.randomBytes(32)
@@ -53,7 +56,10 @@ export function signedInvoice({
         data: crypto.randomBytes(32).toString('hex')
       },
       { tagName: 'description', data: 'withdraw link test' },
-      { tagName: 'expire_time', data: expirySeconds }
+      { tagName: 'expire_time', data: expirySeconds },
+      ...(finalCltvBlocks === undefined
+        ? []
+        : [{ tagName: 'min_final_cltv_expiry', data: finalCltvBlocks }])
     ]
   } as Parameters<typeof b11.encode>[0])
   const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
