@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
 
 // DNS is the only seam replaced: the requests themselves go through
@@ -60,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.restoreAllMocks()
 })
 
 describe('deliverVoucher', () => {
@@ -166,7 +167,7 @@ describe('deliverVoucher', () => {
     expect(posted).toEqual([])
   })
 
-  it('treats an answer that is neither ACCEPTED nor ERROR as not delivered', async () => {
+  it('reports an answer that is neither ACCEPTED nor ERROR as an unknown outcome', async () => {
     recipient(undefined, { status: 'OK' })
 
     await expect(deliverVoucher(voucher)).rejects.toMatchObject({
@@ -174,6 +175,44 @@ describe('deliverVoucher', () => {
       message: 'Recipient returned an unrecognized response'
     })
   })
+
+  // The recipient already holds the signed voucher here, so it may have taken
+  // it: a second POST could hand it over twice.
+  it.each([
+    ['drops the connection', () => HttpResponse.error()],
+    [
+      'answers more than 32 KiB',
+      () => HttpResponse.json({ status: 'ACCEPTED', pad: 'x'.repeat(40_000) })
+    ],
+    [
+      'never answers',
+      async () => {
+        await delay('infinite')
+        return HttpResponse.json({})
+      }
+    ]
+  ])(
+    'posts once and reports an unknown outcome when the recipient %s after the voucher was sent',
+    async (_label, answer) => {
+      // Shortens the 10 s upstream timeout so the silent recipient is cheap.
+      const timeout = AbortSignal.timeout.bind(AbortSignal)
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(200))
+      const posted: unknown[] = []
+      recipient()
+      server.use(
+        http.post(CALLBACK, async ({ request }) => {
+          posted.push(await request.json())
+          return answer()
+        })
+      )
+
+      await expect(deliverVoucher(voucher)).rejects.toMatchObject({
+        statusCode: 503,
+        message: 'Could not reach the recipient'
+      })
+      expect(posted).toHaveLength(1)
+    }
+  )
 
   it('fails with 503 when the recipient answers something that is not JSON', async () => {
     server.use(http.get(PAY_REQUEST, () => HttpResponse.text('<html>')))

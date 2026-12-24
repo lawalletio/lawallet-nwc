@@ -69,7 +69,7 @@ describe('resolveVoucherSender', () => {
     ['is neither a key nor an identifier', 'not a sender'],
     [
       'is an nsec, which must never be accepted as a sender',
-      'nsec1' + 'q'.repeat(58)
+      nip19.nsecEncode(new Uint8Array(32).fill(7))
     ]
   ])('does not resolve an entry that %s', async (_label, entry) => {
     await expect(resolveVoucherSender(entry)).resolves.toBeNull()
