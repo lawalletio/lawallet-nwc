@@ -61,6 +61,7 @@ import {
   ListenerUnavailableError
 } from '@/lib/wallet/drivers/listener-transport'
 import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
+import { logger } from '@/lib/logger'
 
 const preimage = '33'.repeat(32)
 const destinationHash = createHash('sha256')
@@ -1032,6 +1033,11 @@ describe('remote wallet forwarding safety', () => {
     ['settled without a preimage', () => ({ state: 'settled' }), undefined],
     ['comes back without a state or a preimage', () => ({}), undefined],
     [
+      'is a hold invoice the wallet issued itself, with the funds locked',
+      () => ({ type: 'incoming', state: 'accepted' }),
+      undefined
+    ],
+    [
       'meets a busy wallet',
       () => {
         throw new DriverRemoteError('NWC wallet error (RATE_LIMITED): slow', {
@@ -1111,15 +1117,30 @@ describe('remote wallet forwarding safety', () => {
     expect(writes[0].errorCode).toBe('INSUFFICIENT_BALANCE')
   })
 
-  // The wallet answered, and nothing says the payment went out: waiting here
-  // would park the leg for good.
+  // The wallet rejected the payment itself and its answer does not contradict
+  // that: waiting here would park the leg for good.
   it.each([
     [
       'the wallet does not know the payment',
       () => {
         throw new DriverRemoteError(
-          'NWC wallet error (NOT_FOUND): no such invoice'
+          'NWC wallet error (NOT_FOUND): no such invoice',
+          { code: 'NOT_FOUND' }
         )
+      }
+    ],
+    [
+      'the wallet refuses the lookup',
+      () => {
+        throw new DriverRemoteError('NWC wallet error (RESTRICTED): no', {
+          code: 'RESTRICTED'
+        })
+      }
+    ],
+    [
+      'the wallet rejects the lookup without a code',
+      () => {
+        throw new DriverRemoteError('NWC wallet error: no such invoice')
       }
     ],
     [
@@ -1141,6 +1162,141 @@ describe('remote wallet forwarding safety', () => {
       })
     )
     expect(requestDestinationInvoice).toHaveBeenCalled()
+  })
+
+  // The journal still says unknown and the invoice has expired: the same rule
+  // decides whether the attempt is written off.
+  describe('an expired attempt whose outcome is unknown', () => {
+    const unknownExpired = () => {
+      const unknown = attempt({ expiresAt: new Date(Date.now() - 60_000) })
+      vi.mocked(
+        prismaMock.remoteWalletForwardReceipt.findUnique
+      ).mockResolvedValue(
+        receipt({
+          legs: [leg({ status: 'UNKNOWN', attempts: [unknown] })]
+        }) as never
+      )
+      getListenerNwcPayment.mockResolvedValue({
+        ok: false,
+        status: 'unknown',
+        error: { code: 'outcome_unknown', message: 'still unknown' }
+      })
+      return unknown
+    }
+    const attemptWrites = () =>
+      vi
+        .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
+        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+
+    it.each([
+      [
+        'does not know the payment',
+        () => {
+          throw new DriverRemoteError(
+            'NWC wallet error (NOT_FOUND): no such invoice',
+            { code: 'NOT_FOUND' }
+          )
+        }
+      ],
+      ['reports it failed', () => ({ state: 'failed' })]
+    ])('writes it off once the wallet %s', async (_label, lookup) => {
+      const unknown = unknownExpired()
+      vi.mocked(
+        prismaMock.remoteWalletForwardAttempt.findUnique
+      ).mockResolvedValue({ ...unknown, status: 'EXPIRED' } as never)
+      listenerNwcRequest.mockImplementation(async () => lookup())
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(attemptWrites().slice(0, 2)).toEqual(['UNKNOWN', 'EXPIRED'])
+      expect(requestDestinationInvoice).toHaveBeenCalled()
+    })
+
+    it.each([
+      [
+        'the bridge is down',
+        () => {
+          throw new ListenerUnavailableError('Listener bridge request failed')
+        },
+        'expired_attempt_lookup_failed'
+      ],
+      [
+        'the wallet is busy',
+        () => {
+          throw new DriverRemoteError('NWC wallet error (INTERNAL): busy', {
+            code: 'INTERNAL'
+          })
+        },
+        'expired_attempt_lookup_failed'
+      ],
+      ['the payment is in flight', () => ({ state: 'pending' }), null],
+      [
+        'it settled without a valid preimage',
+        () => ({ state: 'settled', preimage: '02'.repeat(32) }),
+        'expired_attempt_unproven'
+      ],
+      // The wallet answered, but not about this payment: it refuses the lookup
+      // or cannot do one, or returns the unpaid invoice it issued itself.
+      ...['RESTRICTED', 'NOT_IMPLEMENTED', 'OTHER', undefined].map(
+        (code): [string, () => unknown, string] => [
+          `the wallet answers the lookup with ${code ?? 'an error without a code'}`,
+          () => {
+            throw new DriverRemoteError(`NWC wallet error (${code}): no`, {
+              code
+            })
+          },
+          'expired_attempt_unproven'
+        ]
+      ),
+      [
+        'the lookup returns the unpaid invoice itself',
+        () => ({ type: 'incoming', state: 'pending' }),
+        'expired_attempt_unproven'
+      ]
+    ])('keeps waiting while %s', async (_label, lookup, warned) => {
+      unknownExpired()
+      listenerNwcRequest.mockImplementation(async () => lookup())
+
+      const result = await reconcileRemoteWalletForwarding({
+        workerId: 'worker-1'
+      })
+
+      expect(result.failed).toBe(0)
+      expect(attemptWrites()).toEqual(['UNKNOWN'])
+      expect(requestDestinationInvoice).not.toHaveBeenCalled()
+      expect(listenerNwcPayment).not.toHaveBeenCalled()
+      expect(
+        vi
+          .mocked(logger.warn)
+          .mock.calls.map(call => call[1] as string)
+          .filter(event => event.includes('expired_attempt'))
+      ).toEqual(warned ? [`remote_wallet_forwarding.${warned}`] : [])
+    })
+
+    it('completes when the wallet proves it settled', async () => {
+      const unknown = unknownExpired()
+      vi.mocked(
+        prismaMock.remoteWalletForwardAttempt.findUniqueOrThrow
+      ).mockResolvedValue({
+        ...unknown,
+        status: 'SUCCEEDED',
+        preimage,
+        routingFeeMsats: BigInt(25)
+      } as never)
+      listenerNwcRequest.mockResolvedValue({
+        state: 'settled',
+        preimage,
+        fees_paid: 25
+      })
+
+      const result = await reconcileRemoteWalletForwarding({
+        workerId: 'worker-1'
+      })
+
+      expect(result.failed).toBe(0)
+      expect(attemptWrites()).toEqual(['UNKNOWN', 'SUCCEEDED'])
+      expect(requestDestinationInvoice).not.toHaveBeenCalled()
+    })
   })
 
   it('reports and blocks a receipt whose reconcile pass throws', async () => {
