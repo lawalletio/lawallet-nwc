@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { stubFetch } from '@/tests/helpers/stub-fetch'
+import { requestFromFetchStub } from '@/tests/helpers/https-from-fetch'
 import {
   probeLightningAddressCapabilities,
   probeLud21Support,
   resolveInvoice
 } from '@/lib/lnurl-probe'
 
-const { lookupMock, selfOriginMock } = vi.hoisted(() => ({
+const { lookupMock, requestMock, selfOriginMock } = vi.hoisted(() => ({
   lookupMock: vi.fn(),
+  requestMock: vi.fn(),
   selfOriginMock: vi.fn()
 }))
 
@@ -16,6 +18,14 @@ vi.mock('node:dns/promises', () => ({
   lookup: lookupMock,
   default: { lookup: lookupMock }
 }))
+vi.mock('node:https', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:https')>()
+  return {
+    ...actual,
+    request: requestMock,
+    default: { ...actual, request: requestMock }
+  }
+})
 vi.mock('@/lib/proxy/local-destination', () => ({
   resolveSelfOrigin: selfOriginMock
 }))
@@ -29,6 +39,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   lookupMock.mockResolvedValue(PUBLIC_IP)
   selfOriginMock.mockResolvedValue('https://lawallet.example')
+  // Remote hops are answered from the `fetch` stub of each test.
+  requestMock.mockImplementation(requestFromFetchStub)
 })
 
 afterEach(() => {
@@ -400,11 +412,13 @@ describe('SSRF guard', () => {
 
     const sent = fetchMock.mock.calls.map(call => [
       new URL(String(call[0])).host,
-      (call[1] as RequestInit).headers
+      ((call[1] as RequestInit).headers as Record<string, string>)[
+        'x-lawallet-self-call'
+      ]
     ])
     expect(sent).toEqual([
-      ['example.com', {}],
-      ['lawallet.example', { 'x-lawallet-self-call': '/api/lud16/admin/cb' }]
+      ['example.com', undefined],
+      ['lawallet.example', '/api/lud16/admin/cb']
     ])
   })
 
@@ -508,6 +522,33 @@ describe('SSRF guard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
+  it('sends every remote hop on a socket pinned to the address it checked', async () => {
+    lookupMock.mockImplementation(async (host: string) => [
+      { address: host === 'example.com' ? '93.184.216.34' : '93.184.216.35' }
+    ])
+    stubFetch(async (url: string) =>
+      String(url).includes('/.well-known/')
+        ? (payRequest('https://pay.example.com/cb') as any)
+        : { ok: true, json: async () => ({ pr: 'lnbc1', verify: 'v' }) }
+    )
+
+    await probeLud21Support('admin@example.com', 21)
+
+    const sockets = requestMock.mock.calls.map(([url, options]) => {
+      let pinned = ''
+      options.lookup('', {}, (_error: unknown, address: string) => {
+        pinned = address
+      })
+      return [(url as URL).hostname, pinned, options.agent]
+    })
+    expect(sockets).toEqual([
+      ['example.com', '93.184.216.34', false],
+      ['pay.example.com', '93.184.216.35', false]
+    ])
+    // One lookup per hop: the socket never resolves the name again.
+    expect(lookupMock).toHaveBeenCalledTimes(2)
+  })
+
   it("allows this instance's own HTTPS origin on a private network", async () => {
     lookupMock.mockResolvedValue([{ address: '100.101.102.103', family: 4 }])
     selfOriginMock.mockResolvedValue('https://lawallet.example')
@@ -520,6 +561,8 @@ describe('SSRF guard', () => {
     await expect(
       probeLud21Support('admin@lawallet.example', 21)
     ).resolves.toBeUndefined()
+    // There is no public address to pin to: it goes out as a plain fetch.
+    expect(requestMock).not.toHaveBeenCalled()
   })
 
   it('never trusts a plain-HTTP self origin (dev loopback)', async () => {

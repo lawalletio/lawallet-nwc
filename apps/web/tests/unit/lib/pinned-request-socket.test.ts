@@ -48,4 +48,27 @@ describe('pinnedRequest on a real socket', () => {
       { host: `pinned.invalid:${port}`, remote: '127.0.0.1' }
     ])
   })
+
+  it('does not reuse a socket opened for another pin', async () => {
+    server = createServer((_req, res) => res.end('ok'))
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const get = (address: string, family: 4 | 6) =>
+      pinnedRequest(
+        new URL(`http://pinned.invalid:${port}/x`),
+        { address, family },
+        {
+          method: 'GET',
+          headers: {},
+          timeoutMs: 2000,
+          maxBytes: 64,
+          label: 'Peer'
+        }
+      )
+
+    await expect(get('127.0.0.1', 4)).resolves.toMatchObject({ status: 200 })
+    // Nothing listens on the IPv6 loopback: this only succeeds by riding the
+    // socket the first request left open to the same hostname.
+    await expect(get('::1', 6)).rejects.toThrow()
+  })
 })

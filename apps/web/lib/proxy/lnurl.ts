@@ -26,19 +26,28 @@ for (const [network, prefix] of [
   ['169.254.0.0', 16],
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
-  ['224.0.0.0', 4]
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4]
 ] as const) {
   blockedNetworks.addSubnet(network, prefix, 'ipv4')
 }
 for (const [network, prefix] of [
   ['::', 128],
   ['::1', 128],
+  // Local-use NAT64: where it embeds the IPv4 address depends on the
+  // operator's prefix length, and it is not reachable from outside anyway.
+  ['64:ff9b:1::', 48],
   ['fc00::', 7],
   ['fe80::', 10],
+  ['fec0::', 10],
   ['ff00::', 8],
-  ['2001:db8::', 32]
+  ['2001:db8::', 32],
+  ['3fff::', 20]
 ] as const) {
   blockedNetworks.addSubnet(network, prefix, 'ipv6')
 }
@@ -342,8 +351,8 @@ async function safeHttpsGet(
 /**
  * The outbound client for a host that came from user input. The socket is
  * pinned to `pinned`, the address the caller resolved and checked, so the
- * hostname is never resolved a second time; redirects are not followed; the
- * response is cut off at `maxBytes`. TLS still validates the original host.
+ * hostname is never resolved a second time and no socket is reused; redirects
+ * are not followed; the response is cut off at `maxBytes`. TLS still validates the original host.
  */
 export function pinnedRequest(
   url: URL,
@@ -366,7 +375,10 @@ export function pinnedRequest(
         method: options.method,
         headers: options.headers,
         signal: AbortSignal.timeout(options.timeoutMs),
-        lookup: createPinnedLookup(pinned)
+        lookup: createPinnedLookup(pinned),
+        // The shared agent keeps sockets by hostname: a request pinned to a
+        // new address could ride a socket opened to an old one.
+        agent: false
       },
       response => {
         const tooLarge = new Error(`${options.label} response is too large`)
@@ -462,17 +474,48 @@ function normalizeHostname(raw: string): string {
 
 export function isPrivateNetworkAddress(raw: string): boolean {
   const ip = raw.toLowerCase()
-  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1]
-  const mappedHex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
-  const mappedFromHex = mappedHex
-    ? [
-        parseInt(mappedHex[1], 16) >> 8,
-        parseInt(mappedHex[1], 16) & 0xff,
-        parseInt(mappedHex[2], 16) >> 8,
-        parseInt(mappedHex[2], 16) & 0xff
-      ].join('.')
-    : null
-  const v4 = mapped ?? mappedFromHex ?? (isIP(ip) === 4 ? ip : null)
-  if (v4) return blockedNetworks.check(v4, 'ipv4')
-  return isIP(ip) === 6 && blockedNetworks.check(ip, 'ipv6')
+  if (isIP(ip) === 4) return blockedNetworks.check(ip, 'ipv4')
+  if (isIP(ip) !== 6) return false
+  return (
+    blockedNetworks.check(ip, 'ipv6') ||
+    embeddedIpv4(ip).some(v4 => blockedNetworks.check(v4, 'ipv4'))
+  )
+}
+
+/**
+ * The IPv4 addresses an IPv6 address stands for. A translator or tunnel
+ * delivers the packet to that IPv4 address, so it has to pass the IPv4 rules.
+ */
+function embeddedIpv4(ip: string): string[] {
+  let host: string
+  try {
+    // The URL parser writes every form, dotted quads included, as hextets.
+    host = new URL(`http://[${ip}]`).hostname.slice(1, -1)
+  } catch {
+    return []
+  }
+  const [head, tail] = host.split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const zeros = tail === undefined ? 0 : 8 - left.length - right.length
+  const g = [...left, ...Array(zeros).fill('0'), ...right].map(part =>
+    parseInt(part, 16)
+  )
+  const v4 = (hi: number, lo: number) =>
+    [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff].join('.')
+
+  const leadingZeros = g.slice(0, 5).every(part => part === 0)
+  // IPv4-compatible (::a.b.c.d) and IPv4-mapped (::ffff:a.b.c.d).
+  if (leadingZeros && (g[5] === 0 || g[5] === 0xffff)) return [v4(g[6], g[7])]
+  // NAT64 well-known prefix, 64:ff9b::/96.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every(p => p === 0)) {
+    return [v4(g[6], g[7])]
+  }
+  // 6to4, 2002::/16: the IPv4 address follows the prefix.
+  if (g[0] === 0x2002) return [v4(g[1], g[2])]
+  // Teredo, 2001::/32: the server, then the client with its bits flipped.
+  if (g[0] === 0x2001 && g[1] === 0) {
+    return [v4(g[2], g[3]), v4(g[6] ^ 0xffff, g[7] ^ 0xffff)]
+  }
+  return []
 }
