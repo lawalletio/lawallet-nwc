@@ -315,7 +315,7 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 pnpm --filter @lawallet-nwc/web test:ui          # Vitest UI
 pnpm --filter @lawallet-nwc/web test:coverage
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts   # single file
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts   # single file
 ```
 
 ### Build caching (Turborepo)
@@ -361,10 +361,10 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 
 # Single file
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
 
 # Filter by test name
-pnpm --filter @lawallet-nwc/web test -- -t "validates NIP-98"
+pnpm --filter @lawallet-nwc/web exec vitest run -t "validates NIP-98"
 
 # With coverage report (writes to apps/web/coverage/)
 pnpm --filter @lawallet-nwc/web test:coverage
