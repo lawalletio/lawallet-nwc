@@ -42,17 +42,16 @@ cloud-mode output, placement, backups, and rotation.
 
 Common Compose overrides:
 
-| Variable                        | Default      | Notes                                                                                                                       |
-| ------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `LAWALLET_TAG`                  | `latest`     | Image tag to run (pin to a release, e.g. `1.0.0`)                                                                           |
-| `PORT`                          | `2288`       | Host port the app is published on                                                                                           |
-| `JWT_SECRET`                    | _(required)_ | **Set this** — must be ≥ 32 characters; Compose refuses to start without it                                                 |
-| `LISTENER_URL`                  | _(unset)_    | Set to `http://listener:4100` when enabling the bundled listener profile                                                    |
-| `LISTENER_AUTH_SECRET`          | _(unset)_    | Operator-generated shared secret for the optional listener, ≥ 32 characters                                                 |
-| `NWC_VAULT_SECRET`              | _(unset)_    | Dedicated ≥32-character key shared by web/listener; required for stored NWC RemoteWallets or proxy settlement               |
-| `POSTGRES_USER` / `POSTGRES_DB` | `lawallet`   | Bundled Postgres user and database                                                                                          |
-| `POSTGRES_PASSWORD`             | _(required)_ | Bundled Postgres password. `pnpm deploy:env` generates one; an install made before it was required uses `lawallet_password` |
-| `TRUSTED_PROXY_HOPS`            | `1`          | Reverse proxies in front of web that append to `X-Forwarded-For`; rate limits key on that hop                               |
+| Variable                                              | Default      | Notes                                                                                                         |
+| ----------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------- |
+| `LAWALLET_TAG`                                        | `latest`     | Image tag to run (pin to a release, e.g. `1.0.0`)                                                             |
+| `PORT`                                                | `2288`       | Host port the app is published on                                                                             |
+| `JWT_SECRET`                                          | _(required)_ | **Set this** — must be ≥ 32 characters; Compose refuses to start without it                                   |
+| `LISTENER_URL`                                        | _(unset)_    | Set to `http://listener:4100` when enabling the bundled listener profile                                      |
+| `LISTENER_AUTH_SECRET`                                | _(unset)_    | Operator-generated shared secret for the optional listener, ≥ 32 characters                                   |
+| `NWC_VAULT_SECRET`                                    | _(unset)_    | Dedicated ≥32-character key shared by web/listener; required for stored NWC RemoteWallets or proxy settlement |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `lawallet`   | Bundled Postgres credentials                                                                                  |
+| `TRUSTED_PROXY_HOPS`                                  | `1`          | Reverse proxies in front of web that append to `X-Forwarded-For`; rate limits key on that hop                 |
 
 Put the app behind a reverse proxy (Caddy, nginx with
 `$proxy_add_x_forwarded_for`, Traefik) instead of publishing port 2288 to the
@@ -117,6 +116,10 @@ cd lawallet-nwc
 pnpm deploy:env
 docker compose up -d
 ```
+
+This file requires `POSTGRES_PASSWORD` (the generator writes one) and publishes
+Postgres on `127.0.0.1` only. A database created before the password was
+required uses `lawallet_password`: set that in `.env` to keep using it.
 
 ## Publishing the image
 
