@@ -315,7 +315,7 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 pnpm --filter @lawallet-nwc/web test:ui          # Vitest UI
 pnpm --filter @lawallet-nwc/web test:coverage
-cd apps/web && npx vitest run tests/unit/lib/jwt.test.ts   # single file
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts   # single file
 ```
 
 ### Build caching (Turborepo)
@@ -361,10 +361,10 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 
 # Single file (`pnpm ... test -- <file>` runs the whole suite)
-cd apps/web && npx vitest run tests/unit/lib/jwt.test.ts
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
 
 # Filter by test name
-cd apps/web && npx vitest run tests/unit/lib/jwt.test.ts -t "encodes userId in the payload"
+pnpm --filter @lawallet-nwc/web exec vitest run -t "encodes userId in the payload"
 
 # With coverage report (writes to apps/web/coverage/)
 pnpm --filter @lawallet-nwc/web test:coverage
