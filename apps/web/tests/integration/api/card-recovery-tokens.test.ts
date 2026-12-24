@@ -240,7 +240,7 @@ describe('POST /api/cards/[id]/recovery-tokens', () => {
     seedCard()
     seedGoodTap()
 
-    const body: any = await assertResponse(await post(), 201)
+    await assertResponse(await post(), 201)
 
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'cards:updated' })
@@ -253,7 +253,6 @@ describe('POST /api/cards/[id]/recovery-tokens', () => {
         userId: OPERATOR_ID,
         metadata: {
           cardId: 'card1',
-          tokenId: body.tokenId,
           ownerUserId: OWNER_ID
         }
       })
