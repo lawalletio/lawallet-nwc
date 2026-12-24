@@ -1,6 +1,7 @@
 import { getConfig } from '@/lib/config'
 import { PayloadTooLargeError } from '@/types/server/errors'
 import { logger } from '@/lib/logger'
+import { redactPathBearerTokens } from '@/lib/observability/pii'
 
 /**
  * Size limit presets for different endpoint categories.
@@ -103,7 +104,7 @@ export async function checkRequestLimits(
           contentLength: length,
           maxBodySize,
           method,
-          url: request.url
+          path: redactPathBearerTokens(new URL(request.url).pathname)
         },
         'request.body_too_large'
       )
@@ -153,7 +154,11 @@ export async function readRawBodyWithLimit(
     const length = parseInt(contentLength, 10)
     if (!isNaN(length) && length > maxBodySize) {
       logger.warn(
-        { contentLength: length, maxBodySize, url: request.url },
+        {
+          contentLength: length,
+          maxBodySize,
+          path: redactPathBearerTokens(new URL(request.url).pathname)
+        },
         'request.body_too_large'
       )
       throw new PayloadTooLargeError(
@@ -176,7 +181,11 @@ export async function readRawBodyWithLimit(
       total += value.byteLength
       if (total > maxBodySize) {
         logger.warn(
-          { actualSize: total, maxBodySize, url: request.url },
+          {
+            actualSize: total,
+            maxBodySize,
+            path: redactPathBearerTokens(new URL(request.url).pathname)
+          },
           'request.body_too_large'
         )
         throw new PayloadTooLargeError(
