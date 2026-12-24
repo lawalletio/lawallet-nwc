@@ -244,6 +244,13 @@ function RestoreWallet({
                         {check.balance.balanceSats.toLocaleString()} sats
                       </strong>
                     </>
+                  ) : check.state === 'done' &&
+                    check.balance.reason === 'relay_refused' ? (
+                    <>
+                      This server refuses the wallet’s relay (a private network,
+                      or too many relays), so it can’t be used from here. The
+                      wallet itself may be fine.
+                    </>
                   ) : (
                     <>
                       The wallet didn’t answer. It may really be gone — restore

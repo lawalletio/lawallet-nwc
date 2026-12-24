@@ -1,6 +1,9 @@
 import { Resolver } from 'node:dns/promises'
 import { isIP, type LookupFunction } from 'node:net'
+import { SimplePool, type Event } from 'nostr-tools'
 import { isPrivateNetworkAddress } from '@/lib/proxy/lnurl'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { ValidationError } from '@/types/server/errors'
 
 /*
  * A wallet's connection string names its own relays, and whoever adds the
@@ -28,6 +31,14 @@ export class RelayRefusedError extends Error {
     super(message)
     this.name = 'RelayRefusedError'
   }
+}
+
+/** The guard's refusal behind an error, however deep a driver wrapped it. */
+export function relayRefusal(error: unknown): RelayRefusedError | null {
+  for (let e = error; e instanceof Error; e = e.cause) {
+    if (e instanceof RelayRefusedError) return e
+  }
+  return null
 }
 
 // Under the SDK's 3 s relay connect timeout, so a slow name fails as a
@@ -156,6 +167,31 @@ export async function assertPublicRelays(
   await Promise.all(hosts.map(resolvePublicRelay))
 }
 
+/**
+ * For the routes that store a connection string: a 400 that says why, instead
+ * of a wallet that is saved and then refused at every use. A name that does
+ * not resolve right now is let through, since that may pass.
+ */
+export async function assertSavableRelays(
+  connectionString: string
+): Promise<void> {
+  try {
+    await assertPublicRelays(connectionString)
+  } catch (error) {
+    const reason = relayRefusal(error)?.reason
+    if (reason === 'private') {
+      throw new ValidationError(
+        'This server does not connect to relays on a private network.'
+      )
+    }
+    if (reason === 'too_many') {
+      throw new ValidationError(
+        `A connection string may name at most ${MAX_RELAY_HOSTS} relays.`
+      )
+    }
+  }
+}
+
 const pinnedLookup: LookupFunction = (hostname, options, callback) => {
   resolvePublicRelay(hostname).then(
     addresses => {
@@ -204,6 +240,44 @@ export class PublicOnlyWebSocket extends WebSocket {
     // A literal address never reaches `lookup`.
     if (isIP(host) && isPrivateNetworkAddress(host)) throw refusedPrivate()
     super(url, { protocols, dispatcher: relayDispatcher() } as never)
+  }
+}
+
+/**
+ * Publishes an event to relays somebody else named: a payer's zap request, a
+ * wallet's notification settings. Relays the guard refuses are left out.
+ * Resolves with the first relay that accepts the event.
+ */
+export async function publishToPublicRelays(
+  named: string[],
+  event: Event,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<void> {
+  const guarded = !privateRelaysAllowed()
+  const checks = await Promise.allSettled(
+    named.map(async relay => {
+      if (guarded) await resolvePublicRelay(new URL(relay).hostname)
+      return relay
+    })
+  )
+  const relays = checks.flatMap(check =>
+    check.status === 'fulfilled' ? [check.value] : []
+  )
+  if (relays.length === 0) throw new Error('No relay to publish to')
+
+  // The option exists at runtime; the published type leaves it out.
+  const pool = new SimplePool(
+    (guarded ? { websocketImplementation: PublicOnlyWebSocket } : {}) as object
+  )
+  try {
+    await withTimeout(
+      Promise.any(pool.publish(relays, event)),
+      timeoutMs,
+      timeoutMessage
+    )
+  } finally {
+    pool.close(relays)
   }
 }
 

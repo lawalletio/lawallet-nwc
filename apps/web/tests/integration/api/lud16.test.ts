@@ -60,9 +60,7 @@ const { fetchDestinationPayRequest, fetchDestinationMetadata } = vi.hoisted(
 )
 vi.mock('@/lib/proxy/lnurl', () => ({
   fetchDestinationPayRequest,
-  fetchDestinationMetadata,
-  // The NWC client cache checks each relay's address before connecting.
-  isPrivateNetworkAddress: () => false
+  fetchDestinationMetadata
 }))
 
 const getActiveProxyConfigMock = vi.hoisted(() => vi.fn())
@@ -1915,6 +1913,48 @@ describe('GET /api/lud16/[username]/cb', () => {
     },
     status: 'ACTIVE' as const
   }
+
+  it('does not replace an LNCurl wallet whose relays this server refuses', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    // Refused by the count, before any lookup.
+    const refused = {
+      ...LNCURL_DEFAULT_WALLET,
+      config: {
+        ...LNCURL_DEFAULT_WALLET.config,
+        connectionString: `${DEAD_LNCURL_NWC_URI}${Array.from(
+          { length: 6 },
+          (_, i) => `&relay=wss%3A%2F%2Fr${i}.relay.test`
+        ).join('')}`
+      }
+    }
+    mockPrimaryAddressWallet(refused as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: refused,
+      nwcConnection: null,
+      user: { id: 'user-1', remoteWallets: [refused] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      lncurl_auto_recreate: 'true',
+      lncurl_server_url: 'https://my.lncurl.example'
+    })
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '10000' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+    vi.unstubAllEnvs()
+
+    expect(res.status).toBe(503)
+    expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+    expect(makeInvoiceMock).not.toHaveBeenCalled()
+  })
 
   it('self-heals an LNCurl wallet: re-provisions, retries, returns 200 with bolt11', async () => {
     mockPrimaryAddressWallet(LNCURL_DEFAULT_WALLET as any)

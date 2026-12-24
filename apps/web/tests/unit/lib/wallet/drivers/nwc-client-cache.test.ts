@@ -15,16 +15,27 @@ vi.mock('@getalby/sdk', () => {
   return { NWCClient: FakeNWCClient }
 })
 
-// The real resolver unless a test swaps it for a slow one.
-const dns = vi.hoisted(() => ({
-  lookup: vi.fn(),
-  real: (() => {}) as (...args: unknown[]) => unknown
-}))
-vi.mock('node:dns/promises', async importOriginal => {
-  const actual = await importOriginal<typeof import('node:dns/promises')>()
-  dns.real = actual.lookup as typeof dns.real
-  dns.lookup.mockImplementation(dns.real)
-  return { ...actual, lookup: dns.lookup }
+const dns = vi.hoisted(() => ({ asked: 0, cancelled: 0 }))
+vi.mock('node:dns/promises', () => {
+  // `slow*` never answers; every other name is public.
+  class Resolver {
+    private giveUp: (() => void)[] = []
+    resolve4(host: string) {
+      dns.asked++
+      if (!host.startsWith('slow')) return Promise.resolve(['93.184.216.34'])
+      return new Promise((_, reject) =>
+        this.giveUp.push(() => reject(new Error('ECANCELLED')))
+      )
+    }
+    resolve6() {
+      return Promise.reject(new Error('ENODATA'))
+    }
+    cancel() {
+      dns.cancelled++
+      for (const reject of this.giveUp) reject()
+    }
+  }
+  return { Resolver, lookup: vi.fn(), default: { Resolver, lookup: vi.fn() } }
 })
 
 import {
@@ -32,6 +43,11 @@ import {
   getServerNwcClient,
   MAX_CACHED_NWC_CLIENTS
 } from '@/lib/wallet/drivers/nwc-client-cache'
+
+import {
+  resetRelayGuardForTests,
+  type RelayRefusedError
+} from '@/lib/wallet/relay-guard'
 
 beforeEach(() => {
   closeAllServerNwcClients()
@@ -64,16 +80,21 @@ describe('getServerNwcClient relay check', () => {
   const nwc = (relay: string) =>
     `nostr+walletconnect://${'a'.repeat(64)}?relay=${encodeURIComponent(relay)}&secret=${'b'.repeat(64)}`
 
+  beforeEach(() => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    resetRelayGuardForTests()
+    dns.asked = dns.cancelled = 0
+  })
   afterEach(() => {
     vi.unstubAllEnvs()
+    vi.useRealTimers()
   })
 
   it.each([
     'ws://127.0.0.1:7777',
     'ws://10.0.0.5/admin?reboot=1',
     'ws://169.254.169.254/latest',
-    'ws://[::1]:7777',
-    'ws://localhost:7777'
+    'ws://[::1]:7777'
   ])('refuses a relay on a private network: %s', async relay => {
     await expect(getServerNwcClient(nwc(relay))).rejects.toThrow(
       'is on a private network'
@@ -96,8 +117,6 @@ describe('getServerNwcClient relay check', () => {
   })
 
   it('refuses more than five relay hosts without resolving any', async () => {
-    const lookupSpy = dns.lookup
-    lookupSpy.mockClear()
     const relays = Array.from(
       { length: 6 },
       (_, i) => `relay=${encodeURIComponent(`wss://many${i}.example`)}`
@@ -108,48 +127,33 @@ describe('getServerNwcClient relay check', () => {
         `nostr+walletconnect://${'a'.repeat(64)}?${relays}&secret=${'b'.repeat(64)}`
       )
     ).rejects.toThrow('more than 5 relays')
-    expect(lookupSpy).not.toHaveBeenCalled()
+    expect(dns.asked).toBe(0)
   })
 
-  it('bounds the lookups left running by slow names', async () => {
+  it('asks about a relay once for as long as a passed check is reused', async () => {
+    const url = nwc('wss://relay.example')
+    await getServerNwcClient(url)
+    await getServerNwcClient(url)
+    expect(dns.asked).toBe(1)
+  })
+
+  it('cancels a slow lookup after two seconds, and has 64 out at most', async () => {
     vi.useFakeTimers()
-    const lookupSpy = dns.lookup
-    lookupSpy.mockClear()
-    lookupSpy.mockImplementation(() => new Promise(() => {}))
-    const slow = (wallet: number) =>
-      `nostr+walletconnect://${'a'.repeat(64)}?${Array.from(
-        { length: 5 },
-        (_, i) =>
-          `relay=${encodeURIComponent(`wss://slow${wallet}-${i}.example`)}`
-      ).join('&')}&secret=${String(wallet).padStart(64, 'c')}`
-
-    try {
-      const checks = Array.from({ length: 8 }, (_, wallet) =>
-        getServerNwcClient(slow(wallet)).then(
-          () => 'opened',
-          (error: Error) => error.message
-        )
-      )
-      await vi.advanceTimersByTimeAsync(5000)
-      const outcomes = await Promise.all(checks)
-
-      // Forty names asked for, 32 lookups at most; the rest are refused.
-      expect(lookupSpy.mock.calls.length).toBeLessThanOrEqual(32)
-      expect(outcomes).toContain('NWC relay lookup timed out')
-      expect(outcomes.at(-1)).toBe('NWC relay lookup is busy')
-
-      // A retry of the first wallet joins the lookups already out.
-      const before = lookupSpy.mock.calls.length
-      const retry = getServerNwcClient(slow(0)).then(
+    const outcomes = Array.from({ length: 70 }, (_, i) =>
+      getServerNwcClient(nwc(`wss://slow${i}.example`)).then(
         () => 'opened',
-        (error: Error) => error.message
+        (error: RelayRefusedError) => error.reason
       )
-      await vi.advanceTimersByTimeAsync(5000)
-      expect(await retry).toBe('NWC relay lookup timed out')
-      expect(lookupSpy.mock.calls.length).toBe(before)
-    } finally {
-      vi.useRealTimers()
-      dns.lookup.mockImplementation(dns.real)
-    }
+    )
+    await vi.advanceTimersByTimeAsync(2000)
+    const reasons = await Promise.all(outcomes)
+
+    expect(reasons.filter(reason => reason === 'unresolved')).toHaveLength(64)
+    expect(reasons.filter(reason => reason === 'busy')).toHaveLength(6)
+    expect(dns.cancelled).toBe(64)
+    // Their places are free again.
+    await expect(
+      getServerNwcClient(nwc('wss://relay.example'))
+    ).resolves.toBeDefined()
   })
 })

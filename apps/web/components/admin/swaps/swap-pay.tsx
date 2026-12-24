@@ -250,7 +250,9 @@ function WalletBalance({ id }: { id: string }) {
       {data == null
         ? '…'
         : data.reachable === false
-          ? 'Unreachable'
+          ? data.reason === 'relay_refused'
+            ? 'Relay refused'
+            : 'Unreachable'
           : formatSats(data.balanceSats)}
     </span>
   )

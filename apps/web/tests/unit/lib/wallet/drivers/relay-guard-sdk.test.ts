@@ -5,6 +5,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   it,
@@ -71,8 +72,14 @@ beforeAll(async () => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   port = (server.address() as AddressInfo).port
 })
-afterAll(() => new Promise(resolve => server.close(resolve)))
+afterAll(async () => {
+  await new Promise(resolve => server.close(resolve))
+  msw.listen() // setup.node.ts closes it again
+})
 
+beforeEach(() => {
+  vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+})
 afterEach(() => {
   closeAllServerNwcClients()
   resetRelayGuardForTests()

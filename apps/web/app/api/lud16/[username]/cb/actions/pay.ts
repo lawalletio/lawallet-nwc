@@ -1,3 +1,4 @@
+import { relayRefusal } from '@/lib/wallet/relay-guard'
 import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { LUD06CallbackSuccess } from '@/types/lnurl'
@@ -338,7 +339,10 @@ export default async function pay(
         // One failed make_invoice is not death. A wallet that still answers
         // get_balance is alive, and one that may hold funds is never swapped
         // out automatically — either way this payer just gets a 503.
+        // A relay this server refuses is not a dead wallet: a replacement from
+        // the same LNCurl server is refused too, one per payer request.
         const replaceable =
+          !relayRefusal(err) &&
           lncurl_auto_recreate === 'true' &&
           deadWalletId != null &&
           (await isReplaceableLncurlWallet(deadWalletId))

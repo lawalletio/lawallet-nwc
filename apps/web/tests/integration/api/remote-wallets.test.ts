@@ -442,6 +442,45 @@ describe('POST /api/remote-wallets', () => {
     expect(body.type).toBe('NWC')
   })
 
+  it.each([
+    ['a relay on a private network', ['ws://10.0.0.5'], 'private network'],
+    [
+      'more than five relays',
+      Array.from({ length: 6 }, (_, i) => `wss://r${i}.example`),
+      'at most 5 relays'
+    ]
+  ])(
+    'answers 400 for %s and saves nothing',
+    async (_label, relays, message) => {
+      vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+      mockAuth()
+      vi.mocked(prismaMock.user.findUnique).mockResolvedValue(
+        createUserFixture({ pubkey: USER_PUBKEY }) as never
+      )
+
+      const res = await createHandler(
+        createNextRequest('/api/remote-wallets', {
+          method: 'POST',
+          body: {
+            name: 'Inside',
+            type: 'NWC',
+            config: {
+              connectionString: `nostr+walletconnect://${'b'.repeat(64)}?${relays
+                .map(relay => `relay=${encodeURIComponent(relay)}`)
+                .join('&')}&secret=${'c'.repeat(64)}`
+            }
+          }
+        })
+      )
+      vi.unstubAllEnvs()
+
+      const body = await assertResponse(res, 400)
+      expect(JSON.stringify(body)).toContain(message)
+      expect(JSON.stringify(body)).not.toContain('10.0.0.5')
+      expect(prismaMock.remoteWallet.create).not.toHaveBeenCalled()
+    }
+  )
+
   it('creates with custody both by default and backend when asked', async () => {
     mockAuth()
     const user = createUserFixture({ pubkey: USER_PUBKEY })

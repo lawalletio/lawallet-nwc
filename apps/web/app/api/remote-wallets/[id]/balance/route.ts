@@ -7,6 +7,7 @@ import { idParam } from '@/lib/validation/schemas'
 import { validateParams } from '@/lib/validation/middleware'
 import { DriverError } from '@/lib/wallet/drivers'
 import { readWalletBalance } from '@/lib/wallet/last-balance'
+import { relayRefusal } from '@/lib/wallet/relay-guard'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -27,6 +28,9 @@ export const revalidate = 0
  * dialed: archival can be wrong, and the restore flow needs to know whether
  * the wallet still holds funds. An unreachable wallet reports
  * `balanceSats: 0, reachable: false` — nothing is spendable right now.
+ * When this server refused the wallet's relays, `reason: 'relay_refused'` says
+ * so: the wallet may be fine, and only the operator or a new connection string
+ * changes it.
  * Every successful read is remembered as the wallet's last balance, which
  * protects it from automatic archival.
  */
@@ -49,7 +53,14 @@ export const GET = withErrorHandling(
       // down, wallet silent, revoked NWC grant, corrupt config): nothing is
       // spendable through it right now, so report 0.
       if (err instanceof DriverError) {
-        return NextResponse.json({ balanceSats: 0, reachable: false })
+        const refusal = relayRefusal(err)?.reason
+        return NextResponse.json({
+          balanceSats: 0,
+          reachable: false,
+          ...(refusal === 'private' || refusal === 'too_many'
+            ? { reason: 'relay_refused' }
+            : {})
+        })
       }
       throw err
     }

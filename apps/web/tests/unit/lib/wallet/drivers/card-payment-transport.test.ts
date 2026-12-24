@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The NWC client cache resolves each relay before connecting; a real lookup
-// would not finish under this file's fake timers.
-vi.mock('node:dns/promises', () => ({ lookup: async () => [] }))
-
 interface TestListenerConfig {
   enabled: boolean
   url: string | null
@@ -67,6 +63,7 @@ vi.mock('@/lib/logger', () => ({
 import { resetListenerPaymentCircuit } from '@/lib/wallet/drivers/listener-transport'
 import { PaymentOutcomeUnknownError } from '@/lib/wallet/drivers/errors'
 import { nwcDriver } from '@/lib/wallet/drivers/nwc-driver'
+import { preFlightRejectionCode } from '@/lib/wallet/payment-outcome'
 import { closeAllServerNwcClients } from '@/lib/wallet/drivers/nwc-client-cache'
 
 const CONNECTION = `nostr+walletconnect://${'a'.repeat(64)}?relay=wss%3A%2F%2Frelay.example&secret=${'b'.repeat(64)}`
@@ -162,6 +159,52 @@ describe('NWC card payment transport selection', () => {
       amount: undefined
     })
   })
+
+  // Every payment path goes through the driver: cards name a transport, and
+  // withdraw links, MCP payments and activation bonuses do not.
+  it.each([
+    ['a payment sent direct', () => operation('b1'.repeat(32), 'DIRECT')],
+    ['a payment without a transport', () => undefined],
+    [
+      'a listener payment that falls back to direct',
+      () => operation('b2'.repeat(32), 'LISTENER')
+    ]
+  ])(
+    'rejects, not unknown, when the relay is refused: %s',
+    async (_label, context) => {
+      vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+      enableListener()
+      fetchMock.mockImplementation(async () =>
+        listenerResponse(
+          {
+            ok: false,
+            status: 'not_started',
+            requestId: 'b2'.repeat(32),
+            error: { code: 'wallet_not_ready', message: 'relay refused' }
+          },
+          503
+        )
+      )
+
+      const error = await nwcDriver
+        .payInvoice(
+          {
+            ...CONFIG,
+            connectionString: CONNECTION.replace(
+              'wss%3A%2F%2Frelay.example',
+              'ws%3A%2F%2F10.0.0.5'
+            )
+          },
+          { bolt11: INVOICE },
+          context()
+        )
+        .catch((err: unknown) => err)
+
+      expect(preFlightRejectionCode(error)).toBe('RELAY_REFUSED')
+      expect(sdk.constructor).not.toHaveBeenCalled()
+      vi.unstubAllEnvs()
+    }
+  )
 
   it('uses the ready listener exactly once and never constructs a web NWC client', async () => {
     enableListener()

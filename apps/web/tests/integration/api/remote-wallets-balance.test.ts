@@ -209,6 +209,37 @@ describe('GET /api/remote-wallets/[id]/balance', () => {
     expect(body.balanceSats).toBe(0)
   })
 
+  it('says so when this server refuses the relays', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'ACTIVE',
+        config: {
+          connectionString: `nostr+walletconnect://${'a'.repeat(64)}?relay=ws%3A%2F%2F10.0.0.5&secret=${'b'.repeat(64)}`,
+          mode: 'RECEIVE'
+        }
+      }) as never
+    )
+
+    const res = await balanceHandler(
+      createNextRequest('/api/remote-wallets/w1/balance'),
+      createParamsPromise({ id: 'w1' })
+    )
+    vi.unstubAllEnvs()
+
+    expect(await assertResponse(res, 200)).toEqual({
+      balanceSats: 0,
+      reachable: false,
+      reason: 'relay_refused'
+    })
+    expect(getBalanceMock).not.toHaveBeenCalled()
+  })
+
   it('returns 0 when the stored vault envelope cannot be decrypted', async () => {
     mockAuth()
     const user = createUserFixture({ pubkey: USER_PUBKEY })

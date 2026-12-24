@@ -66,6 +66,8 @@ export interface RemoteWalletBalance {
   balanceSats: number
   /** False when the wallet did not answer (balance then reads 0). */
   reachable?: boolean
+  /** This server refuses the wallet's relays; the wallet itself may be fine. */
+  reason?: 'relay_refused'
 }
 
 /** Shape of `GET /api/remote-wallets/[id]/connection-string`. */
