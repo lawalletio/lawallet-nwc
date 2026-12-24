@@ -54,6 +54,23 @@ async function reason(promise: Promise<unknown>): Promise<string> {
   return err.reason
 }
 
+/**
+ * The next gate statement commits, but its reply reaches the request `ms`
+ * after the claim's own timestamp. The clock is frozen, so the gap is exact.
+ * Call it after `withdrawLinkStore()`, whose gate it wraps.
+ */
+function gateRepliesAfter(ms: number) {
+  vi.useFakeTimers()
+  const gate = vi.mocked(prismaMock.$queryRaw).getMockImplementation()!
+  vi.mocked(prismaMock.$queryRaw).mockImplementationOnce(((
+    ...args: never[]
+  ) => {
+    const rows = (gate as (...a: never[]) => unknown)(...args)
+    vi.setSystemTime(Date.now() + ms)
+    return rows
+  }) as never)
+}
+
 describe('claimWithdrawLink', () => {
   it('pays once through the gate and records the proof', async () => {
     const store = withdrawLinkStore()
@@ -104,33 +121,45 @@ describe('claimWithdrawLink', () => {
     )
   })
 
-  it('does not dispatch when the gate answers after the reconcile window', async () => {
+  it('releases the claim without dispatching when the gate answers too late', async () => {
     const store = withdrawLinkStore()
     const inv = signedInvoice()
-    const gate = vi.mocked(prismaMock.$queryRaw).getMockImplementation()!
-    // The statement commits, but its reply reaches this request too late:
-    // reconciliation may already own the claim.
-    const clock = vi.spyOn(Date, 'now')
-    vi.mocked(prismaMock.$queryRaw).mockImplementationOnce(((
-      ...args: never[]
-    ) => {
-      const rows = (gate as (...a: never[]) => unknown)(...args)
-      clock.mockReturnValue(Date.now() + RECONCILE_AFTER_MS)
-      return rows
-    }) as never)
+    gateRepliesAfter(RECONCILE_AFTER_MS)
 
-    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
-      'PENDING'
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'UNAVAILABLE'
     )
-    clock.mockRestore()
 
     expect(driver.payInvoice).not.toHaveBeenCalled()
-    // Not released: the row keeps the claim for reconciliation to resolve.
+    // Nothing was sent, so the link is claimable again.
     expect(store.row).toMatchObject({
-      status: 'PENDING',
-      paymentHash: inv.paymentHash,
+      status: 'ACTIVE',
+      paymentHash: null,
+      bolt11: null,
+      claimedAt: null,
       attempt: 1,
-      lastError: 'OUTCOME_UNKNOWN'
+      lastError: 'GATE_TIMEOUT'
+    })
+  })
+
+  it('pays a gate reply just under the cut-off and refuses one at it', async () => {
+    const cutOff = RECONCILE_AFTER_MS - PAY_WAIT_MS
+    const paid = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+    gateRepliesAfter(cutOff - 1)
+    await expect(claimWithdrawLink(paid.row, inv.bolt11)).resolves.toBe('PAID')
+    expect(driver.payInvoice).toHaveBeenCalledOnce()
+
+    const refused = withdrawLinkStore()
+    gateRepliesAfter(cutOff)
+    expect(
+      await reason(claimWithdrawLink(refused.row, signedInvoice().bolt11))
+    ).toBe('UNAVAILABLE')
+    expect(driver.payInvoice).toHaveBeenCalledOnce()
+    expect(refused.row).toMatchObject({
+      status: 'ACTIVE',
+      lastError: 'GATE_TIMEOUT'
     })
   })
 

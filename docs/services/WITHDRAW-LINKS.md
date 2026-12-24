@@ -38,9 +38,10 @@ the method: landing invoice, Lightning Address, own wallet, or LUD-03
 callback. One SQL statement holds a conditional `UPDATE`
 (`status=ACTIVE AND revokedAt IS NULL AND expiresAt > now`) that moves the row
 to `PENDING` and stores the invoice's `paymentHash`. The request that gets the
-row back wins. Every concurrent caller gets no row, loses, and is answered
-`ALREADY_CLAIMED`. Every later transition is guarded on
-`status=PENDING AND paymentHash=<this claim>`.
+row back wins. Every concurrent caller gets no row and loses: one with the
+same invoice is answered with the winner's state (`PENDING` or `PAID`), any
+other gets `ALREADY_CLAIMED`. Every later transition is guarded on
+`status=PENDING AND attempt=<this claim> AND paymentHash=<this claim>`.
 
 The same statement records the winner's invoice hash in `WithdrawLinkAttempt`
 (primary key), so the two writes commit or fail together without a
@@ -53,9 +54,14 @@ increments on each gate win and is part of every per-attempt guard. The driver
 new payment, never a replay of an old in-flight one.
 
 The winner pays from what the statement returned; it does not read the row
-again. If that reply takes longer than the reconcile delay (25 s), the request
-does not pay: by then reconciliation may own the claim. The row stays
-`PENDING` and resolves like any unknown outcome.
+again. If that reply arrives 5 s or more after the claim's own timestamp
+(`RECONCILE_AFTER_MS - PAY_WAIT_MS`), the request does not pay. Nothing was
+sent and this request alone holds the claim, so it releases it (`lastError`
+`GATE_TIMEOUT`) and answers `UNAVAILABLE`: the link is `ACTIVE` again and takes
+a new invoice. Reconciliation may own the claim from the reconcile delay
+(25 s) on, and there is still work to do before the payment request leaves the
+server (settings read, relay connect, the wallet's info lookup), so the cut-off
+keeps a full pay wait (20 s) ahead of that delay.
 
 ### Timeouts are not failures
 
@@ -65,7 +71,8 @@ The pay call gets a bounded wait (20 s). What happens next:
 - **Pre-flight rejection** (`PRE_FLIGHT_REJECTIONS`: insufficient balance,
   quota, restricted, unauthorized, not implemented, rate limited): the wallet
   refused before sending anything. The claim is released and the link is
-  claimable again.
+  claimable again. A claim the server itself refused before dispatch (nothing
+  was sent) is released the same way as a pre-flight rejection.
 - **Anything else** (timeout, `PAYMENT_FAILED`, transport error, preimage
   mismatch, process restart): the row stays **PENDING**. LNbits shipped the
   opposite rule as a double-spend

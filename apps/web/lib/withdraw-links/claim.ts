@@ -171,20 +171,30 @@ export async function claimWithdrawLink(
     'withdraw_link.claimed'
   )
 
-  // The row went PENDING at `now` and reconciliation takes over
-  // RECONCILE_AFTER_MS later. A gate reply slower than that means the claim
-  // may already have been looked up and released, and the link claimed again:
-  // dispatching now could pay twice. Nothing was sent, so nothing is released
-  // here either; the row resolves the way any unknown outcome does.
-  if (Date.now() - now.getTime() >= RECONCILE_AFTER_MS) {
+  // Nothing has left the server yet and this request alone holds the claim
+  // (this attempt, this hash), so a slow gate reply is refused and the claim
+  // released, like a pre-flight rejection. Reconciliation takes over
+  // RECONCILE_AFTER_MS after `now` and may hand the link to another claim, and
+  // there is still work between here and the payment request leaving (settings
+  // read, relay connect, the wallet's info lookup), so the cut-off leaves that
+  // work PAY_WAIT_MS before reconciliation starts.
+  if (Date.now() - now.getTime() >= RECONCILE_AFTER_MS - PAY_WAIT_MS) {
     logger.warn(
       { linkId: claim.id, attempt: claim.attempt },
       'withdraw_link.gate_reply_too_late'
     )
-    await noteUnresolved(claim, 'OUTCOME_UNKNOWN')
-    return 'PENDING'
+    await releaseClaim(claim, 'GATE_TIMEOUT')
+    throw nothingSent()
   }
   return pay(claim, source, invoice.bolt11)
+}
+
+/** The claim was released before anything left the server. */
+function nothingSent(): ClaimRejection {
+  return new ClaimRejection(
+    'UNAVAILABLE',
+    "This link can't be paid right now. Nothing was sent — try again later."
+  )
 }
 
 /** A raw statement's unique violation: Prisma wraps the driver's 23505. */
@@ -257,10 +267,7 @@ async function pay(
     return 'PENDING'
   }
   if (settled === 'RELEASED') {
-    throw new ClaimRejection(
-      'UNAVAILABLE',
-      "This link can't be paid right now. Nothing was sent — try again later."
-    )
+    throw nothingSent()
   }
   return settled
 }
