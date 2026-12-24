@@ -3212,7 +3212,7 @@
           "Auth"
         ],
         "summary": "Mint a scoped device token (QR login)",
-        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. Lifetimes run from 1 minute to 30 days. Granted permissions must be a subset of the caller's RBAC, and on every request the token keeps only the scopes its issuer still holds. The returned `jti` revokes the token through `/api/auth/qr-jwt/revoke`. Tokens minted before `jti` existed are refused and must be issued again.",
+        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. Lifetimes run from 1 minute to 30 days. Granted permissions must be a subset of the caller's RBAC, and on every request the token keeps only the scopes its issuer still holds. The returned `jti` revokes the token through `/api/auth/qr-jwt/revoke`; it is written to the activity log before the token is returned, and the mint fails if that write does. Tokens minted before `jti` existed are refused and must be issued again.",
         "operationId": "auth.qrJwt.generate",
         "security": [
           {
@@ -3364,6 +3364,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       }
@@ -3375,7 +3385,7 @@
           "Auth"
         ],
         "summary": "Revoke a device token",
-        "description": "Revokes a device token by the `jti` its mint returned (also in the mint's activity-log entry). The token is refused from the next request on. Idempotent: issued tokens are not recorded, so an unknown `jti` answers the same as a known one.",
+        "description": "Revokes a device token by the `jti` its mint returned (also in the mint's activity-log entry). The token is refused from its next REST request on; an event stream (`/api/events`) already open with it lasts until it reconnects, about 290 seconds at most. The id is matched in lowercase. Idempotent: issued tokens are not recorded, so an unknown `jti` answers the same as a known one.",
         "operationId": "auth.qrJwt.revoke",
         "security": [
           {
@@ -3462,6 +3472,16 @@
           },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
             "content": {
               "application/json": {
                 "schema": {

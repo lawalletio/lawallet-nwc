@@ -245,7 +245,11 @@ short expirations.
 2. Tick the **permissions** to grant — a subset of your own RBAC. The _Card provisioning_ preset
    selects the card / design / NTAG / address scopes the card apps need.
 3. Choose an **expiration** (`1h` · `8h` · `24h` · `7d` · custom).
-4. **Generate** → the JWT is rendered as a QR with a copy-to-clipboard fallback.
+4. **Generate** → the JWT is rendered as a QR with a copy-to-clipboard fallback, next to its
+   **token ID**.
+
+Admins also get a **Revoke a token** field on the same tab: paste a token ID and confirm. The ID is
+shown when the token is generated and is in its "Device token issued" entry in the activity log.
 
 ### POST /api/auth/qr-jwt/generate
 
@@ -287,6 +291,8 @@ Authorization: Bearer <admin-jwt>      # or: Nostr <base64-encoded-nip98-event>
 }
 ```
 
+- `jti` — the token id. The mint records it in the activity log before answering, and fails
+  without handing out a token if that entry cannot be written.
 - `apiUrl` — the platform base URL this token is bound to: the instance's `endpoint` setting, or
   the request host the mint came in on when `endpoint` is unset (e.g. `http://localhost:55067` in
   local dev). It is deliberately **not** the lightning-address `domain` — a token must point at the
@@ -339,7 +345,11 @@ do**:
   capability beyond the user's base role, because `scopes` is a subset of the **issuer's** RBAC, not
   the user's.
 - That subset is re-checked on **every request** against the issuer's current role: a scope the
-  issuer no longer holds is dropped, so demoting an operator shrinks the tokens they minted.
+  issuer no longer holds is dropped, so demoting an operator shrinks the tokens they minted, and a
+  token whose issuer account was deleted keeps no scope.
+- A token whose **target user** no longer exists is refused with `401`. A target user who is only
+  **demoted** keeps the delegated `scopes`, because they stand on the issuer's permissions, not on
+  the user's role.
 - The check is **fail-closed**: a malformed `scopes` claim, or one containing only unknown strings,
   resolves to an empty set and denies all permission-gated access.
 - **Role-gated** routes (`authenticateWithRole`) still use the target user's role. For example
@@ -347,6 +357,11 @@ do**:
   is an admin.
 - Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `scopes` claim and are
   unaffected — they resolve permissions from the full role→permission map as before.
+
+<Callout type="warn">
+  When you demote or remove a user, revoke the tokens minted for them. Removing
+  the user stops their tokens on its own; a demotion does not.
+</Callout>
 
 ### Instance scoping (`apiUrl`)
 
@@ -383,8 +398,16 @@ Revoke a device token before it expires. **Admin only**. The body is the `jti` t
 { "jti": "3f2b1c9e-8a47-4d5e-9b61-0c2d4e6f8a10" }
 ```
 
-The token is refused from the next request on. The call is idempotent, and since issued tokens are
-not recorded an unknown `jti` answers the same as a known one: `{ "revoked": true, "jti": "…" }`.
+The token is refused from its next REST request on. The call is idempotent, and since issued tokens
+are not recorded an unknown `jti` answers the same as a known one: `{ "revoked": true, "jti": "…" }`.
+The id is matched in lowercase, as minted, so an id typed in uppercase revokes the same token.
+
+- **Open event streams outlive a revocation.** `GET /api/events` authenticates only when the stream
+  connects, so a stream opened with the token keeps receiving events until it reconnects — the
+  server recycles each stream after about 290 seconds — and is refused then.
+- **`503` is not `401`.** A request carrying a device token answers `503` when the instance
+  endpoint, the account roles or the revocation cannot be read. The token is still valid: retry
+  instead of asking for a new one.
 
 <Callout type="warn">
   Grant only the scopes the device needs and prefer the shortest workable
