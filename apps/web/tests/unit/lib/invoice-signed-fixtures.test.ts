@@ -36,6 +36,8 @@ const ZERO_AMOUNT =
 // sign; the same signature with its high-S form; a recovery id of 4.
 const NO_EXPIRY =
   'lnbc210000p1p5n8s6qpp5424242424242424242424242424242424242424242424242424qsp5hwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwasdqvve5hsar4wfjs459ylllw9xdw3u70cn45vmud9k6zg8e7r9p8axms2p50g7q74d08zacqkls53yrqlusx6v0a875cz5dmjfr6jvpyvugwr02av6pllnspmajs4d'
+const NO_PAYMENT_HASH =
+  'lnbc210000p1p5n8s6qsp5hwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwasdqvve5hsar4wfjsxqzjcef98srxkg8ca9pck7w925xhj9nzre8htl4uf244j7vtq8306k2p3de0vvk9kh3hd4r6yadgdpxcdhdh42t9845pqssfnsusu6zcvh9sq76xtuq'
 const WRONG_PAYEE =
   'lnbc210000p1p5n8s6qpp5424242424242424242424242424242424242424242424242424qsp5hwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwamhwasdqvve5hsar4wfjsnp4qgg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zxqzjcd3skhmkrz0aprxdyxju5t0lrzrrpcmghmelvcd6hadhz2cgczn2rm9tkye24twnzg5v8ppaqxgq7509egc6qv6gy9lsrcypjz9ug38sq9tptjy'
 const HIGH_S =
@@ -99,6 +101,12 @@ describe('parseExactPaymentInvoice on fixed invoices', () => {
   it('refuses an invoice without an expiry field', () => {
     expect(() => parseExactPaymentInvoice(NO_EXPIRY)).toThrow(
       'Lightning invoice expiry is missing or invalid'
+    )
+  })
+
+  it('refuses a correctly signed invoice that carries no payment hash', () => {
+    expect(() => parseExactPaymentInvoice(NO_PAYMENT_HASH)).toThrow(
+      'Lightning invoice payment hash is missing or invalid'
     )
   })
 
