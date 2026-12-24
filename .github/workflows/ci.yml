@@ -29,6 +29,10 @@ jobs:
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run lint
+      # Whole tree, same scope as `pnpm format`. Fix: run `pnpm format` (twice
+      # if it still reports files — long member chains settle on the second
+      # pass). .prettierignore lists the generated and vendored files.
+      - run: pnpm format:check
 
   typecheck:
     name: Type Check
