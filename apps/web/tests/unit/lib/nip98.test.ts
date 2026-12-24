@@ -347,15 +347,12 @@ describe('validateNip98', () => {
       '10.0.0.5:2288',
       '172.20.0.3:2288',
       'localhost:2288'
-    ])(
-      'accepts a token signed for %s when enabled',
-      async host => {
-        vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
-        await expect(
-          signInAt(`http://${host}/api/jwt`, host)
-        ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
-      }
-    )
+    ])('accepts a token signed for %s when enabled', async host => {
+      vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
+      await expect(
+        signInAt(`http://${host}/api/jwt`, host)
+      ).resolves.toMatchObject({ pubkey: 'a'.repeat(64) })
+    })
 
     it('still accepts the configured endpoint when enabled', async () => {
       vi.stubEnv('NIP98_ALLOW_LAN_ORIGINS', 'true')
