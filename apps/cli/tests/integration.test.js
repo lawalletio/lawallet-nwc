@@ -583,7 +583,9 @@ test('CLI install refuses a public URL it could not write to .env as it is', asy
     const install = await runProcess(
       process.execPath,
       [cliEntry, 'install', '--yes', '--public-url', url],
-      { cwd: tempRoot, allowFailure: true }
+      // No git, docker or pnpm to find: if the check is ever missing, this must
+      // not turn into a real install.
+      { cwd: tempRoot, allowFailure: true, env: { PATH: tempRoot } }
     )
     assert.notEqual(install.code, 0, url)
     assert.match(install.stderr + install.stdout, message)
