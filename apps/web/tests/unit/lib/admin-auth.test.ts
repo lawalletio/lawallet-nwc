@@ -7,28 +7,29 @@ vi.mock('@/lib/nip98', () => ({
   validateNip98: vi.fn()
 }))
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
+// Account resolution (lib/auth/account) is one raw lookup: the linked
+// identity first, `User.pubkey` as the fallback. It is answered from these two
+// stubs, and the tests mock only the User fallback.
+vi.mock('@/lib/prisma', async () => {
+  const { accountLookupFrom } = await import('@/tests/helpers/account-lookup')
+  const prisma = {
     user: {
       findUnique: vi.fn()
     },
-    // Account resolution (lib/auth/account) checks NostrIdentity first and
-    // falls back to User.pubkey — the tests mock only the User fallback.
     nostrIdentity: {
       findUnique: vi.fn()
     }
   }
-}))
+  return {
+    prisma: { ...prisma, $queryRaw: vi.fn(accountLookupFrom(prisma)) }
+  }
+})
 
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
 
-import {
-  validateNip98Auth,
-  validateRoleAuth,
-  validateAdminAuth
-} from '@/lib/admin-auth'
+import { validateNip98Auth, validateRoleAuth } from '@/lib/admin-auth'
 import { validateNip98 } from '@/lib/nip98'
 import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
@@ -118,21 +119,5 @@ describe('validateRoleAuth', () => {
     await expect(validateRoleAuth(mockRequest(), Role.VIEWER)).rejects.toThrow(
       AuthorizationError
     )
-  })
-})
-
-describe('validateAdminAuth', () => {
-  it('delegates to validateRoleAuth with ADMIN', async () => {
-    vi.mocked(validateNip98).mockResolvedValue({
-      pubkey: PUBKEY,
-      event: {} as any
-    })
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
-      role: 'ADMIN'
-    } as any)
-    vi.mocked(getSettings).mockResolvedValue({})
-
-    const result = await validateAdminAuth(mockRequest())
-    expect(result).toBe(PUBKEY)
   })
 })

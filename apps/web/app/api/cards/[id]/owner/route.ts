@@ -15,6 +15,7 @@ import {
 } from '@/lib/wallet/primary-wallet'
 import { logger } from '@/lib/logger'
 import { recordWalletBalance } from '@/lib/wallet/last-balance'
+import { TIMED_OUT, waitAtMost } from '@/lib/wallet/payment-outcome'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -33,19 +34,19 @@ async function readPrimaryBalance(userId: string): Promise<number | null> {
     return null
   }
 
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const { driver, config } = driverForWallet({
       id: wallet.id,
       type: wallet.type,
       config: wallet.config
     })
-    const timeout = new Promise<null>(resolve => {
-      timer = setTimeout(() => resolve(null), BALANCE_TIMEOUT_MS)
-    })
-    const result = await Promise.race([driver.getBalance(config), timeout])
-    if (result) await recordWalletBalance(wallet.id, result.balanceSats)
-    return result?.balanceSats ?? null
+    const result = await waitAtMost(
+      driver.getBalance(config),
+      BALANCE_TIMEOUT_MS
+    )
+    if (result === TIMED_OUT) return null
+    await recordWalletBalance(wallet.id, result.balanceSats)
+    return result.balanceSats
   } catch (err) {
     // Relay down, revoked NWC grant, corrupt config: the operator sees
     // "balance unavailable", never an error screen.
@@ -54,8 +55,6 @@ async function readPrimaryBalance(userId: string): Promise<number | null> {
       'Card owner balance unavailable'
     )
     return null
-  } finally {
-    clearTimeout(timer)
   }
 }
 

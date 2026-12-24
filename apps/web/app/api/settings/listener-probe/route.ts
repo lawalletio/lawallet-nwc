@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { getListenerConfig } from '@/lib/listener-config'
 import {
   listenerProbeRequestSchema,
@@ -26,7 +27,7 @@ import { checkRequestLimits } from '@/lib/middleware/request-limits'
 export const POST = withErrorHandling(async (request: NextRequest) => {
   // Before authentication: verifying a signed request reads the whole body.
   await checkRequestLimits(request, 'json')
-  await authenticateSettingsWriteRequest(request)
+  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
 
   const body = await validateBody(request, listenerProbeRequestSchema)
 
