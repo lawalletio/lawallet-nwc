@@ -1,4 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/public-url', () => ({
+  resolvePublicEndpoint: async () => ({
+    host: 'this-instance.example',
+    url: 'https://this-instance.example'
+  }),
+  resolveApiUrl: async () => 'https://this-instance.example',
+  resolveAddressDomain: async () => 'this-instance.example'
+}))
+
 import {
   createPinnedLookup,
   fetchDestinationMetadata,
