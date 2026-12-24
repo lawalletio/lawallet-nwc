@@ -28,7 +28,7 @@ There is no separate proxy service. The code is part of the web app:
 | Enable LNCurl                    | `lncurl_enabled`       | Shows "Create an LNCurl wallet" when a member connects a wallet. Turning it off also clears the two below |
 | Server                           | `lncurl_server_url`    | The LNCurl server to mint from. Default `https://lncurl.lol/`                                             |
 | Autocreate wallet on new account | `lncurl_auto_create`   | Every new account gets an LNCurl wallet at signup. If the mint fails, the signup fails                    |
-| Recreate when a wallet dies      | `lncurl_auto_recreate` | A destroyed LNCurl wallet is replaced on the next incoming payment                                        |
+| Recreate when a wallet dies      | `lncurl_auto_recreate` | A destroyed LNCurl wallet is replaced on the next incoming payment, or when its member next opens the app |
 
 ## When a wallet is created
 
@@ -39,15 +39,21 @@ There is no separate proxy service. The code is part of the web app:
   wallet and has none, the LNURL-pay callback mints one first. If its LNCurl
   wallet is dead, the callback replaces it only when "Recreate when a wallet
   dies" is on. The metadata request alone never mints a wallet. Addresses that
-  are disabled or that redirect to another address are left alone, and so is a
-  wallet from any other provider.
+  redirect to another address are left alone, and so is a wallet from any
+  other provider. A disabled address is left alone too, unless it is disabled
+  only because its courtesy wallet died (see below).
+- **When the member opens the app**: a dead LNCurl wallet is replaced then as
+  well, under the same "Recreate when a wallet dies" setting.
 
 ## When a wallet dies
 
 The [NWC listener](/docs/architecture/nwc-listener) notices an LNCurl wallet
 that stops answering while its relays are up and reports it. The web app marks
-the wallet `DEAD` and, with `lncurl_auto_recreate` on, replaces it on the next
-payment.
+the wallet `DEAD` and unlinks the primary address it served, which leaves
+that address disabled. With `lncurl_auto_recreate` on, and no other active
+wallet on the account, a replacement is minted and the address linked to it
+on the next incoming payment or the next time the member opens the app,
+whichever comes first.
 
 A wallet whose last known balance, plus what it received since, is above 5
 sats is never archived or replaced automatically.

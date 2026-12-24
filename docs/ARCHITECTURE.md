@@ -5,9 +5,13 @@ backs it; paths are relative to the repository root. If the code and this
 document disagree, the code is right and this document needs a fix.
 
 LaWallet NWC gives a community Lightning addresses, wallets, BoltCards and a
-Nostr identity on its own domain. It holds no funds: payments go through
-wallets the users or the operator connect over Nostr Wallet Connect (NWC,
-NIP-47).
+Nostr identity on its own domain. Payments go through wallets the users or the
+operator connect over Nostr Wallet Connect (NWC, NIP-47); the instance has no
+Lightning node and no balance of its own. It is not without custody, though.
+The server stores those NWC connection strings, which can spend from the
+wallets, and the Nostr keys of accounts created by email login. In
+`PROXY_ALIAS` mode sats also sit in the operator's wallet from the moment they
+are received until they are forwarded.
 
 ## System overview
 
@@ -132,13 +136,13 @@ the account's primary key.
 
 ### Credentials the API accepts
 
-| Credential         | Header                             | Verified by                                          | Accepted on                            |
-| ------------------ | ---------------------------------- | ---------------------------------------------------- | -------------------------------------- |
-| NIP-98 event       | `Authorization: Nostr <base64>`    | `lib/nip98.ts`                                       | Every authenticated route              |
-| Session JWT        | `Authorization: Bearer <jwt>`      | `lib/jwt.ts`, `lib/auth/unified-auth.ts`             | Every authenticated route              |
-| Device token       | `Authorization: Bearer <jwt>`      | `lib/auth/unified-auth.ts`                           | Permission-gated routes only           |
-| OAuth access token | `Authorization: Bearer lwat_…`     | `lib/oauth/access-token.ts`                          | `/api/mcp` only                        |
-| Listener HMAC      | `x-lawallet-signature` + timestamp | `lib/proxy/internal-auth.ts`, `app/api/webhooks/nwc` | `/api/webhooks/nwc`, `/api/internal/*` |
+| Credential         | Header                             | Verified by                                          | Accepted on                                                                                              |
+| ------------------ | ---------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| NIP-98 event       | `Authorization: Nostr <base64>`    | `lib/nip98.ts`                                       | Every authenticated route                                                                                |
+| Session JWT        | `Authorization: Bearer <jwt>`      | `lib/jwt.ts`, `lib/auth/unified-auth.ts`             | Authenticated routes, except the two that take NIP-98 only: `POST /api/jwt` and `POST /api/admin/assign` |
+| Device token       | `Authorization: Bearer <jwt>`      | `lib/auth/unified-auth.ts`                           | Permission-gated routes only                                                                             |
+| OAuth access token | `Authorization: Bearer lwat_…`     | `lib/oauth/access-token.ts`                          | `/api/mcp` only                                                                                          |
+| Listener HMAC      | `x-lawallet-signature` + timestamp | `lib/proxy/internal-auth.ts`, `app/api/webhooks/nwc` | `/api/webhooks/nwc`, `/api/internal/*`                                                                   |
 
 `authenticate()` in `lib/auth/unified-auth.ts` picks NIP-98 or JWT from the
 header scheme. Routes use `authenticate()`, `authenticateWithRole()` or
@@ -159,7 +163,8 @@ header scheme. Routes use `authenticate()`, `authenticateWithRole()` or
   refused unless `apiUrl` matches this instance's `endpoint` setting. Its
   `scopes` replace the role's permission map. `authenticateWithRole()` always
   refuses a device token, and `authenticate()` refuses it unless the route
-  passes `allowDeviceToken`. It cannot be revoked before it expires.
+  passes `allowDeviceToken`. It expires on its own; there is no revocation
+  list.
 - **Other JWT kinds** signed with the same secret (`link-challenge`,
   `merge-ticket` in `lib/account/proof.ts`) are single-purpose and are
   rejected as API credentials.
@@ -303,7 +308,14 @@ The `CUSTOM_NWC` 404 has one exception: with `lncurl_enabled` and one of
 `lncurl_auto_create` / `lncurl_auto_recreate` on, the callback mints a
 courtesy wallet for an address that has none, and replaces a `DEAD` LNCurl
 wallet when `lncurl_auto_recreate` is on (`lncurlHealTarget()`, see
-[Courtesy wallets](#courtesy-wallets)). `IDLE` addresses are never healed.
+[Courtesy wallets](#courtesy-wallets)). An address its holder disabled
+(`IDLE`) is left alone, with one exception: when a courtesy wallet dies, the
+primary address it served is unlinked to `IDLE`
+(`clearPrimaryWalletLinkToWallet()`, `lib/wallet/primary-wallet.ts`). With
+`lncurl_auto_recreate` on and no other active wallet on the account, that
+address is given a new courtesy wallet, by the callback or the next time the
+member opens the app (`reviveDeadCourtesyWallet()`, called from the callback
+and from `GET /api/users/me`).
 
 `GET /api/lud16/[username]/verify/[paymentHash]` is the LUD-21 verifier.
 `PROXY_ALIAS` is described in `docs/services/LUD16-PROXY.md`. Owner-configured

@@ -67,8 +67,8 @@ PW_ALL_BROWSERS=1 pnpm e2e    # also Firefox and WebKit; the default is Chromium
 
 ## Coverage
 
-The web suite enforces global thresholds in `apps/web/vitest.config.ts`: 60%
-statements, 70% branches, 70% functions, 60% lines, measured over
+The web suite enforces global thresholds, set under `coverage.thresholds` in
+`apps/web/vitest.config.ts` (read the numbers there), measured over
 `app/api/**`, `lib/**` and `hooks/**` (browser-only code under `lib/client/**`
 is excluded).
 

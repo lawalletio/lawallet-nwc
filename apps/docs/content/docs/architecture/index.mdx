@@ -18,9 +18,15 @@ An instance is two processes and one database.
 | [NWC listener](/docs/architecture/nwc-listener)   | No       | Keeps Nostr relay connections open, forwards payment notifications to the web app, runs the periodic jobs |
 | PostgreSQL                                        | Yes      | Shared by both. The web app owns the schema; the listener keeps its own tables in a `listener` schema     |
 
-LaWallet NWC holds no funds. Payments go through wallets that users or the
-operator connect over Nostr Wallet Connect (NIP-47). Wallets the instance
-creates on request come from [LNCurl](/docs/architecture/nwc-proxy).
+LaWallet NWC has no Lightning node and no balance of its own. Payments go
+through wallets that users or the operator connect over Nostr Wallet Connect
+(NIP-47). Wallets the instance creates on request come from
+[LNCurl](/docs/architecture/nwc-proxy).
+
+That is not the same as holding nothing. The server stores those NWC
+connection strings, which can spend from the wallets, and the Nostr keys of
+accounts created by email login. For a Lightning
+address in `PROXY_ALIAS` mode, sats also sit in the operator's wallet from the moment they are received until they are forwarded.
 
 ## How they talk
 

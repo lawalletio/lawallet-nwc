@@ -270,14 +270,21 @@ CARD_PAYMENT_TEST_DATABASE_URL='postgresql://USER:PASSWORD@HOST:PORT/lawallet_e2
   npx vitest run tests/database/withdraw-links.postgres.test.ts
 ```
 
-To run the whole tier, give both variables and run one file at a time: the files share the database, and two of them rewrite the same singleton row.
+To run the whole tier, give it a throwaway database whose name ends in `_test` or `_e2e` and run one file at a time: the files share the database, and two of them rewrite the same singleton row.
 
 ```bash
 # from apps/web
-CARD_PAYMENT_TEST_DATABASE_URL='postgresql://USER:PASSWORD@HOST:PORT/lawallet_e2e' \
-NWC_VAULT_TEST_DATABASE_URL='postgresql://USER:PASSWORD@HOST:PORT/lawallet_e2e' \
-  npx vitest run tests/database --no-file-parallelism
+export DATABASE_URL='postgresql://USER:PASSWORD@HOST:PORT/lawallet_test'
+export CARD_PAYMENT_TEST_DATABASE_URL=$DATABASE_URL
+export NWC_VAULT_TEST_DATABASE_URL=$DATABASE_URL
+export NWC_VAULT_SECRET='ci-nwc-vault-secret-minimum-32-characters'
+export JWT_SECRET='ci-build-secret-minimum-32-characters-long'
+
+E2E_DATABASE_URL=$DATABASE_URL npx prisma migrate deploy
+npx vitest run tests/database --no-file-parallelism
 ```
+
+All five variables are needed. The two `*_TEST_DATABASE_URL` variables switch the files on. `DATABASE_URL` is what the route handlers under test connect with: two files call real handlers, and without it they fail to connect. `NWC_VAULT_SECRET` is the key the vault test encrypts with, and `JWT_SECRET` is required by the app config; any value of 32 characters or more works for either. Keep the `E2E_DATABASE_URL=` prefix on the migrate step: `prisma.config.ts` loads the checkout's env files over the environment, so a bare `prisma migrate deploy` migrates your dev database and leaves the throwaway one empty. `apps/web/tests/database/README.md` has the same recipe.
 
 In CI this tier has its own job, `Test (Postgres)`: it starts a PostgreSQL service with a database named `lawallet_test`, applies the migrations, runs the folder as above, and fails if any test was skipped. The plain `Test` job does not set the variables, so the tier is skipped there.
 
@@ -414,14 +421,7 @@ const admin = createAdminUserFixture({ pubkey: 'a'.repeat(64) })
 
 ## Coverage requirements
 
-The Vitest config enforces global thresholds:
-
-| Metric     | Threshold |
-| ---------- | --------- |
-| Statements | 60%       |
-| Branches   | 70%       |
-| Functions  | 70%       |
-| Lines      | 60%       |
+The Vitest config enforces global thresholds for statements, branches, functions and lines. The numbers are under `coverage.thresholds` in `apps/web/vitest.config.ts`; read them there.
 
 Coverage is computed over `app/api/**`, `lib/**`, and `hooks/**`. The following are excluded by design: `tests/`, `mocks/`, `**/*.config.*`, `**/types/**`, `prisma/`, and `lib/client/**` (the latter is browser code that requires a real DOM and component-level testing — covered separately as the component test suite grows).
 
@@ -491,7 +491,7 @@ Two workflows run on every pull request and on every push to `main`.
 
 | Job             | Command                                           | Notes                                                                    |
 | --------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Lint            | `pnpm turbo run lint`                             |                                                                          |
+| Lint            | `pnpm turbo run lint`, then `pnpm format:check`   | ESLint, and Prettier over the whole tree                                 |
 | Type Check      | `pnpm turbo run typecheck`                        |                                                                          |
 | Test            | `pnpm turbo run test:coverage`                    | Enforces the coverage thresholds; uploads `lcov.info` to Codecov         |
 | Test (Postgres) | `vitest run tests/database --no-file-parallelism` | The Postgres tier against a service container; fails on any skipped test |
@@ -501,6 +501,8 @@ Two workflows run on every pull request and on every push to `main`.
 The Codecov upload needs the `CODECOV_TOKEN` repository secret.
 
 `.github/workflows/e2e.yml` runs the Playwright suite on Chromium against a PostgreSQL service container and uploads the HTML report, plus a separate job that runs the benchmarks for reference. See [TESTING-E2E.md](./TESTING-E2E.md).
+
+A pull request into `main` that changes nothing but documentation skips the jobs that only exercise code. "Skipped" on Test, Test (Postgres), Build, Playwright and Benchmarks is expected only when the `Changes / Classify` job printed `code=false`; in any other case a skipped job is a problem.
 
 Before opening a PR, from the repo root:
 
