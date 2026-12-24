@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
+import { validateQuery } from '@/lib/validation/middleware'
+import { listPageQuerySchema } from '@/lib/validation/schemas'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -14,12 +16,36 @@ export const revalidate = 0
  * identity fields plus a summary of the user's primary lightning address
  * and total address count, so the /admin/users table can render without
  * a second per-row fetch.
+ *
+ * Without `limit` the whole list comes back as an array (the original
+ * contract, kept for existing clients). With `limit` it is one keyset page,
+ * `{ items, nextCursor }`; `q` searches pubkey and primary address.
  */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticateWithPermission(request, Permission.USERS_READ)
 
+  const { limit, cursor, q } = validateQuery(request.url, listPageQuerySchema)
+
   const users = await prisma.user.findMany({
-    orderBy: { createdAt: 'desc' },
+    where: q
+      ? {
+          OR: [
+            { pubkey: { contains: q, mode: 'insensitive' } },
+            {
+              lightningAddresses: {
+                some: {
+                  isPrimary: true,
+                  username: { contains: q, mode: 'insensitive' }
+                }
+              }
+            }
+          ]
+        }
+      : undefined,
+    // `id` breaks ties so a page boundary never repeats or skips a row.
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    ...(limit ? { take: limit + 1 } : {}),
+    ...(limit && cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     select: {
       id: true,
       pubkey: true,
@@ -50,5 +76,11 @@ export const GET = withErrorHandling(async (request: Request) => {
     hasNwc: user._count.remoteWallets > 0
   }))
 
-  return NextResponse.json(transformed)
+  if (!limit) return NextResponse.json(transformed)
+
+  const items = transformed.slice(0, limit)
+  return NextResponse.json({
+    items,
+    nextCursor: transformed.length > limit ? items[items.length - 1].id : null
+  })
 })

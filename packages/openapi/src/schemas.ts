@@ -12,6 +12,7 @@ import {
   accountSummaryResponseSchema,
   cardScanCallbackQuerySchema,
   cardListQuerySchema,
+  listPageQuerySchema,
   cardRecoverySettingSchema,
   cardBalanceSharingSettingSchema,
   claimActivationTokenSchema,
@@ -121,6 +122,7 @@ export const schemas = {
     })
   ),
   CardListQuery: registry.register('CardListQuery', cardListQuerySchema),
+  ListPageQuery: registry.register('ListPageQuery', listPageQuerySchema),
   ScanCardQuery: registry.register('ScanCardQuery', scanCardQuerySchema),
   PayActionQuery: registry.register('PayActionQuery', payActionQuerySchema),
   CardScanCallbackQuery: registry.register(

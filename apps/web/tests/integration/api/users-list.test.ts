@@ -82,4 +82,103 @@ describe('GET /api/users', () => {
       }
     ])
   })
+
+  function row(id: string) {
+    return {
+      id,
+      pubkey: `pk-${id}`,
+      role: 'USER',
+      createdAt: new Date('2026-01-02T03:04:05.000Z'),
+      lightningAddresses: [],
+      _count: { lightningAddresses: 0, remoteWallets: 0 }
+    }
+  }
+
+  it('answers the whole list, unbounded, when no limit is sent', async () => {
+    vi.mocked(prismaMock.user.findMany).mockResolvedValue([
+      row('u1'),
+      row('u2')
+    ] as any)
+
+    const body = await assertResponse(
+      await GET(createNextRequest('/api/users')),
+      200
+    )
+
+    const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
+    expect(args.take).toBeUndefined()
+    expect(args.cursor).toBeUndefined()
+    expect(args.where).toBeUndefined()
+    expect(body.map((u: { id: string }) => u.id)).toEqual(['u1', 'u2'])
+  })
+
+  it('answers one page and the cursor of the next when a limit is sent', async () => {
+    // One row more than asked for: the proof that another page exists.
+    vi.mocked(prismaMock.user.findMany).mockResolvedValue([
+      row('u1'),
+      row('u2'),
+      row('u3')
+    ] as any)
+
+    const body = await assertResponse(
+      await GET(createNextRequest('/api/users?limit=2')),
+      200
+    )
+
+    const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
+    expect(args.take).toBe(3)
+    expect(args.cursor).toBeUndefined()
+    expect(args.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }])
+    expect(body.items.map((u: { id: string }) => u.id)).toEqual(['u1', 'u2'])
+    expect(body.nextCursor).toBe('u2')
+  })
+
+  it('continues after the cursor and ends with a null cursor', async () => {
+    vi.mocked(prismaMock.user.findMany).mockResolvedValue([row('u3')] as any)
+
+    const body = await assertResponse(
+      await GET(createNextRequest('/api/users?limit=2&cursor=u2')),
+      200
+    )
+
+    const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
+    expect(args.cursor).toEqual({ id: 'u2' })
+    expect(args.skip).toBe(1)
+    expect(body).toEqual({
+      items: [expect.objectContaining({ id: 'u3' })],
+      nextCursor: null
+    })
+  })
+
+  it('searches pubkey and primary address on the server', async () => {
+    vi.mocked(prismaMock.user.findMany).mockResolvedValue([] as any)
+
+    await assertResponse(
+      await GET(createNextRequest('/api/users?limit=10&q=%20Ali%20')),
+      200
+    )
+
+    const args = vi.mocked(prismaMock.user.findMany).mock.calls[0][0] as any
+    expect(args.where).toEqual({
+      OR: [
+        { pubkey: { contains: 'Ali', mode: 'insensitive' } },
+        {
+          lightningAddresses: {
+            some: {
+              isPrimary: true,
+              username: { contains: 'Ali', mode: 'insensitive' }
+            }
+          }
+        }
+      ]
+    })
+  })
+
+  it.each(['0', '101', 'abc'])('rejects limit=%s', async limit => {
+    await assertResponse(
+      await GET(createNextRequest(`/api/users?limit=${limit}`)),
+      400
+    )
+    expect(prismaMock.user.findMany).not.toHaveBeenCalled()
+  })
 })

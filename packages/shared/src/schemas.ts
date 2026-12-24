@@ -137,6 +137,18 @@ export const createCardSchema = z.object({
   kind: cardKindSchema.optional()
 })
 
+/**
+ * Opt-in keyset paging for the list endpoints that predate it. Without `limit`
+ * they answer the whole list as a bare array, as they always did; with it they
+ * answer `{ items, nextCursor }`, and `cursor` is the previous page's
+ * `nextCursor`. `q` is a case-insensitive search and works either way.
+ */
+export const listPageQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).max(100).optional(),
+  q: z.string().trim().min(1).max(200).optional()
+})
+
 export const cardListQuerySchema = z.object({
   paired: z.enum(['true', 'false']).optional(),
   used: z.enum(['true', 'false']).optional()

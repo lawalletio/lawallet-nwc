@@ -189,6 +189,7 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
 
   // Users
   'users.list': READ,
+  'users.counts': READ,
   'users.me': READ,
   'polls.get': READ,
   'polls.respond': WRITE,
