@@ -83,18 +83,20 @@ export default function WithdrawLinksPage() {
           <LinksTable
             links={links}
             onShowQr={id => setShare({ id, initial: null })}
-            pager={
-              <CursorPagination
-                label="links"
-                page={pagination.page}
-                hasNext={!!data?.nextCursor}
-                loading={loading}
-                onPrevious={pagination.previous}
-                onNext={() => pagination.next(data?.nextCursor)}
-              />
-            }
           />
         )}
+
+        {/* Outside the states above so it stays mounted through them: the
+            focused button survives a page load, and Previous is still there
+            when a later page fails. */}
+        <CursorPagination
+          label="links"
+          page={pagination.page}
+          hasNext={!!data?.nextCursor}
+          loading={loading}
+          onPrevious={pagination.previous}
+          onNext={() => pagination.next(data?.nextCursor)}
+        />
       </div>
 
       <WithdrawLinkShareDialog
@@ -128,12 +130,10 @@ function EmptyState() {
 
 function LinksTable({
   links,
-  onShowQr,
-  pager
+  onShowQr
 }: {
   links: WithdrawLinkData[]
   onShowQr: (id: string) => void
-  pager: React.ReactNode
 }) {
   const { data: wallets } = useRemoteWallets()
   const walletNames = useMemo(
@@ -221,7 +221,6 @@ function LinksTable({
           ))}
         </TableBody>
       </Table>
-      {pager}
     </div>
   )
 }

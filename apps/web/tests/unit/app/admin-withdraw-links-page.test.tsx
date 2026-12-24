@@ -9,16 +9,19 @@ const mocks = vi.hoisted(() => ({
   page: (_: PageParams): { items: unknown[]; nextCursor: string | null } => ({
     items: [],
     nextCursor: null
-  })
+  }),
+  /** What the page after the first is doing instead of arriving. */
+  secondPage: null as null | 'loading' | 'error'
 }))
 
 vi.mock('@/lib/client/hooks/use-withdraw-links', () => ({
   useWithdrawLinksPage: (params: PageParams) => {
     mocks.pageCalls.push(params)
+    const stuck = params.cursor ? mocks.secondPage : null
     return {
-      data: mocks.page(params),
-      loading: false,
-      error: null,
+      data: stuck ? null : mocks.page(params),
+      loading: stuck === 'loading',
+      error: stuck === 'error' ? new Error('boom') : null,
       refetch: vi.fn()
     }
   }
@@ -67,6 +70,7 @@ const previous = () =>
 
 beforeEach(() => {
   mocks.pageCalls.length = 0
+  mocks.secondPage = null
   mocks.page = ({ cursor }) =>
     cursor === 'c1'
       ? { items: [link('second-page')], nextCursor: null }
@@ -114,5 +118,34 @@ describe('WithdrawLinksPage', () => {
 
     await user.click(previous())
     expect(shown('first-page')).toBe(true)
+  })
+
+  it('keeps the Next button mounted, disabled, while the next page loads', async () => {
+    mocks.secondPage = 'loading'
+    const user = userEvent.setup()
+    render(<WithdrawLinksPage />)
+    const button = next()
+
+    await user.click(button)
+
+    expect(shown('first-page')).toBe(false)
+    // The same node, not a new one: keyboard focus stays where it was.
+    expect(next()).toBe(button)
+    expect(button).toBeDisabled()
+    expect(previous()).toBeDisabled()
+  })
+
+  it('keeps Previous usable when a later page fails to load', async () => {
+    mocks.secondPage = 'error'
+    const user = userEvent.setup()
+    render(<WithdrawLinksPage />)
+
+    await user.click(next())
+    expect(screen.getByText('Couldn’t load your links')).toBeInTheDocument()
+    expect(previous()).toBeEnabled()
+
+    await user.click(previous())
+    expect(shown('first-page')).toBe(true)
+    expect(screen.queryByText('Couldn’t load your links')).toBeNull()
   })
 })
