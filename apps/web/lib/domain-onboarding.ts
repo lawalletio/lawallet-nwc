@@ -1,4 +1,8 @@
-import { isLocalHost, parseEndpoint } from '@/lib/public-url-utils'
+import {
+  isLocalHost,
+  isValidDomain,
+  parseEndpoint
+} from '@/lib/public-url-utils'
 
 export type ProbeState = 'pass' | 'fail' | 'skip'
 export type PlatformKind =
@@ -82,9 +86,6 @@ export interface RootSample {
 
 export const LNURL_VERIFY_USERNAME = 'lawalletverify'
 
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
-
 const FETCH_TIMEOUT_MS = 5000
 const BODY_LIMIT = 80_000
 
@@ -93,6 +94,7 @@ function cleanHost(value: string): string {
     .trim()
     .replace(/^https?:\/\//i, '')
     .replace(/\/.*$/, '')
+    .trim()
     .toLowerCase()
 }
 
@@ -101,7 +103,7 @@ export function normalizeDomainProbeInput(input: DomainProbeRequest): {
   endpoint: string
 } {
   const domain = cleanHost(input.domain)
-  if (!DOMAIN_PATTERN.test(domain) && !isLocalHost(domain)) {
+  if (!isValidDomain(domain) && !isLocalHost(domain)) {
     throw new Error('Enter a valid domain without protocol')
   }
 

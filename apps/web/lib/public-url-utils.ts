@@ -117,3 +117,15 @@ export function parseEndpoint(
     host: cleaned
   }
 }
+
+const DOMAIN_PATTERN =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
+
+/**
+ * A public DNS name, hostname only: no protocol, no path, no IP. Labels are
+ * 1–63 characters (letters, digits, hyphens; no leading or trailing hyphen),
+ * 253 characters in all, at least one dot and a TLD of two or more letters.
+ */
+export function isValidDomain(value: string): boolean {
+  return DOMAIN_PATTERN.test(value.trim())
+}
