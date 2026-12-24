@@ -16,6 +16,7 @@ import {
   remoteWalletListQuerySchema
 } from '@/lib/validation/schemas'
 import { validateBody, validateQuery } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { resolveNwcModeForCreate } from '@/lib/wallet/nwc-send-capability'
 import { getDriver } from '@/lib/wallet/drivers'
 import { eventBus } from '@/lib/events/event-bus'
@@ -87,6 +88,7 @@ export const GET = withErrorHandling(async (request: Request) => {
  * a primary flag.
  */
 export const POST = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
 
   const auth = await authenticate(request)
   const userId = await resolveUserId(auth.pubkey)

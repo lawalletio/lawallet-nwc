@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createRemoteWalletNotificationSchema } from '@lawallet-nwc/shared'
 import { requireUserId } from '@/lib/auth/account'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import {
   createRemoteWalletNotification,
   listRemoteWalletNotifications
@@ -25,6 +26,7 @@ export const GET = withErrorHandling(
 
 export const POST = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const userId = await requireUserId(request)
     const { id } = validateParams(await params, idParam)
     const body = await validateBody(

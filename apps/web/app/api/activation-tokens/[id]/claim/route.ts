@@ -6,6 +6,7 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { idParam, claimActivationTokenSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import {
   ConflictError,
@@ -88,6 +89,7 @@ async function claimRecovery(
  */
 export const POST = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     await rateLimit(request, RateLimitPresets.sensitive)
 
     const { pubkey } = await authenticate(request)

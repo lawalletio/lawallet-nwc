@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { AuthenticationError } from '@/types/server/errors'
 import { prisma } from '@/lib/prisma'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import {
@@ -33,6 +34,7 @@ export const dynamic = 'force-dynamic'
  *   the requesting account can redeem it (`/api/account/merge/*`).
  */
 export const POST = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
   await rateLimit(request, RateLimitPresets.auth)
   await assertEmailLoginEnabled()
 

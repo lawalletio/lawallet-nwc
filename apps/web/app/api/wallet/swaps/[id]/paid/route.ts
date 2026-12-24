@@ -4,6 +4,7 @@ import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { swapIdParam, swapPaidSchema } from '@/lib/validation/schemas'
 import { markSwapPaid, toSwapDto } from '@/lib/integrations/swaps'
@@ -19,6 +20,7 @@ type Ctx = { params: Promise<{ id: string }> }
  * from "transfer in progress".
  */
 export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
+  await checkRequestLimits(request, 'json')
   const { pubkey } = await authenticate(request)
   const { id } = validateParams(await ctx.params, swapIdParam)
   const { preimage } = await validateBody(request, swapPaidSchema)

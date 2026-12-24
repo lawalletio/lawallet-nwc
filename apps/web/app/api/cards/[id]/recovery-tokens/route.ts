@@ -6,6 +6,7 @@ import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { Permission } from '@/lib/auth/permissions'
 import { idParam, createRecoveryTokenSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import {
   AuthorizationError,
@@ -38,6 +39,7 @@ import { logger } from '@/lib/logger'
  */
 export const POST = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const auth = await authenticateWithPermission(
       request,
       Permission.CARDS_WRITE

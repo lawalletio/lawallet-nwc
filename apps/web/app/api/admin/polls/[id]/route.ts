@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { Role } from '@/lib/auth/permissions'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import {
   idParam,
@@ -48,6 +49,7 @@ export const GET = withErrorHandling(async (request: Request, ctx: Ctx) => {
  * still be fixed.
  */
 export const PATCH = withErrorHandling(async (request: Request, ctx: Ctx) => {
+  await checkRequestLimits(request, 'json')
   await authenticateWithRole(request, Role.ADMIN)
   const { id } = validateParams(await ctx.params, idParam)
   const data = await validateBody(request, updatePollSchema)

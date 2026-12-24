@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { Role } from '@/lib/auth/permissions'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody } from '@/lib/validation/middleware'
 import { createPollSchema } from '@/lib/validation/schemas'
 import { serializePoll } from '@/lib/polls'
@@ -41,6 +42,7 @@ export const GET = withErrorHandling(async (request: Request) => {
 
 /** POST /api/admin/polls — create a poll (DRAFT unless `status` says otherwise). */
 export const POST = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
   await authenticateWithRole(request, Role.ADMIN)
   const data = await validateBody(request, createPollSchema)
 

@@ -11,6 +11,7 @@ import {
   settingsBodySchema
 } from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import {
   authenticateSettingsReadRequest,
   authenticateSettingsWriteRequest
@@ -162,6 +163,7 @@ function emailLoginUsable(settings: Record<string, string>): boolean {
 }
 
 export const POST = withErrorHandling(async (request: NextRequest) => {
+  await checkRequestLimits(request, 'json')
 
   // Validate authentication (JWT or NIP-98)
   const authenticatedPubkey = await authenticateSettingsWriteRequest(request)

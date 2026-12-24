@@ -13,6 +13,7 @@ import {
 } from '@/types/server/errors'
 import { idParam, updateCardSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import {
@@ -131,6 +132,7 @@ export const GET = withErrorHandling(
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const auth = await authenticateWithPermission(
       request,
       Permission.CARDS_WRITE

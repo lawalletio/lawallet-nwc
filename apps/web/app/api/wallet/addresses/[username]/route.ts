@@ -10,6 +10,7 @@ import { authenticate, authHasPermission } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { Permission } from '@/lib/auth/permissions'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import {
   walletAddressUsernameParam,
   updateWalletAddressSchema
@@ -258,6 +259,7 @@ export const PUT = withErrorHandling(
     request: Request,
     { params }: { params: Promise<{ username: string }> }
   ) => {
+    await checkRequestLimits(request, 'json')
     const { pubkey } = await authenticate(request)
     const { username } = validateParams(
       await params,

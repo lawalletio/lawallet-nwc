@@ -12,6 +12,7 @@ import {
 } from '@/types/server/errors'
 import { updateRoleSchema } from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 
 const ROLE_HIERARCHY: Role[] = [
@@ -63,6 +64,7 @@ export const PUT = withErrorHandling(
     request: Request,
     { params }: { params: Promise<{ userId: string }> }
   ) => {
+    await checkRequestLimits(request, 'json')
     const auth = await authenticate(request, { allowDeviceToken: true })
     const { userId } = await params
 

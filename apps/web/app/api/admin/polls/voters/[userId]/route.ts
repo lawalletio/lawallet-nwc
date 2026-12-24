@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { Role } from '@/lib/auth/permissions'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import {
   dismissPollVoterSchema,
@@ -19,6 +20,7 @@ export const revalidate = 0
  */
 export const PATCH = withErrorHandling(
   async (request: Request, ctx: { params: Promise<{ userId: string }> }) => {
+    await checkRequestLimits(request, 'json')
     await authenticateWithRole(request, Role.ADMIN)
     const { userId } = validateParams(await ctx.params, pollVoterParam)
     const { dismissed } = await validateBody(request, dismissPollVoterSchema)

@@ -7,6 +7,7 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { requireUserAddressRegistration } from '@/lib/auth/paid-registration-guard'
 import { validateBody } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { createInvoiceSchema } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
 import {
@@ -26,6 +27,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 export const POST = withErrorHandling(async (request: NextRequest) => {
+  await checkRequestLimits(request, 'json')
   const { pubkey, role } = await authenticate(request)
   // Each call mints an invoice on the operator's address.
   await rateLimit(request, RateLimitPresets.lnurlProbe)

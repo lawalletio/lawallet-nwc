@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { prisma } from '@/lib/prisma'
 import { resolveApiUrl } from '@/lib/public-url'
 import { validateBody } from '@/lib/validation/middleware'
@@ -34,6 +35,7 @@ export const GET = withErrorHandling(async (request: Request) => {
  * caller's wallets. Moves no funds; returns the link with its share URLs.
  */
 export const POST = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
   const userId = await requireAccountId(request)
   const input = await validateBody(request, createWithdrawLinkSchema)
   const link = await createWithdrawLink(

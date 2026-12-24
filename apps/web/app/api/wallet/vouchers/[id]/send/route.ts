@@ -12,6 +12,7 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { sendVoucherSchema, voucherIdParam } from '@/lib/validation/schemas'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { eventBus } from '@/lib/events/event-bus'
 import { toVoucherDto, voucherSelect } from '@/lib/vouchers/dto'
@@ -40,6 +41,7 @@ export const revalidate = 0
  */
 export const POST = withErrorHandling(
   async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const { pubkey } = await authenticate(request)
     const { id } = validateParams(await ctx.params, voucherIdParam)
     await rateLimit(request, {

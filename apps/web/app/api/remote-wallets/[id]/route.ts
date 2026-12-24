@@ -15,6 +15,7 @@ import {
 } from '@/types/server/errors'
 import { idParam, updateRemoteWalletSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { eventBus } from '@/lib/events/event-bus'
 import {
   bindPrimaryAddressToWallet,
@@ -69,6 +70,7 @@ export const GET = withErrorHandling(
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
 
     const userId = await requireUserId(request)
 

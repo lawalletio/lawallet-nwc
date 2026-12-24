@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { Prisma } from '@/lib/generated/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { requireUserId } from '@/lib/auth/account'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import {
   pollResponseBodySchema,
@@ -27,6 +28,7 @@ const pollLocked = () =>
  */
 export const PUT = withErrorHandling(
   async (request: Request, context: { params: Promise<{ slug: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const userId = await requireUserId(request)
     const { slug } = validateParams(await context.params, pollSlugParam)
     const body = await validateBody(request, pollResponseBodySchema)

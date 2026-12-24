@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { requireUserId } from '@/lib/auth/account'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { cardRecoverySettingSchema } from '@/lib/validation/schemas'
@@ -14,6 +15,7 @@ export const dynamic = 'force-dynamic'
  * RECOVER QR for the caller's cards.
  */
 export const PUT = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
   await rateLimit(request, RateLimitPresets.auth)
   const userId = await requireUserId(request)
   const { enabled } = await validateBody(request, cardRecoverySettingSchema)

@@ -4,6 +4,7 @@ import { NotFoundError } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { prisma } from '@/lib/prisma'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import {
@@ -50,6 +51,7 @@ export const PATCH = withErrorHandling(
     request: Request,
     context: { params: Promise<{ pubkey: string }> }
   ) => {
+    await checkRequestLimits(request, 'json')
     const { auth, account, identity } = await requireOwnIdentity(
       request,
       await context.params

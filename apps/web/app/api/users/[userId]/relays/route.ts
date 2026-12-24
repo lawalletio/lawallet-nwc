@@ -6,6 +6,7 @@ import { resolveAccountByPubkey, resolveAccountId } from '@/lib/auth/account'
 import { AuthorizationError } from '@/types/server/errors'
 import { updateUserRelaysSchema } from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 
@@ -37,6 +38,7 @@ export const PUT = withErrorHandling(
     request: Request,
     { params }: { params: Promise<{ userId: string }> }
   ) => {
+    await checkRequestLimits(request, 'json')
     const auth = await authenticate(request)
     const { userId } = await params
 

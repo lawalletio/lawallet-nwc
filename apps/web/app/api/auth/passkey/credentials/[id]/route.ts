@@ -9,6 +9,7 @@ import {
   updatePasskeyCredentialSchema
 } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { toCredentialSummary } from '@/lib/auth/passkey'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -49,6 +50,7 @@ async function resolveOwnedCredential(
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const auth = await authenticate(request)
 
     const { userId, credential } = await resolveOwnedCredential(

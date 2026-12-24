@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { idParam, oauthGrantUpdateSchema } from '@/lib/validation/schemas'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { resolveAccountId } from '@/lib/auth/account'
 import { NotFoundError } from '@/types/server/errors'
 import {
@@ -35,6 +36,7 @@ export const DELETE = withErrorHandling(
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const auth = await authenticateSession(request)
     const { id } = validateParams(await params, idParam)
     const body = await validateBody(request, oauthGrantUpdateSchema)

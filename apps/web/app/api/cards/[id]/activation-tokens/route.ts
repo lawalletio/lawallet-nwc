@@ -6,6 +6,7 @@ import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { Permission } from '@/lib/auth/permissions'
 import { idParam, createActivationTokenSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import {
   ConflictError,
@@ -32,6 +33,7 @@ import { ActivityEvent, logActivity } from '@/lib/activity-log'
  */
 export const POST = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
+    await checkRequestLimits(request, 'json')
     const auth = await authenticateWithPermission(
       request,
       Permission.CARDS_WRITE

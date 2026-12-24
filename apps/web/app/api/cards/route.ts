@@ -7,6 +7,7 @@ import { withErrorHandling } from '@/types/server/error-handler'
 import { ConflictError } from '@/types/server/errors'
 import { createCardSchema, cardListQuerySchema } from '@/lib/validation/schemas'
 import { validateBody, validateQuery } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { eventBus } from '@/lib/events/event-bus'
@@ -139,6 +140,7 @@ export const GET = withErrorHandling(async (request: Request) => {
 })
 
 export const POST = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
   await authenticateWithPermission(request, Permission.CARDS_WRITE)
 
   const { id, designId, kind } = await validateBody(request, createCardSchema)

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticate } from '@/lib/auth/unified-auth'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { probeAliasAddressSchema } from '@/lib/validation/schemas'
@@ -16,6 +17,7 @@ export const revalidate = 0
  * with incomplete browser CORS headers can still be checked reliably.
  */
 export const POST = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
   await authenticate(request)
   // Each probe mints a real invoice on the target's wallet.
   await rateLimit(request, RateLimitPresets.lnurlProbe)

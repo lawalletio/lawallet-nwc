@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import {
@@ -15,6 +16,7 @@ import { sendEmail } from '@/lib/email/send'
  * with an ok/error shape — delivery outcomes are results, not server errors.
  */
 export const POST = withErrorHandling(async (request: NextRequest) => {
+  await checkRequestLimits(request, 'json')
   await authenticateSettingsWriteRequest(request)
   await rateLimit(request, RateLimitPresets.sensitive)
 

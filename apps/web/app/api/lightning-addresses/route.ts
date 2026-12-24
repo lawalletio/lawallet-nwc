@@ -10,6 +10,7 @@ import { Permission } from '@/lib/auth/permissions'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { createNewUser } from '@/lib/user'
 import { validateBody } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { provisionLightningAddressSchema } from '@/lib/validation/schemas'
 import { createLightningAddressForUser } from '@/lib/wallet/create-address'
 import { deriveEffectiveNwcMode } from '@/lib/wallet/wallet-address-dto'
@@ -106,6 +107,7 @@ export const GET = withErrorHandling(async (request: Request) => {
  * POST /api/wallet/addresses.
  */
 export const POST = withErrorHandling(async (request: Request) => {
+  await checkRequestLimits(request, 'json')
   const auth = await authenticateWithPermission(
     request,
     Permission.ADDRESSES_WRITE
