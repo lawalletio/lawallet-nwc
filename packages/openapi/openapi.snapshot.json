@@ -290,7 +290,7 @@
           "cursor": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100
+            "maxLength": 512
           },
           "q": {
             "type": "string",
@@ -13569,7 +13569,7 @@
         ],
         "summary": "List users.",
         "operationId": "users.list",
-        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. `q` searches the pubkey and the primary lightning address, case-insensitively.",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last row still exists or still matches `q`. A `cursor` without `limit`, or one this list did not issue, is a 400. Users are never reordered, so a walk neither repeats nor skips one; a user created during it is not shown. `q` searches the pubkey and the primary lightning address, case-insensitively and literally (`%` and `_` are not wildcards).",
         "security": [
           {
             "BearerJWT": []
@@ -13593,7 +13593,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 100
+              "maxLength": 512
             },
             "required": false,
             "name": "cursor",
