@@ -221,4 +221,35 @@ describe('AdminAddressesPage all-users paging', () => {
       expect(screen.getByText('No addresses match your search.')).toBeTruthy()
     )
   })
+
+  it('says there are no more addresses on a later page that came back empty', async () => {
+    mocks.page = ({ cursor }) =>
+      cursor === 'alice'
+        ? { items: [], nextCursor: null }
+        : { items: [address('alice')], nextCursor: 'alice' }
+    render(<AdminAddressesPage />)
+    await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+
+    expect(screen.getByText('No more addresses.')).toBeTruthy()
+    expect(screen.queryByText('No Lightning addresses exist yet.')).toBeNull()
+    // The way back stays on screen.
+    expect(screen.getByRole('button', { name: /previous/i })).toBeEnabled()
+  })
+
+  it('keeps Next off until the typed search is the one on screen', async () => {
+    render(<AdminAddressesPage />)
+    await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+    const next = () => screen.getByRole('button', { name: /next/i })
+    expect(next()).toBeEnabled()
+
+    await userEvent.type(screen.getByLabelText('Search addresses'), 'ali')
+
+    // The list and its cursor still belong to the previous search.
+    expect(lastCall().params.q).toBe('')
+    expect(next()).toBeDisabled()
+    await waitFor(() => expect(next()).toBeEnabled())
+    expect(lastCall().params.q).toBe('ali')
+  })
 })

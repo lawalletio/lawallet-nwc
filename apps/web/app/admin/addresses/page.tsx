@@ -350,7 +350,9 @@ export default function AdminAddressesPage() {
                         </span>
                         <p className="text-sm text-muted-foreground">
                           {adminView ? (
-                            query.trim() ? (
+                            pagination.page > 1 ? (
+                              <>No more addresses.</>
+                            ) : query.trim() ? (
                               <>No addresses match your search.</>
                             ) : (
                               <>No Lightning addresses exist yet.</>
@@ -599,7 +601,9 @@ export default function AdminAddressesPage() {
                 label="addresses"
                 page={pagination.page}
                 hasNext={Boolean(all.data?.nextCursor)}
-                loading={all.loading}
+                // The cursor on screen belongs to `query`: until the debounce
+                // catches up, Next would page the previous search.
+                loading={all.loading || search !== query}
                 onPrevious={pagination.previous}
                 onNext={() => pagination.next(all.data?.nextCursor)}
               />
