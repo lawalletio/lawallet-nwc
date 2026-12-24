@@ -690,6 +690,7 @@ describe('Bull Bitcoin', () => {
       status: 'EXPIRED',
       providerStatus: 'Payment deadline expired',
       paid: false,
+      payinStarted: false,
       expiresAt: new Date('2026-11-15T00:06:35.214Z')
     })
   })
@@ -757,6 +758,22 @@ describe('Bull Bitcoin', () => {
       await bullBitcoinProvider('k').status({ ...order, network: 'bitcoin' })
     ).toMatchObject({ paid: false })
     expect(methods).toEqual(['refreshOrderSummary', 'getOrderSummary'])
+  })
+
+  // Lightning counts as paid only once the payin completed, but anything past
+  // these two states may be a payment on its way.
+  it.each([
+    ['Not started', false],
+    ['Awaiting payment', false],
+    ['In progress', true],
+    ['Under review', true],
+    [undefined, true]
+  ])('reads payin status %s as payment started: %s', async (payin, started) => {
+    summary({ orderStatus: 'In progress', payinStatus: payin })
+    expect(await bullBitcoinProvider('k').status(order)).toMatchObject({
+      paid: false,
+      payinStarted: started
+    })
   })
 
   it('completes, and treats a dropped unpaid order as expired', async () => {

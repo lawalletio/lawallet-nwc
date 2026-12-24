@@ -14,6 +14,7 @@ function createModelMock() {
     createMany: vi.fn(),
     update: vi.fn(),
     updateMany: vi.fn(),
+    updateManyAndReturn: vi.fn(),
     delete: vi.fn(),
     deleteMany: vi.fn(),
     upsert: vi.fn(),

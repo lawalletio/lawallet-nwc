@@ -161,6 +161,20 @@ describe('POST /api/wallet/swaps/[id]/paid', () => {
     }
   )
 
+  // The provider reported the payment first, and a cancel or expiry got in.
+  it.each(['CANCELED', 'EXPIRED'])(
+    'reopens a %s order that already carries a payment date',
+    async status => {
+      const paidAt = new Date('2026-01-02T03:04:05Z')
+      const store = swapStore(order({ status, paidAt }))
+
+      const res = await paid({ preimage: invoice.preimage })
+
+      expect(res.status).toBe(200)
+      expect(store.get()).toMatchObject({ status: 'PENDING', paidAt })
+    }
+  )
+
   it.each(['COMPLETED', 'FAILED'])(
     'keeps the outcome the provider settled on when the proof arrives for a %s order',
     async status => {

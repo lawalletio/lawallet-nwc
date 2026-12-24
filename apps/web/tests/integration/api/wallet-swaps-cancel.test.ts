@@ -37,8 +37,14 @@ vi.mock('@/lib/integrations/wapu', () => ({
   wapuProvider: vi.fn(() => provider),
   quoteUsdt: vi.fn()
 }))
+const watchUsdtDeposit = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/integrations/usdt-chain', async original => ({
+  ...(await original<typeof import('@/lib/integrations/usdt-chain')>()),
+  watchUsdtDeposit
+}))
 
 import { POST } from '@/app/api/wallet/swaps/[id]/cancel/route'
+import { getIntegrationConfig } from '@/lib/integrations/server'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { AuthenticationError } from '@/types/server/errors'
@@ -203,19 +209,90 @@ describe('POST /api/wallet/swaps/[id]/cancel', () => {
     expect(store.get().paidAt).toBeInstanceOf(Date)
   })
 
-  // Correct behaviour (judgment call, see the money invariant): an unknown
-  // outcome waits. Today a provider that cannot be reached counts as "still
-  // open" and the order is canceled, although it may hold a payment.
-  it.fails(
-    'does not cancel while the provider cannot say whether the order was paid',
-    async () => {
-      const store = swapStore(swapRow())
-      provider.status.mockRejectedValue(new Error('timeout'))
+  // A canceled order is not followed any more, so "we could not ask" must not
+  // read as "nobody paid".
+  it('answers 503 and leaves the order open when the provider cannot be asked', async () => {
+    const store = swapStore(swapRow())
+    provider.status.mockRejectedValue(new Error('timeout'))
+
+    const res = await cancel()
+
+    expect(res.status).toBe(503)
+    expect(store.writes()).toEqual([])
+  })
+
+  it('answers 503 and leaves the order open when the provider integration is off', async () => {
+    const store = swapStore(swapRow())
+    vi.mocked(getIntegrationConfig).mockResolvedValueOnce({
+      enabled: false,
+      configured: true,
+      values: {}
+    } as never)
+
+    const res = await cancel()
+
+    expect(res.status).toBe(503)
+    expect(store.writes()).toEqual([])
+  })
+
+  it('refuses to cancel while the provider sees a payment it has not settled', async () => {
+    const store = swapStore(swapRow({ provider: 'bullbitcoin' }))
+    provider.status.mockResolvedValue({
+      status: 'PENDING',
+      providerStatus: 'In progress',
+      paid: false,
+      payinStarted: true
+    })
+
+    const res = await cancel()
+
+    expect(res.status).toBe(409)
+    expect(store.get().status).toBe('PENDING')
+  })
+
+  describe('for a USDT order', () => {
+    const usdt = () =>
+      swapRow({ network: 'polygon', payinAddress: '0x' + 'a1'.repeat(20) })
+
+    it('refuses once the deposit was seen on chain, though the provider still waits for it', async () => {
+      const store = swapStore(usdt())
+      watchUsdtDeposit.mockResolvedValue({
+        scannedTo: 100,
+        txs: [{ id: '0xt:0', hash: '0xt', amount: 29.3, block: 98 }],
+        confirmations: 3
+      })
 
       const res = await cancel()
 
-      expect(res.status).not.toBe(200)
-      expect(store.get().status).toBe('PENDING')
-    }
-  )
+      expect(res.status).toBe(409)
+      expect(store.get()).toMatchObject({
+        status: 'PENDING',
+        payinWatch: { txs: [{ hash: '0xt' }] }
+      })
+    })
+
+    it('answers 503 and leaves the order open when the chain cannot be read', async () => {
+      const store = swapStore(usdt())
+      watchUsdtDeposit.mockRejectedValue(new Error('rate limited'))
+
+      const res = await cancel()
+
+      expect(res.status).toBe(503)
+      expect(store.writes()).toEqual([])
+    })
+
+    it('cancels when neither the chain nor the provider saw a deposit', async () => {
+      const store = swapStore(usdt())
+      watchUsdtDeposit.mockResolvedValue({
+        scannedTo: 100,
+        txs: [],
+        confirmations: 0
+      })
+
+      const res = await cancel()
+
+      expect(res.status).toBe(200)
+      expect(store.get().status).toBe('CANCELED')
+    })
+  })
 })

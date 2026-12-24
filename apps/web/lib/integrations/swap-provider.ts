@@ -54,6 +54,11 @@ export interface SwapProvider {
     receiptUrl?: string | null
     /** The provider has the sats (even if we never got the preimage). */
     paid?: boolean
+    /**
+     * The provider sees a pay-in it cannot rule out yet, short of `paid`.
+     * Such an order must not be canceled or expired on our side.
+     */
+    payinStarted?: boolean
     /** The provider's own order deadline, when it states one. */
     expiresAt?: Date | null
   }>

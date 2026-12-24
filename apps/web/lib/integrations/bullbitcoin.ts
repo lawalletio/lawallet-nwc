@@ -37,6 +37,9 @@ class BbError extends ServiceUnavailableError {
  */
 const ONCHAIN_SEEN = /in progress|under review|awaiting confirmation|complet/i
 
+/** The only payin states that say nobody has sent anything. */
+const PAYIN_UNTOUCHED = /^(not started|awaiting payment)$/i
+
 /** `bitcoin:` URI for a plain on-chain payment of `sats`. */
 export function bip21For(address: string, sats: number): string {
   const btc = (sats / 1e8).toFixed(8).replace(/\.?0+$/, '')
@@ -286,6 +289,7 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
         status,
         providerStatus: raw,
         paid,
+        payinStarted: !PAYIN_UNTOUCHED.test(payin.trim()),
         expiresAt:
           typeof deadline === 'string' && !Number.isNaN(Date.parse(deadline))
             ? new Date(deadline)

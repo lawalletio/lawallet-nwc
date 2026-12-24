@@ -226,35 +226,111 @@ export async function createSwap(
 }
 
 /**
- * The next chain-watch state of an unpaid USDT order (undefined when there
- * is nothing to watch or the RPC failed), and whether the user would see a
- * difference (a new transfer or confirmation).
+ * Writes to an order that is still PENDING and returns the row as it ends up.
+ * The condition is part of the write: a provider answer takes seconds, and a
+ * payment proof or a cancel can land meanwhile. `unpaid` also requires that no
+ * payment was recorded; anything that closes an order as unpaid must pass it.
  */
-async function watchPayin(
+async function updatePending(
+  swap: Swap,
+  data: Prisma.SwapUpdateManyMutationInput,
+  { unpaid = false } = {}
+): Promise<Swap> {
+  const [updated] = await prisma.swap.updateManyAndReturn({
+    where: { id: swap.id, status: 'PENDING', ...(unpaid && { paidAt: null }) },
+    data
+  })
+  return updated ?? prisma.swap.findUniqueOrThrow({ where: { id: swap.id } })
+}
+
+/**
+ * The next chain-watch state of an unpaid USDT order (undefined when there
+ * is nothing to watch), and whether the user would see a difference (a new
+ * transfer or confirmation). Throws when the chain cannot be read.
+ */
+async function scanPayin(
   swap: Swap
 ): Promise<{ watch: UsdtWatch; seen: boolean } | undefined> {
   if (!isUsdtNetwork(swap.network) || !swap.payinAddress || swap.paidAt) {
     return undefined
   }
   const prev = swap.payinWatch as UsdtWatch | null
-  try {
-    const watch = await watchUsdtDeposit(
-      swap.network,
-      swap.payinAddress,
-      swap.createdAt.getTime(),
-      prev
-    )
-    const seen =
-      watch.txs.length !== (prev?.txs.length ?? 0) ||
-      watch.confirmations !== (prev?.confirmations ?? 0)
-    return { watch, seen }
-  } catch (e) {
-    log.warn(
-      { swapId: swap.id, network: swap.network, err: (e as Error).message },
-      'usdt deposit watch failed'
-    )
-    return undefined
+  const watch = await watchUsdtDeposit(
+    swap.network,
+    swap.payinAddress,
+    swap.createdAt.getTime(),
+    prev
+  )
+  const seen =
+    watch.txs.length !== (prev?.txs.length ?? 0) ||
+    watch.confirmations !== (prev?.confirmations ?? 0)
+  return { watch, seen }
+}
+
+type Payin = Awaited<ReturnType<typeof scanPayin>>
+type ProviderStatus = Awaited<ReturnType<SwapProvider['status']>>
+
+const payinData = (payin: NonNullable<Payin>) => ({
+  payinWatch: payin.watch as unknown as Prisma.InputJsonValue
+})
+
+const askProvider = (provider: SwapProvider, swap: Swap) =>
+  provider.status({
+    externalId: swap.externalId,
+    network: swap.network as SwapNetwork,
+    amountArs: Number(swap.amountArs),
+    createdAt: swap.createdAt
+  })
+
+/** Persists what the provider (and the chain) said about a pending order. */
+async function applyStatus(
+  swap: Swap,
+  next: ProviderStatus,
+  payin: Payin
+): Promise<Swap> {
+  const paid = !!swap.paidAt || !!next.paid
+  const expiresAt = earliest(swap.expiresAt, next.expiresAt)
+  // An unpaid order whose invoice lapsed can no longer be paid. The
+  // provider still says "pending" (it never saw a payment), so expire it.
+  // On-chain (BTC or USDT) is left to the provider: a transaction
+  // broadcast before the deadline can still be confirming after it.
+  const lapsed =
+    swap.network === 'lightning' &&
+    next.status === 'PENDING' &&
+    !next.payinStarted &&
+    !!expiresAt &&
+    expiresAt.getTime() < Date.now()
+  // EXPIRED tells the user no funds moved: never for an order that was paid.
+  const expired = !paid && (lapsed || next.status === 'EXPIRED')
+  const updated = await updatePending(
+    swap,
+    {
+      status: expired
+        ? 'EXPIRED'
+        : next.status === 'EXPIRED'
+          ? 'PENDING'
+          : next.status,
+      providerStatus: next.providerStatus,
+      externalId: next.externalId,
+      receiptUrl: next.receiptUrl ?? undefined,
+      expiresAt,
+      // Only ever set, never written back from the row read before the call.
+      ...(next.paid && !swap.paidAt && { paidAt: new Date() }),
+      ...(payin && payinData(payin))
+    },
+    { unpaid: expired }
+  )
+  if (
+    payin?.seen ||
+    updated.status !== swap.status ||
+    updated.providerStatus !== swap.providerStatus ||
+    updated.receiptUrl !== swap.receiptUrl ||
+    updated.paidAt?.getTime() !== swap.paidAt?.getTime() ||
+    updated.expiresAt?.getTime() !== swap.expiresAt?.getTime()
+  ) {
+    emitSwapsUpdated(swap.userId)
   }
+  return updated
 }
 
 /**
@@ -266,66 +342,26 @@ async function watchPayin(
 export async function refreshSwap(swap: Swap): Promise<Swap> {
   if (swap.status !== 'PENDING') return swap
   if (Date.now() - swap.updatedAt.getTime() < STATUS_REFRESH_MS) return swap
-  const payin = await watchPayin(swap)
-  const payinData = payin && {
-    payinWatch: payin.watch as unknown as Prisma.InputJsonValue
-  }
+  const payin = await scanPayin(swap).catch((e: Error) => {
+    log.warn(
+      { swapId: swap.id, network: swap.network, err: e.message },
+      'usdt deposit watch failed'
+    )
+    return undefined
+  })
   const provider = await getSwapProvider(swap.provider as SwapProviderId)
   if (!provider) return expireIfAbandoned(swap, 'Expired (provider disabled)')
   try {
-    const next = await provider.status({
-      externalId: swap.externalId,
-      network: swap.network as SwapNetwork,
-      amountArs: Number(swap.amountArs),
-      createdAt: swap.createdAt
-    })
-    // An unpaid order whose invoice lapsed can no longer be paid. The
-    // provider still says "pending" (it never saw a payment), so expire it.
-    // On-chain (BTC or USDT) is left to the provider: a transaction
-    // broadcast before the deadline can still be confirming after it.
-    const paidAt = swap.paidAt ?? (next.paid ? new Date() : null)
-    const expiresAt = earliest(swap.expiresAt, next.expiresAt)
-    const lapsed =
-      swap.network === 'lightning' &&
-      next.status === 'PENDING' &&
-      !paidAt &&
-      !!expiresAt &&
-      expiresAt.getTime() < Date.now()
-    const updated = await prisma.swap.update({
-      where: { id: swap.id },
-      data: {
-        status: lapsed ? 'EXPIRED' : next.status,
-        providerStatus: next.providerStatus,
-        externalId: next.externalId ?? swap.externalId,
-        receiptUrl: next.receiptUrl ?? swap.receiptUrl,
-        paidAt,
-        expiresAt,
-        ...payinData
-      }
-    })
-    if (
-      payin?.seen ||
-      updated.status !== swap.status ||
-      updated.providerStatus !== swap.providerStatus ||
-      updated.receiptUrl !== swap.receiptUrl ||
-      updated.paidAt?.getTime() !== swap.paidAt?.getTime() ||
-      updated.expiresAt?.getTime() !== swap.expiresAt?.getTime()
-    ) {
-      emitSwapsUpdated(swap.userId)
-    }
-    return updated
+    return await applyStatus(swap, await askProvider(provider, swap), payin)
   } catch (e) {
     log.warn(
       { swapId: swap.id, provider: swap.provider, err: (e as Error).message },
       'swap status refresh failed'
     )
     // A deposit seen on chain still reaches the user while Wapu is down.
-    if (payinData) {
-      const updated = await prisma.swap.update({
-        where: { id: swap.id },
-        data: payinData
-      })
-      if (payin?.seen) emitSwapsUpdated(swap.userId)
+    if (payin) {
+      const updated = await updatePending(swap, payinData(payin))
+      if (payin.seen) emitSwapsUpdated(swap.userId)
       return updated
     }
     // Touch updatedAt so a dead provider isn't hammered on every poll.
@@ -359,19 +395,22 @@ async function expireIfAbandoned(
       (swap.network === 'bitcoin' ? ONCHAIN_ABANDON_AFTER_MS : ABANDON_AFTER_MS)
   if (!abandoned) {
     return touch
-      ? prisma.swap.update({
-          where: { id: swap.id },
-          data: { providerStatus: swap.providerStatus }
-        })
+      ? updatePending(swap, { providerStatus: swap.providerStatus })
       : swap
   }
-  const expired = await prisma.swap.update({
-    where: { id: swap.id },
-    data: { status: 'EXPIRED', providerStatus }
-  })
+  const expired = await updatePending(
+    swap,
+    { status: 'EXPIRED', providerStatus },
+    { unpaid: true }
+  )
   emitSwapsUpdated(swap.userId)
   return expired
 }
+
+/** The states a valid preimage reopens: we closed the order as unpaid. */
+const CLOSED_UNPAID = ['EXPIRED', 'CANCELED'] as const
+const isClosedUnpaid = (swap: Swap) =>
+  (CLOSED_UNPAID as readonly string[]).includes(swap.status)
 
 /**
  * Records that the user paid the order's invoice. The preimage is the proof:
@@ -381,7 +420,7 @@ export async function markSwapPaid(
   swap: Swap,
   preimage: string
 ): Promise<Swap> {
-  if (swap.paidAt) return swap
+  if (swap.paidAt && !isClosedUnpaid(swap)) return swap
   if (!swap.bolt11) {
     throw new ValidationError('This order is paid on-chain, not by invoice')
   }
@@ -393,44 +432,68 @@ export async function markSwapPaid(
     throw new ValidationError('Preimage does not match the order invoice')
   }
   // A valid preimage beats an expiry/cancel on our side: the invoice was
-  // paid, and the provider will wire the pesos.
-  const paid = await prisma.swap.update({
-    where: { id: swap.id },
-    data: {
-      paidAt: new Date(),
-      ...((swap.status === 'EXPIRED' || swap.status === 'CANCELED') && {
-        status: 'PENDING'
-      })
-    }
-  })
+  // paid, and the provider will wire the pesos. In this order: once `paidAt`
+  // is set no cancel or expiry can win, so the reopen sees the last of them.
+  await prisma.$transaction([
+    prisma.swap.updateMany({
+      where: { id: swap.id, paidAt: null },
+      data: { paidAt: new Date() }
+    }),
+    prisma.swap.updateMany({
+      where: { id: swap.id, status: { in: [...CLOSED_UNPAID] } },
+      data: { status: 'PENDING' }
+    })
+  ])
   emitSwapsUpdated(swap.userId)
-  return paid
+  return prisma.swap.findUniqueOrThrow({ where: { id: swap.id } })
 }
 
 /**
  * The user drops an unpaid order. Neither provider exposes a cancel call, so
- * this is ours only: the provider is asked first (it may hold a payment we
- * never heard about), and a later valid preimage still revives the order.
+ * this is ours only, and a canceled order is not followed any more. So it is
+ * refused unless the provider, and the chain for a USDT order, answer now that
+ * no payment is on its way. A later valid preimage still revives the order.
  */
 export async function cancelSwap(swap: Swap): Promise<Swap> {
   if (swap.status === 'CANCELED') return swap
   if (swap.status !== 'PENDING' || swap.paidAt) {
     throw new ConflictError('Only an unpaid order can be canceled')
   }
-  const fresh = await refreshSwap({ ...swap, updatedAt: new Date(0) })
+  let next: ProviderStatus
+  let payin: Payin
+  try {
+    const provider = await getSwapProvider(swap.provider as SwapProviderId)
+    if (!provider) throw new Error('provider disabled')
+    payin = await scanPayin(swap)
+    next = await askProvider(provider, swap)
+  } catch (e) {
+    log.warn(
+      { swapId: swap.id, provider: swap.provider, err: (e as Error).message },
+      'swap cancel refused: payment state unknown'
+    )
+    throw new ServiceUnavailableError(
+      'Could not check whether this order was paid. Try again in a moment.'
+    )
+  }
+  const fresh = await applyStatus(swap, next, payin)
   if (fresh.status !== 'PENDING') {
     throw new ConflictError(
       `This order is already ${fresh.status.toLowerCase()}`
     )
   }
-  // The provider can report the payment while the order is still PENDING.
-  if (fresh.paidAt) {
+  if (next.payinStarted || payin?.watch.txs.length) {
+    throw new ConflictError('A payment for this order is already on its way')
+  }
+  const canceled = await updatePending(
+    swap,
+    { status: 'CANCELED', providerStatus: 'Canceled by user' },
+    { unpaid: true }
+  )
+  // The provider can report the payment while the order is still PENDING, and
+  // a payment proof can land while it was being asked.
+  if (canceled.status !== 'CANCELED') {
     throw new ConflictError('Only an unpaid order can be canceled')
   }
-  const canceled = await prisma.swap.update({
-    where: { id: swap.id },
-    data: { status: 'CANCELED', providerStatus: 'Canceled by user' }
-  })
   emitSwapsUpdated(swap.userId)
   return canceled
 }

@@ -66,7 +66,8 @@ describe('watchUsdtDeposit', () => {
     expect(1_000_000 - parseInt(logs.fromBlock, 16)).toBe(90)
     // Transfer(from, to, value), filtered on `to` = the deposit address.
     expect(logs.topics[2]).toBe(`0x${'0'.repeat(24)}${ADDR.slice(2)}`)
-  })
+    // Its own timeout: it went past the default 5 s on a loaded machine.
+  }, 20_000)
 
   it('resumes after the last scanned block and keeps earlier transfers', async () => {
     const calls = polygon(1_000_020, [
