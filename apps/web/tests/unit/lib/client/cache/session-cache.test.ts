@@ -9,7 +9,10 @@ import {
 } from '@/lib/client/cache/nwc-notification-dedupe'
 import { readRecent, upsertMany } from '@/lib/client/cache/activity-cache'
 import { __resetIdbForTests } from '@/lib/client/cache/idb'
-import { rememberPaymentDestination } from '@/lib/client/payment-destinations'
+import {
+  claimPaymentDestinations,
+  rememberPaymentDestination
+} from '@/lib/client/payment-destinations'
 import {
   recallActivityTx,
   rememberActivityTx
@@ -125,5 +128,51 @@ describe('session cache cleanup', () => {
     ).toBeNull()
     expect(recallActivityTx('hash')).toBeNull()
     expect(send.result.current.amountSats).toBeNull()
+  })
+
+  describe('who the account paid, kept only on this device', () => {
+    const DESTINATIONS = 'lawallet-payment-destinations'
+    const alice = {
+      address: 'alice@example.com',
+      name: null,
+      avatarUrl: null,
+      comment: null
+    }
+    const ACCOUNT = 'a'.repeat(64)
+    const OTHER = 'b'.repeat(64)
+
+    it('survives a session that expired with its credentials kept', async () => {
+      claimPaymentDestinations(ACCOUNT)
+      rememberPaymentDestination('hash', alice)
+      window.sessionStorage.setItem('lawallet:pending-invoice', '{"id":"old"}')
+
+      await clearSessionCaches({ keepPaymentDestinations: true })
+      claimPaymentDestinations(ACCOUNT)
+
+      expect(window.localStorage.getItem(DESTINATIONS)).toContain('alice@')
+      // Everything else still goes.
+      expect(
+        window.sessionStorage.getItem('lawallet:pending-invoice')
+      ).toBeNull()
+    })
+
+    it('is dropped when a different account signs in afterwards', async () => {
+      claimPaymentDestinations(ACCOUNT)
+      rememberPaymentDestination('hash', alice)
+      await clearSessionCaches({ keepPaymentDestinations: true })
+
+      claimPaymentDestinations(OTHER)
+
+      expect(window.localStorage.getItem(DESTINATIONS)).toBeNull()
+    })
+
+    it('is dropped by an explicit sign-out', async () => {
+      claimPaymentDestinations(ACCOUNT)
+      rememberPaymentDestination('hash', alice)
+
+      await clearSessionCaches()
+
+      expect(window.localStorage.getItem(DESTINATIONS)).toBeNull()
+    })
   })
 })
