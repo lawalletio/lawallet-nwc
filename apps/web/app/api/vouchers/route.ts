@@ -143,8 +143,7 @@ export const POST = withErrorHandling(async (request: Request) => {
     // cast silenced the type error but leaves the runtime value Prisma
     // rejects.
     metadata: (body.metadata ?? Prisma.DbNull) as Prisma.InputJsonValue,
-    voucherEvent: (body.voucherEvent ??
-      Prisma.DbNull) as Prisma.InputJsonValue,
+    voucherEvent: (body.voucherEvent ?? Prisma.DbNull) as Prisma.InputJsonValue,
     // A voucher event whose phase already says `claimed` was minted from an
     // ledger that has burned it; recording it as MINTED would show the user a
     // spendable coupon that isn't.

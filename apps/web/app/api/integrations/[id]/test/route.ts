@@ -36,10 +36,10 @@ export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
       INTEGRATIONS[id].kind === 'dns'
         ? await (await buildDnsProvider(id, v)).test()
         : id === 'bullbitcoin'
-        ? await bullBitcoinProvider(v.bullbitcoin_api_key).test()
-        : id === 'wapu'
-          ? await wapuProvider(v.wapu_api_key).test()
-          : await testAliasApi(v.alias_api_url)
+          ? await bullBitcoinProvider(v.bullbitcoin_api_key).test()
+          : id === 'wapu'
+            ? await wapuProvider(v.wapu_api_key).test()
+            : await testAliasApi(v.alias_api_url)
     return NextResponse.json({ ok: true, detail })
   } catch (e) {
     return NextResponse.json({ ok: false, detail: (e as Error).message })

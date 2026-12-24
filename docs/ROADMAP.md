@@ -171,41 +171,41 @@ Group chat threads (NIP-29), operator-hosted paid Nostr relay (strfry/khatru), C
 
 Snapshot of what has shipped so far. This grows each month as deliverables land.
 
-| Area              | State                                                                                                                                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| API Routes        | 79 route handlers, all wrapped with error handling, Zod validation, and unified auth                                                                                                                                                                          |
-| Admin Dashboard   | Full Figma rebuild — Home / Users / Activity / Cards / Designs / Settings, fully responsive                                                                                                                                                                   |
-| Wallet UI         | Onboarding, Send / Receive / Scan, offline cache, NWC setup, full settings; **PWA installable** with offline service worker; **Activate Card** flow                                                                                                           |
-| Remote Wallets    | `RemoteWallet` model + pluggable NWC driver + Connection Map UI (desktop canvas + mobile tabs); LNCurl disposable wallets                                                                                                                                     |
-| NWC Listener      | Live transport service in `apps/listener/` — relay pool, HMAC webhooks, missed-event recovery, never-drop retry, realtime dashboard                                                                                                                           |
-| Landing           | Split into the [`lawallet-landing`](https://github.com/lawalletio/lawallet-landing) repo; this app redirects `/` there                                                                                                                                        |
-| Auth Backend      | NIP-98 → JWT exchange, dual-method (`Authorization: Nostr` or `Bearer`), RBAC with 4 roles, maintenance mode                                                                                                                                                  |
-| Testing           | 108 unit/integration test files (Vitest + MSW + happy-dom) + 8 Playwright E2E specs, CI-enforced coverage thresholds                                                                                                                                          |
-| Database          | 15 Prisma models incl. `User`, `LightningAddress`, `RemoteWallet`, `Card`, `CardActivationToken`, `CardPaymentAttempt`, `CardDesign`, `Ntag424`, `ActivityLog`, `PluginRecord`, `NostrProfileCache`, `Settings`, `Invoice`                                    |
-| Lightning Address | LUD-12 (comments) + LUD-21 (verify) live; LUD-16 alias / NWC modes; NIP-05 (`.well-known/nostr.json`); LUD-22 webhook _transport_ via listener; NIP-57 zap receipts on every NWC wallet (notification fast path + `lookup_invoice` settlement sweep) — full LUD-16/22 + NIP-57 closeout in M7                                                                       |
-| NFC Cards         | Full NTAG424 encryption, scan, write, OTC activation, BoltCard QR pairing, SIMPLE/ONE_TIME activation tokens                                                                                                                                                  |
-| Backup & Restore  | ADMIN zip export/import of 14 models with optional AES-256-GCM encryption (merge / replace modes)                                                                                                                                                             |
-| Deploy            | Multi-arch Docker Hub images, Umbrel app-store auto-update, published Start9 `.s9pk`, installer CLI                                                                                                                                                           |
-| Plugins           | In-codebase plugin system (`apps/web/plugins/`) with a `badges` reference plugin; `pnpm plugin:new` scaffold                                                                                                                                                  |
-| Alby Integration  | Sub-account management via `@getalby/sdk` v7                                                                                                                                                                                                                  |
-| Developer Surface | OpenAPI 3.1 spec + Scalar Playground at [beta.lawallet.io/api-docs](https://beta.lawallet.io/api-docs); TS SDK (`@lawallet-nwc/sdk`) + `@lawallet-nwc/react` delivered in M7 — nostr-first auth, two reference apps, docs at `/docs/sdk`; npm publish pending |
-| Monorepo          | pnpm workspaces + Turborepo — 4 apps (`web`, `docs`, `listener`, `cli`) + 3 packages (`sdk`, `shared`, `openapi`)                                                                                                                                             |
+| Area              | State                                                                                                                                                                                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API Routes        | 79 route handlers, all wrapped with error handling, Zod validation, and unified auth                                                                                                                                                                                                          |
+| Admin Dashboard   | Full Figma rebuild — Home / Users / Activity / Cards / Designs / Settings, fully responsive                                                                                                                                                                                                   |
+| Wallet UI         | Onboarding, Send / Receive / Scan, offline cache, NWC setup, full settings; **PWA installable** with offline service worker; **Activate Card** flow                                                                                                                                           |
+| Remote Wallets    | `RemoteWallet` model + pluggable NWC driver + Connection Map UI (desktop canvas + mobile tabs); LNCurl disposable wallets                                                                                                                                                                     |
+| NWC Listener      | Live transport service in `apps/listener/` — relay pool, HMAC webhooks, missed-event recovery, never-drop retry, realtime dashboard                                                                                                                                                           |
+| Landing           | Split into the [`lawallet-landing`](https://github.com/lawalletio/lawallet-landing) repo; this app redirects `/` there                                                                                                                                                                        |
+| Auth Backend      | NIP-98 → JWT exchange, dual-method (`Authorization: Nostr` or `Bearer`), RBAC with 4 roles, maintenance mode                                                                                                                                                                                  |
+| Testing           | 108 unit/integration test files (Vitest + MSW + happy-dom) + 8 Playwright E2E specs, CI-enforced coverage thresholds                                                                                                                                                                          |
+| Database          | 15 Prisma models incl. `User`, `LightningAddress`, `RemoteWallet`, `Card`, `CardActivationToken`, `CardPaymentAttempt`, `CardDesign`, `Ntag424`, `ActivityLog`, `PluginRecord`, `NostrProfileCache`, `Settings`, `Invoice`                                                                    |
+| Lightning Address | LUD-12 (comments) + LUD-21 (verify) live; LUD-16 alias / NWC modes; NIP-05 (`.well-known/nostr.json`); LUD-22 webhook _transport_ via listener; NIP-57 zap receipts on every NWC wallet (notification fast path + `lookup_invoice` settlement sweep) — full LUD-16/22 + NIP-57 closeout in M7 |
+| NFC Cards         | Full NTAG424 encryption, scan, write, OTC activation, BoltCard QR pairing, SIMPLE/ONE_TIME activation tokens                                                                                                                                                                                  |
+| Backup & Restore  | ADMIN zip export/import of 14 models with optional AES-256-GCM encryption (merge / replace modes)                                                                                                                                                                                             |
+| Deploy            | Multi-arch Docker Hub images, Umbrel app-store auto-update, published Start9 `.s9pk`, installer CLI                                                                                                                                                                                           |
+| Plugins           | In-codebase plugin system (`apps/web/plugins/`) with a `badges` reference plugin; `pnpm plugin:new` scaffold                                                                                                                                                                                  |
+| Alby Integration  | Sub-account management via `@getalby/sdk` v7                                                                                                                                                                                                                                                  |
+| Developer Surface | OpenAPI 3.1 spec + Scalar Playground at [beta.lawallet.io/api-docs](https://beta.lawallet.io/api-docs); TS SDK (`@lawallet-nwc/sdk`) + `@lawallet-nwc/react` delivered in M7 — nostr-first auth, two reference apps, docs at `/docs/sdk`; npm publish pending                                 |
+| Monorepo          | pnpm workspaces + Turborepo — 4 apps (`web`, `docs`, `listener`, `cli`) + 3 packages (`sdk`, `shared`, `openapi`)                                                                                                                                                                             |
 
 ---
 
 ## Lightning Address Compliance Timeline
 
-| Feature                    | Standard | Month | Status                                                 |
-| -------------------------- | -------- | ----- | ------------------------------------------------------ |
-| Address management (admin) | —        | 3     | ✅ Completed                                           |
-| User dashboard + npub      | —        | 4     | ✅ Completed                                           |
-| Payer comments             | LUD-12   | 4     | ✅ Completed                                           |
-| Verify endpoint            | LUD-21   | 4     | ✅ Completed                                           |
-| Address redirect           | —        | 5     | ✅ Completed                                           |
-| Base Lightning address     | LUD-16   | 4     | ✅ Completed (mode-aware resolver)                     |
-| Webhooks                   | LUD-22   | 6 → 7 | 🟡 Transport shipped via listener; spec closeout in M7 |
+| Feature                    | Standard | Month | Status                                                     |
+| -------------------------- | -------- | ----- | ---------------------------------------------------------- |
+| Address management (admin) | —        | 3     | ✅ Completed                                               |
+| User dashboard + npub      | —        | 4     | ✅ Completed                                               |
+| Payer comments             | LUD-12   | 4     | ✅ Completed                                               |
+| Verify endpoint            | LUD-21   | 4     | ✅ Completed                                               |
+| Address redirect           | —        | 5     | ✅ Completed                                               |
+| Base Lightning address     | LUD-16   | 4     | ✅ Completed (mode-aware resolver)                         |
+| Webhooks                   | LUD-22   | 6 → 7 | 🟡 Transport shipped via listener; spec closeout in M7     |
 | Zaps                       | NIP-57   | 6 → 7 | 🟡 Receipts ship for every NWC wallet; spec closeout in M7 |
-| Courtesy NWC (Proxy Lite)  | —        | 7     | ⏳ Planned                                             |
+| Courtesy NWC (Proxy Lite)  | —        | 7     | ⏳ Planned                                                 |
 
 ---
 
