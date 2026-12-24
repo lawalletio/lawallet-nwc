@@ -9,6 +9,7 @@ import {
   type ListenerProbeResponse
 } from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 
 /**
  * "Test connection" for the Settings → NWC Services tab — mirror of
@@ -23,6 +24,8 @@ import { validateBody } from '@/lib/validation/middleware'
  * whatever URL the caller names would hand it to any server they point at.
  */
 export const POST = withErrorHandling(async (request: NextRequest) => {
+  // Before authentication: verifying a signed request reads the whole body.
+  await checkRequestLimits(request, 'json')
   await authenticateSettingsWriteRequest(request)
 
   const body = await validateBody(request, listenerProbeRequestSchema)

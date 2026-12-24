@@ -54,8 +54,8 @@ function formatBytes(bytes: number): string {
  * Check request body size against configured limits.
  *
  * Uses the Content-Length header for a fast-path check.
- * If Content-Length is absent, clones the request and reads the body
- * to determine the actual size.
+ * If Content-Length is absent, reads a copy of the body and stops at the
+ * first byte over the limit.
  *
  * @param request - The incoming HTTP request
  * @param presetOrOptions - A preset name or custom options

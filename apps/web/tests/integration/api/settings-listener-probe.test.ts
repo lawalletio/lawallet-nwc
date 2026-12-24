@@ -94,7 +94,7 @@ describe('POST /api/settings/listener-probe', () => {
     expect(res.status).toBe(403)
   })
 
-  it('answers 413 to a body over the JSON limit', async () => {
+  it('answers 413 to a body over the JSON limit, before authenticating', async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const res = await POST(
@@ -105,6 +105,7 @@ describe('POST /api/settings/listener-probe', () => {
       })
     )
     expect(res.status).toBe(413)
+    expect(authenticateSettingsWriteRequest).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

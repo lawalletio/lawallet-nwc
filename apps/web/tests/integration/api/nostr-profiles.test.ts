@@ -138,13 +138,14 @@ describe('POST /api/nostr/profiles', () => {
     )
   })
 
-  it('answers 413 to a body over the JSON limit', async () => {
+  it('answers 413 to a body over the JSON limit, before authenticating', async () => {
     const req = createNextRequest('/api/nostr/profiles', {
       method: 'POST',
       body: { pubkeys: [PUBKEY], padding: 'x'.repeat(2048) }
     })
 
     expect((await POST(req)).status).toBe(413)
+    expect(authenticate).not.toHaveBeenCalled()
     expect(resolveProfiles).not.toHaveBeenCalled()
   })
 
