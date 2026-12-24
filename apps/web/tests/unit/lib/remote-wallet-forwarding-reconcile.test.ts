@@ -900,6 +900,26 @@ describe('remote wallet forwarding safety', () => {
     )
   })
 
+  it('completes the receipt when the residual cannot be stored', async () => {
+    listenerNwcPayment.mockResolvedValue({
+      ok: true,
+      status: 'succeeded',
+      preimage,
+      feesPaidMsats: 25
+    })
+    vi.mocked(prismaMock.remoteWalletForwardLeg.create).mockRejectedValue(
+      new Error('insert refused')
+    )
+
+    const result = await reconcileRemoteWalletForwarding({
+      workerId: 'worker-1'
+    })
+
+    expect(prismaMock.remoteWalletForwardLeg.create).toHaveBeenCalledOnce()
+    expect(result).toMatchObject({ failed: 0 })
+    expect(listenerNwcPayment).toHaveBeenCalledOnce()
+  })
+
   it('leaves no residual for a leg that was already settled', async () => {
     listenerNwcPayment.mockResolvedValue({
       ok: true,
