@@ -40,7 +40,10 @@ export const cashOut = {
   completedBody: 'The bank transfer was completed.',
   failedBody:
     'The provider reported a failure. Contact the community admin with this order.',
-  expiredBody: 'The order was never paid, so no funds moved.',
+  expiredBody:
+    'The order was closed and we saw no payment for it. If you did pay it, contact the community admin.',
+  closedBody:
+    'Your payment went through, but the provider reports the order as closed. Contact the community admin with this order.',
   onchain: {
     payWith: 'Pay with',
     lightning: 'Lightning',

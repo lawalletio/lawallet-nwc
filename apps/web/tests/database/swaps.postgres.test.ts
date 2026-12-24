@@ -85,6 +85,10 @@ describe.skipIf(!runDatabaseTests)(
       vi.doMock('@/lib/events/event-bus', () => ({
         eventBus: { emit: vi.fn() }
       }))
+      vi.doMock('@/lib/activity-log', () => ({
+        ActivityEvent: {},
+        logActivity: { fireAndForget: vi.fn() }
+      }))
       vi.doMock('@/lib/integrations/server', () => ({
         getIntegrationConfig: vi.fn(async () => ({
           enabled: true,

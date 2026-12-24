@@ -43,7 +43,10 @@ export const cashOut: typeof En = {
   completedBody: 'La transferencia bancaria se completó.',
   failedBody:
     'El proveedor informó un error. Contactá al admin de la comunidad con esta orden.',
-  expiredBody: 'La orden no se pagó, así que no se movieron fondos.',
+  expiredBody:
+    'La orden se cerró y no vimos ningún pago. Si la pagaste, contactá al admin de la comunidad.',
+  closedBody:
+    'Tu pago salió, pero el proveedor informa que la orden está cerrada. Contactá al admin de la comunidad con esta orden.',
   onchain: {
     payWith: 'Pagar con',
     lightning: 'Lightning',

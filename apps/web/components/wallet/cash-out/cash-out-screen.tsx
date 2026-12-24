@@ -15,6 +15,7 @@ import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
 import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useT } from '@/lib/client/i18n'
+import { isPaidButClosed } from '@/lib/integrations/swap-provider'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
 import {
@@ -59,6 +60,7 @@ interface Swap {
   expiresAt: string | null
   paidAt: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
+  providerStatus: string | null
   receiptUrl: string | null
 }
 
@@ -342,9 +344,11 @@ export function CashOutScreen() {
                 ? t.cashOut.failedBody
                 : swap.status === 'EXPIRED' || swap.status === 'CANCELED'
                   ? t.cashOut.expiredBody
-                  : swap.amountUsdt != null
-                    ? t.cashOut.pendingBodyUsdt
-                    : t.cashOut.pendingBody}
+                  : isPaidButClosed(swap)
+                    ? t.cashOut.closedBody
+                    : swap.amountUsdt != null
+                      ? t.cashOut.pendingBodyUsdt
+                      : t.cashOut.pendingBody}
           </p>
           <p className="lw-balance mt-2 text-4xl text-foreground">
             <span className="text-xl font-medium text-muted-foreground">

@@ -166,12 +166,19 @@ describe('POST /api/wallet/swaps/[id]/paid', () => {
     'reopens a %s order that already carries a payment date',
     async status => {
       const paidAt = new Date('2026-01-02T03:04:05Z')
-      const store = swapStore(order({ status, paidAt }))
+      const store = swapStore(
+        order({ status, paidAt, providerStatus: 'Canceled by user' })
+      )
 
       const res = await paid({ preimage: invoice.preimage })
 
       expect(res.status).toBe(200)
-      expect(store.get()).toMatchObject({ status: 'PENDING', paidAt })
+      // The status of the closed order goes too: it would read as the provider's.
+      expect(store.get()).toMatchObject({
+        status: 'PENDING',
+        paidAt,
+        providerStatus: null
+      })
     }
   )
 

@@ -49,6 +49,7 @@ import {
   type Swap,
   type SwapPhase
 } from './swap-shared'
+import { isPaidButClosed } from '@/lib/integrations/swap-provider'
 import { BullReceipt } from './bull-receipt'
 import { SwapStepDialog, type TimelineStep } from './swap-step-dialog'
 import { INVOICE, WalletPicker, useSwapPayment } from './swap-pay'
@@ -77,13 +78,18 @@ const BODY: Record<SwapPhase, string> = {
   awaiting:
     'The order is created but its Lightning invoice has not been paid yet.',
   // On-chain `awaiting` copy lives in ONCHAIN_AWAITING.
-  expired: 'The invoice was never paid, so no funds moved.',
-  canceled: 'You canceled this order before paying it. No funds moved.',
+  expired:
+    'We saw no payment before this order expired. If you did pay it, contact the community admin with the order id below.',
+  canceled:
+    'You canceled this order and we saw no payment for it. If you did pay it, contact the community admin with the order id below.',
   transferring: 'The provider is wiring the pesos.',
   completed: 'The bank transfer was completed.',
   failed:
     'The provider reported a failure. Contact the community admin with the order id below.'
 }
+
+const PAID_BUT_CLOSED =
+  'Your payment went through, but the provider reports the order as closed. Contact the community admin with the order id below.'
 
 const ONCHAIN_AWAITING =
   'The order is created. Send the deposit below before the deadline — the order moves on as soon as the provider sees the transaction.'
@@ -107,6 +113,7 @@ export function SwapTracker({
   const [checking, setChecking] = useState(false)
   const [openStep, setOpenStep] = useState<TimelineStep | null>(null)
   const phase = swap ? swapPhase(swap) : null
+  const paidButClosed = !!swap && isPaidButClosed(swap)
   // Bank logo, verified holder, CBU and alias — the swap only stores the
   // destination, so resolve it again (cached by useApi).
   const { data: account } = useApi<BankAccount>(
@@ -196,7 +203,7 @@ export function SwapTracker({
       detail: swap.paidAt
         ? formatDateTime(swap.paidAt)
         : phase === 'expired' || phase === 'canceled'
-          ? 'Not paid'
+          ? 'No payment seen'
           : undefined,
       state: paid
         ? 'done'
@@ -211,6 +218,7 @@ export function SwapTracker({
         [
           swap.providerStatus,
           phase === 'transferring' &&
+            !paidButClosed &&
             PROVIDER_ETA[swap.provider] &&
             `est. ${PROVIDER_ETA[swap.provider]}`
         ]
@@ -262,9 +270,11 @@ export function SwapTracker({
                 </div>
               )}
               <h2 className="mt-5 text-balance text-2xl font-extrabold tracking-tight">
-                {phase === 'transferring' && isUsdtNetwork(swap.network)
-                  ? 'USDT received. Pesos on the way.'
-                  : HEADLINE[phase]}
+                {paidButClosed
+                  ? 'Payment sent. The transfer needs review.'
+                  : phase === 'transferring' && isUsdtNetwork(swap.network)
+                    ? 'USDT received. Pesos on the way.'
+                    : HEADLINE[phase]}
               </h2>
               <p className="mt-3 flex items-baseline gap-2">
                 <span className="lw-balance text-5xl">
@@ -296,8 +306,9 @@ export function SwapTracker({
               {/* Awaiting: the note sits on the pay panel instead. */}
               {phase !== 'awaiting' && (
                 <p className="mt-4 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-                  {BODY[phase]}
+                  {paidButClosed ? PAID_BUT_CLOSED : BODY[phase]}
                   {phase === 'transferring' &&
+                    !paidButClosed &&
                     (PROVIDER_ETA[swap.provider]
                       ? ` Estimated arrival: ${PROVIDER_ETA[swap.provider]}.`
                       : ' Bank transfers usually land within minutes.')}
@@ -478,8 +489,8 @@ function CancelOrderButton({
           <AlertDialogTitle>Cancel this order?</AlertDialogTitle>
           <AlertDialogDescription>
             {onchain
-              ? 'No funds have moved. Don’t send to this address afterwards — if you already sent, wait for Bull Bitcoin to see the transaction instead.'
-              : 'No funds have moved. Don’t pay this invoice afterwards — if you already scanned it elsewhere, check that wallet first.'}
+              ? 'Don’t send to this address afterwards — if you already sent, wait for Bull Bitcoin to see the transaction instead.'
+              : 'Don’t pay this invoice afterwards — if you already scanned it elsewhere, check that wallet first.'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

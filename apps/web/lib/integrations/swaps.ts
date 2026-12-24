@@ -3,6 +3,7 @@ import type { Prisma, Swap } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
 import { createLogger } from '@/lib/logger'
 import { eventBus } from '@/lib/events/event-bus'
+import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { createHash } from 'node:crypto'
 import {
   extractAmountSats,
@@ -25,7 +26,11 @@ import {
   type UsdtWatch
 } from './usdt-chain'
 import { lookupAlias } from './alias'
-import type { SwapNetwork, SwapProvider } from './swap-provider'
+import {
+  isPaidButClosed,
+  type SwapNetwork,
+  type SwapProvider
+} from './swap-provider'
 
 const log = createLogger({ module: 'integrations:swaps' })
 
@@ -300,7 +305,7 @@ async function applyStatus(
     !next.payinStarted &&
     !!expiresAt &&
     expiresAt.getTime() < Date.now()
-  // EXPIRED tells the user no funds moved: never for an order that was paid.
+  // EXPIRED reads as "we saw no payment": never for an order that was paid.
   const expired = !paid && (lapsed || next.status === 'EXPIRED')
   const updated = await updatePending(
     swap,
@@ -329,6 +334,22 @@ async function applyStatus(
     updated.expiresAt?.getTime() !== swap.expiresAt?.getTime()
   ) {
     emitSwapsUpdated(swap.userId)
+  }
+  // Once, when it becomes so. The order is polled for RECONCILE_WINDOW_MS.
+  if (isPaidButClosed(updated) && !isPaidButClosed(swap)) {
+    logActivity.fireAndForget({
+      category: 'USER',
+      level: 'WARN',
+      event: ActivityEvent.USER_SWAP_NEEDS_REVIEW,
+      message: `Cash-out paid, but ${swap.provider} reports it as "${updated.providerStatus}"`,
+      userId: swap.userId,
+      metadata: {
+        swapId: swap.id,
+        provider: swap.provider,
+        externalId: updated.externalId,
+        providerStatus: updated.providerStatus
+      }
+    })
   }
   return updated
 }
@@ -441,12 +462,16 @@ export async function markSwapPaid(
     }),
     prisma.swap.updateMany({
       where: { id: swap.id, status: { in: [...CLOSED_UNPAID] } },
-      data: { status: 'PENDING' }
+      // The old provider status described the order as closed.
+      data: { status: 'PENDING', providerStatus: null }
     })
   ])
   emitSwapsUpdated(swap.userId)
   return prisma.swap.findUniqueOrThrow({ where: { id: swap.id } })
 }
+
+const CANCEL_TOO_LATE =
+  'This order can no longer be canceled. Reload it to see its current status.'
 
 /**
  * The user drops an unpaid order. Neither provider exposes a cancel call, so
@@ -457,7 +482,7 @@ export async function markSwapPaid(
 export async function cancelSwap(swap: Swap): Promise<Swap> {
   if (swap.status === 'CANCELED') return swap
   if (swap.status !== 'PENDING' || swap.paidAt) {
-    throw new ConflictError('Only an unpaid order can be canceled')
+    throw new ConflictError(CANCEL_TOO_LATE)
   }
   let next: ProviderStatus
   let payin: Payin
@@ -472,17 +497,17 @@ export async function cancelSwap(swap: Swap): Promise<Swap> {
       'swap cancel refused: payment state unknown'
     )
     throw new ServiceUnavailableError(
-      'Could not check whether this order was paid. Try again in a moment.'
+      'We could not check whether this order was paid, so it stays open. Try again in a few minutes. If you already paid it, wait for its status to update.'
     )
   }
   const fresh = await applyStatus(swap, next, payin)
   if (fresh.status !== 'PENDING') {
-    throw new ConflictError(
-      `This order is already ${fresh.status.toLowerCase()}`
-    )
+    throw new ConflictError(CANCEL_TOO_LATE)
   }
   if (next.payinStarted || payin?.watch.txs.length) {
-    throw new ConflictError('A payment for this order is already on its way')
+    throw new ConflictError(
+      'A payment for this order is on its way, so it cannot be canceled. Wait for the provider to confirm it.'
+    )
   }
   const canceled = await updatePending(
     swap,
@@ -492,7 +517,7 @@ export async function cancelSwap(swap: Swap): Promise<Swap> {
   // The provider can report the payment while the order is still PENDING, and
   // a payment proof can land while it was being asked.
   if (canceled.status !== 'CANCELED') {
-    throw new ConflictError('Only an unpaid order can be canceled')
+    throw new ConflictError(CANCEL_TOO_LATE)
   }
   emitSwapsUpdated(swap.userId)
   return canceled

@@ -61,6 +61,9 @@ export const ActivityEvent = {
   OAUTH_GRANT_REVOKED: 'user.oauth_grant_revoked',
   // Lightning → ARS cash-out through a swap integration.
   USER_SWAP_CREATED: 'user.swap_created',
+  // A paid order the provider reports as expired or canceled. Logged at WARN;
+  // operators should ask the provider about it.
+  USER_SWAP_NEEDS_REVIEW: 'user.swap_needs_review',
   // ADDRESS
   ADDRESS_CREATED: 'address.created',
   ADDRESS_UPDATED: 'address.updated',

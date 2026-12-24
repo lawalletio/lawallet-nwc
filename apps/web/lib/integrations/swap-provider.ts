@@ -75,6 +75,22 @@ export function normalizeSwapStatus(raw?: string | null): SwapStatus {
   return 'PENDING'
 }
 
+/**
+ * A paid order the provider says is over without delivering. We keep it
+ * PENDING, since the provider may still settle it, but someone has to look.
+ */
+export function isPaidButClosed(swap: {
+  status: SwapStatus
+  paidAt: Date | string | null
+  providerStatus: string | null
+}): boolean {
+  return (
+    swap.status === 'PENDING' &&
+    !!swap.paidAt &&
+    /^(EXPIRED|FAILED)$/.test(normalizeSwapStatus(swap.providerStatus))
+  )
+}
+
 /** Provider amounts come in BTC or sats; always return sats. */
 export function toSats(amount: number, currency: string): number {
   return /btc/i.test(currency)

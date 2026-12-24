@@ -11,6 +11,11 @@ vi.mock('@/lib/logger', () => ({
 }))
 const emit = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/events/event-bus', () => ({ eventBus: { emit } }))
+const logActivity = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/activity-log', async original => ({
+  ...(await original<typeof import('@/lib/activity-log')>()),
+  logActivity: { fireAndForget: logActivity }
+}))
 vi.mock('@/lib/integrations/server', () => ({
   getIntegrationConfig: vi.fn()
 }))
@@ -297,6 +302,7 @@ async function refreshed(row: any) {
 describe('refreshSwap', () => {
   const swap = {
     id: 's1',
+    userId: 'u1',
     provider: 'wapu',
     externalId: 'dep',
     network: 'lightning',
@@ -382,7 +388,7 @@ describe('refreshSwap', () => {
     expect((await refreshed(lapsed)).status).toBe('PENDING')
   })
 
-  // EXPIRED reads "the invoice was never paid, so no funds moved".
+  // EXPIRED reads "we saw no payment", and ends the polling.
   it.each([
     { name: 'we hold the proof of', row: { paidAt: new Date() }, paid: false },
     { name: 'the provider reports', row: { paidAt: null }, paid: true }
@@ -401,8 +407,32 @@ describe('refreshSwap', () => {
         providerStatus: 'Payment deadline expired',
         paidAt: expect.any(Date)
       })
+      expect(logActivity).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          level: 'WARN',
+          event: 'user.swap_needs_review',
+          userId: 'u1',
+          metadata: expect.objectContaining({ swapId: 's1' })
+        })
+      )
     }
   )
+
+  it('tells the operator about such an order once, not on every poll', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    provider.status.mockResolvedValue({
+      status: 'EXPIRED',
+      providerStatus: 'Payment deadline expired'
+    })
+
+    await refreshed({
+      ...swap,
+      paidAt: new Date(),
+      providerStatus: 'Payment deadline expired'
+    })
+
+    expect(logActivity).not.toHaveBeenCalled()
+  })
 })
 
 describe('refreshSwap — USDT deposit watch', () => {
