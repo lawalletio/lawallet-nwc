@@ -1220,25 +1220,13 @@ async function completeBatch(
   )
   const feeShares = largestRemainderShares(routingFee, weights)
   const completedAt = new Date()
-  const residuals: Array<{
-    receiptId: string
-    destination: string
-    amountMsats: bigint
-  }> = []
-  await prisma.$transaction(
+  const settled = await prisma.$transaction(
     members.map((member, index) => {
       const reserve = reserveShares[index]
       const fee = feeShares[index]
       const forwarded = forwardedShares[index]
       const planned = member.requestedAmountMsats - reserve
       const unused = reserve > fee ? reserve - fee : BigInt(0)
-      if (unused > BigInt(0) && !member.residual) {
-        residuals.push({
-          receiptId: member.receiptId,
-          destination: member.destination,
-          amountMsats: unused
-        })
-      }
       return prisma.remoteWalletForwardLeg.updateMany({
         where: { id: member.id, status: { not: 'SUCCEEDED' } },
         data: {
@@ -1255,85 +1243,54 @@ async function completeBatch(
       })
     })
   )
-  await carryUnusedReserve(anchorId, residuals)
+  for (const [index, member] of members.entries()) {
+    const unused = reserveShares[index] - feeShares[index]
+    // Only for a leg settled just now: completing a batch again must not leave
+    // its reserve twice.
+    if (settled[index].count > 0 && !member.residual && unused > BigInt(0)) {
+      await carryUnusedReserve(anchorId, member, unused)
+    }
+  }
   await refreshCompletedBatchReceipts(anchorId, currentReceiptId)
 }
 
 /**
  * An unused routing reserve is money the destination is still owed. Park it on
  * a residual leg so the next batch to the same destination picks it up instead
- * of leaving it stranded in the source wallet.
+ * of leaving it stranded in the source wallet. Each leg leaves its own, on its
+ * own receipt, which can then never forward more than its target.
  */
 async function carryUnusedReserve(
   anchorId: string,
-  residuals: Array<{
-    receiptId: string
-    destination: string
-    amountMsats: bigint
-  }>
+  leg: RemoteWalletForwardLeg,
+  unusedMsats: bigint
 ): Promise<void> {
-  if (residuals.length === 0) return
-  const byDestination = new Map<string, { receiptId: string; total: bigint }>()
-  for (const residual of residuals) {
-    const current = byDestination.get(residual.destination)
-    byDestination.set(residual.destination, {
-      receiptId: current?.receiptId ?? residual.receiptId,
-      total: (current?.total ?? BigInt(0)) + residual.amountMsats
-    })
-  }
-  for (const [destination, { receiptId, total }] of byDestination) {
-    try {
-      await prisma.$transaction(async tx => {
-        const receipt = await tx.remoteWalletForwardReceipt.findUnique({
-          where: { id: receiptId },
-          select: { actionId: true }
-        })
-        if (!receipt) return
-        // One open residual leg per destination keeps the carry bounded no
-        // matter how many forwards run.
-        const open = await tx.remoteWalletForwardLeg.findFirst({
-          where: {
-            destination,
-            residual: true,
-            status: 'READY',
-            receipt: { actionId: receipt.actionId }
-          },
-          orderBy: { createdAt: 'asc' }
-        })
-        if (open) {
-          await tx.remoteWalletForwardLeg.update({
-            where: { id: open.id },
-            data: {
-              requestedAmountMsats: open.requestedAmountMsats + total,
-              nextRetryAt: new Date()
-            }
-          })
-          return
-        }
-        const last = await tx.remoteWalletForwardLeg.findFirst({
-          where: { receiptId },
-          orderBy: { position: 'desc' },
-          select: { position: true }
-        })
-        await tx.remoteWalletForwardLeg.create({
-          data: {
-            receiptId,
-            position: (last?.position ?? -1) + 1,
-            destination,
-            allocationBps: 0,
-            requestedAmountMsats: total,
-            residual: true,
-            lastError: FORWARDING_AMOUNT_TOO_SMALL_ERROR
-          }
-        })
+  const { receiptId, destination, allocationBps } = leg
+  try {
+    await prisma.$transaction(async tx => {
+      const last = await tx.remoteWalletForwardLeg.findFirst({
+        where: { receiptId },
+        orderBy: { position: 'desc' },
+        select: { position: true }
       })
-    } catch (error) {
-      // Losing the carry must never undo a settled forwarding batch.
-      logger.warn(
-        { err: error, batchAnchorId: anchorId, destination },
-        'remote_wallet_forwarding.residual_carry_failed'
-      )
-    }
+      await tx.remoteWalletForwardLeg.create({
+        data: {
+          receiptId,
+          position: (last?.position ?? -1) + 1,
+          destination,
+          allocationBps,
+          requestedAmountMsats: unusedMsats,
+          residual: true,
+          lastError: FORWARDING_AMOUNT_TOO_SMALL_ERROR
+        }
+      })
+    })
+  } catch (error) {
+    // Losing the carry must never undo a settled forwarding batch.
+    logger.warn(
+      { err: error, batchAnchorId: anchorId, destination },
+      'remote_wallet_forwarding.residual_carry_failed'
+    )
   }
 }
 
