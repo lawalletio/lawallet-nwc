@@ -1,4 +1,4 @@
-# End-to-End Testing (Playwright)
+# End-to-end testing (Playwright)
 
 E2E tests live in `apps/web/e2e/` and exercise the real stack: a real
 `next dev` server, real Postgres, real JWT verification — no mocks.
@@ -15,6 +15,21 @@ PW_ALL_BROWSERS=1 pnpm e2e                # adds firefox + webkit
 
 Prerequisite: a reachable Postgres (run `pnpm dev:setup` once). The suite
 never touches your dev data — see the database section.
+
+## Specs
+
+| Spec                                         | Covers                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------- |
+| `smoke.spec.ts`                              | Health endpoint, the login shown to an anonymous `/admin`, LUD-16 lookups |
+| `admin.spec.ts`                              | Dashboard shell and users page for a seeded admin; token accept/reject    |
+| `connect-card.spec.ts`                       | Card activation: initialize, QR, preview, claim, pair, rescue             |
+| `withdraw-links.spec.ts`                     | The not-found landing; the dashboard list and form validation             |
+| `remote-wallet-inactive-empty-state.spec.ts` | User and admin screens for a disabled wallet with no payments             |
+| `domain-routing.spec.ts`                     | Custom-domain setup through a public tunnel                               |
+
+`domain-routing.spec.ts` is skipped unless `E2E_DOMAIN_LIVE=1` is set and
+either `cloudflared` is installed or `NGROK_AUTHTOKEN` is set. Run it with
+`pnpm --filter @lawallet-nwc/web e2e:domain`. It does not run in CI.
 
 ## How it works
 
@@ -62,16 +77,19 @@ Fixtures: `adminPage` (seeded ADMIN), `userPage` (seeded USER), or call
 ## Visual regression
 
 `expect(page).toHaveScreenshot()` is configured with
-`maxDiffPixelRatio: 0.01`. Baselines are committed under
-`e2e/**/__screenshots__/`; update with `pnpm e2e:update`. Screenshots are
-OS/font-sensitive — only enforce baselines generated on the CI runner image.
+`maxDiffPixelRatio: 0.01`, but no spec uses it yet and no baselines are
+committed. If you add one, create or update its baseline with
+`pnpm --filter @lawallet-nwc/web e2e:update`. Screenshots are OS/font-sensitive —
+only enforce baselines generated on the CI runner image.
 
 ## CI
 
-`.github/workflows/e2e.yml` runs chromium against a postgres:15 service and
-uploads the HTML report + junit artifacts on every PR. When the suite grows
-past a few minutes, shard it with a matrix
-(`playwright test --shard=N/4`).
+`.github/workflows/e2e.yml` runs on every pull request and every push to
+`main`: chromium against a postgres:15 service, then it uploads
+`apps/web/playwright-report/` and `apps/web/e2e-results/` as the
+`playwright-report` artifact, also when the run fails. A second job in the
+same workflow runs the benchmarks for reference. When the suite grows past a
+few minutes, shard it with a matrix (`playwright test --shard=N/4`).
 
 ## For the fast inner loop
 
