@@ -178,7 +178,7 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
     })
 
     it('drops a secret an earlier sign-in stored when this one brings none', async () => {
-      localStorage.setItem(SECRET_KEY, DERIVED_SECRET)
+      localStorage.setItem(SECRET_KEY, 'left-by-an-earlier-sign-in')
       localStorage.setItem(METHOD_KEY, 'nsec')
       renderProvider()
       await waitFor(() => expect(held.ctx).not.toBeNull())
