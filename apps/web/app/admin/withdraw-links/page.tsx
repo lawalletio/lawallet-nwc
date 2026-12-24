@@ -172,7 +172,7 @@ function LinksTable({
                     <span className="max-w-64 text-xs whitespace-normal text-muted-foreground">
                       Claimed {fromNow(link.claimedAt)}
                       {link.lastError === 'WALLET_REPORTS_FAILED'
-                        ? '. Your wallet reports that the payment failed. Some wallets correct that later, so the link stays closed for at least a day after the claim, and until the recipient’s invoice expires. If its own expiry passes meanwhile, it comes back expired.'
+                        ? '. Your wallet reports that the payment failed. Some wallets correct that later, so the link can’t be claimed again for at least a day after the claim, and until the recipient’s invoice expires. Its own expiry is not extended: it may come back expired, or closed.'
                         : '. Your wallet has not confirmed the payment yet.'}
                     </span>
                   )}

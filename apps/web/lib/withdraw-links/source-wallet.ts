@@ -25,20 +25,23 @@ export function canFundWithdrawLinks(
 
 /**
  * Resolves the paying wallet, or null when it can't do what is asked. Paying
- * (`requireSend`) needs an ACTIVE wallet. A lookup does not: a claim made
- * while the wallet was ACTIVE still has to be resolved after its owner
- * disabled it or it was archived, or the link would stay PENDING for good.
+ * (`requireSend`) needs an ACTIVE wallet, and a new claim passes the link's
+ * owner as `ownerId`: a wallet that belongs to someone else by now pays
+ * nothing. A lookup needs neither: a claim made while the wallet was ACTIVE
+ * still has to be resolved after its owner disabled it or it was archived, or
+ * the link would stay PENDING for good.
  */
 export async function loadSourceWallet(
   walletId: string,
-  options: { requireSend: boolean }
+  options: { requireSend: boolean; ownerId?: string }
 ): Promise<SourceWallet | null> {
   const wallet = await prisma.remoteWallet.findUnique({
     where: { id: walletId },
-    select: { id: true, type: true, status: true, config: true }
+    select: { id: true, userId: true, type: true, status: true, config: true }
   })
   if (!wallet) return null
   if (options.requireSend && wallet.status !== 'ACTIVE') return null
+  if (options.ownerId && wallet.userId !== options.ownerId) return null
   try {
     const { driver, config } = driverForWallet(wallet)
     if (!canFundWithdrawLinks(driver)) return null
