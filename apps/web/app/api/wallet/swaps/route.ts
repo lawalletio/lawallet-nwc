@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { NotFoundError } from '@/types/server/errors'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody, validateQuery } from '@/lib/validation/middleware'
@@ -13,21 +11,14 @@ import { ActivityEvent, logActivity } from '@/lib/activity-log'
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
-async function callerAccount(request: Request) {
-  const { pubkey } = await authenticate(request)
-  const account = await resolveAccountByPubkey(pubkey)
-  if (!account) throw new NotFoundError('User not found')
-  return account
-}
-
 /**
  * GET /api/wallet/swaps?page=&pageSize= — the caller's cash-outs, newest
  * first, one page at a time.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  const account = await callerAccount(request)
+  const userId = await requireUserId(request)
   const { page, pageSize } = validateQuery(request.url, swapListQuerySchema)
-  return NextResponse.json(await listSwapsPage(account.id, page, pageSize))
+  return NextResponse.json(await listSwapsPage(userId, page, pageSize))
 })
 
 /**
@@ -38,14 +29,14 @@ export const GET = withErrorHandling(async (request: Request) => {
 export const POST = withErrorHandling(async (request: Request) => {
   await rateLimit(request, RateLimitPresets.sensitive)
   await checkRequestLimits(request, 'json')
-  const account = await callerAccount(request)
+  const userId = await requireUserId(request)
   const body = await validateBody(request, createSwapSchema)
-  const swap = await createSwap(account.id, body)
+  const swap = await createSwap(userId, body)
   logActivity.fireAndForget({
     category: 'USER',
     event: ActivityEvent.USER_SWAP_CREATED,
     message: `Cash-out of ARS ${body.amountArs} via ${body.provider}`,
-    userId: account.id,
+    userId,
     metadata: {
       swapId: swap.id,
       provider: swap.provider,
