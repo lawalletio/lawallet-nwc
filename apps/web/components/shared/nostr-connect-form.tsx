@@ -12,7 +12,7 @@ import {
   Link,
   RefreshCw
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
