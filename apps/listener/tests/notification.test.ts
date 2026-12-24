@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import pino from 'pino'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type pg from 'pg'
@@ -26,6 +27,23 @@ const received = (paymentHash: string, ageSeconds = 0): Nip47Notification =>
       payment_hash: paymentHash,
       amount: 21000,
       settled_at: Math.floor(Date.now() / 1000) - ageSeconds
+    }
+  }) as Nip47Notification
+
+const PREIMAGE = '1'.repeat(64)
+const sent = (): Nip47Notification =>
+  ({
+    notification_type: 'payment_sent',
+    notification: {
+      type: 'outgoing',
+      state: 'settled',
+      payment_hash: createHash('sha256')
+        .update(Buffer.from(PREIMAGE, 'hex'))
+        .digest('hex'),
+      preimage: PREIMAGE,
+      amount: 21000,
+      fees_paid: 7,
+      settled_at: Math.floor(Date.now() / 1000)
     }
   }) as Nip47Notification
 
@@ -144,6 +162,53 @@ describe('notification handler', () => {
         }),
         'notification.store_failed'
       )
+    })
+
+    const isJournal = (sql: unknown) => String(sql).includes('nwc_requests')
+
+    it('delivers a payment_sent and settles its request when the first query fails', async () => {
+      vi.useFakeTimers()
+      const { handle, query, dispatch } = makeHandler()
+      query.mockRejectedValueOnce(stalled)
+
+      const handled = handle(wallet, sent())
+      await vi.advanceTimersByTimeAsync(EVENT_INSERT_RETRY_DELAYS_MS[0])
+
+      await expect(handled).resolves.toBe(true)
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(query.mock.calls.filter(([sql]) => isJournal(sql))).toHaveLength(1)
+    })
+
+    it('still delivers a payment_sent whose journal row cannot be written, and reports it', async () => {
+      vi.useFakeTimers()
+      const { handle, query, dispatch, log } = makeHandler()
+      const error = vi.spyOn(log, 'error')
+      query.mockImplementation(async sql => {
+        if (isJournal(sql)) throw stalled
+        return { rows: [], rowCount: 1 }
+      })
+
+      const rejection = expect(handle(wallet, sent())).rejects.toBe(stalled)
+      await vi.runAllTimersAsync()
+      await rejection
+
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(query.mock.calls.filter(([sql]) => isJournal(sql))).toHaveLength(
+        EVENT_INSERT_RETRY_DELAYS_MS.length + 1
+      )
+      expect(error).toHaveBeenCalledWith(
+        expect.objectContaining({ err: stalled, step: 'request' }),
+        'notification.store_failed'
+      )
+    })
+
+    it('settles the request of an event that was already stored', async () => {
+      const { handle, query, dispatch } = makeHandler(0)
+
+      await expect(handle(wallet, sent())).resolves.toBe(false)
+
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(query.mock.calls.filter(([sql]) => isJournal(sql))).toHaveLength(1)
     })
   })
 })
