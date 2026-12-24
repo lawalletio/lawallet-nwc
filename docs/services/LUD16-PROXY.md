@@ -21,12 +21,22 @@ This is separate from the courtesy NWC provisioning service described in
    `FORWARDING`, requests the exact net destination invoice, persists it, and
    submits it through the listener's idempotent payment journal.
 5. Pending or unknown outgoing results retain the same invoice and request id.
-   A reported failure is not trusted on its own: the reconciler asks the proxy
-   wallet (`lookup_invoice`) what became of the payment, and pays again only
-   once the wallet rules it out. It then retries the same invoice, or requests
-   a new one if that invoice has expired. While the payment is in flight,
-   settled without a provable preimage, or the wallet cannot be asked, the
-   payment stays in `FORWARDING` and is checked again on the next pass.
+   Nothing is paid again, and no invoice is written off as expired, until the
+   reconciler has asked the proxy wallet (`lookup_invoice`) what became of the
+   payment:
+   - The wallet proves it settled (a preimage matching the payment hash): the
+     payment completes.
+   - The wallet rules it out (`failed`, `expired` or `NOT_FOUND`): the same
+     invoice is retried, or a new one is requested if it has expired.
+   - The wallet answers, but not about this payment (it refuses the lookup or
+     does not support it, or returns the unpaid invoice it issued itself): a
+     failure the wallet reported itself stands and is retried. An attempt whose
+     outcome is unknown, expired or not, keeps waiting; that includes a
+     resubmission the listener answers with `not_started`.
+   - The payment is in flight, settled without a provable preimage, or the
+     wallet cannot be asked (busy, timeout, listener down): nothing is paid.
+   While it waits the payment stays in `FORWARDING` and is checked again on the
+   next pass. Every wait except a plain `pending` is logged as a warning.
 6. A successful NIP-57 payment publishes its kind `9735` receipt. Receipt
    retries never repeat the Lightning payment.
 

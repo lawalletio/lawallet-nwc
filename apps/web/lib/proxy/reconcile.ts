@@ -260,12 +260,20 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
         config.receiptPrivateKey
       )
     }
-    if (lookup.outcome !== 'NOT_PAID') {
+    // The wallet rejected this payment itself: that stands unless the lookup
+    // contradicts it.
+    if (lookup.outcome !== 'NOT_PAID' && lookup.outcome !== 'NO_EVIDENCE') {
       const inFlight = lookup.outcome === 'IN_FLIGHT'
       if (!inFlight) {
         logger.warn(
           { ...log, err: lookup.error },
           'proxy.rejected_attempt_lookup_failed'
+        )
+      } else if (lookup.state !== 'pending') {
+        // Not provably paid, and nothing says it failed.
+        logger.warn(
+          { ...log, state: lookup.state },
+          'proxy.rejected_attempt_unproven'
         )
       }
       // The attempt goes back to UNKNOWN: the next pass re-reads it from
@@ -535,7 +543,7 @@ async function reconcileExistingAttempt(
         }
       })
       if (attempt.expiresAt <= new Date()) {
-        return resolveExpiredAttempt(attempt, bridge)
+        return resolveUnknownAttempt(attempt, bridge)
       }
       return 'WAIT'
     }
@@ -577,13 +585,19 @@ async function reconcileExistingAttempt(
       }
     })
     if (attempt.expiresAt <= new Date()) {
-      return resolveExpiredAttempt(attempt, bridge)
+      return resolveUnknownAttempt(attempt, bridge)
     }
     return 'WAIT'
   }
-  // Rejected, or not started. Either way the caller asks the wallet what became
-  // of the payment before anything is paid again: `not_started` only says
-  // this submission was not dispatched, and an earlier one may have been.
+  // `not_started` is the listener's word, not the wallet's: it only says this
+  // submission was not dispatched, and an earlier one may have been. The
+  // outcome is unknown, so the attempt stays as it is until the wallet rules
+  // the payment out.
+  if (submitted.status === 'not_started') {
+    const resolution = await resolveUnknownAttempt(attempt, bridge)
+    if (resolution !== 'RETRY') return resolution
+  }
+  // Rejected. The caller asks the wallet once more before anything is paid.
   await prisma.proxyForwardAttempt.updateMany({
     where: { id: attempt.id, status: { in: ['PENDING', 'UNKNOWN'] } },
     data: {
@@ -596,7 +610,12 @@ async function reconcileExistingAttempt(
   return 'RETRY'
 }
 
-async function resolveExpiredAttempt(
+/**
+ * An attempt whose outcome is unknown: the journal cannot say, and its invoice
+ * has expired or its resubmission was not dispatched. `RETRY` only once the
+ * wallet rules the payment out.
+ */
+async function resolveUnknownAttempt(
   attempt: ProxyForwardAttempt,
   bridge: Awaited<ReturnType<typeof getListenerConfig>>
 ): Promise<'SUCCEEDED' | 'RETRY' | 'WAIT'> {
@@ -611,17 +630,22 @@ async function resolveExpiredAttempt(
     await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
     return 'SUCCEEDED'
   }
-  // Expiry alone never permits a fresh invoice: the wallet has to rule the
-  // payment out first.
+  // Expiry alone never permits a fresh invoice. A wallet that refuses the
+  // lookup has not ruled the payment out.
   if (lookup.outcome === 'NOT_PAID') return 'RETRY'
+  const log = {
+    proxyForwardAttemptId: attempt.id,
+    paymentHash: attempt.paymentHash
+  }
   if (lookup.outcome === 'UNCHECKED') {
     logger.warn(
-      {
-        proxyForwardAttemptId: attempt.id,
-        paymentHash: attempt.paymentHash,
-        err: lookup.error
-      },
-      'proxy.expired_attempt_lookup_failed'
+      { ...log, err: lookup.error },
+      'proxy.unknown_attempt_lookup_failed'
+    )
+  } else if (lookup.outcome !== 'IN_FLIGHT' || lookup.state !== 'pending') {
+    logger.warn(
+      { ...log, state: lookup.state, err: lookup.error },
+      'proxy.unknown_attempt_unproven'
     )
   }
   return 'WAIT'

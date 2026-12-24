@@ -982,15 +982,22 @@ async function resolveExpiredAttempt(
     await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
     return 'SUCCEEDED'
   }
+  // Expiry alone never permits a fresh invoice: the wallet has to rule the
+  // payment out first. One that refuses the lookup has not.
   if (lookup.outcome !== 'NOT_PAID') {
+    const log = {
+      remoteWalletForwardAttemptId: attempt.id,
+      paymentHash: attempt.paymentHash
+    }
     if (lookup.outcome === 'UNCHECKED') {
       logger.warn(
-        {
-          remoteWalletForwardAttemptId: attempt.id,
-          paymentHash: attempt.paymentHash,
-          err: lookup.error
-        },
+        { ...log, err: lookup.error },
         'remote_wallet_forwarding.expired_attempt_lookup_failed'
+      )
+    } else if (lookup.outcome !== 'IN_FLIGHT' || lookup.state !== 'pending') {
+      logger.warn(
+        { ...log, state: lookup.state, err: lookup.error },
+        'remote_wallet_forwarding.expired_attempt_unproven'
       )
     }
     return 'WAIT'
@@ -1005,7 +1012,7 @@ async function resolveExpiredAttempt(
  * instead of paying the destination a second time; `'PENDING'` while the
  * payment is in flight or settled without proof, and `'UNCHECKED'` when the
  * wallet could not be asked, since either may yet settle; `null` only when the
- * wallet answered and nothing says it went out.
+ * wallet answered and nothing contradicts its rejection.
  */
 async function lookupRejectedAttempt(
   receipt: ReceiptWithRelations,
@@ -1020,7 +1027,21 @@ async function lookupRejectedAttempt(
     walletConfig(receipt).connectionString,
     attempt.paymentHash
   )
-  if (lookup.outcome === 'NOT_PAID') return null
+  if (lookup.outcome === 'SETTLED') {
+    logger.warn(
+      log,
+      'remote_wallet_forwarding.rejected_attempt_actually_settled'
+    )
+    await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
+    return prisma.remoteWalletForwardAttempt.findUnique({
+      where: { id: attempt.id }
+    })
+  }
+  // The wallet rejected this payment itself: that stands unless the lookup
+  // contradicts it.
+  if (lookup.outcome === 'NOT_PAID' || lookup.outcome === 'NO_EVIDENCE') {
+    return null
+  }
   if (lookup.outcome === 'UNCHECKED') {
     logger.warn(
       { ...log, err: lookup.error },
@@ -1028,22 +1049,15 @@ async function lookupRejectedAttempt(
     )
     return 'UNCHECKED'
   }
-  if (lookup.outcome === 'IN_FLIGHT') {
-    if (lookup.state !== 'pending') {
-      // Not provably paid, and nothing says it failed: never a reason to pay
-      // again.
-      logger.warn(
-        { ...log, state: lookup.state },
-        'remote_wallet_forwarding.rejected_attempt_unproven'
-      )
-    }
-    return 'PENDING'
+  if (lookup.state !== 'pending') {
+    // Not provably paid, and nothing says it failed: never a reason to pay
+    // again.
+    logger.warn(
+      { ...log, state: lookup.state },
+      'remote_wallet_forwarding.rejected_attempt_unproven'
+    )
   }
-  logger.warn(log, 'remote_wallet_forwarding.rejected_attempt_actually_settled')
-  await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
-  return prisma.remoteWalletForwardAttempt.findUnique({
-    where: { id: attempt.id }
-  })
+  return 'PENDING'
 }
 
 async function settleAttempt(
