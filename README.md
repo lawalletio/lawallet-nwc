@@ -17,7 +17,6 @@
 [![Release](https://img.shields.io/github/v/release/lawalletio/lawallet-nwc?include_prereleases&sort=semver)](https://github.com/lawalletio/lawallet-nwc/releases)
 [![Last Commit](https://img.shields.io/github/last-commit/lawalletio/lawallet-nwc)](https://github.com/lawalletio/lawallet-nwc/commits/main)
 
-[![Status: Pre-Alpha](https://img.shields.io/badge/status-pre--alpha-FBBF24)](./README.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0%2B-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
 [![Node](https://img.shields.io/badge/node-%E2%89%A524.22-339933?logo=node.js&logoColor=white)](./.nvmrc)
@@ -31,7 +30,12 @@
 
 An open-source platform for creating, managing, and serving Lightning Addresses connected via NWC. Built on a progressive self-custody model — users start receiving payments instantly through address aliasing, then upgrade to NWC and eventually self-hosting at their own pace.
 
-> **Pre-Alpha** — Do not use real funds. Expect breaking changes.
+> **Status:** stable releases since v1.0.0 (June 2026). The latest version is on
+> the [releases page](https://github.com/lawalletio/lawallet-nwc/releases). Each
+> release's changelog in [`docs/changelogs/`](./docs/changelogs/) lists what
+> changed under "Breaking changes" or "Heads-up before upgrading". The
+> [roadmap](https://docs.lawallet.io/docs/roadmap) says what is built and what
+> is not. The software comes with no warranty ([MIT](./LICENSE)).
 
 ## Try the demo
 
@@ -80,7 +84,7 @@ for what each value does and where to place it.
 
 ### Admin dashboard
 
-- Nostr-based login (NIP-07 browser extension, NIP-46 remote signing, nsec)
+- Login with Nostr (NIP-07 browser extension, NIP-46 remote signing, nsec), a passkey or an email magic link
 - BoltCard fleet management — designs, NTAG424 cards, OTC activation
 - Lightning Address management — domain claim, alias / NWC modes, LUD-16 routing
 - Multi-tab Settings — Branding (9 colour presets, 4 roundings, logo uploads), Wallet, Infrastructure
@@ -114,13 +118,13 @@ for what each value does and where to place it.
 
 ## Architecture
 
-Three independent containerized services with no shared infrastructure:
+Two containerized services ship today. A third, the NWC proxy, is designed but not built:
 
-| Service                                             | Container            | Status       | Role                                                                         |
-| --------------------------------------------------- | -------------------- | ------------ | ---------------------------------------------------------------------------- |
-| [Web Application](./docs/services/LAWALLET-WEB.md)  | `lawallet-web`       | Active       | Next.js frontend, REST API, Lightning Address resolution, dashboards, wallet |
-| [Payment Listener](./docs/services/NWC-LISTENER.md) | `lawallet-listener`  | Active       | Monitors NWC relays, dispatches payment webhooks (transport-only)            |
-| [NWC Proxy](./docs/services/NWC-PROXY.md)           | `lawallet-nwc-proxy` | M7 (planned) | Provisions courtesy NWC connections via external providers                   |
+| Service                                             | Container            | Status    | Role                                                                         |
+| --------------------------------------------------- | -------------------- | --------- | ---------------------------------------------------------------------------- |
+| [Web Application](./docs/services/LAWALLET-WEB.md)  | `lawallet-web`       | Active    | Next.js frontend, REST API, Lightning Address resolution, dashboards, wallet |
+| [Payment Listener](./docs/services/NWC-LISTENER.md) | `lawallet-listener`  | Active    | Monitors NWC relays, dispatches payment webhooks (transport-only)            |
+| [NWC Proxy](./docs/services/NWC-PROXY.md)           | `lawallet-nwc-proxy` | Not built | Provisions courtesy NWC connections via external providers                   |
 
 ---
 
@@ -132,7 +136,7 @@ Three independent containerized services with no shared infrastructure:
 | Framework       | [Next.js 16](https://nextjs.org/) (App Router)                                                                                                                                                                                  |
 | Database        | [PostgreSQL](https://www.postgresql.org/) via [Prisma 7.10](https://www.prisma.io/)                                                                                                                                             |
 | Styling         | [LaWallet brand kit](https://github.com/lawalletio/branding) on [Tailwind CSS 4](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) + [Radix UI](https://www.radix-ui.com/), [Geist](https://vercel.com/font) type |
-| Lightning / NWC | [Alby SDK 8](https://github.com/getAlby/js-sdk), [nostr-tools](https://github.com/nbd-wtf/nostr-tools), [@nostrify/nostrify](https://gitlab.com/soapbox-pub/nostrify)                                                           |
+| Lightning / NWC | [Alby SDK 9](https://github.com/getAlby/js-sdk), [nostr-tools](https://github.com/nbd-wtf/nostr-tools), [@nostrify/nostrify](https://gitlab.com/soapbox-pub/nostrify)                                                           |
 | Testing         | [Vitest 5](https://vitest.dev/) + [MSW](https://mswjs.io/) + [happy-dom](https://github.com/capricorn86/happy-dom)                                                                                                              |
 | Tooling         | [pnpm 11](https://pnpm.io/) workspaces + [Turborepo 2](https://turbo.build/)                                                                                                                                                    |
 | Runtime         | [Node.js ≥24.22](./.nvmrc)                                                                                                                                                                                                      |
@@ -156,129 +160,87 @@ Three independent containerized services with no shared infrastructure:
 
 ## Getting started
 
-### Quick start (development)
+### Run it locally
 
-Prerequisites: [Node v24.22](./.nvmrc) (`nvm use`), pnpm 11 (via Corepack), and Docker.
+You need:
+
+- Git
+- Node.js 24.22.1, the version in [`.nvmrc`](./.nvmrc)
+- pnpm 11.26.0, the version in the `packageManager` field of
+  [`package.json`](./package.json). Corepack, bundled with Node.js 24,
+  provides it
+- Docker with Compose v2, running. The bootstrap starts PostgreSQL in a
+  container
 
 ```bash
 git clone https://github.com/lawalletio/lawallet-nwc.git
 cd lawallet-nwc
+nvm install          # installs and selects the Node.js version in .nvmrc
+corepack enable      # puts the pnpm shim on your PATH
+corepack install     # downloads the pnpm version this repo pins
 pnpm start:dev-server
 ```
 
-That single command installs dependencies, writes local env files (including a
-generated `JWT_SECRET`), starts an isolated per-checkout Postgres, migrates and
-seeds a fresh database, and serves the admin dashboard at the printed URL.
-Re-runs are safe: existing data is preserved (`pnpm dev:db:reset` wipes it on
-purpose). Use `pnpm dev:setup` for the same bootstrap without launching the
-server.
+`pnpm start:dev-server` runs [`scripts/dev-worktree.mjs`](./scripts/dev-worktree.mjs),
+which:
 
-The same flow gives every [git worktree](./CONTRIBUTING.md#multi-worktree-local-databases)
-its own database, ports, and env — parallel checkouts never collide.
+1. Installs the workspace dependencies if they are missing.
+2. Writes `.env.development.local`, `apps/web/.env.local` and
+   `apps/listener/.env.local` with a database URL, ports and generated
+   `JWT_SECRET`, `KEY_VAULT_SECRET` and `NWC_VAULT_SECRET` values.
+3. Starts a PostgreSQL container that belongs to this checkout only.
+4. Applies the Prisma migrations and, on a fresh database, seeds it.
+5. Starts the Next.js dev server and prints `Ready: http://localhost:<port>/admin`.
 
-### Bootstrap with the CLI
+The port is derived from the checkout path, so it is usually not 3000. Use the
+printed URL:
 
-The standalone bootstrap flow is designed for a hosted `curl | bash` install:
+| Surface         | Path        |
+| --------------- | ----------- |
+| Admin dashboard | `/admin`    |
+| User wallet     | `/wallet`   |
+| API playground  | `/api-docs` |
+
+Running it again keeps your data. Related commands:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lawalletio/lawallet-nwc/main/install.sh | bash
+pnpm dev:setup      # the same bootstrap, without starting the dev server
+pnpm dev:db:reset   # wipes and reseeds this checkout's database
+pnpm dev:listener   # optional: the NWC listener, on the port printed at startup
 ```
 
-To force Docker mode and skip prompts:
+Every [git worktree](./CONTRIBUTING.md#multi-worktree-local-databases) gets its
+own database, ports and env files, so parallel checkouts do not collide. For
+the manual, step-by-step setup see
+[CONTRIBUTING.md](./CONTRIBUTING.md#manual-path-step-by-step).
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/lawalletio/lawallet-nwc/main/install.sh | \
-  bash -s -- --mode docker --yes
-```
+### Deploy it
 
-That installer:
+Use the one-click buttons above, or follow a
+[deploy guide](https://docs.lawallet.io/docs/deploy): Docker, Coolify, Umbrel,
+Start9, Vercel, Netlify, and Fly.io for the listener.
 
-- installs a user-owned `lawallet` CLI under `~/.lawallet/bin`
-- downloads a bundled Node.js runtime when the machine does not already have a compatible one
-- persists the CLI on your shell `PATH`
-- runs `lawallet install`, which clones `lawallet-nwc` and brings up `web`, `docs`, `openapi`, and PostgreSQL
+### Installer CLI
 
-For local development of the CLI from this repo, use the wrapper script instead:
+[`apps/cli`](./apps/cli) is a `lawallet` command that clones this repository
+and brings up the web app, the docs site, the OpenAPI app and PostgreSQL. Run
+it from a checkout:
 
 ```bash
 bash ./scripts/install-lawallet-cli.sh
 ```
 
-That wrapper reuses the same root [`install.sh`](./install.sh) flow, but installs the CLI package directly from [`apps/cli`](./apps/cli) instead of npm.
+The wrapper runs the root [`install.sh`](./install.sh) with the CLI installed
+from `apps/cli`. It puts the command under `~/.lawallet/bin`, adds it to your
+shell `PATH`, and then runs `lawallet install`. Pass `--mode docker --yes` to
+force Docker mode and skip the prompts.
 
-Once an instance is installed, the generated app-management commands are available from `apps/web` through `pnpm service <status|start|stop|restart>`.
+`install.sh` on its own installs the CLI from npm as `@lawallet-nwc/cli`. That
+package is not published yet, so piping `install.sh` from GitHub into `bash`
+fails at the install step. Use the wrapper above until it is.
 
-Useful bootstrap env vars:
-
-```bash
-LAWALLET_REPO_URL=https://github.com/your-org/lawallet-nwc.git
-LAWALLET_CLI_NPM_SPEC=@lawallet-nwc/cli@latest
-LAWALLET_INSTALL_SKIP_RUN=true
-LAWALLET_INSTALL_SKIP_PROFILE=true
-```
-
-To smoke-test the published bootstrap flow inside Docker, run:
-
-```bash
-bash ./scripts/test-install-cli-docker.sh
-```
-
-### 1. Install dependencies
-
-Set the correct Node version with `nvm`:
-
-```bash
-nvm use
-```
-
-Install dependencies:
-
-```bash
-pnpm install
-```
-
-### 2. Set up environment variables
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env` with your own values.
-
-### 3. Generate Prisma client and run migrations
-
-```bash
-pnpm prisma generate
-pnpm prisma migrate deploy
-pnpm prisma db seed
-```
-
-### 4. Run the development server
-
-```bash
-pnpm dev
-```
-
-For an isolated one-command worktree setup with its own generated database,
-environment and seed data, run:
-
-```bash
-pnpm start:dev-server
-```
-
-This writes local development env files, starts a per-worktree Postgres service,
-migrates the database (seeding it only when fresh), and prints the ready
-`/admin` URL. Existing data is preserved across restarts — run
-`pnpm dev:db:reset` (or set `DEV_DB_RESET=true`) for an explicit wipe.
-
-### 5. Open your browser
-
-| Surface          | Local URL                                                  |
-| ---------------- | ---------------------------------------------------------- |
-| Admin Dashboard  | http://localhost:3000/admin                                |
-| User Wallet      | http://localhost:3000/wallet                               |
-| API Playground   | http://localhost:3000/api-docs                             |
-| Landing redirect | http://localhost:3000 → `NEXT_PUBLIC_LAWALLET_LANDING_URL` |
+Once an instance is installed, manage it from `apps/web` with
+`pnpm service <status|start|stop|restart>`.
 
 ---
 
@@ -289,34 +251,40 @@ The full rendered docs live at **[docs.lawallet.io](https://docs.lawallet.io)**.
 | Document                                  | Description                                                   |
 | ----------------------------------------- | ------------------------------------------------------------- |
 | [ARCHITECTURE.md](./docs/ARCHITECTURE.md) | System design, data flow, address resolution                  |
-| [ROADMAP.md](./docs/ROADMAP.md)           | 8-month development timeline and current progress             |
+| [ROADMAP.md](./docs/ROADMAP.md)           | Pointer to the roadmap: plan, releases, current state         |
 | [ONBOARDING.md](./docs/ONBOARDING.md)     | Progressive self-custody: alias → NWC → self-hosted           |
 | [SDK.md](./docs/SDK.md)                   | TypeScript Client SDK + React Hooks reference                 |
+| [PLUGINS.md](./docs/PLUGINS.md)           | Pointer to the plugin reference                               |
 | [MCP.md](./docs/MCP.md)                   | MCP server for AI agents: clients, permissions, tools         |
 | [TESTING.md](./docs/TESTING.md)           | Testing strategy (Vitest, MSW, Playwright)                    |
 | [DOCKER.md](./docs/DOCKER.md)             | Docker setup and containerized deployment                     |
 | [VISION.md](./docs/VISION.md)             | Long-term vision: CRM + AI + Nostr communications (Beyond M8) |
+| [SECURITY.md](./SECURITY.md)              | How to report a vulnerability                                 |
 
-### Roadmap by month
+### Roadmap
 
-| Month                          | Phase        | Focus                                                              | Status                                                |
-| ------------------------------ | ------------ | ------------------------------------------------------------------ | ----------------------------------------------------- |
-| [1](./docs/roadmap/MONTH-1.md) | Foundation   | Backend infrastructure + testing                                   | ✅ Completed · [Report](./docs/reports/MONTH-1.md)    |
-| [2](./docs/roadmap/MONTH-2.md) | Foundation   | CI/CD + Auth flow upgrade                                          | ✅ Completed · [Report](./docs/reports/MONTHS-2-3.md) |
-| [3](./docs/roadmap/MONTH-3.md) | Enhancement  | Admin Dashboard + Nostr login + E2E                                | ✅ Completed · [Report](./docs/reports/MONTHS-2-3.md) |
-| [4](./docs/roadmap/MONTH-4.md) | Enhancement  | User Wallet + Admin E2E + schema rewrite                           | ✅ Completed · [Report](./docs/reports/MONTH-4.md)    |
-| [5](./docs/roadmap/MONTH-5.md) | Expansion    | Remote Wallets + card system apps + platform polish                | ✅ Completed · [Report](./docs/reports/MONTH-5.md)    |
-| [6](./docs/roadmap/MONTH-6.md) | Expansion    | NWC Payment Listener + deploy targets + backup & restore           | ✅ Completed · [Report](./docs/reports/MONTH-6.md)    |
-| [7](./docs/roadmap/MONTH-7.md) | Monetization | Subscription Manager + Nostr Chat (DMs) + carried-over M6 closeout | 🟡 In Progress                                        |
-| [8](./docs/roadmap/MONTH-8.md) | Intelligence | AI Agents (own LN address, NWC wallet, scheduled tasks)            | ⏳ Planned                                            |
+The roadmap is kept in one place:
+[docs.lawallet.io/docs/roadmap](https://docs.lawallet.io/docs/roadmap)
+([source](./apps/docs/content/docs/roadmap/index.mdx)). It lists what each
+release shipped and what is not built yet.
 
-All eight months are covered by the OpenSats Fifteenth Wave grant (Dec 2025 – Sep 2026). Full month-by-month detail in [ROADMAP.md](./docs/ROADMAP.md).
+The eight-month plan funded by the OpenSats Fifteenth Wave grant ran from
+December 2025 to September 2026. Months 1 to 6 are complete, with
+[reports](./docs/reports/). Month 7 shipped in part and Month 8 did not ship.
+The per-month plans are in [`docs/roadmap/`](./docs/roadmap/).
 
 ---
 
 ## Contributing
 
-Contributions are welcome. Open an issue to discuss bugs, features, or roadmap items before sending a PR. See [docs/TESTING.md](./docs/TESTING.md) for the testing strategy and [CLAUDE.md](./CLAUDE.md) for repo conventions.
+Contributions are welcome. Work is not planned or tracked in GitHub issues, so
+there is no issue to open or pick first. Cut a branch from `main` (`feat/`,
+`fix/`, `chore/` or `docs/`), open a draft pull request early, and discuss the
+change there. [CONTRIBUTING.md](./CONTRIBUTING.md) has the setup and the pull
+request process, [docs/TESTING.md](./docs/TESTING.md) the testing strategy, and
+[CLAUDE.md](./CLAUDE.md) the repo conventions.
+
+Report security problems privately: see [SECURITY.md](./SECURITY.md).
 
 ---
 

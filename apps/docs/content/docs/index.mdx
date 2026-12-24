@@ -11,7 +11,7 @@ LaWallet NWC is a self-hostable platform that lets a community give its members 
 
 It's three independent services around a shared model: a Next.js web app (frontend, REST API, LUD-16 resolution), an external NWC proxy that provisions courtesy connections via LNURL, and a listener that watches relays and dispatches LUD-22 webhooks.
 
-> **Pre-alpha.** Funded by [OpenSats](https://opensats.org) — Fifteenth Wave (December 2025 → September 2026).
+> **Status:** stable releases since v1.0.0 (June 2026). See the [Roadmap](/docs/roadmap) for the latest release and what is not built yet. Funded by [OpenSats](https://opensats.org) — Fifteenth Wave (December 2025 → September 2026).
 
 ## Where to start
 
@@ -42,7 +42,7 @@ It's three independent services around a shared model: a Next.js web app (fronte
 
 - **Community wallets** — every member gets a `name@yourdomain` lightning address, no custodian required.
 - **NFC paywalls & badges** — BoltCard-backed flows for events, gates, and merch.
-- **Plugins** — first-party proposals for [Events](/docs/plugins/events), [Badges](/docs/plugins/badges), and [Commerce](/docs/plugins/commerce).
+- **Plugins** — add API routes, admin pages, hooks and stored state with the in-codebase [plugin system](/docs/plugins).
 - **CMS integrations** — drop Lightning payments into existing sites (see [WordPress](/docs/integrations/wordpress)).
 
 ## How it's organized
@@ -56,7 +56,7 @@ It's three independent services around a shared model: a Next.js web app (fronte
   <Card
     title="Guides"
     href="/docs/guides"
-    description="Auth, testing, JWT lifecycle, SDK plans."
+    description="Operator guides, auth, testing, SDK."
   />
   <Card
     title="Roles & Permissions"
@@ -66,7 +66,7 @@ It's three independent services around a shared model: a Next.js web app (fronte
   <Card
     title="Roadmap"
     href="/docs/roadmap"
-    description="Month-by-month plan through September 2026."
+    description="The plan, what each release shipped, and what is not built."
   />
 </Cards>
 
