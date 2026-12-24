@@ -104,6 +104,24 @@ function resolveByName() {
   )
 }
 
+/** A lookup that never answers fails `pending` at `ms`, and not a moment before. */
+async function expectDnsTimeoutAt(
+  pending: Promise<unknown>,
+  ms: number,
+  message: string
+) {
+  let settled = false
+  const rejected = expect(
+    pending.finally(() => {
+      settled = true
+    })
+  ).rejects.toThrow(message)
+  await vi.advanceTimersByTimeAsync(ms - 1)
+  expect(settled).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  await rejected
+}
+
 const redirectToPrivate = {
   status: 302,
   headers: { location: 'https://internal.example/secret' }
@@ -212,6 +230,17 @@ describe('LUD-16 proxy destination', () => {
     ).rejects.toThrow(/private network/)
     expect(requestMock).toHaveBeenCalledTimes(1)
   })
+
+  it('gives up on a DNS lookup that never answers', async () => {
+    vi.useFakeTimers()
+    lookupMock.mockReturnValue(new Promise(() => {}))
+
+    await expectDnsTimeoutAt(
+      fetchDestinationMetadata('alice@slow.example'),
+      7_000,
+      'Destination DNS lookup timed out'
+    )
+  })
 })
 
 describe('notification webhook', () => {
@@ -298,12 +327,11 @@ describe('voucher delivery', () => {
     vi.useFakeTimers()
     lookupMock.mockReturnValue(new Promise(() => {}))
 
-    const pending = deliverVoucher({ ...input, address: 'alice@slow.example' })
-    const rejected = expect(pending).rejects.toThrow(
+    await expectDnsTimeoutAt(
+      deliverVoucher({ ...input, address: 'alice@slow.example' }),
+      10_000,
       'Recipient DNS lookup timed out'
     )
-    await vi.advanceTimersByTimeAsync(10_000)
-    await rejected
   })
 })
 
@@ -372,14 +400,13 @@ describe('coupon service', () => {
     vi.useFakeTimers()
     lookupMock.mockReturnValue(new Promise(() => {}))
 
-    const pending = fetchVoucherStatus({
-      claimUrl: 'https://slow.example/claim',
-      nonce: 'nonce'
-    })
-    const rejected = expect(pending).rejects.toThrow(
+    await expectDnsTimeoutAt(
+      fetchVoucherStatus({
+        claimUrl: 'https://slow.example/claim',
+        nonce: 'nonce'
+      }),
+      10_000,
       'Coupon service DNS lookup timed out'
     )
-    await vi.advanceTimersByTimeAsync(10_000)
-    await rejected
   })
 })
