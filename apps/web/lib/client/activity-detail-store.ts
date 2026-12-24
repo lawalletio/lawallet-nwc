@@ -19,7 +19,7 @@ export function recallActivityTx(paymentHash: string): NwcTransaction | null {
   return byHash.get(hash) ?? null
 }
 
-/** Test-only: drop remembered rows between cases. */
-export function __resetActivityDetailStoreForTests(): void {
+/** Drop the remembered rows: on logout, and between tests. */
+export function clearActivityDetailStore(): void {
   byHash.clear()
 }
