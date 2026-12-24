@@ -995,6 +995,8 @@ model CardPaymentAttempt {
   @@unique([walletId, paymentHash])
   @@index([cardId, createdAt])
   @@index([status, updatedAt])
+  /// Invoice lookup by hash alone (the unique above leads with walletId).
+  @@index([paymentHash])
 }
 
 model Settings {
@@ -1061,6 +1063,8 @@ model Invoice {
   @@index([remoteWalletId])
   @@index([status, zapReceiptNextRetryAt])
   @@index([status, settlementNextPollAt])
+  /// The hourly sweeps: expire stale PENDING rows, delete old EXPIRED ones.
+  @@index([status, expiresAt])
 }
 
 /// Singleton operator configuration for the deferred LUD-16 proxy. Secrets
@@ -1656,7 +1660,6 @@ model WithdrawLink {
   attempts        WithdrawLinkAttempt[]
 
   @@index([userId, createdAt])
-  @@index([walletId, paymentHash])
 }
 
 /// Every payment hash a withdraw-link claim ever dispatched, kept forever. A
