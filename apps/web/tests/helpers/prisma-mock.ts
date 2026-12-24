@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import type { PrismaClient } from '@/lib/generated/prisma'
+import { accountLookupFrom } from './account-lookup'
 
 // Deep mock of PrismaClient for unit tests
 // Each model gets its own set of mock methods
@@ -20,6 +21,26 @@ function createModelMock() {
     aggregate: vi.fn(),
     groupBy: vi.fn()
   }
+}
+
+/**
+ * The fake database answers the account lookup from the per-model stubs (see
+ * `accountLookupFrom`). A test that stubs `$queryRaw` itself replaces this:
+ * use `mockRawQueryRows` to keep signing in.
+ */
+export function answerAccountLookup(
+  query: unknown,
+  ...values: unknown[]
+): Promise<unknown> {
+  return accountLookupFrom(prismaMock)(query, ...values)
+}
+
+/** Answer every raw query with `rows`, except the account lookup. */
+export function mockRawQueryRows(rows: unknown) {
+  ;(prismaMock.$queryRaw as ReturnType<typeof vi.fn>).mockImplementation(
+    async (query: unknown, ...values: unknown[]) =>
+      (await answerAccountLookup(query, ...values)) ?? rows
+  )
 }
 
 function createPrismaMock(): PrismaClient {
@@ -78,7 +99,7 @@ function createPrismaMock(): PrismaClient {
       }
       return Promise.all(fn)
     }),
-    $queryRaw: vi.fn(),
+    $queryRaw: vi.fn(answerAccountLookup),
     $executeRaw: vi.fn(),
     $connect: vi.fn(),
     $disconnect: vi.fn()
@@ -94,7 +115,7 @@ vi.mock('@/lib/prisma', () => ({
 
 // Helper to reset all mocks between tests
 // Uses mockReset() on each model method to clear both calls and implementations,
-// then re-applies the $transaction behavior
+// then re-applies the $transaction behavior and the account-lookup answer
 export function resetPrismaMock() {
   const models = [
     'user',
@@ -165,5 +186,8 @@ export function resetPrismaMock() {
       }
       return Promise.all(fn)
     }
+  )
+  ;(prismaMock.$queryRaw as ReturnType<typeof vi.fn>).mockImplementation(
+    answerAccountLookup
   )
 }

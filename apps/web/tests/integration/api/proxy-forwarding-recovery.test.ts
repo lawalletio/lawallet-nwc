@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  mockRawQueryRows,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 
 const mocks = vi.hoisted(() => ({
   authenticate: vi.fn(),
@@ -96,7 +100,7 @@ function lockedState(
   row: { status: string; leaseExpiresAt: Date | null } | null,
   attempts: unknown[] = []
 ) {
-  vi.mocked(prismaMock.$queryRaw).mockResolvedValue((row ? [row] : []) as never)
+  mockRawQueryRows(row ? [row] : [])
   vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue(
     attempts as never
   )
@@ -252,13 +256,18 @@ describe('POST proxy forwarding recovery', () => {
 
       await assertResponse(await changeDestination(), 200)
 
-      const [sql, id] = vi.mocked(prismaMock.$queryRaw).mock
-        .calls[0] as unknown as [TemplateStringsArray, string]
-      expect(sql.join('?')).toMatch(/FROM "ProxyPayment"[\s\S]*FOR UPDATE/)
-      expect(id).toBe('proxy-1')
+      // The sign-in lookup is a raw query too: pick the lock by what it reads.
+      const raw = vi.mocked(prismaMock.$queryRaw).mock
+      const lock = raw.calls.findIndex(([sql]) =>
+        /FROM "ProxyPayment"[\s\S]*FOR UPDATE/.test(
+          (sql as unknown as string[]).join('?')
+        )
+      )
+      expect(lock).toBeGreaterThanOrEqual(0)
+      expect(raw.calls[lock][1]).toBe('proxy-1')
       const order = (fn: unknown) =>
         vi.mocked(fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
-      expect(order(prismaMock.$queryRaw)).toBeLessThan(
+      expect(raw.invocationCallOrder[lock]).toBeLessThan(
         order(prismaMock.proxyForwardAttempt.findMany)
       )
       expect(order(prismaMock.proxyForwardAttempt.findMany)).toBeLessThan(
