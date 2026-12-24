@@ -50,9 +50,8 @@ import {
 } from '@/components/admin/settings/settings-layout'
 import { cn } from '@/lib/utils'
 import { copyText } from '@/components/ui/copy-text'
+import { isValidDomain } from '@/lib/public-url-utils'
 
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
 const WORDPRESS_PLUGIN_URL =
   'https://wordpress.org/plugins/lawallet-lightning-address/'
 
@@ -734,7 +733,7 @@ export function DomainOnboardingWizard({
   // (this origin) on its own, so this costs nothing in the rewrite setup.
   const probeEndpointValue =
     endpointValue || (cleanDomain ? `https://${cleanDomain}` : currentOrigin)
-  const invalidDomain = cleanDomain !== '' && !DOMAIN_PATTERN.test(cleanDomain)
+  const invalidDomain = cleanDomain !== '' && !isValidDomain(cleanDomain)
   const lawalletHost = useMemo(
     () => (cleanDomain ? `lawallet.${cleanDomain}` : 'lawallet.example.com'),
     [cleanDomain]
