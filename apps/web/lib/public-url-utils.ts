@@ -70,3 +70,11 @@ export function parseEndpoint(
     host: cleaned
   }
 }
+
+const DOMAIN_PATTERN =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
+
+/** A public DNS name: dot-separated labels and an alphabetic TLD. */
+export function isValidDomain(value: string): boolean {
+  return DOMAIN_PATTERN.test(value.trim())
+}

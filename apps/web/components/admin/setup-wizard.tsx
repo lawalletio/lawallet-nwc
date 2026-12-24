@@ -14,7 +14,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useAuth } from '@/components/admin/auth-context'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import { checkRootStatus, claimRootRole } from '@/lib/client/auth-api'
-import { parseEndpoint } from '@/lib/public-url-utils'
+import { parseEndpoint, isValidDomain } from '@/lib/public-url-utils'
 import { truncateNpub } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
 import { DEFAULT_ISOTYPO_SRC } from '@/lib/client/hooks/use-brand'
@@ -26,13 +26,6 @@ import { AnalyticsEvent } from '@/lib/analytics/events'
 // the admin form rejects later (e.g. trailing slashes, schemes, IPs).
 // Labels: 1–63 chars, letters/digits/hyphens, no leading/trailing hyphen.
 // Total length 1–253 chars, ≥1 dot, TLD ≥2 letters.
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
-
-function isValidDomain(value: string): boolean {
-  return DOMAIN_PATTERN.test(value.trim())
-}
-
 type WizardStep =
   | 'idle'
   | 'confirm-root'
