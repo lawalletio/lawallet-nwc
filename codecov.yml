@@ -5,9 +5,11 @@ coverage:
       default:
         target: auto
         threshold: 1%
+    # Blocking: new and changed lines arrive tested. The floor for what is
+    # already there lives in each workspace's vitest config.
     patch:
       default:
-        informational: true
+        target: 90%
 
 comment:
   layout: 'diff, flags, files'

@@ -151,7 +151,9 @@ service worker serves logos and icons cache-first at fixed URLs.
 - **Logger gotcha**: `lib/logger.ts` calls `getConfig()` at module load — mock
   config BEFORE importing anything that imports the logger
 - App Router params: `createParamsPromise()` from route-helpers
-- Coverage gates: statements 60 / branches 70 / functions 70 / lines 60
+- Coverage counts every source file; the gates are per-area floors in
+  `vitest.config.ts` that only move up (`thresholds.autoUpdate`)
+- New server tests mock config and logger with `tests/helpers/module-mocks.ts`
 
 ## Withdraw links (reference: `docs/services/WITHDRAW-LINKS.md`)
 
