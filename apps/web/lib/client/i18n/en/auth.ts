@@ -40,6 +40,8 @@ export const auth = {
   connectFailed: 'Failed to connect',
   connectTimedOut:
     'Connection timed out. Make sure your signer app scanned the QR code.',
+  signerNoAnswer:
+    'Your signer did not answer. Approve the request in your signer app and try again.',
   generatingConnection: 'Generating connection...',
   signerConnected: 'Signer connected, logging in...',
   tryAgain: 'Try again',
