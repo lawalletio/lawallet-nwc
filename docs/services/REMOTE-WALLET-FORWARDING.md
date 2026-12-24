@@ -59,11 +59,11 @@ sha256(walletId|destinationPaymentHash|legId|attemptNo)
 
 An ambiguous `PENDING` or `UNKNOWN` result is never paid again until a
 listener journal result, `payment_sent` notification, or wallet lookup proves
-success or rejection/expiry. A resubmission the listener answers with
-`not_started` is ambiguous too: it only says that submission was not
-dispatched, so the wallet is asked first. An attempt the `payment_sent`
-notification settles while a pass is reading the journal completes its batch
-and is never retried. Legs run sequentially within a receipt; separate
+success or rejection/expiry. A `not_started` answer to a resubmission is ambiguous too: it may come
+from this app's own circuit rather than the listener's journal, and it only
+says that submission was not dispatched, so the wallet is asked first. An
+attempt the `payment_sent` notification settles during a pass, on the latest
+attempt or an older one, completes its batch and is never retried. Legs run sequentially within a receipt; separate
 receipts may run concurrently. Succeeded legs are never reversed.
 
 Database triggers serialize ownership of every destination payment hash

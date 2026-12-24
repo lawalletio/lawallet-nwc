@@ -851,6 +851,32 @@ describe('proxy reconciler', () => {
     }
   )
 
+  // The wallet ruled the rejected attempt out and a fresh invoice was
+  // requested; the settlement landed meanwhile. Nothing is paid again.
+  it('finishes instead of paying when an attempt settles before the next one is created', async () => {
+    const rejected = attempt({ status: 'REJECTED', expiresAt: past() })
+    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+      payment({ attempts: [rejected] }) as never
+    )
+    vi.mocked(prismaMock.proxyForwardAttempt.findFirst)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        ...rejected,
+        status: 'SUCCEEDED',
+        preimage,
+        routingFeeMsats: BigInt(0)
+      } as never)
+
+    const result = await reconcileProxyPayments({
+      workerId: 'worker-from-claim'
+    })
+
+    expect(result.completed).toBe(1)
+    expect(requestDestinationInvoice).toHaveBeenCalledOnce()
+    expect(prismaMock.proxyForwardAttempt.create).not.toHaveBeenCalled()
+    expect(listenerNwcPayment).not.toHaveBeenCalled()
+  })
+
   // `not_started` only says this submission was not dispatched. With the
   // journal out of reach an earlier one may have been, so the outcome is
   // unknown: the attempt stays as it is until the wallet rules the payment out.

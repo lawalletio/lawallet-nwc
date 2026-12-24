@@ -470,21 +470,22 @@ async function reconcileLeg(
       )
       return
     }
+    const reread = await prisma.remoteWalletForwardAttempt.findUnique({
+      where: { id: latest.id }
+    })
+    // The settlement webhook can land while the journal is being read: the
+    // attempt it settled completes the batch, never a retry.
+    if (reread?.status === 'SUCCEEDED') {
+      await completeBatch(receipt.id, batch.anchorId, reread)
+      return
+    }
     await setBatchLegState(
       batch.anchorId,
       'REJECTED',
       latest.errorMessage ?? 'Forwarding attempt was rejected',
       true
     )
-    latest = await prisma.remoteWalletForwardAttempt.findUnique({
-      where: { id: latest.id }
-    })
-    // The settlement webhook can land while the journal is being read: the
-    // attempt it settled completes the batch, never a retry.
-    if (latest?.status === 'SUCCEEDED') {
-      await completeBatch(receipt.id, batch.anchorId, latest)
-      return
-    }
+    latest = reread
     lastAttemptNo = Math.max(lastAttemptNo, latest?.attemptNo ?? 0)
   }
   // A wallet can report a failure for a payment whose HTLC settled, or is
@@ -651,6 +652,17 @@ async function reconcileLeg(
       return
     }
     if (local) await recordForwardHop(invoice.paymentHash, depth + 1)
+  }
+
+  // A settlement can land at any point above: during the wallet lookup, or
+  // while the destination is asked for an invoice. It can also settle an
+  // attempt older than the latest. Last look before another payment exists.
+  const settledMeanwhile = await prisma.remoteWalletForwardAttempt.findFirst({
+    where: { legId: batch.anchorId, status: 'SUCCEEDED' }
+  })
+  if (settledMeanwhile) {
+    await completeBatch(receipt.id, batch.anchorId, settledMeanwhile)
+    return
   }
 
   const attemptNo = lastAttemptNo + 1

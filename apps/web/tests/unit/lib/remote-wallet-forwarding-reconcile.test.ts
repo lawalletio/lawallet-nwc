@@ -438,9 +438,13 @@ describe('remote wallet forwarding reconciler', () => {
     vi.mocked(prismaMock.remoteWalletForwardLeg.findFirst).mockResolvedValue({
       batchAnchorId: 'leg-old'
     } as never)
+    // The batch's latest attempt; the last look for a settled one finds none.
     vi.mocked(
       prismaMock.remoteWalletForwardAttempt.findFirst
-    ).mockResolvedValue(rejected as never)
+    ).mockImplementation(((args: { where?: { status?: string } }) =>
+      Promise.resolve(
+        args.where?.status === 'SUCCEEDED' ? null : rejected
+      )) as never)
     vi.mocked(prismaMock.remoteWalletForwardAttempt.create).mockResolvedValue(
       attempt({
         id: 'attempt-new',
@@ -1162,6 +1166,38 @@ describe('remote wallet forwarding safety', () => {
       )
     }
   )
+
+  // The rejected attempt was cleared for a retry and a fresh invoice was
+  // requested; a settlement landed meanwhile, here on an older attempt than
+  // the latest. The batch completes and nothing is paid again.
+  it('completes instead of paying when an attempt settles before the next one is created', async () => {
+    rejectedLeg()
+    vi.mocked(
+      prismaMock.remoteWalletForwardAttempt.findFirst
+    ).mockResolvedValue(
+      attempt({
+        id: 'attempt-0',
+        attemptNo: 0,
+        status: 'SUCCEEDED',
+        preimage,
+        routingFeeMsats: BigInt(25)
+      }) as never
+    )
+
+    const result = await reconcileRemoteWalletForwarding({
+      workerId: 'worker-1'
+    })
+
+    expect(result.failed).toBe(0)
+    expect(requestDestinationInvoice).toHaveBeenCalledOnce()
+    expect(prismaMock.remoteWalletForwardAttempt.create).not.toHaveBeenCalled()
+    expect(listenerNwcPayment).not.toHaveBeenCalled()
+    expect(prismaMock.remoteWalletForwardLeg.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'SUCCEEDED' })
+      })
+    )
+  })
 
   // `not_started` from a resubmission only says this submission was not
   // dispatched. With the journal out of reach the first one may have been, so
