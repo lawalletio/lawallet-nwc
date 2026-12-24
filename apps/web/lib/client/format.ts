@@ -155,3 +155,12 @@ export function truncateHex(hex: string, chars: number = 8): string {
   if (hex.length <= chars * 2 + 3) return hex
   return `${hex.slice(0, chars)}...${hex.slice(-chars)}`
 }
+
+/** Compact uptime: `42s`, `17m`, `3h 5m`, `2d 4h`. */
+export function formatUptime(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`
+  if (seconds < 86400)
+    return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
+  return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`
+}
