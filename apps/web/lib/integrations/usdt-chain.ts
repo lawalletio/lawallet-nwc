@@ -56,6 +56,11 @@ export interface UsdtWatch {
   txs: { id: string; hash: string; amount: number; block: number }[]
   /** Of the newest transfer, at the last check. */
   confirmations: number
+  /**
+   * This check reached the latest block. Only then does an empty `txs` mean
+   * that nothing was sent.
+   */
+  caughtUp: boolean
 }
 
 async function rpc<T>(network: UsdtNetwork, method: string, params: unknown) {
@@ -133,7 +138,25 @@ export async function watchUsdtDeposit(
   return {
     scannedTo: Math.max(to, prev?.scannedTo ?? 0),
     txs,
-    confirmations: txs.length ? Math.max(0, latest - newest + 1) : 0
+    confirmations: txs.length ? Math.max(0, latest - newest + 1) : 0,
+    caughtUp: to >= latest
+  }
+}
+
+/** Two checks of one address, in any order: no transfer seen is ever lost. */
+export function mergeUsdtWatch(
+  a: UsdtWatch | null | undefined,
+  b: UsdtWatch | null | undefined
+): UsdtWatch | null {
+  if (!a || !b) return a ?? b ?? null
+  const [older, newer] = a.scannedTo > b.scannedTo ? [b, a] : [a, b]
+  return {
+    ...newer,
+    txs: [
+      ...newer.txs,
+      ...older.txs.filter(t => !newer.txs.some(n => n.id === t.id))
+    ],
+    confirmations: newer.confirmations || older.confirmations
   }
 }
 

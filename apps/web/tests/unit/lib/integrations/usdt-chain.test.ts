@@ -2,7 +2,11 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
-import { usdtPayinDto, watchUsdtDeposit } from '@/lib/integrations/usdt-chain'
+import {
+  mergeUsdtWatch,
+  usdtPayinDto,
+  watchUsdtDeposit
+} from '@/lib/integrations/usdt-chain'
 
 const POLYGON = 'https://polygon-bor-rpc.publicnode.com'
 const ADDR = '0x' + 'a1b2c3d4e5'.repeat(4)
@@ -58,7 +62,8 @@ describe('watchUsdtDeposit', () => {
       txs: [
         { id: '0xtx999990:0', hash: '0xtx999990', amount: 29.3, block: 999_990 }
       ],
-      confirmations: 11
+      confirmations: 11,
+      caughtUp: true
     })
     const logs = calls.find(c => c.method === 'eth_getLogs')!.params[0]
     expect(logs.address).toBe(USDT_POLYGON)
@@ -79,7 +84,8 @@ describe('watchUsdtDeposit', () => {
       txs: [
         { id: '0xtx999990:0', hash: '0xtx999990', amount: 20, block: 999_990 }
       ],
-      confirmations: 11
+      confirmations: 11,
+      caughtUp: true
     }
     const watch = await watchUsdtDeposit('polygon', ADDR, 0, prev)
     const logs = calls.find(c => c.method === 'eth_getLogs')!.params[0]
@@ -99,10 +105,13 @@ describe('watchUsdtDeposit', () => {
     const watch = await watchUsdtDeposit('polygon', ADDR, 0, {
       scannedTo: 900_000,
       txs: [],
-      confirmations: 0
+      confirmations: 0,
+      caughtUp: true
     })
     expect(calls.filter(c => c.method === 'eth_getLogs')).toHaveLength(4)
     expect(watch.scannedTo).toBe(920_000)
+    // 80,000 blocks to go: an empty result says nothing about them.
+    expect(watch.caughtUp).toBe(false)
   })
 
   it('throws on an RPC error so the caller keeps the old watch', async () => {
@@ -128,7 +137,8 @@ describe('watchUsdtDeposit', () => {
           block: 1_000_005
         }
       ],
-      confirmations: 1
+      confirmations: 1,
+      caughtUp: true
     }
     const watch = await watchUsdtDeposit('polygon', ADDR, 0, once)
     expect(watch.txs).toHaveLength(1)
@@ -146,7 +156,60 @@ describe('watchUsdtDeposit', () => {
   it('shows nothing until a transfer lands', () => {
     expect(usdtPayinDto('polygon', null)).toBeNull()
     expect(
-      usdtPayinDto('polygon', { scannedTo: 1, txs: [], confirmations: 0 })
+      usdtPayinDto('polygon', {
+        scannedTo: 1,
+        txs: [],
+        confirmations: 0,
+        caughtUp: true
+      })
     ).toBeNull()
+  })
+})
+
+// Two requests can check one address at once and save in any order.
+describe('mergeUsdtWatch', () => {
+  const tx = (block: number) => ({
+    id: `0xt${block}:0`,
+    hash: `0xt${block}`,
+    amount: 5,
+    block
+  })
+  const early = {
+    scannedTo: 100,
+    txs: [tx(90)],
+    confirmations: 11,
+    caughtUp: false
+  }
+  const late = {
+    scannedTo: 200,
+    txs: [tx(150)],
+    confirmations: 51,
+    caughtUp: true
+  }
+
+  it('keeps every transfer and the progress of the check that got further', () => {
+    for (const merged of [
+      mergeUsdtWatch(early, late),
+      mergeUsdtWatch(late, early)
+    ]) {
+      expect(merged).toMatchObject({
+        scannedTo: 200,
+        confirmations: 51,
+        caughtUp: true
+      })
+      expect(merged!.txs.map(t => t.block).sort()).toEqual([150, 90])
+    }
+  })
+
+  it('counts a transfer both checks saw once', () => {
+    expect(mergeUsdtWatch(early, { ...late, txs: [tx(90)] })!.txs).toHaveLength(
+      1
+    )
+  })
+
+  it('is the other one when there is only one check', () => {
+    expect(mergeUsdtWatch(null, late)).toBe(late)
+    expect(mergeUsdtWatch(early, undefined)).toBe(early)
+    expect(mergeUsdtWatch(null, undefined)).toBeNull()
   })
 })

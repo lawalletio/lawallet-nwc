@@ -76,18 +76,44 @@ export function normalizeSwapStatus(raw?: string | null): SwapStatus {
 }
 
 /**
- * A paid order the provider says is over without delivering. We keep it
- * PENDING, since the provider may still settle it, but someone has to look.
+ * What `providerStatus` says when we, not the provider, have something to
+ * record about an order. Both sides of the app read them.
  */
-export function isPaidButClosed(swap: {
+/** Appended while the provider sees a pay-in it has not settled. */
+export const PAYIN_ON_ITS_WAY = '(payment on its way)'
+/** The bank transfer the provider names is recorded on another order. */
+export const TRANSFER_UNCONFIRMED = 'Transfer to be reviewed'
+/** We closed the order without being able to ask the provider. */
+export const closedUnchecked = (reason: 'disabled' | 'unreachable') =>
+  `Expired (provider ${reason})`
+
+type SwapView = {
   status: SwapStatus
   paidAt: Date | string | null
   providerStatus: string | null
-}): boolean {
+  /** The USDT deposit seen on chain, if any. */
+  payinTx?: unknown
+}
+
+export const isClosedUnchecked = (swap: SwapView) =>
+  swap.status === 'EXPIRED' &&
+  (swap.providerStatus === closedUnchecked('disabled') ||
+    swap.providerStatus === closedUnchecked('unreachable'))
+
+/**
+ * An order with a payment, settled or on its way, whose provider says it is
+ * over or names a transfer we cannot confirm. We keep it PENDING, since the
+ * provider may still settle it, but someone has to look.
+ */
+export function isPaidButClosed(swap: SwapView): boolean {
+  const { providerStatus } = swap
   return (
     swap.status === 'PENDING' &&
-    !!swap.paidAt &&
-    /^(EXPIRED|FAILED)$/.test(normalizeSwapStatus(swap.providerStatus))
+    (!!swap.paidAt ||
+      !!swap.payinTx ||
+      !!providerStatus?.endsWith(PAYIN_ON_ITS_WAY)) &&
+    (providerStatus === TRANSFER_UNCONFIRMED ||
+      /^(EXPIRED|FAILED)$/.test(normalizeSwapStatus(providerStatus)))
   )
 }
 

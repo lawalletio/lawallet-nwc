@@ -1,4 +1,8 @@
-import type { CreateSwapRequest, SwapProviderId } from '@lawallet-nwc/shared'
+import type {
+  CreateSwapRequest,
+  SwapProviderId,
+  UsdtNetwork
+} from '@lawallet-nwc/shared'
 import type { Prisma, Swap } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
 import { createLogger } from '@/lib/logger'
@@ -21,12 +25,16 @@ import { bullBitcoinProvider } from './bullbitcoin'
 import { quoteUsdt, wapuProvider } from './wapu'
 import {
   isUsdtNetwork,
+  mergeUsdtWatch,
   usdtPayinDto,
   watchUsdtDeposit,
   type UsdtWatch
 } from './usdt-chain'
 import { lookupAlias } from './alias'
 import {
+  PAYIN_ON_ITS_WAY,
+  TRANSFER_UNCONFIRMED,
+  closedUnchecked,
   isPaidButClosed,
   type SwapNetwork,
   type SwapProvider
@@ -230,54 +238,25 @@ export async function createSwap(
   return swap
 }
 
-/**
- * Writes to an order that is still PENDING and returns the row as it ends up.
- * The condition is part of the write: a provider answer takes seconds, and a
- * payment proof or a cancel can land meanwhile. `unpaid` also requires that no
- * payment was recorded; anything that closes an order as unpaid must pass it.
- */
-async function updatePending(
-  swap: Swap,
-  data: Prisma.SwapUpdateManyMutationInput,
-  { unpaid = false } = {}
-): Promise<Swap> {
-  const [updated] = await prisma.swap.updateManyAndReturn({
-    where: { id: swap.id, status: 'PENDING', ...(unpaid && { paidAt: null }) },
-    data
-  })
-  return updated ?? prisma.swap.findUniqueOrThrow({ where: { id: swap.id } })
-}
+/** Whether the deposit of an order is looked for on chain. */
+const watchesChain = (swap: Swap) =>
+  isUsdtNetwork(swap.network) && !!swap.payinAddress && !swap.paidAt
 
 /**
- * The next chain-watch state of an unpaid USDT order (undefined when there
- * is nothing to watch), and whether the user would see a difference (a new
- * transfer or confirmation). Throws when the chain cannot be read.
+ * The next chain-watch state of an unpaid USDT order, undefined when there is
+ * nothing to watch. Throws when the chain cannot be read.
  */
-async function scanPayin(
-  swap: Swap
-): Promise<{ watch: UsdtWatch; seen: boolean } | undefined> {
-  if (!isUsdtNetwork(swap.network) || !swap.payinAddress || swap.paidAt) {
-    return undefined
-  }
-  const prev = swap.payinWatch as UsdtWatch | null
-  const watch = await watchUsdtDeposit(
-    swap.network,
-    swap.payinAddress,
+async function scanPayin(swap: Swap): Promise<UsdtWatch | undefined> {
+  if (!watchesChain(swap)) return undefined
+  return watchUsdtDeposit(
+    swap.network as UsdtNetwork,
+    swap.payinAddress!,
     swap.createdAt.getTime(),
-    prev
+    swap.payinWatch as UsdtWatch | null
   )
-  const seen =
-    watch.txs.length !== (prev?.txs.length ?? 0) ||
-    watch.confirmations !== (prev?.confirmations ?? 0)
-  return { watch, seen }
 }
 
-type Payin = Awaited<ReturnType<typeof scanPayin>>
 type ProviderStatus = Awaited<ReturnType<SwapProvider['status']>>
-
-const payinData = (payin: NonNullable<Payin>) => ({
-  payinWatch: payin.watch as unknown as Prisma.InputJsonValue
-})
 
 const askProvider = (provider: SwapProvider, swap: Swap) =>
   provider.status({
@@ -287,71 +266,173 @@ const askProvider = (provider: SwapProvider, swap: Swap) =>
     createdAt: swap.createdAt
   })
 
-/** Persists what the provider (and the chain) said about a pending order. */
+/**
+ * What we know about the payment of an order. Only `none` lets anyone (the
+ * provider, the timer or the user) close it as unpaid.
+ *
+ * - `seen`: recorded, or on its way: a transfer on chain, or a pay-in the
+ *   provider has not settled yet. The stored status counts too: `next` may be
+ *   older than the last answer saved.
+ * - `unknown`: a USDT order, unless `scan` reached the latest block.
+ */
+function payinState(
+  row: Swap,
+  watch: UsdtWatch | null,
+  scan?: UsdtWatch,
+  next?: ProviderStatus
+): 'seen' | 'unknown' | 'none' {
+  if (
+    row.paidAt ||
+    watch?.txs.length ||
+    next?.paid ||
+    next?.payinStarted ||
+    row.providerStatus?.endsWith(PAYIN_ON_ITS_WAY)
+  ) {
+    return 'seen'
+  }
+  return watchesChain(row) && !scan?.caughtUp ? 'unknown' : 'none'
+}
+
+/**
+ * Writes to an order that is still PENDING; one that is not comes back as it
+ * is. Asking the provider and the chain takes seconds, and a payment proof, a
+ * cancel or a newer scan can land meanwhile. So the row is locked, and
+ * `decide` gets the order and its payment as they are now.
+ */
+async function updatePending(
+  swap: Swap,
+  scan: UsdtWatch | undefined,
+  next: ProviderStatus | undefined,
+  decide: (
+    row: Swap,
+    payin: ReturnType<typeof payinState>
+  ) => Prisma.SwapUpdateInput
+) {
+  const change = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT "id" FROM "Swap" WHERE "id" = ${swap.id} FOR UPDATE`
+    const before = await tx.swap.findUniqueOrThrow({ where: { id: swap.id } })
+    const stored = before.payinWatch as UsdtWatch | null
+    const watch = mergeUsdtWatch(stored, scan)
+    const payin = payinState(before, watch, scan, next)
+    if (before.status !== 'PENDING') return { before, after: before, payin }
+    const after = await tx.swap.update({
+      where: { id: swap.id },
+      data: {
+        ...(scan && { payinWatch: watch as unknown as Prisma.InputJsonValue }),
+        ...decide(before, payin)
+      }
+    })
+    return { before, after, payin }
+  })
+  if (visible(change.before) !== visible(change.after)) {
+    emitSwapsUpdated(swap.userId)
+  }
+  return change
+}
+
+/** What the owner sees of an order; a change of it is worth an event. */
+function visible(swap: Swap): string {
+  const watch = swap.payinWatch as UsdtWatch | null
+  return JSON.stringify([
+    swap.status,
+    swap.providerStatus,
+    swap.receiptUrl,
+    swap.paidAt,
+    swap.expiresAt,
+    watch?.txs.length ?? 0,
+    watch?.confirmations ?? 0
+  ])
+}
+
+function flagForReview(swap: Swap, message: string) {
+  logActivity.fireAndForget({
+    category: 'USER',
+    level: 'WARN',
+    event: ActivityEvent.USER_SWAP_NEEDS_REVIEW,
+    message,
+    userId: swap.userId,
+    metadata: {
+      swapId: swap.id,
+      provider: swap.provider,
+      externalId: swap.externalId,
+      providerStatus: swap.providerStatus
+    }
+  })
+}
+
+/**
+ * Persists what the provider (and the chain) said about a pending order, and
+ * cancels it if asked to and nothing speaks against it.
+ */
 async function applyStatus(
   swap: Swap,
   next: ProviderStatus,
-  payin: Payin
-): Promise<Swap> {
-  const paid = !!swap.paidAt || !!next.paid
-  const expiresAt = earliest(swap.expiresAt, next.expiresAt)
-  // An unpaid order whose invoice lapsed can no longer be paid. The
-  // provider still says "pending" (it never saw a payment), so expire it.
-  // On-chain (BTC or USDT) is left to the provider: a transaction
-  // broadcast before the deadline can still be confirming after it.
-  const lapsed =
-    swap.network === 'lightning' &&
-    next.status === 'PENDING' &&
-    !next.payinStarted &&
-    !!expiresAt &&
-    expiresAt.getTime() < Date.now()
-  // EXPIRED reads as "we saw no payment": never for an order that was paid.
-  const expired = !paid && (lapsed || next.status === 'EXPIRED')
-  const updated = await updatePending(
-    swap,
-    {
-      status: expired
+  scan: UsdtWatch | undefined,
+  cancel = false
+) {
+  const write = (next: ProviderStatus) =>
+    updatePending(swap, scan, next, (row, payin) => {
+      const expiresAt = earliest(row.expiresAt, next.expiresAt)
+      // An unpaid order whose invoice lapsed can no longer be paid. The
+      // provider still says "pending" (it never saw a payment), so expire it.
+      // On-chain (BTC or USDT) is left to the provider: a transaction
+      // broadcast before the deadline can still be confirming after it.
+      const lapsed =
+        row.network === 'lightning' &&
+        next.status === 'PENDING' &&
+        !!expiresAt &&
+        expiresAt.getTime() < Date.now()
+      const expired = payin === 'none' && (lapsed || next.status === 'EXPIRED')
+      const canceled =
+        cancel && payin === 'none' && !expired && next.status === 'PENDING'
+      const status = expired
         ? 'EXPIRED'
-        : next.status === 'EXPIRED'
-          ? 'PENDING'
-          : next.status,
-      providerStatus: next.providerStatus,
-      externalId: next.externalId,
-      receiptUrl: next.receiptUrl ?? undefined,
-      expiresAt,
-      // Only ever set, never written back from the row read before the call.
-      ...(next.paid && !swap.paidAt && { paidAt: new Date() }),
-      ...(payin && payinData(payin))
-    },
-    { unpaid: expired }
-  )
-  if (
-    payin?.seen ||
-    updated.status !== swap.status ||
-    updated.providerStatus !== swap.providerStatus ||
-    updated.receiptUrl !== swap.receiptUrl ||
-    updated.paidAt?.getTime() !== swap.paidAt?.getTime() ||
-    updated.expiresAt?.getTime() !== swap.expiresAt?.getTime()
-  ) {
-    emitSwapsUpdated(swap.userId)
-  }
-  // Once, when it becomes so. The order is polled for RECONCILE_WINDOW_MS.
-  if (isPaidButClosed(updated) && !isPaidButClosed(swap)) {
-    logActivity.fireAndForget({
-      category: 'USER',
-      level: 'WARN',
-      event: ActivityEvent.USER_SWAP_NEEDS_REVIEW,
-      message: `Cash-out paid, but ${swap.provider} reports it as "${updated.providerStatus}"`,
-      userId: swap.userId,
-      metadata: {
-        swapId: swap.id,
-        provider: swap.provider,
-        externalId: updated.externalId,
-        providerStatus: updated.providerStatus
+        : canceled
+          ? 'CANCELED'
+          : next.status === 'EXPIRED'
+            ? 'PENDING'
+            : next.status
+      // Kept once seen, whatever the provider says next: see `payinState`.
+      const onItsWay =
+        status === 'PENDING' &&
+        !next.paid &&
+        (next.payinStarted || row.providerStatus?.endsWith(PAYIN_ON_ITS_WAY))
+      return {
+        status,
+        providerStatus: canceled
+          ? 'Canceled by user'
+          : onItsWay
+            ? `${next.providerStatus} ${PAYIN_ON_ITS_WAY}`
+            : next.providerStatus,
+        externalId: next.externalId,
+        receiptUrl: next.receiptUrl ?? undefined,
+        expiresAt,
+        ...(next.paid && !row.paidAt && { paidAt: new Date() })
       }
     })
+  const change = await write(next).catch(e => {
+    if ((e as { code?: string } | null)?.code !== 'P2002') throw e
+    // The transfer is recorded on another order. This one was paid too, since
+    // the provider names a transfer for it: it stays open for someone to look.
+    log.warn(
+      { swapId: swap.id, provider: swap.provider },
+      'swap transfer taken'
+    )
+    return write({
+      status: 'PENDING',
+      providerStatus: TRANSFER_UNCONFIRMED,
+      paid: true
+    })
+  })
+  // Once, when it becomes so. The order is polled for RECONCILE_WINDOW_MS.
+  const needsReview = (row: Swap) => isPaidButClosed(toSwapDto(row))
+  if (needsReview(change.after) && !needsReview(change.before)) {
+    flagForReview(
+      change.after,
+      `Cash-out with a payment, but its status at ${swap.provider} is "${change.after.providerStatus}"`
+    )
   }
-  return updated
+  return change
 }
 
 /**
@@ -363,7 +444,7 @@ async function applyStatus(
 export async function refreshSwap(swap: Swap): Promise<Swap> {
   if (swap.status !== 'PENDING') return swap
   if (Date.now() - swap.updatedAt.getTime() < STATUS_REFRESH_MS) return swap
-  const payin = await scanPayin(swap).catch((e: Error) => {
+  const scan = await scanPayin(swap).catch((e: Error) => {
     log.warn(
       { swapId: swap.id, network: swap.network, err: e.message },
       'usdt deposit watch failed'
@@ -371,30 +452,26 @@ export async function refreshSwap(swap: Swap): Promise<Swap> {
     return undefined
   })
   const provider = await getSwapProvider(swap.provider as SwapProviderId)
-  if (!provider) return expireIfAbandoned(swap, 'Expired (provider disabled)')
+  if (!provider) return expireIfAbandoned(swap, 'disabled', scan)
+  let next: ProviderStatus
   try {
-    return await applyStatus(swap, await askProvider(provider, swap), payin)
+    next = await askProvider(provider, swap)
   } catch (e) {
     log.warn(
       { swapId: swap.id, provider: swap.provider, err: (e as Error).message },
       'swap status refresh failed'
     )
-    // A deposit seen on chain still reaches the user while Wapu is down.
-    if (payin) {
-      const updated = await updatePending(swap, payinData(payin))
-      if (payin.seen) emitSwapsUpdated(swap.userId)
-      return updated
-    }
-    // Touch updatedAt so a dead provider isn't hammered on every poll.
-    return expireIfAbandoned(swap, 'Expired (provider unreachable)', true)
+    return expireIfAbandoned(swap, 'unreachable', scan)
   }
+  return (await applyStatus(swap, next, scan)).after
 }
 
 /**
  * Past this, an unpaid order whose invoice expired is expired locally even
  * when the provider can't confirm it: an expired BOLT11 can't be paid, and a
  * payment made before expiry would have reached us (`/paid`) or the provider
- * long before. A late valid preimage still reopens it (markSwapPaid).
+ * long before. A late valid preimage still reopens it (markSwapPaid). Nobody
+ * checked such an order, so its status says so and the operator is told.
  *
  * On-chain waits much longer: a transaction broadcast before the deadline
  * can sit unconfirmed for days. 14 days is Bitcoin Core's default mempool
@@ -406,26 +483,32 @@ const ONCHAIN_ABANDON_AFTER_MS = 14 * 24 * 3600_000
 
 async function expireIfAbandoned(
   swap: Swap,
-  providerStatus: string,
-  touch = false
+  reason: 'disabled' | 'unreachable',
+  scan: UsdtWatch | undefined
 ): Promise<Swap> {
   const abandoned =
     !swap.paidAt &&
     !!swap.expiresAt &&
     Date.now() - swap.expiresAt.getTime() >
       (swap.network === 'bitcoin' ? ONCHAIN_ABANDON_AFTER_MS : ABANDON_AFTER_MS)
-  if (!abandoned) {
-    return touch
-      ? updatePending(swap, { providerStatus: swap.providerStatus })
-      : swap
-  }
-  const expired = await updatePending(
+  if (!abandoned && !scan && reason === 'disabled') return swap
+  const { before, after } = await updatePending(
     swap,
-    { status: 'EXPIRED', providerStatus },
-    { unpaid: true }
+    scan,
+    undefined,
+    (row, payin) =>
+      abandoned && payin === 'none'
+        ? { status: 'EXPIRED', providerStatus: closedUnchecked(reason) }
+        : // Touches updatedAt, so a dead provider isn't hammered on every poll.
+          { providerStatus: row.providerStatus }
   )
-  emitSwapsUpdated(swap.userId)
-  return expired
+  if (before.status === 'PENDING' && after.status === 'EXPIRED') {
+    flagForReview(
+      after,
+      `Cash-out closed without knowing whether it was paid: ${swap.provider} is ${reason}`
+    )
+  }
+  return after
 }
 
 /** The states a valid preimage reopens: we closed the order as unpaid. */
@@ -472,6 +555,8 @@ export async function markSwapPaid(
 
 const CANCEL_TOO_LATE =
   'This order can no longer be canceled. Reload it to see its current status.'
+const CANCEL_UNCHECKED =
+  'We could not check whether this order was paid, so it stays open. Try again in a few minutes. If you already paid it, wait for its status to update.'
 
 /**
  * The user drops an unpaid order. Neither provider exposes a cancel call, so
@@ -485,42 +570,29 @@ export async function cancelSwap(swap: Swap): Promise<Swap> {
     throw new ConflictError(CANCEL_TOO_LATE)
   }
   let next: ProviderStatus
-  let payin: Payin
+  let scan: UsdtWatch | undefined
   try {
     const provider = await getSwapProvider(swap.provider as SwapProviderId)
     if (!provider) throw new Error('provider disabled')
-    payin = await scanPayin(swap)
+    scan = await scanPayin(swap)
     next = await askProvider(provider, swap)
   } catch (e) {
     log.warn(
       { swapId: swap.id, provider: swap.provider, err: (e as Error).message },
       'swap cancel refused: payment state unknown'
     )
-    throw new ServiceUnavailableError(
-      'We could not check whether this order was paid, so it stays open. Try again in a few minutes. If you already paid it, wait for its status to update.'
-    )
+    throw new ServiceUnavailableError(CANCEL_UNCHECKED)
   }
-  const fresh = await applyStatus(swap, next, payin)
-  if (fresh.status !== 'PENDING') {
+  const { after, payin } = await applyStatus(swap, next, scan, true)
+  if (after.status === 'CANCELED') return after
+  if (after.status !== 'PENDING' || after.paidAt) {
     throw new ConflictError(CANCEL_TOO_LATE)
   }
-  if (next.payinStarted || payin?.watch.txs.length) {
-    throw new ConflictError(
-      'A payment for this order is on its way, so it cannot be canceled. Wait for the provider to confirm it.'
-    )
-  }
-  const canceled = await updatePending(
-    swap,
-    { status: 'CANCELED', providerStatus: 'Canceled by user' },
-    { unpaid: true }
+  // The chain was read, but not up to its latest block yet.
+  if (payin === 'unknown') throw new ServiceUnavailableError(CANCEL_UNCHECKED)
+  throw new ConflictError(
+    'A payment for this order is on its way, so it cannot be canceled. Wait for the provider to confirm it.'
   )
-  // The provider can report the payment while the order is still PENDING, and
-  // a payment proof can land while it was being asked.
-  if (canceled.status !== 'CANCELED') {
-    throw new ConflictError(CANCEL_TOO_LATE)
-  }
-  emitSwapsUpdated(swap.userId)
-  return canceled
 }
 
 /** How far back the reconcile tick still looks at pending swaps. */
@@ -562,8 +634,13 @@ export async function reconcilePendingSwaps(): Promise<number> {
   })
   let changed = 0
   for (const swap of pending) {
-    const next = await refreshSwap(swap)
-    if (next.status !== swap.status) changed++
+    try {
+      const next = await refreshSwap(swap)
+      if (next.status !== swap.status) changed++
+    } catch (e) {
+      // One order that cannot be saved must not stop the ones after it.
+      log.error({ swapId: swap.id, err: e }, 'swap refresh failed')
+    }
   }
   return changed
 }

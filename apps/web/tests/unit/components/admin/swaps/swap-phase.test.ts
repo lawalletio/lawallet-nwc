@@ -1,8 +1,18 @@
 import { describe, it, expect } from 'vitest'
-import { swapPhase, type Swap } from '@/components/admin/swaps/swap-shared'
+import {
+  swapPhase,
+  unpaidNote,
+  type Swap
+} from '@/components/admin/swaps/swap-shared'
 import { isPaidButClosed } from '@/lib/integrations/swap-provider'
 
 const now = Date.parse('2026-11-13T12:00:00Z')
+const payinTx: Swap['payinTx'] = {
+  hash: '0xt',
+  amountUsdt: 29.3,
+  confirmations: 3,
+  explorerUrl: 'https://polygonscan.com/tx/0xt'
+}
 const swap = (over: Partial<Swap>): Swap =>
   ({
     status: 'PENDING',
@@ -31,6 +41,44 @@ describe('swapPhase', () => {
     expect(
       swapPhase(swap({ paidAt: 'x', expiresAt: '2026-11-13T11:00:00Z' }), now)
     ).toBe('transferring')
+  })
+
+  it('does not call an order expired once its deposit was seen on chain', () => {
+    const late = swap({ expiresAt: '2026-11-13T11:00:00Z', payinTx })
+    expect(swapPhase(late, now)).toBe('awaiting')
+    // The provider closed it: it needs a review, not another payment.
+    expect(
+      swapPhase({ ...late, providerStatus: 'Payment deadline expired' }, now)
+    ).toBe('transferring')
+  })
+})
+
+describe('unpaidNote', () => {
+  it.each([
+    ['an open order', {}, undefined],
+    ['a visible deposit', { payinTx }, 'Deposit seen, not confirmed'],
+    [
+      'a visible deposit on a closed order',
+      { payinTx, status: 'EXPIRED' as const },
+      'Deposit seen, not confirmed'
+    ],
+    [
+      'a deadline that just passed',
+      { expiresAt: '2026-11-13T11:00:00Z' },
+      'Checking for a payment'
+    ],
+    [
+      'an order nobody could check',
+      {
+        status: 'EXPIRED' as const,
+        providerStatus: 'Expired (provider disabled)'
+      },
+      'Could not be checked'
+    ],
+    ['a canceled order', { status: 'CANCELED' as const }, 'No payment seen']
+  ])('for %s', (_label, over, note) => {
+    const order = swap(over)
+    expect(unpaidNote(order, swapPhase(order, now))).toBe(note)
   })
 })
 

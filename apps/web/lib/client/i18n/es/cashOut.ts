@@ -42,11 +42,17 @@ export const cashOut: typeof En = {
     'Tus sats se enviaron. La transferencia suele acreditarse en minutos.',
   completedBody: 'La transferencia bancaria se completó.',
   failedBody:
-    'El proveedor informó un error. Contactá al admin de la comunidad con esta orden.',
+    'El proveedor informó un error. Contactá al admin de la comunidad con el id de orden de abajo.',
   expiredBody:
-    'La orden se cerró y no vimos ningún pago. Si la pagaste, contactá al admin de la comunidad.',
+    'La orden se cerró y no vimos ningún pago. Si la pagaste, contactá al admin de la comunidad con el id de orden de abajo.',
   closedBody:
-    'Tu pago salió, pero el proveedor informa que la orden está cerrada. Contactá al admin de la comunidad con esta orden.',
+    'Vimos tu pago, pero el proveedor no confirmó la transferencia. Contactá al admin de la comunidad con el id de orden de abajo.',
+  uncheckedBody:
+    'No pudimos comprobar si esta orden se pagó. Si la pagaste, contactá al admin de la comunidad con el id de orden de abajo.',
+  depositBody:
+    'Esta orden está cerrada, pero vimos un depósito. Contactá al admin de la comunidad con el id de orden de abajo.',
+  reviewTitle: 'Transferencia en revisión',
+  orderId: 'Id de orden',
   onchain: {
     payWith: 'Pagar con',
     lightning: 'Lightning',

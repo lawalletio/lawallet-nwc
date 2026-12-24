@@ -259,7 +259,8 @@ describe('POST /api/wallet/swaps/[id]/cancel', () => {
       watchUsdtDeposit.mockResolvedValue({
         scannedTo: 100,
         txs: [{ id: '0xt:0', hash: '0xt', amount: 29.3, block: 98 }],
-        confirmations: 3
+        confirmations: 3,
+        caughtUp: true
       })
 
       const res = await cancel()
@@ -286,13 +287,34 @@ describe('POST /api/wallet/swaps/[id]/cancel', () => {
       watchUsdtDeposit.mockResolvedValue({
         scannedTo: 100,
         txs: [],
-        confirmations: 0
+        confirmations: 0,
+        caughtUp: true
       })
 
       const res = await cancel()
 
       expect(res.status).toBe(200)
       expect(store.get().status).toBe('CANCELED')
+    })
+
+    // A long gap is read in parts: "nothing so far" is not "nothing".
+    it('answers 503 and keeps the scan progress until the chain was read to its latest block', async () => {
+      const store = swapStore(usdt())
+      const partial = {
+        scannedTo: 100,
+        txs: [],
+        confirmations: 0,
+        caughtUp: false
+      }
+      watchUsdtDeposit.mockResolvedValue(partial)
+
+      const res = await cancel()
+
+      expect(res.status).toBe(503)
+      expect(store.get()).toMatchObject({
+        status: 'PENDING',
+        payinWatch: partial
+      })
     })
   })
 })

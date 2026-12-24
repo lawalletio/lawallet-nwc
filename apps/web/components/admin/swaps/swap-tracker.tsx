@@ -45,11 +45,15 @@ import {
   formatPayin,
   formatSats,
   swapPhase,
+  unpaidNote,
   type BankAccount,
   type Swap,
   type SwapPhase
 } from './swap-shared'
-import { isPaidButClosed } from '@/lib/integrations/swap-provider'
+import {
+  isClosedUnchecked,
+  isPaidButClosed
+} from '@/lib/integrations/swap-provider'
 import { BullReceipt } from './bull-receipt'
 import { SwapStepDialog, type TimelineStep } from './swap-step-dialog'
 import { INVOICE, WalletPicker, useSwapPayment } from './swap-pay'
@@ -89,7 +93,27 @@ const BODY: Record<SwapPhase, string> = {
 }
 
 const PAID_BUT_CLOSED =
-  'Your payment went through, but the provider reports the order as closed. Contact the community admin with the order id below.'
+  'We saw your payment, but the provider has not confirmed the transfer. Contact the community admin with the order id below.'
+
+const STILL_CHECKING =
+  'The deadline passed and we are still checking whether a payment arrived. Do not pay this order now.'
+
+const NOT_CHECKED =
+  'We could not check whether this order was paid. If you did pay it, contact the community admin with the order id below.'
+
+const DEPOSIT_AFTER_CLOSE =
+  'This order is closed, but we saw a deposit for it. Contact the community admin with the order id below.'
+
+/** The note under the headline: what we know, and what to do next. */
+function bodyFor(swap: Swap, phase: SwapPhase): string {
+  if (isPaidButClosed(swap)) return PAID_BUT_CLOSED
+  if (phase === 'expired' || phase === 'canceled') {
+    if (swap.status === 'PENDING') return STILL_CHECKING
+    if (swap.payinTx) return DEPOSIT_AFTER_CLOSE
+    if (isClosedUnchecked(swap)) return NOT_CHECKED
+  }
+  return BODY[phase]
+}
 
 const ONCHAIN_AWAITING =
   'The order is created. Send the deposit below before the deadline — the order moves on as soon as the provider sees the transaction.'
@@ -202,9 +226,7 @@ export function SwapTracker({
           : `${railLabel(swap.network)} payment`,
       detail: swap.paidAt
         ? formatDateTime(swap.paidAt)
-        : phase === 'expired' || phase === 'canceled'
-          ? 'No payment seen'
-          : undefined,
+        : unpaidNote(swap, phase),
       state: paid
         ? 'done'
         : phase === 'expired' || phase === 'failed' || phase === 'canceled'
@@ -271,10 +293,12 @@ export function SwapTracker({
               )}
               <h2 className="mt-5 text-balance text-2xl font-extrabold tracking-tight">
                 {paidButClosed
-                  ? 'Payment sent. The transfer needs review.'
+                  ? 'Payment seen. The transfer needs review.'
                   : phase === 'transferring' && isUsdtNetwork(swap.network)
                     ? 'USDT received. Pesos on the way.'
-                    : HEADLINE[phase]}
+                    : phase === 'awaiting' && swap.payinTx
+                      ? 'Deposit seen. Waiting for the provider.'
+                      : HEADLINE[phase]}
               </h2>
               <p className="mt-3 flex items-baseline gap-2">
                 <span className="lw-balance text-5xl">
@@ -306,7 +330,7 @@ export function SwapTracker({
               {/* Awaiting: the note sits on the pay panel instead. */}
               {phase !== 'awaiting' && (
                 <p className="mt-4 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-                  {paidButClosed ? PAID_BUT_CLOSED : BODY[phase]}
+                  {bodyFor(swap, phase)}
                   {phase === 'transferring' &&
                     !paidButClosed &&
                     (PROVIDER_ETA[swap.provider]
@@ -349,11 +373,12 @@ export function SwapTracker({
                       {checking ? 'Checking…' : 'Check status'}
                     </Button>
                   )}
-                  {phase === 'awaiting' && (
+                  {phase === 'awaiting' && !swap.payinTx && (
                     <CancelOrderButton
                       swapId={swap.id}
+                      provider={PROVIDER_NAMES[swap.provider]}
                       onchain={swap.network !== 'lightning'}
-                      onCanceled={refetch}
+                      refetch={refetch}
                     />
                   )}
                 </div>
@@ -443,12 +468,14 @@ export function SwapTracker({
 /** Drop an unpaid order, after a confirm. */
 function CancelOrderButton({
   swapId,
+  provider,
   onchain,
-  onCanceled
+  refetch
 }: {
   swapId: string
+  provider: string
   onchain?: boolean
-  onCanceled: () => Promise<void>
+  refetch: () => Promise<void>
 }) {
   const { apiClient } = useAuth()
   const [busy, setBusy] = useState(false)
@@ -458,7 +485,7 @@ function CancelOrderButton({
     try {
       await apiClient.post(`/api/wallet/swaps/${swapId}/cancel`, {})
       invalidateApiPath('/api/wallet/swaps')
-      await onCanceled()
+      await refetch()
       toast.success('Order canceled')
     } catch (err) {
       toast.error(
@@ -466,6 +493,8 @@ function CancelOrderButton({
           ? err.message
           : 'Could not cancel the order'
       )
+      // A refusal means the order is not what this screen shows.
+      void refetch()
     } finally {
       setBusy(false)
     }
@@ -489,7 +518,7 @@ function CancelOrderButton({
           <AlertDialogTitle>Cancel this order?</AlertDialogTitle>
           <AlertDialogDescription>
             {onchain
-              ? 'Don’t send to this address afterwards — if you already sent, wait for Bull Bitcoin to see the transaction instead.'
+              ? `Don’t send to this address afterwards — if you already sent, wait for ${provider} to see the transaction instead.`
               : 'Don’t pay this invoice afterwards — if you already scanned it elsewhere, check that wallet first.'}
           </AlertDialogDescription>
         </AlertDialogHeader>

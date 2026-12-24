@@ -48,9 +48,15 @@ deposit completed / Bull Bitcoin `payinStatus: Completed`), delivered,
 failed, and **expired** — an unpaid order past its deadline (Bull Bitcoin
 gives ~5 min, `confirmationDeadline`; Wapu follows the 24 h invoice) flips to
 `EXPIRED` once the provider confirms it was never paid. Every pending swap of
-the last 3 days is followed, plus overdue unpaid ones of any age; if the
-provider stays unreachable, an unpaid order is expired locally 24 h past its
-deadline. Changes push `swaps:updated`.
+the last 3 days is followed, plus overdue unpaid ones of any age. If the
+provider stays disabled or unreachable, an unpaid order is expired locally 24 h
+past its deadline (14 days for on-chain Bitcoin); its status says that nobody
+could check it, and the activity log gets a `user.swap_needs_review` warning.
+Changes push `swaps:updated`.
+
+An order is never expired or canceled while there is any sign of a payment:
+proof of it, a USDT transfer seen on chain, or a pay-in the provider has not
+settled. A USDT order also needs a chain scan that reached the latest block.
 
 Two schedulers run the same pass (`reconcilePendingSwaps`):
 

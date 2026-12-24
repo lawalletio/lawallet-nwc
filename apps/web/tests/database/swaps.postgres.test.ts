@@ -29,8 +29,9 @@ describe.skipIf(!runDatabaseTests)(
     const userId = `swap-user-${randomUUID()}`
     const invoice = signedInvoice({ sats: 10_100 })
     const status = vi.fn()
-    /** Runs right before cancel writes, after every check it makes. */
-    let beforeCancelWrite: (() => Promise<unknown>) | undefined
+    const watchUsdtDeposit = vi.fn()
+    /** Runs once the provider answered, right before the order is locked. */
+    let beforeLock: (() => Promise<unknown>) | undefined
 
     const newOrder = (data: Partial<Swap> = {}) =>
       prisma.swap.create({
@@ -69,11 +70,9 @@ describe.skipIf(!runDatabaseTests)(
       prisma = createPrismaClient(databaseUrl)
       const hooked = prisma.$extends({
         query: {
-          swap: {
-            async updateManyAndReturn({ args, query }) {
-              if (args.data.status === 'CANCELED') await beforeCancelWrite?.()
-              return query(args)
-            }
+          async $queryRaw({ args, query }) {
+            await beforeLock?.()
+            return query(args)
           }
         }
       })
@@ -100,6 +99,10 @@ describe.skipIf(!runDatabaseTests)(
         wapuProvider: () => ({ status }),
         quoteUsdt: vi.fn()
       }))
+      vi.doMock('@/lib/integrations/usdt-chain', async original => ({
+        ...(await original<typeof import('@/lib/integrations/usdt-chain')>()),
+        watchUsdtDeposit
+      }))
       swaps = await import('@/lib/integrations/swaps')
       await prisma.user.create({
         data: { id: userId, pubkey: randomBytes(32).toString('hex') }
@@ -116,7 +119,8 @@ describe.skipIf(!runDatabaseTests)(
 
     beforeEach(() => {
       status.mockReset()
-      beforeCancelWrite = undefined
+      watchUsdtDeposit.mockReset()
+      beforeLock = undefined
     })
 
     it('refuses the cancel and keeps the proof when the order is paid while the provider is asked', async () => {
@@ -138,7 +142,7 @@ describe.skipIf(!runDatabaseTests)(
         status: 'PENDING',
         providerStatus: 'Awaiting transfer'
       })
-      beforeCancelWrite = () => prove(order.id)
+      beforeLock = () => prove(order.id)
 
       await expect(swaps.cancelSwap(order)).rejects.toMatchObject({
         statusCode: 409
@@ -205,5 +209,87 @@ describe.skipIf(!runDatabaseTests)(
         })
       }
     )
+
+    describe('with a USDT deposit found by a newer check of the chain', () => {
+      const empty = {
+        scannedTo: 100,
+        txs: [],
+        confirmations: 0,
+        caughtUp: true
+      }
+      const newer = {
+        scannedTo: 120,
+        txs: [{ id: '0xt:0', hash: '0xt', amount: 14, block: 118 }],
+        confirmations: 3,
+        caughtUp: true
+      }
+
+      /** An order whose oldest check is held until a newer one is stored. */
+      const orderSeenMeanwhile = async () => {
+        const order = await newOrder({
+          network: 'polygon',
+          bolt11: null,
+          amountSats: 0,
+          payinAddress: '0x' + 'a1'.repeat(20)
+        })
+        status.mockResolvedValue({
+          status: 'PENDING',
+          providerStatus: 'Awaiting transfer'
+        })
+        watchUsdtDeposit
+          .mockImplementationOnce(async () => {
+            await swaps.refreshSwap(await stored(order.id))
+            expect((await stored(order.id)).payinWatch).toEqual(newer)
+            return empty
+          })
+          .mockResolvedValueOnce(newer)
+        return order
+      }
+
+      it('refuses the cancel and keeps the deposit', async () => {
+        const order = await orderSeenMeanwhile()
+
+        await expect(swaps.cancelSwap(order)).rejects.toMatchObject({
+          statusCode: 409
+        })
+        expect(await stored(order.id)).toMatchObject({
+          status: 'PENDING',
+          payinWatch: newer
+        })
+      })
+
+      it('keeps the deposit when an older refresh finishes after it', async () => {
+        const order = await orderSeenMeanwhile()
+
+        await swaps.refreshSwap(order)
+
+        expect(await stored(order.id)).toMatchObject({
+          status: 'PENDING',
+          payinWatch: newer
+        })
+      })
+    })
+
+    it('keeps an order open as paid when its transfer is recorded on another order', async () => {
+      const taken = randomUUID()
+      await newOrder({ externalId: taken, status: 'COMPLETED' })
+      const order = await newOrder()
+      status.mockResolvedValue({
+        status: 'COMPLETED',
+        providerStatus: 'Completed',
+        externalId: taken,
+        receiptUrl: 'https://wapu.example/receipt.png',
+        paid: true
+      })
+
+      await swaps.refreshSwap(order)
+
+      expect(await stored(order.id)).toMatchObject({
+        status: 'PENDING',
+        paidAt: expect.any(Date),
+        externalId: order.externalId,
+        receiptUrl: null
+      })
+    })
   }
 )

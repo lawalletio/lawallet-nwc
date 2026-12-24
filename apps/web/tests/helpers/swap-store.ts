@@ -76,9 +76,13 @@ export function swapStore(...rows: Swap[]) {
   }
   vi.mocked(prismaMock.swap.findFirst).mockImplementation(find as never)
   vi.mocked(prismaMock.swap.findUniqueOrThrow).mockImplementation(find as never)
-  vi.mocked(prismaMock.swap.updateManyAndReturn).mockImplementation(
-    write as never
+  // The locked write. A test that makes it fail (a duplicate key) stubs one call.
+  vi.mocked(prismaMock.swap.update).mockImplementation(
+    (async (args: Parameters<typeof write>[0]) =>
+      (await write(args))[0]) as never
   )
+  // Taking the row lock.
+  vi.mocked(prismaMock.$queryRaw).mockResolvedValue([])
   vi.mocked(prismaMock.swap.updateMany).mockImplementation((async (
     args: Parameters<typeof write>[0]
   ) => ({ count: (await write(args)).length })) as never)
