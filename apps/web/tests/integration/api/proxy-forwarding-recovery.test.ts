@@ -109,6 +109,18 @@ function changeDestination() {
   })
 }
 
+/** A refusal that wrote nothing, and the reason the owner is given. */
+async function expectRefusal(
+  response: Response,
+  status: number,
+  reason: string
+) {
+  expect(response.status).toBe(status)
+  expect(JSON.stringify(await response.json())).toContain(reason)
+  expect(prismaMock.proxyForwardAttempt.update).not.toHaveBeenCalled()
+  expect(prismaMock.proxyPayment.update).not.toHaveBeenCalled()
+}
+
 function request(body: unknown) {
   return POST(
     createNextRequest(
@@ -225,11 +237,11 @@ describe('POST proxy forwarding recovery', () => {
       // the new destination was being resolved.
       lockedState({ status: 'BLOCKED', leaseExpiresAt: live() }, [rejected])
 
-      const response = await changeDestination()
-
-      expect(response.status).toBe(409)
-      expect(prismaMock.proxyForwardAttempt.update).not.toHaveBeenCalled()
-      expect(prismaMock.proxyPayment.update).not.toHaveBeenCalled()
+      await expectRefusal(
+        await changeDestination(),
+        409,
+        'Forwarding is being retried'
+      )
       expect(prismaMock.proxyPayment.updateMany).not.toHaveBeenCalled()
       // The owner is not told the destination changed.
       expect(mocks.emit).not.toHaveBeenCalled()
@@ -268,31 +280,42 @@ describe('POST proxy forwarding recovery', () => {
       expect(prismaMock.proxyForwardAttempt.update).not.toHaveBeenCalled()
     })
 
-    it.each([
-      ['is no longer blocked', { status: 'FORWARDING', leaseExpiresAt: null }],
-      ['is gone', null]
-    ])('refuses when the payment %s', async (_case, row) => {
-      lockedState(row, [rejected])
+    it.each(['FORWARDING', 'COMPLETED'])(
+      'says a payment that became %s is no longer blocked',
+      async status => {
+        lockedState({ status, leaseExpiresAt: null }, [rejected])
 
-      const response = await changeDestination()
+        await expectRefusal(
+          await changeDestination(),
+          409,
+          'Only blocked forwarding can be recovered'
+        )
+      }
+    )
 
-      expect(response.status).toBe(409)
-      expect(prismaMock.proxyPayment.update).not.toHaveBeenCalled()
+    it('answers 404 when the payment is gone', async () => {
+      lockedState(null, [rejected])
+
+      await expectRefusal(
+        await changeDestination(),
+        404,
+        'Proxy payment not found'
+      )
     })
 
-    it.each(['PENDING', 'UNKNOWN', 'SUCCEEDED'])(
+    it.each([
+      ['PENDING', 'The previous outgoing payment must be resolved'],
+      ['UNKNOWN', 'The previous outgoing payment must be resolved'],
+      ['SUCCEEDED', 'This payment has already been forwarded']
+    ])(
       'refuses when a worker left a %s attempt since the first read',
-      async status => {
+      async (status, reason) => {
         lockedState({ status: 'BLOCKED', leaseExpiresAt: null }, [
           { id: 'attempt-2', attemptNo: 2, status, resolvedAt: null },
           rejected
         ])
 
-        const response = await changeDestination()
-
-        expect(response.status).toBe(409)
-        expect(prismaMock.proxyForwardAttempt.update).not.toHaveBeenCalled()
-        expect(prismaMock.proxyPayment.update).not.toHaveBeenCalled()
+        await expectRefusal(await changeDestination(), 409, reason)
       }
     )
 
