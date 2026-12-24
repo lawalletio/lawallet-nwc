@@ -13,19 +13,21 @@ The current auth flow works like this:
 - **Unified auth helpers** (`lib/auth/unified-auth.ts`) - Accept either NIP-98 or JWT
 - **API endpoint** (`/api/jwt`) - Token creation and validation
 
-There is no `lib/jwt-client.ts` helper in the current repo. Frontend callers should manage token storage themselves.
+For the other credentials the API accepts (NIP-98 on every request, OAuth tokens for the MCP
+server) and for how passkey and email sign-in end in this same exchange, see
+[`docs/ARCHITECTURE.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/ARCHITECTURE.md#authentication).
 
 ## Setup
 
-### 1. Environment Variables
+### 1. Environment variables
 
 Add the following to your `.env` file:
 
 ```bash
-JWT_SECRET=your-super-secret-jwt-key-here
+JWT_SECRET=<at least 32 random characters, e.g. the output of: openssl rand -hex 32>
 ```
 
-**Important**: Use a strong, random secret key in production.
+`JWT_SECRET` must be at least 32 characters; configuration validation (`lib/config/env.ts`) rejects a shorter one.
 
 ### 2. Dependencies
 
@@ -34,9 +36,9 @@ The required packages are already installed:
 - `jsonwebtoken` - JWT creation and verification
 - `@types/jsonwebtoken` - TypeScript types
 
-## Server-Side Usage
+## Server-side usage
 
-### Creating JWT Tokens
+### Creating JWT tokens
 
 ```typescript
 import { createJwtToken } from '@/lib/jwt'
@@ -44,8 +46,8 @@ import { createJwtToken } from '@/lib/jwt'
 const token = createJwtToken(
   {
     userId: 'user123',
-    role: 'admin',
-    permissions: ['read', 'write']
+    role: 'ADMIN',
+    permissions: ['cards:read', 'cards:write']
   },
   process.env.JWT_SECRET!,
   {
@@ -56,7 +58,7 @@ const token = createJwtToken(
 )
 ```
 
-### Verifying JWT Tokens
+### Verifying JWT tokens
 
 ```typescript
 import { verifyJwtToken } from '@/lib/jwt'
@@ -70,7 +72,7 @@ try {
 }
 ```
 
-### Protecting API Routes
+### Protecting API routes
 
 Routes accept either NIP-98 or a JWT through the unified helper:
 
@@ -88,7 +90,7 @@ export async function GET(request: Request) {
 }
 ```
 
-## Current API Contract
+## Current API contract
 
 ### POST /api/jwt
 
@@ -167,9 +169,10 @@ few more.
 
 | Claim         | Type                                  | Meaning                                                       |
 | ------------- | ------------------------------------- | ------------------------------------------------------------- |
-| `userId`      | string                                | Actor's hex Nostr pubkey (doubles as the subject)             |
-| `pubkey`      | string                                | Actor's hex Nostr pubkey                                      |
-| `role`        | `ADMIN \| OPERATOR \| VIEWER \| USER` | Resolved role                                                 |
+| `userId`      | string                                | Account id; the hex pubkey when the key has no account yet    |
+| `pubkey`      | string                                | The account's primary hex Nostr pubkey                        |
+| `authPubkey`  | string                                | Session JWT only: the linked key that signed the NIP-98 login |
+| `role`        | `ADMIN \| OPERATOR \| VIEWER \| USER` | Role at mint time; re-read from the database on every request |
 | `permissions` | string[]                              | Permissions for the role (device tokens mirror `scopes` here) |
 
 **Device-token-only claims** (`POST /api/auth/qr-jwt/generate`):
@@ -208,6 +211,10 @@ invalidate **one specific** token early. To cut access before `exp` you either l
 on its own (so keep lifetimes short) or rotate `JWT_SECRET`, which invalidates **every** token at
 once.
 
+The `role` claim is not trusted on its own, though. `lib/auth/unified-auth.ts` reads the account's
+role from the database on every request, so demoting an account or deleting it takes effect at once
+even while its token is still valid.
+
 ### Session tokens refresh; device tokens don't
 
 The admin dashboard layers a convenience on the same mechanism: it reads `exp` and, shortly before a
@@ -216,7 +223,7 @@ session isn't logged out mid-use. The server side is unchanged — it still only
 [Device tokens](#device-tokens-qr-login) have **no** refresh: when one expires, the operator
 generates a new QR.
 
-## Device Tokens (QR login)
+## Device tokens (QR login)
 
 Device tokens are **stateless, scoped JWTs** an admin mints for the third-party card apps
 (`card-installer`, `card-manager`). The admin generates one from the dashboard, renders it
@@ -239,8 +246,9 @@ expirations, and to cut a device off early let the token lapse and mint a fresh 
 
 ### POST /api/auth/qr-jwt/generate
 
-Mint a device token. **Admin only** — authenticates via NIP-98 **or** the dashboard's Bearer JWT,
-and is rate-limited per admin.
+Mint a device token. **Operators and admins** — an operator can mint only for themselves, an admin
+for any user. Authenticates via NIP-98 **or** the dashboard's Bearer JWT, and is rate-limited per
+caller.
 
 **Headers:**
 
@@ -329,36 +337,37 @@ do**:
   the user's.
 - The check is **fail-closed**: a malformed `scopes` claim, or one containing only unknown strings,
   resolves to an empty set and denies all permission-gated access.
-- **Role-gated** routes (`authenticateWithRole`) still use the target user's role. For example
-  `POST /api/cards` requires `ADMIN`, so a device token only provisions cards when its target user
-  is an admin.
+- **Role-gated** routes (`authenticateWithRole`) refuse a device token with `403`, whatever the
+  target user's role. A device token only works on permission-gated routes: `POST /api/cards`, for
+  example, needs the `cards:write` scope and nothing else.
 - Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `scopes` claim and are
   unaffected — they resolve permissions from the full role→permission map as before.
 
 ### Instance scoping (`apiUrl`)
 
 A device token also carries an `apiUrl` claim — the base URL of the instance that minted it. It is
-resolved from the **`endpoint`** setting, falling back to the **request host** when `endpoint` is
-unset (so a local dev instance binds to its own `http://localhost:<port>`). It is **not** the
+taken from the **`endpoint`** setting. Set `endpoint` before minting: while it is unset, minting
+falls back to the request host, but verification does not, and every device token is refused with
+`401`. It is **not** the
 lightning-address `domain`: an instance served at `http://localhost:55067` may advertise a public
 address domain of `lacrypta.ar` for LUD-16, but the device must call the former. It serves two
 purposes:
 
 - **Discovery** — the card app decodes the token (the claim is readable without the secret) to learn
   which API base to call, so a single scanned QR is enough to point the device at the right instance.
-- **Binding** — on every Bearer request, `authenticateJwt` (`lib/auth/unified-auth.ts`) resolves the
-  serving instance's URL and compares it to the token's `apiUrl`. A device token whose `apiUrl` is
-  **missing or doesn't match** is rejected with `401` — a token minted for one instance can't be
-  replayed against another. The comparison is normalized (trimmed, trailing slash dropped,
+- **Binding** — on every Bearer request, `authenticateJwt` (`lib/auth/unified-auth.ts`) reads the
+  `endpoint` setting and compares it to the token's `apiUrl`. A device token whose `apiUrl` is
+  **missing or doesn't match**, or any device token while `endpoint` is unset, is rejected with
+  `401` — a token minted for one instance can't be replayed against another. The comparison is normalized (trimmed, trailing slash dropped,
   case-insensitive on the host).
 
 Only device tokens carry `apiUrl`; session JWTs (no `kind: 'device'` claim) and NIP-98 requests skip
 this check entirely.
 
 <Callout type="warn">
-  Changing the instance's `endpoint` setting (or, when it's unset, the host the
-  instance is served on) invalidates **every** previously issued device token,
-  since their `apiUrl` no longer matches — re-mint afterwards.
+  Changing the instance's `endpoint` setting invalidates **every** previously
+  issued device token, since their `apiUrl` no longer matches — re-mint
+  afterwards. Clearing it makes every device token fail until it is set again.
 </Callout>
 
 <Callout type="warn">
@@ -367,12 +376,15 @@ this check entirely.
   access — previously issued tokens stay valid until they expire.
 </Callout>
 
-## Frontend Note
+## Frontend note
 
-If you are building a frontend against this repo today, store the JWT however your app prefers and send it as a standard bearer token:
+If you are building your own frontend, store the JWT however your app prefers and send it as a standard bearer token:
 
 ```text
 Authorization: Bearer <token>
 ```
 
-There is no first-party browser token manager or refresh flow in the current repository.
+`POST /api/jwt` is same-origin only: it is excluded from the API's cross-origin headers. A frontend on
+another origin signs each request with NIP-98 instead, which is what [`@lawallet/sdk`](/docs/sdk) does.
+The dashboard's own session handling (storage and refresh) lives in
+`apps/web/components/admin/auth-context.tsx` and is not exported as a library.
