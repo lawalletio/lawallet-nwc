@@ -36,7 +36,10 @@ vi.mock('@/lib/vouchers/status', () => ({
 vi.mock('@/lib/observability/report', () => ({ reportError: vi.fn() }))
 
 import { POST as CallbackPost } from '@/app/api/lud16/[username]/cb/route'
-import { refreshVoucherAtService } from '@/lib/vouchers/status'
+import {
+  fetchVoucherStatus,
+  refreshVoucherAtService
+} from '@/lib/vouchers/status'
 import { reportError } from '@/lib/observability/report'
 
 const serviceKey = generateSecretKey()
@@ -223,6 +226,107 @@ describe('POST {lud16 callback} action=voucher', () => {
     expect(vi.mocked(refreshVoucherAtService).mock.calls[0][0]).toMatchObject({
       idempotencyKey: 'key-from-first-try'
     })
+  })
+
+  // The same rules run against concurrent requests on a real database in
+  // tests/database/voucher-transfer.postgres.test.ts.
+  describe('when the transfer belongs to another recipient', () => {
+    const existing = (row: Record<string, unknown> = {}) => {
+      mockRecipient()
+      mockKnownService()
+      const createdAt = new Date(Date.now() - 10 * 60_000)
+      vi.mocked(prismaMock.voucherTransfer.findUnique).mockResolvedValue({
+        id: 'wa-1',
+        userId: 'user-2',
+        idempotencyKey: 'key-of-user-2',
+        completedAt: null,
+        createdAt,
+        ...row
+      } as any)
+      return createdAt
+    }
+    const serviceSays = (status: 'MINTED' | 'TRANSFERRED') =>
+      vi
+        .mocked(fetchVoucherStatus)
+        .mockResolvedValue({ status, claimedAt: null, expiresAt: null })
+    const expectRefused = async () => {
+      const data = (await assertResponse(await transfer(), 200)) as any
+      expect(data).toEqual({
+        status: 'ERROR',
+        reason: 'Voucher is not available'
+      })
+      expect(refreshVoucherAtService).not.toHaveBeenCalled()
+    }
+
+    it('refuses it once complete', async () => {
+      existing({ completedAt: new Date() })
+      await expectRefused()
+    })
+
+    it('refuses it while their attempt may still land', async () => {
+      existing({ createdAt: new Date(Date.now() - 60_000) })
+      serviceSays('MINTED')
+      await expectRefused()
+      expect(prismaMock.voucherTransfer.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('refuses it when the service says the voucher was swapped', async () => {
+      existing()
+      serviceSays('TRANSFERRED')
+      await expectRefused()
+    })
+
+    it('refuses it when the service cannot be asked', async () => {
+      existing()
+      vi.mocked(fetchVoucherStatus).mockRejectedValue(new Error('unreachable'))
+      await expectRefused()
+    })
+
+    it('refuses it when the row changed after the service was asked', async () => {
+      existing()
+      serviceSays('MINTED')
+      vi.mocked(prismaMock.voucherTransfer.updateMany).mockResolvedValue({
+        count: 0
+      } as any)
+      await expectRefused()
+    })
+
+    it('takes over an old attempt that never landed, under a new key', async () => {
+      const createdAt = existing()
+      serviceSays('MINTED')
+      vi.mocked(prismaMock.voucherTransfer.updateMany).mockResolvedValue({
+        count: 1
+      } as any)
+
+      const data = (await assertResponse(await transfer(), 200)) as any
+      expect(data.status).toBe('ACCEPTED')
+
+      const claim = vi.mocked(prismaMock.voucherTransfer.updateMany).mock
+        .calls[0][0] as any
+      expect(claim.where).toEqual({
+        id: 'wa-1',
+        userId: 'user-2',
+        completedAt: null,
+        createdAt
+      })
+      expect(claim.data.userId).toBe('user-1')
+      expect(claim.data.idempotencyKey).not.toBe('key-of-user-2')
+      expect(
+        vi.mocked(refreshVoucherAtService).mock.calls[0][0].idempotencyKey
+      ).toBe(claim.data.idempotencyKey)
+    })
+  })
+
+  it('refuses a voucher that another request started to take first', async () => {
+    mockRecipient()
+    mockKnownService()
+    vi.mocked(prismaMock.voucherTransfer.create).mockRejectedValue(
+      Object.assign(new Error('unique'), { code: 'P2002' })
+    )
+
+    const data = (await assertResponse(await transfer(), 200)) as any
+    expect(data.status).toBe('ERROR')
+    expect(refreshVoucherAtService).not.toHaveBeenCalled()
   })
 
   it('answers a database failure as an error, not as a voucher that is taken', async () => {

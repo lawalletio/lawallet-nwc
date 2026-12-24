@@ -98,6 +98,46 @@ describe('a voucher that is being sent', () => {
   })
 })
 
+describe('a voucher that can be sent', () => {
+  beforeEach(() => {
+    mocks.voucher = voucher('MINTED')
+  })
+
+  it.each([
+    ['its card', VouchersPage, 'Refresh status of Coffee'],
+    ['its page', VoucherDetailPage, 'Refresh status']
+  ])(
+    'is reported as up to date from %s when the check was skipped',
+    async (_label, Page, button) => {
+      render(<Page />)
+      await userEvent.click(screen.getByRole('button', { name: button }))
+
+      expect(mocks.toast.info).toHaveBeenCalledWith('Already up to date')
+    }
+  )
+
+  it('is reported as refreshed when the service was asked', async () => {
+    mocks.refreshVoucher.mockResolvedValue({
+      voucher: mocks.voucher,
+      checked: true
+    })
+    render(<VoucherDetailPage />)
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Refresh status' })
+    )
+
+    expect(mocks.toast.success).toHaveBeenCalledWith('Status refreshed')
+  })
+})
+
+it('says what happened to a voucher that was redeemed', () => {
+  mocks.voucher = voucher('CLAIMED')
+  render(<VoucherDetailPage />)
+
+  expect(screen.getByText(/This coupon has been claimed/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Refresh status' })).toBeNull()
+})
+
 it('offers no refresh once a voucher was sent', () => {
   mocks.voucher = voucher('TRANSFERRED')
   render(<VouchersPage />)
