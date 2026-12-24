@@ -163,7 +163,10 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run build --filter=@lawallet-nwc/web
+      # The listener is here for its tsup config: the Sentry debug-ID step
+      # runs on every build, and no other pull-request check executes it
+      # before a merge deploys the listener.
+      - run: pnpm turbo run build --filter=@lawallet-nwc/web --filter=@lawallet-nwc/listener
         env:
           DATABASE_URL: 'postgresql://ci:ci@localhost:5432/ci'
           JWT_SECRET: 'ci-build-secret-minimum-32-characters-long'
