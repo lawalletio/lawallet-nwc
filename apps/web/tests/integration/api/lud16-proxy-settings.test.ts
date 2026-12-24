@@ -46,6 +46,8 @@ vi.mock('@/lib/wallet/drivers/nwc-client-cache', () => ({
 }))
 
 import { GET, PUT } from '@/app/api/settings/lud16-proxy/route'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { decryptProxySecret, encryptProxySecret } from '@/lib/proxy/vault'
 import { closeServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
 import { DEFAULT_PROXY_FEE_BPS, PROXY_WALLET_ID } from '@/lib/proxy/constants'
@@ -94,6 +96,10 @@ describe('admin LUD-16 proxy settings', () => {
     expect(body).not.toHaveProperty('nwcUri')
     expect(body).not.toHaveProperty('receiptNsec')
     expect(JSON.stringify(body)).not.toContain('old-nwc-uri')
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_READ
+    )
   })
 
   it('answers with the defaults before a proxy has ever been configured', async () => {
@@ -152,6 +158,10 @@ describe('admin LUD-16 proxy settings', () => {
 
     expect(response.status).toBe(409)
     expect(prismaMock.proxyServiceConfig.upsert).not.toHaveBeenCalled()
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
   })
 
   it('lets the operator rotate the auto-generated receipt signer', async () => {

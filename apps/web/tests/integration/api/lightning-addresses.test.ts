@@ -75,6 +75,7 @@ import {
 import { GET as CountsGet } from '@/app/api/lightning-addresses/counts/route'
 import { GET as RelaysGet } from '@/app/api/lightning-addresses/relays/route'
 import { validateRoleAuth } from '@/lib/admin-auth'
+import { Role } from '@/lib/auth/permissions'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { createNewUser } from '@/lib/user'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
@@ -269,6 +270,7 @@ describe('GET /api/lightning-addresses/relays', () => {
     const res = await RelaysGet(req)
 
     expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(validateRoleAuth).toHaveBeenCalledWith(expect.anything(), Role.ADMIN)
   })
 })
 

@@ -179,6 +179,7 @@ describe('GET /api/card-designs/get/[id]', () => {
     const res = await GetById(req, createParamsPromise({ id: 'some-id' }))
 
     expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(validateRoleAuth).toHaveBeenCalledWith(expect.anything(), Role.ADMIN)
   })
 })
 

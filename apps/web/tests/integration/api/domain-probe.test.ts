@@ -39,6 +39,7 @@ vi.mock('@/lib/events/event-bus', () => ({
 
 import { POST } from '@/app/api/settings/domain-probe/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { probeDomainRouting } from '@/lib/domain-onboarding'
 
 function probeResult({
@@ -129,6 +130,10 @@ describe('POST /api/settings/domain-probe', () => {
     const res = await POST(req)
 
     await assertResponse(res, 200)
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
     expect(probeDomainRouting).toHaveBeenCalledWith({
       domain: 'example.com',
       endpoint: 'https://gateway.example.com'

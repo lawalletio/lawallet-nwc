@@ -41,6 +41,16 @@ vi.mock('@/lib/middleware/request-limits', () => ({
 
 vi.mock('@/lib/nip98', () => ({ validateNip98: vi.fn() }))
 
+// The real gate, wrapped so a test can read which permission a handler asked for.
+vi.mock('@/lib/auth/unified-auth', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@/lib/auth/unified-auth')>()
+  return {
+    ...actual,
+    authenticateWithPermission: vi.fn(actual.authenticateWithPermission)
+  }
+})
+
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn(),
   invalidateHotSettingsCache: vi.fn()
@@ -70,6 +80,8 @@ vi.mock('@/lib/listener-config', () => ({
 
 import { GET, POST } from '@/app/api/settings/route'
 import { validateNip98 } from '@/lib/nip98'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { getSettings, invalidateHotSettingsCache } from '@/lib/settings'
 import { getConfig } from '@/lib/config'
 
@@ -118,6 +130,10 @@ describe('GET /api/settings', () => {
       email_configured: 'false',
       key_vault_configured: 'false'
     })
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_READ
+    )
   })
 
   it('never returns listener_auth_secret — only its presence flag', async () => {
@@ -243,6 +259,10 @@ describe('POST /api/settings', () => {
       create: { name: 'domain_verified', value: 'false' }
     })
     expect(invalidateHotSettingsCache).toHaveBeenCalledOnce()
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
   })
 
   it('answers 401 to a write with no Authorization header', async () => {
