@@ -100,7 +100,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U ci"
+          --health-cmd "pg_isready -U ci -d lawallet_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -122,11 +122,14 @@ jobs:
       - run: pnpm --filter @lawallet-nwc/web exec prisma migrate deploy
       # One file at a time: the files share this database, and two of them
       # rewrite the singleton proxy config row.
-      - run: pnpm --filter @lawallet-nwc/web exec vitest run tests/database --no-file-parallelism --reporter=default --reporter=json --outputFile.json=postgres-tier.json
+      - run: pnpm --filter @lawallet-nwc/web exec vitest run tests/database --no-file-parallelism --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/postgres-tier.json"
       # A skipped test is how this tier went unrun: a renamed variable must
-      # fail the job, not turn it green with nothing executed.
-      - name: Fail if any test was skipped
-        run: jq -e '.numTotalTests > 0 and .numPendingTests == 0 and .numTodoTests == 0' apps/web/postgres-tier.json
+      # fail the job, not turn it green with nothing executed. Neither may a
+      # file of the tier that was moved out of `tests/database` go unrun.
+      - name: Fail if a test was skipped or a file did not run
+        run: |
+          jq -e '.numTotalTests > 0 and .numPendingTests == 0 and .numTodoTests == 0' "$RUNNER_TEMP/postgres-tier.json"
+          test "$(jq '.testResults | length' "$RUNNER_TEMP/postgres-tier.json")" -eq "$(git ls-files '*.postgres.test.ts' | wc -l)"
 
   docs:
     name: Docs Drift
