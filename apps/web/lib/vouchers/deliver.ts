@@ -130,7 +130,7 @@ export async function pinnedJsonRequest(
 }
 
 /** Resolve once, reject private answers, pin the socket to what passed. */
-async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
+async function resolveSafeAddress(hostname: string): Promise<SafeAddress[]> {
   const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '')
   const loopback =
     normalized === 'localhost' ||
@@ -139,7 +139,7 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
 
   // Two instances on one dev machine is the normal way to try this out.
   if (loopback && allowsInsecureServiceUrls()) {
-    return { address: '127.0.0.1', family: 4 }
+    return [{ address: '127.0.0.1', family: 4 }]
   }
   if (loopback) {
     throw new ServiceUnavailableError(
@@ -174,5 +174,5 @@ async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
       'Recipient address resolves to a private network'
     )
   }
-  return addresses[0]
+  return addresses
 }

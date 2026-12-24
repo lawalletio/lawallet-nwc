@@ -34,6 +34,10 @@ export const auth = {
   bunkerMustStart: 'URL must start with bunker://',
   bunkerBadPubkey: 'Invalid bunker URL: missing or invalid public key',
   bunkerNoRelay: 'Invalid bunker URL: missing relay parameter',
+  bunkerBadRelay:
+    'Invalid bunker URL: relays must use wss://, except on your local network or .onion',
+  storedBunkerRefused:
+    'Your saved bunker connects to a relay without encryption, so it was not used. Connect again with a relay that uses wss://.',
   bunkerBadFormat: 'Invalid bunker URL format',
   showQr: 'Show QR',
   pasteUrl: 'Paste URL',
