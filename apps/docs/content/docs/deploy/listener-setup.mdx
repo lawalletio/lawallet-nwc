@@ -106,6 +106,37 @@ internet.
   `LISTENER_ALLOW_POOLED_DATABASE_URL=true`.
 </Callout>
 
+## Wallet relays on a private network
+
+A wallet's connection string names its own relays, and anyone who can add a
+wallet chooses the string. So web and listener only connect to relays whose
+name resolves to public addresses, and a connection string may name at most
+five relays. Everything else is refused:
+
+- Saving the wallet answers `400`. A wallet that was saved before stays, reads
+  as unreachable with the reason, and its payments are rejected before anything
+  is sent.
+- The listener does not archive a wallet for being refused.
+- Names are resolved through DNS. A name that exists only in `/etc/hosts`, or a
+  short name that needs a DNS search domain, does not resolve and is refused.
+
+If you run a relay on `localhost`, in the same Compose network or on your LAN,
+set `NWC_ALLOW_PRIVATE_RELAYS=true` on **both** web and listener and restart
+them. That turns the whole check off, for every wallet of the instance: anyone
+who can add a wallet can then make the server open a socket to hosts on that
+network.
+
+| Package                 | Line, once for web and once for the listener                                                |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| Docker Compose          | `NWC_ALLOW_PRIVATE_RELAYS=true` in `.env`; the Compose files pass it to both                |
+| Umbrel                  | `NWC_ALLOW_PRIVATE_RELAYS: "true"` under `environment:` in the app's `docker-compose.yml`   |
+| StartOS                 | `NWC_ALLOW_PRIVATE_RELAYS: 'true',` in both `env` blocks of the package's `startos/main.ts` |
+| Vercel, Netlify, Fly, … | The variable on the web host and on the listener host                                       |
+
+The Umbrel and StartOS packages do not set it, and neither platform has a
+setting for it: on Umbrel an app update overwrites the file, and on StartOS it
+means building the package yourself.
+
 ## Hosting options for Vercel/Netlify deployments
 
 ### Railway (walkthrough)
