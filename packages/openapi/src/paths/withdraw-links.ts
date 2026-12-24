@@ -82,7 +82,13 @@ registry.registerPath({
   description:
     'Without `limit` the newest 500 links are returned as an array. With `limit` the response is one page, ' +
     '`{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the ' +
-    'next page; `null` means there is none. Only the links returned have their pending claims reconciled.',
+    'next page; `null` means there is none. The cursor is opaque and holds a ' +
+    'position in the order (newest first), not a row: the next page is right ' +
+    'whether or not the last link still exists. It only ever positions inside ' +
+    'the caller’s own links. A `cursor` without `limit`, or one this list did ' +
+    'not issue, is a 400. Links are never reordered, so a walk neither repeats ' +
+    'nor skips one; a link created during it is not shown. Up to five pending ' +
+    'claims per request are reconciled, taken from the links returned.',
   operationId: 'withdrawLinks.list',
   security: protectedSecurity,
   request: { query: pageQuerySchema },

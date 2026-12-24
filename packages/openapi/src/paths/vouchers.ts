@@ -95,7 +95,13 @@ registry.registerPath({
   description:
     'Without `limit` every voucher is returned as an array. With `limit` the response is one page, ' +
     '`{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the ' +
-    'next page; `null` means there is none. `status` filters either shape.',
+    'next page; `null` means there is none. The cursor is opaque and holds a ' +
+    'position in the order (newest first), not a row: the next page is right ' +
+    'whether or not the last voucher still exists or still has the `status` ' +
+    'asked for. It only ever positions inside the caller’s own vouchers. A ' +
+    '`cursor` without `limit`, or one this list did not issue, is a 400. ' +
+    'Vouchers are never reordered, so a walk neither repeats nor skips one; ' +
+    'a voucher deposited during it is not shown. `status` filters either shape.',
   operationId: 'wallet.vouchers.list',
   security: protectedSecurity,
   request: {
