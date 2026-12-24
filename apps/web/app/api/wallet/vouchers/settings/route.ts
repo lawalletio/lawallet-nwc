@@ -2,8 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError, ValidationError } from '@/types/server/errors'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { validateBody } from '@/lib/validation/middleware'
 import { updateVoucherSettingsSchema } from '@/lib/validation/schemas'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
@@ -45,12 +44,10 @@ const SELECT = {
 
 /** GET /api/wallet/vouchers/settings — the caller's own deposit policy. */
 export const GET = withErrorHandling(async (request: Request) => {
-  const { pubkey } = await authenticate(request)
-  const account = await resolveAccountByPubkey(pubkey)
-  if (!account) throw new NotFoundError('User not found')
+  const userId = await requireUserId(request)
 
   const user = await prisma.user.findUnique({
-    where: { id: account.id },
+    where: { id: userId },
     select: SELECT
   })
   if (!user) throw new NotFoundError('User not found')
@@ -71,9 +68,7 @@ export const GET = withErrorHandling(async (request: Request) => {
  */
 export const PUT = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
-  const { pubkey } = await authenticate(request)
-  const account = await resolveAccountByPubkey(pubkey)
-  if (!account) throw new NotFoundError('User not found')
+  const userId = await requireUserId(request)
 
   const body = await validateBody(request, updateVoucherSettingsSchema)
   const { pubkeys, unresolved } = await resolveVoucherSenders(body.allowlist)
@@ -84,7 +79,7 @@ export const PUT = withErrorHandling(async (request: Request) => {
   }
 
   const user = await prisma.user.update({
-    where: { id: account.id },
+    where: { id: userId },
     data: {
       voucherDepositPolicy: body.policy,
       voucherSenderAllowlist: pubkeys,
