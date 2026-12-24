@@ -1658,7 +1658,10 @@ export const depositVoucherSchema = z.object({
 })
 export type DepositVoucherRequest = z.infer<typeof depositVoucherSchema>
 
-export const voucherListQuerySchema = z.object({
+/** `listPageQuerySchema` for the lists that page but do not search. */
+export const pageQuerySchema = listPageQuerySchema.omit({ q: true })
+
+export const voucherListQuerySchema = pageQuerySchema.extend({
   status: voucherStatusSchema.optional()
 })
 

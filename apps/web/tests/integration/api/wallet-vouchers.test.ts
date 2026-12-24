@@ -116,6 +116,66 @@ describe('GET /api/wallet/vouchers', () => {
   })
 })
 
+describe('GET /api/wallet/vouchers paging', () => {
+  const rows = ['v1', 'v2', 'v3'].map(id => voucherRow({ id }))
+  const list = (query: string) =>
+    ListGet(createNextRequest(`/api/wallet/vouchers${query}`))
+  const findManyArgs = () =>
+    vi.mocked(prismaMock.voucher.findMany).mock.calls[0][0]
+
+  beforeEach(() => {
+    mockAuth()
+    vi.mocked(prismaMock.voucher.findMany).mockResolvedValue(rows as any)
+  })
+
+  it('without limit keeps the unbounded array', async () => {
+    const body = (await assertResponse(await list(''), 200)) as any[]
+
+    expect(body.map(v => v.id)).toEqual(['v1', 'v2', 'v3'])
+    expect(findManyArgs()).toMatchObject({
+      where: { userId: 'user-1' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
+    })
+    expect(findManyArgs()).not.toHaveProperty('take')
+    expect(findManyArgs()).not.toHaveProperty('cursor')
+  })
+
+  it('with limit returns one page and the cursor of the next', async () => {
+    const body = (await assertResponse(
+      await list('?limit=2&status=MINTED'),
+      200
+    )) as any
+
+    expect(body.items.map((v: any) => v.id)).toEqual(['v1', 'v2'])
+    expect(body.nextCursor).toBe('v2')
+    expect(findManyArgs()).toMatchObject({
+      where: { userId: 'user-1', status: 'MINTED' },
+      take: 3
+    })
+  })
+
+  it('continues after a cursor that must be the caller’s own row', async () => {
+    vi.mocked(prismaMock.voucher.findMany).mockResolvedValue([rows[2]] as any)
+
+    const body = (await assertResponse(
+      await list('?limit=2&cursor=v2'),
+      200
+    )) as any
+
+    expect(body).toMatchObject({ items: [{ id: 'v3' }], nextCursor: null })
+    expect(findManyArgs()).toMatchObject({
+      where: { userId: 'user-1' },
+      cursor: { id: 'v2', userId: 'user-1' },
+      skip: 1
+    })
+  })
+
+  it.each(['0', '101', 'abc'])('rejects limit=%s', async limit => {
+    await assertResponse(await list(`?limit=${limit}`), 400)
+    expect(prismaMock.voucher.findMany).not.toHaveBeenCalled()
+  })
+})
+
 describe('GET /api/wallet/vouchers/[id]', () => {
   it('returns a voucher the caller owns', async () => {
     mockAuth()

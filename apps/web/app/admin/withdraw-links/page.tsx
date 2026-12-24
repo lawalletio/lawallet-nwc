@@ -19,21 +19,28 @@ import {
 } from '@/components/ui/table'
 import {
   CursorPagination,
-  useLocalPagination
+  useCursorPagination
 } from '@/components/wallet/shared/cursor-pagination'
 import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
 import {
-  useWithdrawLinks,
+  useWithdrawLinksPage,
   type WithdrawLinkData,
   type WithdrawLinkDetail
 } from '@/lib/client/hooks/use-withdraw-links'
+
+const PAGE_SIZE = 10
 
 /**
  * `/admin/withdraw-links` — the signed-in user's single-use withdraw links.
  * Per-user like Remote Wallets: every role sees only their own links.
  */
 export default function WithdrawLinksPage() {
-  const { data: links, loading, error, refetch } = useWithdrawLinks()
+  const pagination = useCursorPagination()
+  const { data, loading, error, refetch } = useWithdrawLinksPage({
+    limit: PAGE_SIZE,
+    cursor: pagination.cursor
+  })
+  const links = data?.items
   const [share, setShare] = useState<{
     id: string
     initial: WithdrawLinkDetail | null
@@ -70,12 +77,22 @@ export default function WithdrawLinksPage() {
           />
         ) : loading && !links ? (
           <TableSkeleton rows={3} columns={5} />
-        ) : !links || links.length === 0 ? (
+        ) : !links || (links.length === 0 && pagination.page === 1) ? (
           <EmptyState />
         ) : (
           <LinksTable
             links={links}
             onShowQr={id => setShare({ id, initial: null })}
+            pager={
+              <CursorPagination
+                label="links"
+                page={pagination.page}
+                hasNext={!!data?.nextCursor}
+                loading={loading}
+                onPrevious={pagination.previous}
+                onNext={() => pagination.next(data?.nextCursor)}
+              />
+            }
           />
         )}
       </div>
@@ -109,16 +126,15 @@ function EmptyState() {
   )
 }
 
-const PAGE_SIZE = 10
-
 function LinksTable({
   links,
-  onShowQr
+  onShowQr,
+  pager
 }: {
   links: WithdrawLinkData[]
   onShowQr: (id: string) => void
+  pager: React.ReactNode
 }) {
-  const pagination = useLocalPagination(links, PAGE_SIZE)
   const { data: wallets } = useRemoteWallets()
   const walletNames = useMemo(
     () => new Map((wallets ?? []).map(w => [w.id, w.name])),
@@ -141,7 +157,7 @@ function LinksTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {pagination.items.map(link => (
+          {links.map(link => (
             <TableRow key={link.id}>
               <TableCell className="sm:text-right">
                 <span className="whitespace-nowrap font-semibold">
@@ -205,14 +221,7 @@ function LinksTable({
           ))}
         </TableBody>
       </Table>
-      <CursorPagination
-        label="links"
-        page={pagination.page}
-        hasNext={pagination.hasNext}
-        loading={false}
-        onPrevious={pagination.previous}
-        onNext={pagination.next}
-      />
+      {pager}
     </div>
   )
 }

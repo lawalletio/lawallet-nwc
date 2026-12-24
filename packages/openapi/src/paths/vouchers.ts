@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { pageQuerySchema } from '@lawallet-nwc/shared'
 import {
   commonErrorResponses,
   inlineJsonResponse,
@@ -91,13 +92,25 @@ registry.registerPath({
   path: '/api/wallet/vouchers',
   tags: [TAG],
   summary: 'List the caller’s vouchers.',
+  description:
+    'Without `limit` every voucher is returned as an array. With `limit` the response is one page, ' +
+    '`{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the ' +
+    'next page; `null` means there is none. `status` filters either shape.',
   operationId: 'wallet.vouchers.list',
   security: protectedSecurity,
-  request: { query: z.object({ status: voucherStatusSchema.optional() }) },
+  request: {
+    query: pageQuerySchema.extend({ status: voucherStatusSchema.optional() })
+  },
   responses: {
     200: inlineJsonResponse(
-      'The caller’s vouchers, newest first.',
-      z.array(voucherSchema)
+      'The caller’s vouchers, newest first: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(voucherSchema),
+        z.object({
+          items: z.array(voucherSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
     ),
     ...commonErrorResponses,
     404: responses.notFound

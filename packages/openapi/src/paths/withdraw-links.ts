@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { withdrawLinkStatusSchema } from '@lawallet-nwc/shared'
+import { pageQuerySchema, withdrawLinkStatusSchema } from '@lawallet-nwc/shared'
 import {
   commonErrorResponses,
   inlineJsonResponse,
@@ -79,10 +79,24 @@ registry.registerPath({
   path: '/api/withdraw-links',
   tags: [TAG],
   summary: 'List the caller’s withdraw links.',
+  description:
+    'Without `limit` the newest 500 links are returned as an array. With `limit` the response is one page, ' +
+    '`{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the ' +
+    'next page; `null` means there is none. Only the links returned have their pending claims reconciled.',
   operationId: 'withdrawLinks.list',
   security: protectedSecurity,
+  request: { query: pageQuerySchema },
   responses: {
-    200: inlineJsonResponse('The caller’s links.', z.array(ownerLinkSchema)),
+    200: inlineJsonResponse(
+      'The caller’s links, newest first: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(ownerLinkSchema),
+        z.object({
+          items: z.array(ownerLinkSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
+    ),
     ...commonErrorResponses
   }
 })

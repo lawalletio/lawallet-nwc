@@ -23938,6 +23938,7 @@
           "Vouchers"
         ],
         "summary": "List the caller’s vouchers.",
+        "description": "Without `limit` every voucher is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. `status` filters either shape.",
         "operationId": "wallet.vouchers.list",
         "security": [
           {
@@ -23948,6 +23949,26 @@
           }
         ],
         "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string",
@@ -23967,153 +23988,317 @@
         ],
         "responses": {
           "200": {
-            "description": "The caller’s vouchers, newest first.",
+            "description": "The caller’s vouchers, newest first: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "nonce": {
-                        "type": "string"
-                      },
-                      "couponId": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "description": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "imageUrl": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "url": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "merchantPubkey": {
-                        "type": "string"
-                      },
-                      "servicePubkey": {
-                        "type": "string"
-                      },
-                      "claimUrl": {
-                        "type": "string"
-                      },
-                      "mintUrl": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "refreshUrl": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "metadata": {
-                        "type": [
-                          "object",
-                          "null"
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "nonce": {
+                            "type": "string"
+                          },
+                          "couponId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "imageUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "merchantPubkey": {
+                            "type": "string"
+                          },
+                          "servicePubkey": {
+                            "type": "string"
+                          },
+                          "claimUrl": {
+                            "type": "string"
+                          },
+                          "mintUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "refreshUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "metadata": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "voucherEvent": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "MINTED",
+                              "TRANSFER_PENDING",
+                              "TRANSFERRED",
+                              "CLAIMED",
+                              "EXPIRED",
+                              "VOIDED"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "claimedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "statusCheckedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "depositedBy": {
+                            "type": "string"
+                          },
+                          "transferredTo": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "nonce",
+                          "couponId",
+                          "name",
+                          "description",
+                          "imageUrl",
+                          "url",
+                          "merchantPubkey",
+                          "servicePubkey",
+                          "claimUrl",
+                          "mintUrl",
+                          "refreshUrl",
+                          "metadata",
+                          "voucherEvent",
+                          "status",
+                          "expiresAt",
+                          "claimedAt",
+                          "statusCheckedAt",
+                          "depositedBy",
+                          "transferredTo",
+                          "createdAt"
                         ],
-                        "additionalProperties": {}
-                      },
-                      "voucherEvent": {
-                        "type": [
-                          "object",
-                          "null"
-                        ],
-                        "additionalProperties": {}
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": [
-                          "MINTED",
-                          "TRANSFER_PENDING",
-                          "TRANSFERRED",
-                          "CLAIMED",
-                          "EXPIRED",
-                          "VOIDED"
-                        ]
-                      },
-                      "expiresAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "claimedAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "statusCheckedAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "depositedBy": {
-                        "type": "string"
-                      },
-                      "transferredTo": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
+                        "description": "A coupon held on the caller’s behalf."
                       }
                     },
-                    "required": [
-                      "id",
-                      "nonce",
-                      "couponId",
-                      "name",
-                      "description",
-                      "imageUrl",
-                      "url",
-                      "merchantPubkey",
-                      "servicePubkey",
-                      "claimUrl",
-                      "mintUrl",
-                      "refreshUrl",
-                      "metadata",
-                      "voucherEvent",
-                      "status",
-                      "expiresAt",
-                      "claimedAt",
-                      "statusCheckedAt",
-                      "depositedBy",
-                      "transferredTo",
-                      "createdAt"
-                    ],
-                    "description": "A coupon held on the caller’s behalf."
-                  }
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "nonce": {
+                                "type": "string"
+                              },
+                              "couponId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "imageUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "url": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "merchantPubkey": {
+                                "type": "string"
+                              },
+                              "servicePubkey": {
+                                "type": "string"
+                              },
+                              "claimUrl": {
+                                "type": "string"
+                              },
+                              "mintUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "refreshUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "metadata": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": {}
+                              },
+                              "voucherEvent": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": {}
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "MINTED",
+                                  "TRANSFER_PENDING",
+                                  "TRANSFERRED",
+                                  "CLAIMED",
+                                  "EXPIRED",
+                                  "VOIDED"
+                                ]
+                              },
+                              "expiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "claimedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "statusCheckedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "depositedBy": {
+                                "type": "string"
+                              },
+                              "transferredTo": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "nonce",
+                              "couponId",
+                              "name",
+                              "description",
+                              "imageUrl",
+                              "url",
+                              "merchantPubkey",
+                              "servicePubkey",
+                              "claimUrl",
+                              "mintUrl",
+                              "refreshUrl",
+                              "metadata",
+                              "voucherEvent",
+                              "status",
+                              "expiresAt",
+                              "claimedAt",
+                              "statusCheckedAt",
+                              "depositedBy",
+                              "transferredTo",
+                              "createdAt"
+                            ],
+                            "description": "A coupon held on the caller’s behalf."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    }
+                  ]
                 }
               }
             }
@@ -32334,6 +32519,7 @@
           "Withdraw links"
         ],
         "summary": "List the caller’s withdraw links.",
+        "description": "Without `limit` the newest 500 links are returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. Only the links returned have their pending claims reconciled.",
         "operationId": "withdrawLinks.list",
         "security": [
           {
@@ -32343,106 +32529,243 @@
             "NIP98": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The caller’s links.",
+            "description": "The caller’s links, newest first: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "walletId": {
-                        "type": "string"
-                      },
-                      "amountSats": {
-                        "type": "integer"
-                      },
-                      "description": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": [
-                          "ACTIVE",
-                          "EXPIRED",
-                          "PENDING",
-                          "PAID",
-                          "REVOKED"
-                        ]
-                      },
-                      "expiresAt": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "claimedAt": {
-                        "type": [
-                          "string",
-                          "null"
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "walletId": {
+                            "type": "string"
+                          },
+                          "amountSats": {
+                            "type": "integer"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ACTIVE",
+                              "EXPIRED",
+                              "PENDING",
+                              "PAID",
+                              "REVOKED"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "claimedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "paidAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "revokedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "paymentHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "feesPaidSats": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "lastError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "walletId",
+                          "amountSats",
+                          "description",
+                          "status",
+                          "expiresAt",
+                          "createdAt",
+                          "claimedAt",
+                          "paidAt",
+                          "revokedAt",
+                          "paymentHash",
+                          "feesPaidSats",
+                          "lastError"
                         ],
-                        "format": "date-time"
-                      },
-                      "paidAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "revokedAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "paymentHash": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "feesPaidSats": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ]
-                      },
-                      "lastError": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                        "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
                       }
                     },
-                    "required": [
-                      "id",
-                      "walletId",
-                      "amountSats",
-                      "description",
-                      "status",
-                      "expiresAt",
-                      "createdAt",
-                      "claimedAt",
-                      "paidAt",
-                      "revokedAt",
-                      "paymentHash",
-                      "feesPaidSats",
-                      "lastError"
-                    ],
-                    "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
-                  }
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "walletId": {
+                                "type": "string"
+                              },
+                              "amountSats": {
+                                "type": "integer"
+                              },
+                              "description": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "ACTIVE",
+                                  "EXPIRED",
+                                  "PENDING",
+                                  "PAID",
+                                  "REVOKED"
+                                ]
+                              },
+                              "expiresAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "claimedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "paidAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "revokedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "paymentHash": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "feesPaidSats": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "walletId",
+                              "amountSats",
+                              "description",
+                              "status",
+                              "expiresAt",
+                              "createdAt",
+                              "claimedAt",
+                              "paidAt",
+                              "revokedAt",
+                              "paymentHash",
+                              "feesPaidSats",
+                              "lastError"
+                            ],
+                            "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    }
+                  ]
                 }
               }
             }
