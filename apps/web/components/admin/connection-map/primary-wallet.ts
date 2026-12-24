@@ -42,7 +42,5 @@ export function routesThroughPrimaryWallet(
   walletId: string,
   addresses: WalletAddress[] | null | undefined
 ): boolean {
-  return (
-    address.mode === 'CUSTOM_NWC' && address.remoteWalletId === walletId
-  )
+  return address.mode === 'CUSTOM_NWC' && address.remoteWalletId === walletId
 }

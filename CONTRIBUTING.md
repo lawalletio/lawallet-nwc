@@ -179,13 +179,13 @@ with a readable error. Source of truth: [`apps/web/.env.example`](./apps/web/.en
 
 ### Frequently Used Optional
 
-| Variable                                                                | Purpose                                                                  |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `NODE_ENV`                                                              | `development` \| `test` \| `production`                                  |
-| `LOG_LEVEL`                                                             | `fatal` \| `error` \| `warn` \| `info` \| `debug` \| `trace` \| `silent` |
-| `LOG_PRETTY`                                                            | `true` for human-readable logs in dev                                    |
-| `MAINTENANCE_MODE`                                                      | `true` returns 503 for non-admin requests                                |
-| `NEXT_PUBLIC_LAWALLET_LANDING_URL`                                      | Where `/` redirects (defaults to `https://lawallet.io`)                  |
+| Variable                           | Purpose                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| `NODE_ENV`                         | `development` \| `test` \| `production`                                  |
+| `LOG_LEVEL`                        | `fatal` \| `error` \| `warn` \| `info` \| `debug` \| `trace` \| `silent` |
+| `LOG_PRETTY`                       | `true` for human-readable logs in dev                                    |
+| `MAINTENANCE_MODE`                 | `true` returns 503 for non-admin requests                                |
+| `NEXT_PUBLIC_LAWALLET_LANDING_URL` | Where `/` redirects (defaults to `https://lawallet.io`)                  |
 
 See [`apps/web/.env.example`](./apps/web/.env.example) for the full list.
 

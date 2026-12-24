@@ -16,8 +16,7 @@ const TIMEOUT_MS = 10_000
 const MAX_RESPONSE_BYTES = 32 * 1024
 
 export type DeliveryOutcome =
-  | { status: 'ACCEPTED' }
-  | { status: 'ERROR'; reason: string }
+  { status: 'ACCEPTED' } | { status: 'ERROR'; reason: string }
 
 /**
  * Hand a voucher to a lightning address.

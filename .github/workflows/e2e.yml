@@ -45,7 +45,20 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @lawallet-nwc/web exec playwright install --with-deps chromium
+      # Browser binaries are keyed by the installed Playwright version; the
+      # apt packages they need are not cacheable, so a hit still installs them.
+      - name: Resolve Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --filter @lawallet-nwc/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-chromium-${{ steps.playwright.outputs.version }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @lawallet-nwc/web exec playwright install --with-deps chromium
+      - if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm --filter @lawallet-nwc/web exec playwright install-deps chromium
       - run: pnpm --filter @lawallet-nwc/web e2e
       - name: Upload Playwright report
         if: always()
