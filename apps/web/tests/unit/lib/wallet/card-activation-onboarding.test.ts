@@ -509,26 +509,35 @@ describe('deliverReservedSatsBonus', () => {
     expect(grant.status).toBe('REDEEMED')
   })
 
-  it('releases the grant for a retry when the wallet refused the payment pre-flight', async () => {
-    const grant = storedGrant()
-    activeWallets()
-    const payInvoice = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new PaymentRejectedError('NWC wallet rejected payment', {
-          code: 'INSUFFICIENT_BALANCE'
-        })
-      )
-      .mockResolvedValueOnce({ preimage: 'ff' })
-    drivers(payInvoice)
+  it.each(['INSUFFICIENT_BALANCE', 'NOT_SENT'])(
+    'releases the grant for a retry when the payment never left (%s)',
+    async code => {
+      const grant = storedGrant()
+      activeWallets()
+      const payInvoice = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new PaymentRejectedError('NWC wallet rejected payment', {
+            code
+          })
+        )
+        .mockResolvedValueOnce({ preimage: 'ff' })
+      drivers(payInvoice)
 
-    await expect(deliver()).resolves.toEqual({ granted: false, amountSats: 21 })
-    expect(grant.status).toBe('RESERVED')
+      await expect(deliver()).resolves.toEqual({
+        granted: false,
+        amountSats: 21
+      })
+      expect(grant.status).toBe('RESERVED')
 
-    await expect(deliver()).resolves.toEqual({ granted: true, amountSats: 21 })
-    expect(payInvoice).toHaveBeenCalledTimes(2)
-    expect(grant.status).toBe('REDEEMED')
-  })
+      await expect(deliver()).resolves.toEqual({
+        granted: true,
+        amountSats: 21
+      })
+      expect(payInvoice).toHaveBeenCalledTimes(2)
+      expect(grant.status).toBe('REDEEMED')
+    }
+  )
 
   it('does not pay a redeemed grant again', async () => {
     storedGrant({ status: 'REDEEMED' })
