@@ -808,6 +808,46 @@ describe('proxy reconciler', () => {
     }
   )
 
+  it('completes when the lookup after a fresh rejection finds the payment settled', async () => {
+    vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+      payment() as never
+    )
+    listenerNwcPayment.mockResolvedValue({
+      ok: false,
+      status: 'rejected',
+      requestId: 'e'.repeat(64),
+      error: {
+        code: 'wallet_error',
+        message: 'no',
+        walletErrorCode: 'PAYMENT_FAILED'
+      }
+    })
+    listenerNwcRequest.mockResolvedValue({
+      state: 'settled',
+      preimage,
+      fees_paid: 25
+    })
+
+    const result = await reconcileProxyPayments({
+      workerId: 'worker-from-claim'
+    })
+
+    expect(result.completed).toBe(1)
+    expect(listenerNwcPayment).toHaveBeenCalledOnce()
+    expect(attemptWrites().at(-1)).toMatchObject({
+      status: 'SUCCEEDED',
+      preimage
+    })
+    expect(prismaMock.proxyPayment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'COMPLETED',
+          routingFeeMsats: BigInt(25)
+        })
+      })
+    )
+  })
+
   // The invoice can still be paid, so only a settlement or a failure the wallet
   // reports ends the wait. The failure is recorded while it still says so.
   describe('an unknown attempt with a live invoice', () => {
