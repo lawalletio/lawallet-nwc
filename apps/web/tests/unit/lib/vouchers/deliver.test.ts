@@ -337,10 +337,9 @@ describe('deliverVoucher', () => {
         })
       )
 
-      await expect(deliverVoucher(voucher)).resolves.toEqual({
-        status: 'UNKNOWN',
-        reason: 'Recipient address resolves to a private network'
-      })
+      await expect(deliverVoucher(voucher)).rejects.toThrow(
+        'Recipient address resolves to a private network'
+      )
       expect(posted).toEqual([])
     })
   })

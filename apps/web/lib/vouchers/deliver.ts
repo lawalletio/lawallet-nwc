@@ -78,14 +78,22 @@ export async function deliverVoucher(input: {
     throw new ValidationError('Recipient callback must use https')
   }
 
+  // Outside the `try`: a callback host we refuse or cannot resolve means the
+  // voucher was never posted.
+  const pinned = await resolveSafeAddress(callback.hostname)
   let answer: unknown
   try {
-    answer = await pinnedJsonRequest(callback, 'POST', {
-      action: 'voucher',
-      nonce: input.nonce,
-      voucher: input.voucherEvent,
-      ...(input.comment ? { comment: input.comment } : {})
-    })
+    answer = await pinnedJsonRequest(
+      callback,
+      'POST',
+      {
+        action: 'voucher',
+        nonce: input.nonce,
+        voucher: input.voucherEvent,
+        ...(input.comment ? { comment: input.comment } : {})
+      },
+      pinned
+    )
   } catch (err) {
     return {
       status: 'UNKNOWN',
@@ -113,9 +121,11 @@ export async function deliverVoucher(input: {
 export async function pinnedJsonRequest(
   url: URL,
   method: 'GET' | 'POST',
-  payload?: unknown
+  payload?: unknown,
+  /** The checked addresses, when the caller already resolved the host. */
+  resolved?: SafeAddress[]
 ): Promise<unknown> {
-  const pinned = await resolveSafeAddress(url.hostname)
+  const pinned = resolved ?? (await resolveSafeAddress(url.hostname))
   const body = payload === undefined ? undefined : JSON.stringify(payload)
   const response = await pinnedRequest(url, pinned, {
     method,
