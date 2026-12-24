@@ -294,8 +294,11 @@ async function main(): Promise<void> {
   // Stamped once the desired set has been read from Postgres — the part of a
   // reconcile that can stop working. /health reads it.
   let lastReconcileAt = new Date()
+  // The last answer from Postgres outside /health's own probe: a reconcile
+  // read or a LISTEN heartbeat. /health counts it as the database answering.
+  let dbAnsweredAt = lastReconcileAt
   const reconcileAll = (desired: DesiredWallet[]) => {
-    lastReconcileAt = new Date()
+    lastReconcileAt = dbAnsweredAt = new Date()
     forgetRemovedWallets(desired)
     return nwcPool.reconcile(desired)
   }
@@ -356,6 +359,9 @@ async function main(): Promise<void> {
   const changeListener = startWalletChangeListener({
     env,
     log: createLogger({ module: 'listen' }),
+    onHeartbeat: () => {
+      dbAnsweredAt = new Date()
+    },
     onChange: payload => {
       metrics.notifiesReceived++
       if (!payload) {
@@ -387,6 +393,7 @@ async function main(): Promise<void> {
     pgPool,
     nwcPool,
     lastReconcileAt: () => lastReconcileAt,
+    dbAnsweredAt: () => dbAnsweredAt,
     // A fresh invoice may be a zap from a wallet that never notifies.
     onInvoiceMinted: () => zapScheduler?.wake()
   })

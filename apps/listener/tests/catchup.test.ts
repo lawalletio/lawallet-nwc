@@ -52,6 +52,7 @@ const freshMetrics = () => ({
   webhooksDelivered: 0,
   webhooksFailed: 0,
   webhooksPending: 0,
+  webhooksShed: 0,
   nwcRequests: 0,
   nwcRequestErrors: 0,
   nwcPayments: 0,
@@ -277,6 +278,48 @@ describe('CatchupRunner.runForWallet', () => {
     runner.resetUnsupported()
     await runner.runForWallet(wallet, client)
     expect(listTransactions).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps reading when a wallet caps its pages below the requested size', async () => {
+    vi.mocked(getCursor).mockResolvedValue(
+      new Date(Date.now() - 60 * 60 * 1000)
+    )
+    // 45 settled transactions, served 20 at a time whatever `limit` asks for.
+    const all = Array.from({ length: 45 }, (_, i) =>
+      settledTx(`${i}`.padStart(64, 'a'))
+    )
+    const listTransactions = vi.fn(async ({ offset }: { offset: number }) => ({
+      transactions: all.slice(offset, offset + 20),
+      total_count: all.length
+    }))
+    const { runner, process } = makeRunner()
+
+    await runner.runForWallet(wallet, fakeClient({ listTransactions }))
+
+    // A short first page is not the end of the window: the wallet's own
+    // total says so, and the cursor must not move past what was never read.
+    expect(listTransactions.mock.calls.map(([args]) => args.offset)).toEqual([
+      0, 20, 40
+    ])
+    expect(process).toHaveBeenCalledTimes(45)
+    expect(advanceCursor).toHaveBeenCalled()
+  })
+
+  it('ends the scan on an empty page even if the total promises more', async () => {
+    vi.mocked(getCursor).mockResolvedValue(
+      new Date(Date.now() - 60 * 60 * 1000)
+    )
+    // A total that ignores the window: the pages are what the wallet has.
+    const listTransactions = vi.fn(async ({ offset }: { offset: number }) => ({
+      transactions: offset === 0 ? [settledTx('a'.repeat(64))] : [],
+      total_count: 5000
+    }))
+    const { runner } = makeRunner()
+
+    await runner.runForWallet(wallet, fakeClient({ listTransactions }))
+
+    expect(listTransactions).toHaveBeenCalledTimes(2)
+    expect(advanceCursor).toHaveBeenCalled()
   })
 
   it('does NOT advance the cursor when the page cap ends the scan early', async () => {

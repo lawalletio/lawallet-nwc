@@ -76,7 +76,7 @@ import the same Zod definitions, so the shapes below cannot drift.
 
 | Endpoint                          | Auth   | Purpose                                                    |
 | --------------------------------- | ------ | ---------------------------------------------------------- |
-| `GET /health`                     | none   | Liveness — used by container healthchecks                  |
+| `GET /health`                     | none   | Health — `503` once the service can no longer do its job   |
 | `GET /ready`                      | none   | Capability advertisement and ready/not-ready wallet counts |
 | `GET /status`                     | Bearer | Relays, connections, counters, recent events               |
 | `POST /v1/nwc/payments`           | Bearer | Start or join an idempotent card payment                   |
@@ -85,19 +85,24 @@ import the same Zod definitions, so the shapes below cannot drift.
 
 ### GET /health
 
-No auth. Returns liveness plus an informational database flag (the endpoint
-stays `200` even when the DB check fails, so orchestrators don't restart the
-container for a transient Postgres blip):
+No auth. Answers `200` while the service can do its job and `503`
+(`"status": "unhealthy"`) once it cannot: Postgres has given no answer for 45
+seconds, or no full reconcile has run for three `RECONCILE_INTERVAL_MS` (15
+minutes by default). Any answer from Postgres counts — this probe's query
+(even one that arrives after the probe's own 750 ms deadline), the `LISTEN`
+heartbeat, a reconcile read — so a slow database or a single failed probe does
+not flip the answer. `db` is this probe's own result and is informational:
 
 ```json
-{ "status": "ok", "db": true }
+{ "status": "ok", "db": true, "reconcileAgeSeconds": 12 }
 ```
 
 ### GET /ready
 
 No auth. The stable capability name lets web probe support outside a payment
 request; wallet counts distinguish service readiness from per-wallet NWC
-readiness:
+readiness. It answers `503` (`"status": "not_ready"`) under the same conditions
+as `/health`:
 
 ```json
 {
@@ -141,6 +146,7 @@ proxies it through `GET /api/admin/listener/status`). Response
     webhooksDelivered: number
     webhooksFailed: number
     webhooksPending?: number      // currently-undelivered, still retrying (0 = caught up)
+    webhooksShed?: number         // catch-up events left to the sweep (inline cap reached)
     nwcRequests: number
     nwcRequestErrors: number
     nwcPayments?: number           // unique idempotent NWC dispatches

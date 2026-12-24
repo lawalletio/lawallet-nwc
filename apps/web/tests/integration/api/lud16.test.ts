@@ -1706,6 +1706,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       mode: 'CUSTOM_NWC',
       redirect: null,
       remoteWallet: {
+        id: 'wallet-bound',
         type: 'NWC',
         config: { connectionString: BOUND_NWC_URI, mode: 'SEND_RECEIVE' },
         status: 'ACTIVE'

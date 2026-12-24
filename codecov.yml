@@ -5,8 +5,13 @@ coverage:
       default:
         target: auto
         threshold: 1%
+    # Informational for now: Codecov counts a partial branch as a miss and
+    # charges a refactor for the untested lines it moves, so a blocking target
+    # would fail correct PRs. The floor for what is already there lives in
+    # each workspace's vitest config.
     patch:
       default:
+        target: 80%
         informational: true
 
 comment:

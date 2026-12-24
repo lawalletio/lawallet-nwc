@@ -13,6 +13,14 @@ import {
 } from './store'
 import type { WebhookDispatcher } from './webhook'
 
+/**
+ * Waits between attempts to store an event. A database stall rejects the
+ * insert, and for a wallet without `list_transactions` (or with catch-up off)
+ * nothing reads that notification again, so one failure must not lose it.
+ * Bounded: after the last wait the error is thrown.
+ */
+export const EVENT_INSERT_RETRY_DELAYS_MS = [1_000, 5_000, 15_000]
+
 export interface NotificationHandlerDeps {
   pool: pg.Pool
   log: Logger
@@ -84,7 +92,7 @@ export function createNotificationHandler(deps: NotificationHandlerDeps) {
       n.notification_type,
       tx.payment_hash
     )
-    const isNew = await insertEventIfNew(pool, {
+    const event = {
       eventKey,
       walletId: wallet.id,
       notificationType: n.notification_type,
@@ -93,7 +101,31 @@ export function createNotificationHandler(deps: NotificationHandlerDeps) {
       settledAt: tx.settled_at ? new Date(tx.settled_at * 1000) : null,
       payload: tx,
       recovered
-    })
+    }
+    // An insert that timed out here may still have committed: the retry then
+    // reads as a duplicate, and the sweep delivers the row it left `pending`.
+    let isNew: boolean
+    for (let attempt = 0; ; attempt++) {
+      try {
+        isNew = await insertEventIfNew(pool, event)
+        break
+      } catch (err) {
+        if (attempt >= EVENT_INSERT_RETRY_DELAYS_MS.length) {
+          log.error(
+            { err, eventKey, walletId: wallet.id, attempts: attempt + 1 },
+            'notification.store_failed'
+          )
+          throw err
+        }
+        log.warn(
+          { err, eventKey, walletId: wallet.id, attempt: attempt + 1 },
+          'notification.store_retry'
+        )
+        await new Promise(resolve =>
+          setTimeout(resolve, EVENT_INSERT_RETRY_DELAYS_MS[attempt])
+        )
+      }
+    }
 
     if (!isNew) {
       metrics.eventsDuplicate++
@@ -106,14 +138,7 @@ export function createNotificationHandler(deps: NotificationHandlerDeps) {
     )
 
     const stored: StoredEvent = {
-      eventKey,
-      walletId: wallet.id,
-      notificationType: n.notification_type,
-      paymentHash: tx.payment_hash,
-      amountMsats: typeof tx.amount === 'number' ? tx.amount : null,
-      settledAt: tx.settled_at ? new Date(tx.settled_at * 1000) : null,
-      payload: tx,
-      recovered,
+      ...event,
       receivedAt: new Date(),
       webhookStatus: 'pending',
       webhookAttempts: 0
