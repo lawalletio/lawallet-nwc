@@ -84,13 +84,13 @@ describe('WithdrawLinksPage', () => {
 
     expect(lastCall()).toEqual({ limit: 10, cursor: null })
     expect(shown('first-page')).toBe(true)
-    expect(previous()).toBeDisabled()
+    expect(previous()).toHaveAttribute('aria-disabled', 'true')
 
     await user.click(next())
     expect(lastCall()).toEqual({ limit: 10, cursor: 'c1' })
     expect(shown('second-page')).toBe(true)
     expect(shown('first-page')).toBe(false)
-    expect(next()).toBeDisabled()
+    expect(next()).toHaveAttribute('aria-disabled', 'true')
 
     await user.click(previous())
     expect(lastCall()).toEqual({ limit: 10, cursor: null })
@@ -115,12 +115,13 @@ describe('WithdrawLinksPage', () => {
 
     await user.click(next())
     expect(screen.queryByText('No withdraw links yet.')).toBeNull()
+    expect(screen.getByText('No more links.')).toBeInTheDocument()
 
     await user.click(previous())
     expect(shown('first-page')).toBe(true)
   })
 
-  it('keeps the Next button mounted, disabled, while the next page loads', async () => {
+  it('keeps the Next button in place, off and focused, while the next page loads', async () => {
     mocks.secondPage = 'loading'
     const user = userEvent.setup()
     render(<WithdrawLinksPage />)
@@ -129,10 +130,10 @@ describe('WithdrawLinksPage', () => {
     await user.click(button)
 
     expect(shown('first-page')).toBe(false)
-    // The same node, not a new one: keyboard focus stays where it was.
     expect(next()).toBe(button)
-    expect(button).toBeDisabled()
-    expect(previous()).toBeDisabled()
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(previous()).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('keeps Previous usable when a later page fails to load', async () => {
@@ -142,7 +143,7 @@ describe('WithdrawLinksPage', () => {
 
     await user.click(next())
     expect(screen.getByText('Couldn’t load your links')).toBeInTheDocument()
-    expect(previous()).toBeEnabled()
+    expect(previous()).toHaveAttribute('aria-disabled', 'false')
 
     await user.click(previous())
     expect(shown('first-page')).toBe(true)

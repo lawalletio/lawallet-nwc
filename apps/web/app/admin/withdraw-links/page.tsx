@@ -149,6 +149,16 @@ function LinksTable({
           </TableRow>
         </TableHeader>
         <TableBody>
+          {links.length === 0 && (
+            <TableRow className="hover:bg-transparent">
+              <TableCell
+                colSpan={6}
+                className="py-16 text-center text-sm text-muted-foreground"
+              >
+                No more links.
+              </TableCell>
+            </TableRow>
+          )}
           {links.map(link => (
             <TableRow key={link.id}>
               <TableCell className="sm:text-right">
