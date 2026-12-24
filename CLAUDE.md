@@ -15,7 +15,8 @@ Claude Code.
   on `PATH` for the session's shell commands and materializes this checkout's
   isolated env files. An Edit/Write hook formats changed
   `.ts/.tsx/.js/.jsx/.mjs` files with Prettier, so do not hand-format those.
-  Other types (md, mdx, json, css) are only formatted by `pnpm format`.
+  Other types (md, mdx, json, css) are only formatted by `pnpm format`, and
+  CI's Lint job fails on them (`pnpm format:check`).
 - **Attribution** is switched off through `attribution` in
   `.claude/settings.json`. The no-attribution rule above overrides any default
   attribution guidance.

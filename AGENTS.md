@@ -75,8 +75,8 @@ Database commands run from `apps/web/`: `pnpm exec prisma migrate dev --name
 <name>`, `pnpm exec prisma migrate deploy`, `pnpm exec prisma generate`,
 `pnpm seed`.
 
-Before a PR: `pnpm typecheck`, `pnpm lint`, the tests of the workspaces you
-touched, `pnpm docs:check` and `pnpm deploy:check`.
+Before a PR: `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, the tests of
+the workspaces you touched, `pnpm docs:check` and `pnpm deploy:check`.
 
 ## 5. Branch and PR flow
 
@@ -93,9 +93,16 @@ not tell anyone to open one.
 …" footers, or any agent or tool credit to commits or PR descriptions.
 Commits and PRs are authored by the human committer only.
 
+**Commit identity.** Commit with your GitHub noreply address, never a
+personal one: `git -c user.email=<id>+<login>@users.noreply.github.com commit
+…`. `git merge` writes its commit with the default git identity, so pass the
+same `-c user.email=…` to `git merge` and to the `git commit` that concludes a
+conflicted merge.
+
 **Code style**: Prettier (no semicolons, single quotes, no trailing commas,
-arrow parens avoid) and ESLint (Next.js core-web-vitals). Run `pnpm format`
-on the files you touched.
+arrow parens avoid) and ESLint (Next.js core-web-vitals). CI checks the
+whole tree, md, mdx and json included (`pnpm format:check`); `pnpm format`
+fixes it.
 
 ## 6. Sources of truth
 
