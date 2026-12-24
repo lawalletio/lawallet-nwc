@@ -46,7 +46,9 @@ vi.mock('@/lib/proxy/reconcile', () => ({
 }))
 
 vi.mock('@/lib/public-url', () => ({
-  resolvePublicEndpoint: mocks.resolvePublicEndpoint
+  resolvePublicEndpoint: mocks.resolvePublicEndpoint,
+  resolveApiUrl: async () => 'https://lawallet.example',
+  resolveAddressDomain: async () => 'lawallet.example'
 }))
 
 vi.mock('@/lib/events/event-bus', () => ({
@@ -150,6 +152,7 @@ beforeEach(() => {
     userId: 'user-1'
   } as never)
   mocks.resolvePublicEndpoint.mockResolvedValue({
+    host: 'wallet.example.com',
     url: 'https://wallet.example.com'
   })
 })
