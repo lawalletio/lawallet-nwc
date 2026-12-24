@@ -17,6 +17,14 @@ env:
   TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
 jobs:
+  # A docs-only pull request skips the jobs that carry `needs: changes`.
+  # Lint (format check) and Docs Drift read documentation; they and Type Check
+  # always run. Type Check does not cover apps/docs, which has no typecheck
+  # script: the Vercel build of the docs site is what type checks it.
+  changes:
+    name: Changes
+    uses: ./.github/workflows/changes.yml
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -49,6 +57,8 @@ jobs:
 
   test:
     name: Test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -93,6 +103,8 @@ jobs:
   # the only tests that race real transactions (double spends, claim gates).
   test-postgres:
     name: Test (Postgres)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -157,6 +169,8 @@ jobs:
   # any shared work between jobs.
   build:
     name: Build
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
