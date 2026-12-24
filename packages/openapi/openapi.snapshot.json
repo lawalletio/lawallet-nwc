@@ -7976,7 +7976,7 @@
         }
       },
       "get": {
-        "x-required-role": "VIEWER",
+        "x-required-role": "OPERATOR",
         "tags": [
           "Card Activation"
         ],
