@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useEffect } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { NostrSigner } from '@nostrify/nostrify'
@@ -137,7 +138,9 @@ const held: { ctx: AuthContextValue | null } = { ctx: null }
 /** The login screen: the form is there until the session starts. */
 function Screen() {
   const auth = useAuth()
-  held.ctx = auth
+  useEffect(() => {
+    held.ctx = auth
+  })
   if (auth.status === 'unauthenticated') return <NostrConnectForm />
   return <p>{auth.status}</p>
 }
