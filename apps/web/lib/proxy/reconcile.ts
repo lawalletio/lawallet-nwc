@@ -14,14 +14,15 @@ import {
 } from '@/lib/wallet/drivers/listener-transport'
 import { preimageMatchesPaymentHash } from '@/lib/card-payments/lifecycle'
 import {
-  CONFIRMED_FAILED,
-  confirmRejection,
-  DESTINATION_CHANGED,
-  DESTINATION_CHANGED_CONFIRMED,
+  EXPIRED_UNPAID,
+  holdRejectedPayment,
+  isSuperseded,
+  journalErrorCode,
   lookupOutgoingPayment,
+  NOT_DISPATCHED,
   paymentErrorCode,
   provesNotPaid,
-  rejectionStands
+  ruleOutPayment
 } from '@/lib/wallet/outgoing-payment-lookup'
 import { getProxySettlementConfig } from './config'
 import { resolveLocalDestination } from './local-destination'
@@ -252,18 +253,21 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   // still in flight. Paying again, whether the same invoice, a fresh one or a
   // new destination's, could send the money twice, so prove the rejection
   // first: before the expiry below writes the attempt off, since an HTLC can
-  // outlive its invoice.
-  const superseded =
-    previous?.errorCode === DESTINATION_CHANGED ||
-    previous?.errorCode === DESTINATION_CHANGED_CONFIRMED
-  if (previous?.status === 'REJECTED') {
+  // outlive its invoice. An attempt already written off is checked too, unless
+  // its code says that it was ruled out first.
+  const superseded = isSuperseded(previous?.errorCode)
+  if (
+    previous?.status === 'REJECTED' ||
+    (previous?.status === 'EXPIRED' && previous.errorCode !== EXPIRED_UNPAID)
+  ) {
     const log = {
       proxyPaymentId: current.id,
       proxyForwardAttemptId: previous.id,
       paymentHash: previous.paymentHash
     }
+    const listener = await getListenerConfig()
     const lookup = await lookupOutgoingPayment(
-      await getListenerConfig(),
+      listener,
       config.connectionString,
       previous.paymentHash
     )
@@ -281,7 +285,13 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
         config.receiptPrivateKey
       )
     }
-    if (!rejectionStands(lookup, previous.errorCode)) {
+    const { ruledOut, unproven } = await ruleOutPayment(
+      prisma.proxyForwardAttempt,
+      listener,
+      previous,
+      lookup
+    )
+    if (!ruledOut) {
       if (lookup.outcome === 'UNCHECKED') {
         logger.warn(
           { ...log, err: lookup.error },
@@ -294,43 +304,14 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
           'proxy.rejected_attempt_unproven'
         )
       }
-      // The attempt goes back to UNKNOWN: the next pass re-reads it from
-      // there, and the recovery endpoints refuse to re-point or re-queue a
-      // payment that has one. A superseded attempt stays REJECTED so its
-      // marker survives; its destination has already been changed, and the
-      // next pass asks the wallet again either way.
-      if (!superseded) {
-        const [errorCode, errorMessage] =
-          lookup.outcome === 'UNCHECKED'
-            ? [
-                'lookup_failed',
-                'Rejected payment could not be checked with the source wallet'
-              ]
-            : lookup.outcome === 'EXPIRED'
-              ? [
-                  'payment_unproven',
-                  'The source wallet cannot say whether the rejected payment failed'
-                ]
-              : ['payment_in_flight', 'Rejected payment is still in flight']
-        await prisma.proxyForwardAttempt.updateMany({
-          where: { id: previous.id, status: 'REJECTED' },
-          data: { status: 'UNKNOWN', errorCode, errorMessage, resolvedAt: null }
-        })
-      }
+      await holdRejectedPayment(
+        prisma.proxyForwardAttempt,
+        previous,
+        unproven,
+        lookup
+      )
       await releaseForRetry(current.id, workerId, 'FORWARDING')
       return false
-    }
-    // Keep the proof: this pass can still fail before it pays again, and by the
-    // next one the invoice may have expired.
-    if (lookup.state === 'failed' && !provesNotPaid(previous.errorCode)) {
-      await prisma.proxyForwardAttempt.updateMany({
-        where: { id: previous.id, status: 'REJECTED' },
-        data: {
-          errorCode: superseded
-            ? DESTINATION_CHANGED_CONFIRMED
-            : CONFIRMED_FAILED
-        }
-      })
     }
   }
 
@@ -343,12 +324,12 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
       where: {
         proxyPaymentId: current.id,
         paymentHash: reusable.paymentHash,
-        status: { in: ['PENDING', 'UNKNOWN', 'REJECTED'] }
+        status: { in: ['PENDING', 'UNKNOWN', 'REJECTED', 'EXPIRED'] }
       },
       data: {
         status: 'EXPIRED',
         resolvedAt: new Date(),
-        errorCode: 'invoice_expired'
+        errorCode: EXPIRED_UNPAID
       }
     })
     reusable = null
@@ -469,15 +450,12 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
       : result.status === 'unknown'
         ? 'UNKNOWN'
         : 'REJECTED'
-  let errorCode = paymentErrorCode(result) ?? result.status
-  if (status === 'REJECTED') {
-    errorCode = await confirmRejection(
-      bridge,
-      config.connectionString,
-      attempt.paymentHash,
-      errorCode
-    )
-  }
+  // The first submission of this attempt, so `not_started` proves it never
+  // left. Its request id is new: no earlier one can have been dispatched.
+  const errorCode =
+    result.status === 'not_started'
+      ? NOT_DISPATCHED
+      : (paymentErrorCode(result) ?? result.status)
   await prisma.proxyForwardAttempt.updateMany({
     where: { id: attempt.id, status: { in: ['PENDING', 'UNKNOWN'] } },
     data: {
@@ -487,6 +465,34 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
       ...(status === 'REJECTED' ? { resolvedAt: new Date() } : {})
     }
   })
+  // A rejection that proves nothing by itself is checked right away, while the
+  // wallet still tells a failed payment from an expired one.
+  if (status === 'REJECTED' && !provesNotPaid(errorCode)) {
+    const lookup = await lookupOutgoingPayment(
+      bridge,
+      config.connectionString,
+      attempt.paymentHash
+    )
+    if (lookup.outcome === 'SETTLED') {
+      await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
+      return finishForwarding(
+        current,
+        {
+          ...attempt,
+          preimage: lookup.preimage,
+          routingFeeMsats: BigInt(lookup.feesPaidMsats)
+        },
+        workerId,
+        config.receiptPrivateKey
+      )
+    }
+    await ruleOutPayment(
+      prisma.proxyForwardAttempt,
+      bridge,
+      { ...attempt, status, errorCode },
+      lookup
+    )
+  }
   await releaseForRetry(current.id, workerId, 'FORWARDING')
   return false
 }
@@ -629,7 +635,7 @@ async function reconcileExistingAttempt(
       where: { id: attempt.id, status: { in: ['PENDING', 'UNKNOWN'] } },
       data: {
         status: 'REJECTED',
-        errorCode: paymentErrorCode(journal) ?? journal.status,
+        errorCode: journalErrorCode(journal, attempt),
         errorMessage: journal.error?.message ?? null,
         resolvedAt: new Date()
       }
@@ -696,8 +702,7 @@ async function reconcileExistingAttempt(
  * wallet rules the payment out.
  *
  * `payable`: the invoice has not expired, so the request may not have reached
- * the wallet yet and "no such payment" proves nothing. A reported failure does,
- * and it is recorded, since the wallet may stop reporting it after the expiry.
+ * the wallet yet and "no such payment" proves nothing.
  */
 async function resolveUnknownAttempt(
   attempt: ProxyForwardAttempt,
@@ -718,23 +723,15 @@ async function resolveUnknownAttempt(
   // Expiry alone never permits a fresh invoice. A wallet that refuses the
   // lookup has not ruled the payment out.
   if (lookup.outcome === 'NOT_PAID') {
-    if (!payable) return 'RETRY'
-    if (lookup.state !== 'failed') return 'WAIT'
-    // An earlier attempt on the same invoice may be the one that failed.
-    const reused = await prisma.proxyForwardAttempt.findFirst({
-      where: { paymentHash: attempt.paymentHash, id: { not: attempt.id } },
-      select: { id: true }
-    })
-    if (reused) return 'WAIT'
-    await prisma.proxyForwardAttempt.updateMany({
-      where: { id: attempt.id, status: { in: ['PENDING', 'UNKNOWN'] } },
-      data: {
-        status: 'REJECTED',
-        errorCode: CONFIRMED_FAILED,
-        resolvedAt: new Date()
-      }
-    })
-    return 'RETRY'
+    if (payable && lookup.state !== 'failed') return 'WAIT'
+    const { unproven } = await ruleOutPayment(
+      prisma.proxyForwardAttempt,
+      bridge,
+      attempt,
+      lookup
+    )
+    // This attempt is resolved. The caller checks the others on its invoice.
+    if (!unproven.some(row => row.id === attempt.id)) return 'RETRY'
   }
   const log = {
     proxyForwardAttemptId: attempt.id,
@@ -765,7 +762,7 @@ async function settleAttempt(
   await prisma.proxyForwardAttempt.updateMany({
     where: {
       id: attempt.id,
-      status: { in: ['PENDING', 'UNKNOWN', 'REJECTED'] }
+      status: { in: ['PENDING', 'UNKNOWN', 'REJECTED', 'EXPIRED'] }
     },
     data: {
       status: 'SUCCEEDED',

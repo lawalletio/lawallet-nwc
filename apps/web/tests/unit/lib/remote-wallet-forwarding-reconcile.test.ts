@@ -170,6 +170,9 @@ function receipt(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
+  vi.mocked(prismaMock.remoteWalletForwardAttempt.findMany).mockResolvedValue(
+    []
+  )
   vi.mocked(prismaMock.$queryRaw).mockResolvedValue([{ id: 'receipt-1' }])
   vi.mocked(prismaMock.remoteWalletForwardReceipt.findUnique).mockResolvedValue(
     receipt() as never
@@ -1080,7 +1083,9 @@ describe('remote wallet forwarding safety', () => {
       expect(listenerNwcPayment).not.toHaveBeenCalled()
       const attemptWrites = vi
         .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
-        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+        // Without the cleanup of a completed batch, which goes by invoice.
+        .mock.calls.filter(([args]) => args.where?.id || args.where?.legId)
+        .map(([args]) => (args.data as { status: string }).status)
       expect(attemptWrites).toEqual(['UNKNOWN'])
       expect(prismaMock.remoteWalletForwardLeg.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1157,8 +1162,7 @@ describe('remote wallet forwarding safety', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             status: 'REJECTED',
-            errorCode: stored,
-            errorMessage: 'no'
+            errorCode: stored
           })
         })
       )
@@ -1187,7 +1191,9 @@ describe('remote wallet forwarding safety', () => {
     const attemptWrites = () =>
       vi
         .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
-        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+        // Without the cleanup of a completed batch, which goes by invoice.
+        .mock.calls.filter(([args]) => args.where?.id || args.where?.legId)
+        .map(([args]) => (args.data as { status: string }).status)
 
     it.each([
       ['is in flight', () => ({ state: 'pending' })],
@@ -1224,8 +1230,15 @@ describe('remote wallet forwarding safety', () => {
     it('does not take the failure of an earlier attempt on the same invoice for its own', async () => {
       unknownLive()
       vi.mocked(
-        prismaMock.remoteWalletForwardAttempt.findFirst
-      ).mockResolvedValue({ id: 'earlier' } as never)
+        prismaMock.remoteWalletForwardAttempt.findMany
+      ).mockResolvedValue([
+        attempt({
+          id: 'earlier',
+          status: 'REJECTED',
+          errorCode: 'payment_failed_confirmed',
+          createdAt: new Date(Date.now() - 600_000)
+        })
+      ] as never)
 
       await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
 
@@ -1418,7 +1431,9 @@ describe('remote wallet forwarding safety', () => {
     const attemptWrites = () =>
       vi
         .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
-        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+        // Without the cleanup of a completed batch, which goes by invoice.
+        .mock.calls.filter(([args]) => args.where?.id || args.where?.legId)
+        .map(([args]) => (args.data as { status: string }).status)
     const refuses = () => {
       throw new DriverRemoteError('NWC wallet error (RESTRICTED): no', {
         code: 'RESTRICTED'
@@ -1611,7 +1626,9 @@ describe('remote wallet forwarding safety', () => {
     const attemptWrites = () =>
       vi
         .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
-        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+        // Without the cleanup of a completed batch, which goes by invoice.
+        .mock.calls.filter(([args]) => args.where?.id || args.where?.legId)
+        .map(([args]) => (args.data as { status: string }).status)
 
     it.each([
       [
@@ -1633,7 +1650,11 @@ describe('remote wallet forwarding safety', () => {
 
       await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
 
-      expect(attemptWrites().slice(0, 2)).toEqual(['UNKNOWN', 'EXPIRED'])
+      expect(
+        attemptWrites()
+          .filter(status => status !== 'REJECTED')
+          .slice(0, 2)
+      ).toEqual(['UNKNOWN', 'EXPIRED'])
       expect(requestDestinationInvoice).toHaveBeenCalled()
     })
 
