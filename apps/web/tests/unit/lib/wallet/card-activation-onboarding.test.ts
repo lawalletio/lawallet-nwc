@@ -60,7 +60,7 @@ describe('resolveClaimWallet', () => {
     ).resolves.toBe('w1')
   })
 
-  it('rejects an explicit wallet that is not the claimer\'s ACTIVE wallet', async () => {
+  it("rejects an explicit wallet that is not the claimer's ACTIVE wallet", async () => {
     vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
       id: 'w2',
       userId: 'other',

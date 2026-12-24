@@ -49,10 +49,16 @@ beforeEach(() => {
   // Username availability check.
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValue({ ok: true, json: async () => ({ available: true }) })
+    vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ available: true }) })
   )
   createAddressMock.mockRejectedValue(
-    new ApiClientError(402, 'Registration requires payment.', 'PAYMENT_REQUIRED')
+    new ApiClientError(
+      402,
+      'Registration requires payment.',
+      'PAYMENT_REQUIRED'
+    )
   )
 })
 
@@ -107,7 +113,9 @@ describe('ClaimAddressScreen — paid registration', () => {
     await submitUsername()
 
     expect(
-      await screen.findByRole('heading', { name: /payment couldn’t be started/i })
+      await screen.findByRole('heading', {
+        name: /payment couldn’t be started/i
+      })
     ).toBeTruthy()
     expect(screen.getByText(/This operation was aborted/)).toBeTruthy()
 

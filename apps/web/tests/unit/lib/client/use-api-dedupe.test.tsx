@@ -9,9 +9,7 @@ const authMock = vi.hoisted(() => {
     getMock,
     authState: {
       status: 'authenticated' as
-        | 'loading'
-        | 'unauthenticated'
-        | 'authenticated',
+        'loading' | 'unauthenticated' | 'authenticated',
       pubkey: 'admin-pubkey' as string | null,
       role: 'ADMIN' as string | null,
       apiClient: { get: getMock }
