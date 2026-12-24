@@ -3,45 +3,63 @@ title: Contributing
 description: How to build on top of LaWallet NWC and contribute back to the project.
 ---
 
-LaWallet NWC is open source (MIT) and pre-alpha. Whether you're integrating it into a community, writing a plugin, or sending a fix upstream, this is the entry point.
+LaWallet NWC is open source (MIT), with stable releases since v1.0.0. Whether you're integrating it into a community, writing a plugin, or sending a fix upstream, this is the entry point. The full contributor guide is [`CONTRIBUTING.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/CONTRIBUTING.md) in the repository.
 
 ## The repository
 
-It's a pnpm + Turborepo monorepo. Node v24.22.1 (`.nvmrc`).
+It's a pnpm + Turborepo monorepo. Node v24.22.1 (`.nvmrc`), pnpm 11.26.0.
 
 ```
 apps/
-  web/          Next.js — frontend, REST API, LUD-16 resolution
+  web/          Next.js: frontend, REST API, LUD-16 resolution
+    plugins/    In-codebase plugin system
   docs/         This site
-  listener/     NWC payment listener (stub) — relays + LUD-22 webhooks
+  listener/     NWC relay bridge: relay pool and payment webhooks
+  cli/          Installer CLI
 packages/
-  sdk/          TypeScript client (stub)
-  shared/       Shared types/utilities (stub)
-  openapi/      OpenAPI document generated from Zod schemas
+  shared/       Zod schemas and shared types
+  openapi/      OpenAPI document generated from the Zod schemas
 ```
 
-The NWC proxy is **not vendored** — it's an external service provisioned via LNURL. See [Architecture → NWC Proxy](/docs/architecture).
+The TypeScript SDK and React hooks live in a separate repository, [lawalletio/sdk](https://github.com/lawalletio/sdk).
 
 ## Local development
 
-1. `nvm use` (Node 24.22)
-2. `pnpm install`
-3. `pnpm dev` — runs every app in parallel
-4. Web app is at `localhost:3000`, this docs site is at `localhost:3001`
+You need Git, Node.js 24.22.1, pnpm 11.26.0 (Corepack provides it) and a running Docker with Compose v2.
 
-For depth (env vars, database setup, seed data) see [Deploy](/docs/deploy).
+```bash
+git clone https://github.com/lawalletio/lawallet-nwc.git
+cd lawallet-nwc
+nvm install
+corepack enable
+corepack install
+pnpm start:dev-server
+```
+
+The last command installs dependencies, writes local env files with generated secrets, starts a PostgreSQL container for this checkout, migrates and seeds the database, and starts the web app. It prints the URL to open; the port is derived from the checkout path, so it is usually not 3000.
+
+Run this docs site with `pnpm dev:docs`.
+
+For a manual setup against your own PostgreSQL see [Local deploy](/docs/deploy/local).
 
 ## How to extend the platform
 
-- **Plugins** — proposed extension points for events, badges, and commerce. See the [Plugins section](/docs/plugins) for proposals and current status.
-- **Integrations** — drop-in connectors for existing platforms (e.g. [WordPress](/docs/integrations/wordpress)).
-- **The API** — every external integration is built against the REST API. Explore it interactively in the [API Playground](https://beta.lawallet.io/api-docs).
+- **Plugins**: add API routes, admin pages, hooks and stored state from one directory. See [Plugins](/docs/plugins).
+- **Wallet drivers**: add a Lightning backend. See [Add a driver](/docs/guides/add-a-driver).
+- **Integrations**: connectors for existing platforms, for example [WordPress](/docs/integrations/wordpress).
+- **The API**: every external integration is built against the REST API. Explore it in the [API Playground](https://beta.lawallet.io/api-docs).
 
 ## How to contribute
 
-- **Issues** — bug reports and proposals at [github.com/lawalletio/lawallet-nwc/issues](https://github.com/lawalletio/lawallet-nwc/issues).
-- **Pull requests** — fork → branch → PR against `main`. Keep PRs focused; tests and typecheck must pass (`pnpm test`, `pnpm typecheck`).
-- **Discussions** — design decisions and roadmap conversations live in GitHub Discussions.
+Work is not planned or tracked in GitHub issues, so there is no issue to open or pick first.
+
+1. Cut a branch from the latest `main`: `feat/<slug>`, `fix/<slug>`, `chore/<slug>` or `docs/<slug>`.
+2. Open a draft pull request early and describe the approach. The pull request is where the change is discussed.
+3. Push commits, get CI green (`pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`), then mark the pull request ready.
+
+Never push to `main` directly. Keep pull requests focused.
+
+Report security problems privately, not in a pull request. See [`SECURITY.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/SECURITY.md).
 
 ## Code style
 
@@ -49,4 +67,4 @@ Prettier (no semicolons, single quotes, no trailing commas, arrow parens: avoid)
 
 ## Testing
 
-Vitest 5 + MSW + happy-dom in `apps/web`. Unit tests live in `tests/unit/lib/`, integration tests in `tests/integration/api/`. See the [Testing guide](/docs/guides) for patterns.
+Vitest 5 + MSW + happy-dom in `apps/web`. Unit tests live in `tests/unit/`, integration tests in `tests/integration/api/`. See the [Testing guide](/docs/guides/testing) for patterns.

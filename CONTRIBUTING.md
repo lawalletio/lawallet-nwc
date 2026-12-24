@@ -4,8 +4,9 @@ Thanks for your interest in contributing! This guide walks through getting the
 backend running locally, the commands you'll use day-to-day, and the workflow
 we follow for pull requests.
 
-> **Status:** Pre-alpha (OpenSats grant, Dec 2025–September 2026). Expect breaking
-> changes — coordinate larger changes via an issue before opening a PR.
+> **Status:** stable releases since v1.0.0 (June 2026). Work is not planned or
+> tracked in GitHub issues — coordinate larger changes in a draft PR, opened
+> early.
 
 ---
 
@@ -179,13 +180,13 @@ with a readable error. Source of truth: [`apps/web/.env.example`](./apps/web/.en
 
 ### Frequently Used Optional
 
-| Variable                                                                | Purpose                                                                  |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `NODE_ENV`                                                              | `development` \| `test` \| `production`                                  |
-| `LOG_LEVEL`                                                             | `fatal` \| `error` \| `warn` \| `info` \| `debug` \| `trace` \| `silent` |
-| `LOG_PRETTY`                                                            | `true` for human-readable logs in dev                                    |
-| `MAINTENANCE_MODE`                                                      | `true` returns 503 for non-admin requests                                |
-| `NEXT_PUBLIC_LAWALLET_LANDING_URL`                                      | Where `/` redirects (defaults to `https://lawallet.io`)                  |
+| Variable                           | Purpose                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| `NODE_ENV`                         | `development` \| `test` \| `production`                                  |
+| `LOG_LEVEL`                        | `fatal` \| `error` \| `warn` \| `info` \| `debug` \| `trace` \| `silent` |
+| `LOG_PRETTY`                       | `true` for human-readable logs in dev                                    |
+| `MAINTENANCE_MODE`                 | `true` returns 503 for non-admin requests                                |
+| `NEXT_PUBLIC_LAWALLET_LANDING_URL` | Where `/` redirects (defaults to `https://lawallet.io`)                  |
 
 See [`apps/web/.env.example`](./apps/web/.env.example) for the full list.
 
@@ -431,10 +432,11 @@ Next.js App Router params.
 
 ## Pull Request Process
 
-1. **Find or open an issue.** For non-trivial work, agree on the approach in
-   the issue before opening a PR.
+1. **No issue needed.** Work is not planned or tracked in GitHub issues, so
+   don't open or pick one first. The pull request is where a change is
+   discussed.
 2. **Branch from `main`.** Use a short, descriptive name with a type prefix:
-   `feat/<slug>`, `fix/<slug>`, `docs/<slug>`, `chore/<slug>`, `test/<slug>`.
+   `feat/<slug>`, `fix/<slug>`, `chore/<slug>`, `docs/<slug>`.
 3. **Make focused commits.** Conventional Commit prefixes are used in the
    project history (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`,
    `test:`). Match that style — `git log --oneline` is a good reference.
@@ -445,9 +447,9 @@ Next.js App Router params.
    pnpm test
    pnpm build
    ```
-5. **Open the PR against `main`.** In the description:
-   - Link the issue with `Closes #<number>` (or `Refs #<number>` if it's a
-     partial change).
+5. **Open a draft PR against `main` early** — for non-trivial work, before
+   most of the code exists, so the approach can be agreed there. Mark it ready
+   when it is. Never push to `main` directly. In the description:
    - Summarize what changed and why.
    - Note anything reviewers should look at carefully (auth, schema, public APIs).
 6. **CI must be green.** The [CI workflow](./.github/workflows/ci.yml) runs
@@ -536,7 +538,8 @@ sure `apps/web/.env` has at least `DATABASE_URL` and `JWT_SECRET`.
 - **Testing strategy** — [docs/TESTING.md](./docs/TESTING.md)
 - **JWT / NIP-98 details** — [docs/JWT_USAGE.md](./docs/JWT_USAGE.md)
 - **Roadmap & open work** — [docs/ROADMAP.md](./docs/ROADMAP.md)
-- **Issues & discussions** — [github.com/lawalletio/lawallet-nwc/issues](https://github.com/lawalletio/lawallet-nwc/issues)
+- **Questions & proposals** — open a draft pull request; work is not tracked in GitHub issues
+- **Security reports** — [SECURITY.md](./SECURITY.md), never a public pull request
 
 By contributing you agree your contributions are licensed under the MIT
 license referenced in [`README.md`](./README.md).
