@@ -64,18 +64,25 @@ including:
   connection, the fee, the zap receipt signer) and its payment records, which
   say which received sats were forwarded to the member and which were not.
 
-### Columns left out of exported tables
+### Columns a restore ignores
 
-An exported table does not carry every column. The archive keeps the columns
-its format lists and drops the rest without a warning, so after a restore they
-hold their default value:
+The archive holds every column of the tables it exports. The restore does not
+read them all: it ignores, without a warning, the columns its format does not
+list, and those hold their default value afterwards:
 
-| Table               | Dropped                                                                                     | After a restore                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Users               | The card recovery opt-out                                                                   | Recovery by NFC card is on again for a member who had turned it off.                                               |
-| Activation tokens   | The token's purpose and the account a recovery token restores                               | A recovery token comes back as an ordinary activation token.                                                       |
-| Lightning addresses | The alias protocols                                                                         | The address has none.                                                                                              |
-| Invoices            | The wallet the invoice was issued on, the zap request and receipt, settlement polling state | The instance no longer knows which wallet issued the invoice, and the zap request a receipt is built from is gone. |
+| Table               | Ignored                                                                                     | After a restore                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Users               | Voucher deposit policy and its list of allowed senders                                      | An account that accepted vouchers only from listed senders accepts them from anyone who signs.                          |
+| Users               | Whether the lightning address accepts voucher transfers                                     | Off again for a member who had turned it on.                                                                            |
+| Users               | Whether a card tap shows the wallet balance to the point of sale                            | On again for a member who had turned it off.                                                                            |
+| Users               | The card recovery opt-out                                                                   | Recovery by NFC card is on again for a member who had turned it off.                                                    |
+| Users               | Currency preferences                                                                        | Back to the defaults.                                                                                                   |
+| Users               | Dismissal as a poll voter                                                                   | The member counts in poll results again.                                                                                |
+| Remote wallets      | The last balance reading and its time                                                       | Until the next reading, the check that keeps a funded wallet from being archived automatically has no balance to go by. |
+| Remote wallets      | Why a wallet was archived                                                                   | The reason is gone.                                                                                                     |
+| Activation tokens   | The token's purpose and the account a recovery token restores                               | A recovery token comes back as an ordinary activation token.                                                            |
+| Lightning addresses | The alias protocols                                                                         | The address has none.                                                                                                   |
+| Invoices            | The wallet the invoice was issued on, the zap request and receipt, settlement polling state | The instance no longer knows which wallet issued the invoice, and the zap request a receipt is built from is gone.      |
 
 Settings rows are exported exactly as stored. A value the instance stores
 encrypted stays encrypted with the source instance's key, so keep the same

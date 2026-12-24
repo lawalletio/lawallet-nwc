@@ -112,14 +112,14 @@ confirmation link.
 
 ## Limits and failure modes
 
-| Situation                                                                     | What happens                                                                                           |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Email login off, provider not configured, or no vault secret                  | The request and verify endpoints answer `404 Email login is not enabled`.                              |
-| More than 3 link requests for one address in 15 minutes                       | `429`. This is per address, on top of the per-IP limit.                                                |
-| The link is older than 15 minutes, already used, or malformed                 | `401 This sign-in link is invalid or has expired`. All three look the same.                            |
-| The provider rejects the message or does not answer within 10 seconds         | `503` with the provider's reason. No email is sent and there is no retry.                              |
-| Removing an account's last email while its primary key is the server-held one | `409`. Add another email first, or make another linked identity the primary.                           |
-| An email is linked but the account has no server-held key                     | `409` on sign-in. The data is inconsistent, for example after a database restore that dropped the key. |
+| Situation                                                                     | What happens                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Email login off, provider not configured, or no vault secret                  | The request and verify endpoints answer `404 Email login is not enabled`.                                                                                                                                                       |
+| More than 3 link requests for one address in 15 minutes                       | `429`. This is per address, on top of the per-IP limit.                                                                                                                                                                         |
+| The link is older than 15 minutes, already used, or malformed                 | `401 This sign-in link is invalid or has expired`. All three look the same.                                                                                                                                                     |
+| The provider rejects the message or does not answer within 10 seconds         | `503` with the provider's reason. No email is sent and there is no retry.                                                                                                                                                       |
+| Removing an account's last email while its primary key is the server-held one | `409`. Add another email first, or make another linked identity the primary. With another primary, removing the last email deletes the server-held key and its identity for good, so [copy the key](#what-a-member-sees) first. |
+| An email is linked but the account has no server-held key                     | `409` on sign-in. The data is inconsistent, for example after a database restore that dropped the key.                                                                                                                          |
 
 Things to know before you rely on it:
 

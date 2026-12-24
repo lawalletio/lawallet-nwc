@@ -83,9 +83,14 @@ In one transaction:
   2. any other active wallet of the member
   3. a new wallet created on the configured LNCurl server
 
-If no wallet exists and the LNCurl server cannot create one, the claim still
-succeeds and the card is left without a wallet. It cannot pay until the member
-connects one.
+If a member who already has an account has no wallet and the LNCurl server
+cannot create one, the claim still succeeds and the card is left without a
+wallet. It cannot pay until the member connects one.
+
+A claim by someone new also creates their account. When the instance creates an
+LNCurl wallet for every new account and the server cannot, the account is not
+created and the claim fails with `503 Could not create a wallet. Try again.`
+The link stays unclaimed.
 
 The link is issued in the activity log as `CARD_ACTIVATION_TOKEN_ISSUED` and
 the claim as `CARD_CLAIMED`.

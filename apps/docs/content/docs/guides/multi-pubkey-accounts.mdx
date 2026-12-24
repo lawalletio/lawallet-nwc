@@ -91,6 +91,8 @@ The merge runs in one transaction:
 - All identities of both accounts end up on it. The chosen main identity
   becomes primary.
 - Relay lists are combined. A wallet whose name collides gets a suffix.
+- The other account's withdraw links and poll answers do **not** move: they are
+  deleted with it.
 - The other account is deleted. This cannot be undone.
 
 The surviving account keeps its own role. The role of the deleted account is
@@ -120,7 +122,8 @@ lift it.
 
 | Situation                                                     | What happens                                                                   |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Proof event has the wrong kind or content                     | `400`.                                                                         |
+| Proof event has the wrong kind                                | `400`.                                                                         |
+| Proof event has the wrong content                             | `401`.                                                                         |
 | Wrong nonce, proof older than 5 minutes, or the nonce expired | `401`. Start the link again.                                                   |
 | Key already linked to this account                            | `409 This key is already linked to your account`.                              |
 | Unlinking the primary or the last identity                    | `409`.                                                                         |
