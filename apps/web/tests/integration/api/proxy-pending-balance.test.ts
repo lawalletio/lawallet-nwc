@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  mockRawQueryRows,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 
 const mocks = vi.hoisted(() => ({
   authenticate: vi.fn(),
@@ -164,7 +168,7 @@ describe('POST proxy pending balance', () => {
   }
 
   it('locks and releases safe pending funds for immediate reconciliation', async () => {
-    vi.mocked(prismaMock.$queryRaw).mockResolvedValue([safePayment] as never)
+    mockRawQueryRows([safePayment])
     vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
       count: 1
     })
@@ -224,9 +228,7 @@ describe('POST proxy pending balance', () => {
     ['a forwarding status', { status: 'FORWARDING' }],
     ['an ambiguous outgoing attempt', { hasAmbiguousAttempt: true }]
   ])('rejects pending funds with %s', async (_label, override) => {
-    vi.mocked(prismaMock.$queryRaw).mockResolvedValue([
-      { ...safePayment, ...override }
-    ] as never)
+    mockRawQueryRows([{ ...safePayment, ...override }])
 
     const response = await postRequest()
 
@@ -236,7 +238,7 @@ describe('POST proxy pending balance', () => {
   })
 
   it('rolls back when a concurrent state change prevents the guarded release', async () => {
-    vi.mocked(prismaMock.$queryRaw).mockResolvedValue([safePayment] as never)
+    mockRawQueryRows([safePayment])
     vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
       count: 0
     })
@@ -256,6 +258,8 @@ describe('POST proxy pending balance', () => {
     const response = await postRequest()
 
     expect(response.status).toBe(404)
-    expect(prismaMock.$queryRaw).not.toHaveBeenCalled()
+    // Only the sign-in lookup ran: the payment was never read or locked.
+    expect(prismaMock.$queryRaw).toHaveBeenCalledOnce()
+    expect(prismaMock.proxyPayment.updateMany).not.toHaveBeenCalled()
   })
 })
