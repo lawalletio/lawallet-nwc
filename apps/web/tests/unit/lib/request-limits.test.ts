@@ -169,6 +169,38 @@ describe('checkRequestLimits', () => {
       )
     })
 
+    it('stops reading an oversized chunked body at the limit', async () => {
+      let pulled = 0
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled++
+          controller.enqueue(new Uint8Array(64 * 1024))
+        }
+      })
+      const req = new Request('http://localhost/api/test', {
+        method: 'POST',
+        body,
+        duplex: 'half'
+      } as RequestInit)
+
+      // The stream never ends: reading it whole would hang, not reject.
+      await expect(checkRequestLimits(req, 'json')).rejects.toThrow(
+        PayloadTooLargeError
+      )
+      expect(pulled).toBeLessThan(10)
+    })
+
+    it('leaves a chunked body within the limit readable', async () => {
+      const req = new Request('http://localhost/api/test', {
+        method: 'POST',
+        body: new Blob(['{"a":1}']).stream(),
+        duplex: 'half'
+      } as RequestInit)
+
+      await checkRequestLimits(req, 'json')
+      await expect(req.json()).resolves.toEqual({ a: 1 })
+    })
+
     it('allows POST with no body and no content-length', async () => {
       const request = new Request('http://localhost:3000/api/test', {
         method: 'POST',
