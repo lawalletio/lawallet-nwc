@@ -115,6 +115,7 @@ describe('proof of payment for a claim that was released', () => {
         level: 'ERROR',
         metadata: expect.objectContaining({
           paymentHash: first.paymentHash,
+          amountSats: store.row.amountSats,
           linkStatus: 'PENDING'
         })
       })
@@ -124,6 +125,57 @@ describe('proof of payment for a claim that was released', () => {
     vi.mocked(reportError).mockClear()
     expect(await markPaid(firstClaim, proof(first))).toBe(false)
     expect(reportError).not.toHaveBeenCalled()
+  })
+
+  it('says it was paid twice when the second claim settles after the first proof', async () => {
+    const store = claimed()
+    const firstClaim = { ...store.row }
+    await releaseClaim(firstClaim, 'PAYMENT_FAILED')
+    claimAgain(store)
+    await markPaid(firstClaim, proof(first))
+    vi.mocked(logActivity.fireAndForget).mockClear()
+
+    expect(await markPaid({ ...store.row }, proof(second))).toBe(true)
+
+    expect(store.row).toMatchObject({
+      status: 'PAID',
+      paymentHash: second.paymentHash
+    })
+    expect(logActivity.fireAndForget).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        level: 'ERROR',
+        message: expect.stringContaining('paid twice'),
+        metadata: expect.objectContaining({
+          paymentHash: first.paymentHash,
+          amountSats: store.row.amountSats,
+          linkStatus: 'PAID'
+        })
+      })
+    )
+  })
+
+  it('raises it on the next delivery when the first one fails halfway', async () => {
+    const store = claimed()
+    const firstClaim = { ...store.row }
+    await releaseClaim(firstClaim, 'PAYMENT_FAILED')
+    claimAgain(store)
+    // The first write of the link is the guarded one on its own claim; the
+    // second is the one that follows the ledger.
+    const updateMany = vi.mocked(prismaMock.withdrawLink.updateMany)
+    const real = updateMany.getMockImplementation()!
+    updateMany
+      .mockImplementationOnce(real)
+      .mockRejectedValueOnce(new Error('db away'))
+
+    await expect(markPaid(firstClaim, proof(first))).rejects.toThrow('db away')
+    expect(store.paidAttempts.size).toBe(0)
+    expect(reportError).not.toHaveBeenCalled()
+
+    await markPaid(firstClaim, proof(first))
+    expect(reportError).toHaveBeenCalledWith(
+      'withdraw_link.paid_after_reclaim',
+      'withdraw-link'
+    )
   })
 
   it('never lets the link become claimable again once one of its claims is known to be paid', async () => {

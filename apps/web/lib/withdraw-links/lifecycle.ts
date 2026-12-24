@@ -1,4 +1,4 @@
-import type { WithdrawLink } from '@/lib/generated/prisma'
+import type { Prisma, WithdrawLink } from '@/lib/generated/prisma'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { preimageMatchesPaymentHash } from '@/lib/card-payments/lifecycle'
 import { eventBus } from '@/lib/events/event-bus'
@@ -22,6 +22,21 @@ function ownAttempt(link: Claimed) {
     paymentHash: link.paymentHash
   }
 }
+
+/**
+ * Takes the link's row lock. A decision that reads the hash ledger and then
+ * writes the link needs it first: without it, a proof and a release running
+ * at the same time each decide on what the other has not committed yet.
+ */
+async function lockLink(
+  tx: Prisma.TransactionClient,
+  id: string
+): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "WithdrawLink" WHERE "id" = ${id} FOR UPDATE`
+}
+
+/** `lastError` of a claim whose wallet has reported the payment as failed. */
+export const WALLET_REPORTS_FAILED = 'WALLET_REPORTS_FAILED'
 
 export function notifyOwner(userId: string): void {
   eventBus.emit({
@@ -54,11 +69,23 @@ export async function markPaid(
     lastError: null,
     nextReconcileAt: null
   }
-  const { count } = await prisma.withdrawLink.updateMany({
-    where: ownAttempt(link),
-    data: paid
+  const applied = await prisma.$transaction(async tx => {
+    const { count } = await tx.withdrawLink.updateMany({
+      where: ownAttempt(link),
+      data: paid
+    })
+    if (count === 0) return null
+    // Proof of an earlier claim that came while this one was in flight.
+    const earlier = await tx.withdrawLinkAttempt.findFirst({
+      where: { linkId: link.id, preimage: { not: null } },
+      select: {
+        paymentHash: true,
+        link: { select: { amountSats: true } }
+      }
+    })
+    return { earlier }
   })
-  if (count === 1) {
+  if (applied) {
     logger.info({ linkId: link.id }, 'withdraw_link.paid')
     logActivity.fireAndForget({
       category: 'NWC',
@@ -68,10 +95,39 @@ export async function markPaid(
       message: 'Withdraw link paid',
       metadata: { linkId: link.id, feesPaidSats: result.feesPaidSats }
     })
+    if (applied.earlier) {
+      raisePaidAgain(link, {
+        paymentHash: applied.earlier.paymentHash,
+        amountSats: applied.earlier.link.amountSats,
+        linkStatus: 'PAID'
+      })
+    }
     notifyOwner(link.userId)
     return true
   }
   return settleLateProof({ ...link, paymentHash: link.paymentHash }, paid)
+}
+
+/** Two claims of one link were paid, or are about to be. */
+function raisePaidAgain(
+  link: Pick<Claimed, 'id' | 'userId'>,
+  /** The claim that had been released: its hash, and what it cost. */
+  released: { paymentHash: string; amountSats: number; linkStatus: string }
+): void {
+  const metadata = { linkId: link.id, ...released }
+  logger.error(metadata, 'withdraw_link.paid_after_reclaim')
+  reportError('withdraw_link.paid_after_reclaim', 'withdraw-link')
+  logActivity.fireAndForget({
+    category: 'NWC',
+    event: ActivityEvent.WITHDRAW_LINK_PAID,
+    level: 'ERROR',
+    userId: link.userId,
+    message:
+      released.linkStatus === 'PAID'
+        ? `Withdraw link paid twice: ${released.amountSats} sats went out again for a payment that had been reported as failed`
+        : `Withdraw link may be paid twice: ${released.amountSats} sats reported as failed did go out while a second claim is in flight`,
+    metadata
+  })
 }
 
 /**
@@ -79,39 +135,57 @@ export async function markPaid(
  * applied already (a webhook and a lookup carry the same proof), or the claim
  * was released because the wallet reported a failure and then paid anyway.
  *
- * The second case must not be dropped: the money left. The hash's ledger row
- * records the proof first; the claim gate and `releaseClaim` both check the
- * ledger in the statement that takes or frees a link, so from that write on
- * the link cannot be paid or offered again. Then the link itself is settled
- * if nobody claimed it since.
+ * The second case must not be dropped: the money left. The proof goes on the
+ * hash's ledger row and, if nobody claimed the link since, on the link too.
  * If somebody did, that claim's payment is in flight or already made, and
  * nothing here can take it back: it is raised for the operator instead.
+ *
+ * Both writes are one transaction, so a delivery that fails halfway leaves
+ * nothing behind and the next one raises it. Under the link's lock a claim
+ * and a release are either finished, and seen here, or wait and see the proof.
  */
 async function settleLateProof(
   link: Claimed & { paymentHash: string },
   paid: { preimage: string; paidAt: Date; feesPaidSats: number | null }
 ): Promise<boolean> {
-  const current = await prisma.withdrawLink.findUnique({
-    where: { id: link.id },
-    select: { status: true, paymentHash: true }
-  })
-  // Still this claim's row: the proof is already on it, or is being put there.
-  if (!current || current.paymentHash === link.paymentHash) return false
+  const late = await prisma.$transaction(async tx => {
+    await lockLink(tx, link.id)
+    const current = await tx.withdrawLink.findUnique({
+      where: { id: link.id },
+      select: { status: true, paymentHash: true, amountSats: true }
+    })
+    // Still this claim's row: the proof is already on it.
+    if (!current || current.paymentHash === link.paymentHash) return null
 
-  const recorded = await prisma.withdrawLinkAttempt.updateMany({
-    where: { paymentHash: link.paymentHash, linkId: link.id, preimage: null },
-    data: { preimage: paid.preimage, paidAt: paid.paidAt }
+    const recorded = await tx.withdrawLinkAttempt.updateMany({
+      where: {
+        paymentHash: link.paymentHash,
+        linkId: link.id,
+        preimage: null
+      },
+      data: { preimage: paid.preimage, paidAt: paid.paidAt }
+    })
+    const settled = await tx.withdrawLink.updateMany({
+      where: {
+        id: link.id,
+        status: { in: ['ACTIVE', 'REVOKED'] },
+        paymentHash: null
+      },
+      data: { ...paid, paymentHash: link.paymentHash }
+    })
+    return {
+      current,
+      recorded: recorded.count === 1,
+      settled: settled.count === 1
+    }
   })
-  const { count } = await prisma.withdrawLink.updateMany({
-    where: {
-      id: link.id,
-      status: { in: ['ACTIVE', 'REVOKED'] },
-      paymentHash: null
-    },
-    data: { ...paid, paymentHash: link.paymentHash }
-  })
-  const metadata = { linkId: link.id, paymentHash: link.paymentHash }
-  if (count === 1) {
+  if (!late) return false
+  const metadata = {
+    linkId: link.id,
+    paymentHash: link.paymentHash,
+    amountSats: late.current.amountSats
+  }
+  if (late.settled) {
     logger.warn(metadata, 'withdraw_link.paid_after_release')
     logActivity.fireAndForget({
       category: 'NWC',
@@ -126,22 +200,11 @@ async function settleLateProof(
     return true
   }
   // Only the delivery that recorded the proof raises it.
-  if (recorded.count === 1) {
-    logger.error(
-      { ...metadata, linkStatus: current.status },
-      'withdraw_link.paid_after_reclaim'
-    )
-    reportError('withdraw_link.paid_after_reclaim', 'withdraw-link')
-    logActivity.fireAndForget({
-      category: 'NWC',
-      event: ActivityEvent.WITHDRAW_LINK_PAID,
-      level: 'ERROR',
-      userId: link.userId,
-      message:
-        current.status === 'PAID'
-          ? 'Withdraw link paid twice: a payment reported as failed settled after the link was claimed and paid again'
-          : 'Withdraw link may be paid twice: a payment reported as failed settled while a second claim is in flight',
-      metadata: { ...metadata, linkStatus: current.status }
+  if (late.recorded) {
+    raisePaidAgain(link, {
+      paymentHash: link.paymentHash,
+      amountSats: late.current.amountSats,
+      linkStatus: late.current.status
     })
     notifyOwner(link.userId)
   }
@@ -155,28 +218,53 @@ async function settleLateProof(
  *
  * Unless an earlier claim of the same link is known to have been paid after
  * all (`settleLateProof`): then this claim failing means the link was paid
- * exactly once, by that one, and it is settled instead of freed.
+ * exactly once, by that one, and it is settled instead of freed. The link's
+ * lock makes a proof that is being recorded right now count.
  */
 export async function releaseClaim(
   link: Claimed,
   reason: string
 ): Promise<boolean> {
   if (!link.paymentHash) return false
-  const { count } = await prisma.withdrawLink.updateMany({
-    where: {
-      ...ownAttempt(link),
-      attempts: { none: { preimage: { not: null } } }
-    },
-    data: {
-      status: 'ACTIVE',
-      paymentHash: null,
-      bolt11: null,
-      claimedAt: null,
-      lastError: reason,
-      nextReconcileAt: null
-    }
+  const outcome = await prisma.$transaction(async tx => {
+    await lockLink(tx, link.id)
+    const released = await tx.withdrawLink.updateMany({
+      where: {
+        ...ownAttempt(link),
+        attempts: { none: { preimage: { not: null } } }
+      },
+      data: {
+        status: 'ACTIVE',
+        paymentHash: null,
+        bolt11: null,
+        claimedAt: null,
+        lastError: reason,
+        nextReconcileAt: null
+      }
+    })
+    if (released.count === 1) return 'released' as const
+
+    // Usually another path got there first. The other reason is the guard.
+    const earlier = await tx.withdrawLinkAttempt.findFirst({
+      where: { linkId: link.id, preimage: { not: null } },
+      select: { paymentHash: true, preimage: true, paidAt: true }
+    })
+    if (!earlier) return null
+    const settled = await tx.withdrawLink.updateMany({
+      where: ownAttempt(link),
+      data: {
+        status: 'PAID',
+        paymentHash: earlier.paymentHash,
+        preimage: earlier.preimage,
+        paidAt: earlier.paidAt,
+        bolt11: null,
+        lastError: null,
+        nextReconcileAt: null
+      }
+    })
+    return settled.count === 1 ? earlier : null
   })
-  if (count === 1) {
+  if (outcome === 'released') {
     logger.warn({ linkId: link.id, reason }, 'withdraw_link.claim_released')
     logActivity.fireAndForget({
       category: 'NWC',
@@ -189,29 +277,9 @@ export async function releaseClaim(
     notifyOwner(link.userId)
     return true
   }
-
-  // Not released: usually another path got there first. The other reason is
-  // the guard above.
-  const earlier = await prisma.withdrawLinkAttempt.findFirst({
-    where: { linkId: link.id, preimage: { not: null } },
-    select: { paymentHash: true, preimage: true, paidAt: true }
-  })
-  if (!earlier) return false
-  const settled = await prisma.withdrawLink.updateMany({
-    where: ownAttempt(link),
-    data: {
-      status: 'PAID',
-      paymentHash: earlier.paymentHash,
-      preimage: earlier.preimage,
-      paidAt: earlier.paidAt,
-      bolt11: null,
-      lastError: null,
-      nextReconcileAt: null
-    }
-  })
-  if (settled.count === 1) {
+  if (outcome) {
     logger.warn(
-      { linkId: link.id, paymentHash: earlier.paymentHash, reason },
+      { linkId: link.id, paymentHash: outcome.paymentHash, reason },
       'withdraw_link.settled_by_earlier_claim'
     )
     notifyOwner(link.userId)
@@ -219,16 +287,27 @@ export async function releaseClaim(
   return false
 }
 
-/** Records why a PENDING claim's outcome is still open, for the owner. */
+/**
+ * Records why a PENDING claim's outcome is still open, for the owner.
+ *
+ * `WALLET_REPORTS_FAILED` is more than a label: a release may need it later,
+ * when the wallet no longer repeats it. So the other reasons name what they
+ * may replace.
+ */
 export async function noteUnresolved(
   link: Claimed,
-  reason: string
+  note:
+    | { reason: typeof WALLET_REPORTS_FAILED }
+    | { reason: string; replaces: string | null }
 ): Promise<void> {
   if (!link.paymentHash) return
   await prisma.withdrawLink
     .updateMany({
-      where: ownAttempt(link),
-      data: { lastError: reason }
+      where: {
+        ...ownAttempt(link),
+        ...('replaces' in note ? { lastError: note.replaces } : {})
+      },
+      data: { lastError: note.reason }
     })
     .catch(err =>
       logger.error({ err, linkId: link.id }, 'withdraw_link.note_failed')

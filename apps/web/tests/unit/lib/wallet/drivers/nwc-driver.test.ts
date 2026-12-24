@@ -745,7 +745,7 @@ describe('nwcDriver', () => {
       ).resolves.toEqual({ state: 'pending' })
     })
 
-    it('maps a failed payment to failed and anything unknown to pending', async () => {
+    it('reports the state the wallet gives, and unknown when it gives none', async () => {
       lookupInvoiceMock.mockResolvedValueOnce({ state: 'failed' })
       await expect(
         nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
@@ -756,11 +756,22 @@ describe('nwcDriver', () => {
         nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
       ).resolves.toEqual({ state: 'pending' })
 
+      // Expired describes the invoice, not the payment.
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'expired' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'expired' })
+
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'something new' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'unknown' })
+
       // A relay error is never read as a failure: it could still settle.
       lookupInvoiceMock.mockRejectedValueOnce(new Error('relay down'))
       await expect(
         nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
-      ).resolves.toEqual({ state: 'pending' })
+      ).resolves.toEqual({ state: 'unknown' })
     })
   })
 })

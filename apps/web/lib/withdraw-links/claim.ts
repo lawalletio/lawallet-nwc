@@ -228,8 +228,14 @@ async function pay(
           'withdraw_link.payment_outcome_unknown'
         )
         reportError(error, 'withdraw-link', 'warning')
-        await noteUnresolved(link, 'OUTCOME_UNKNOWN')
-        return 'PENDING'
+        await noteUnresolved(link, {
+          reason: 'OUTCOME_UNKNOWN',
+          replaces: null
+        })
+        // Ask now: with a short invoice the next lookup may come too late to
+        // see a failure reported.
+        const asked = await reconcileWithdrawLink(link, { evenIfNotDue: true })
+        return asked.status === 'PAID' ? 'PAID' : 'PENDING'
       }
     )
     .catch(err => {

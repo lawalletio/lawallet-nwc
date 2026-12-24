@@ -60,7 +60,7 @@ export const withdrawLink = {
   claiming: 'Sending your sats…',
   pending: {
     title: 'Payment on its way',
-    body: 'Lightning is routing your sats. This page updates by itself, and you can close it: the payment keeps going.'
+    body: 'Lightning is routing your sats. This page updates by itself, and you can close it: the result is recorded either way.'
   },
   paid: {
     title: 'Sats received.',

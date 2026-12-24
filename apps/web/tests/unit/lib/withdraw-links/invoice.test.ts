@@ -55,6 +55,23 @@ describe('validateClaimInvoice', () => {
     )
   })
 
+  it('takes the longest default expiry in use and refuses one beyond it', () => {
+    const days = (n: number) => signedInvoice({ expirySeconds: n * 86_400 })
+    const week = days(7)
+    expect(validateClaimInvoice(week.bolt11, 1000).paymentHash).toBe(
+      week.paymentHash
+    )
+    const long = days(9)
+    expect(rejection(() => validateClaimInvoice(long.bolt11, 1000))).toBe(
+      'INVALID_INVOICE'
+    )
+    // Already claimed with it: a repeat is answered, not judged again.
+    expect(
+      validateClaimInvoice(long.bolt11, 1000, { repeatOf: long.paymentHash })
+        .paymentHash
+    ).toBe(long.paymentHash)
+  })
+
   it('rejects expired invoices and ones with under 30s left', () => {
     expect(
       rejection(() =>

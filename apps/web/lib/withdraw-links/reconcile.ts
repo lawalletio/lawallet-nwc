@@ -3,7 +3,12 @@ import { parseExactPaymentInvoice } from '@/lib/invoice-utils'
 import { logger } from '@/lib/logger'
 import { prisma } from '@/lib/prisma'
 import { TIMED_OUT, waitAtMost } from '@/lib/wallet/payment-outcome'
-import { markPaid, noteUnresolved, releaseClaim } from './lifecycle'
+import {
+  markPaid,
+  noteUnresolved,
+  releaseClaim,
+  WALLET_REPORTS_FAILED
+} from './lifecycle'
 import { loadSourceWallet } from './source-wallet'
 
 /** Gap between lookups of one claim, so a polling page can't hammer a wallet. */
@@ -32,23 +37,38 @@ const SWEEP_LOOKUP_WAIT_MS = 20_000
  * Covers clock skew and a payment the payee accepted in the last seconds.
  */
 export const RELEASE_AFTER_INVOICE_EXPIRY_MS = 10 * 60_000
+/**
+ * How long after the claim itself a reported failure is believed. The payee
+ * picks the invoice's expiry, so on its own that wait could be a minute.
+ *
+ * A payee that holds the payment can settle it until the last hop's timeout:
+ * 18 blocks by the BOLT11 default, 80 by LND's. 24 hours is about 144.
+ */
+export const RELEASE_AFTER_CLAIM_MS = 24 * 3_600_000
 
 /**
  * A wallet's `failed` is its opinion at that moment, and some revise it: a
  * node that restarts while a payment is in flight can record it as failed and
  * settle it afterwards. So a failure frees the link only once the invoice
- * itself can no longer be paid. Until then the claim stays PENDING.
+ * itself can no longer be paid and the claim is a day old. Until then it
+ * stays PENDING.
  *
- * What is left: a payment the payee accepted before the expiry and settles
- * after it (a hold invoice). Nothing here can rule that out, which is why
- * proof arriving after a release is still recorded (`settleLateProof`).
+ * What is left: an invoice that asks for a longer timeout than that, held by
+ * its payee. Nothing here can rule that out, which is why proof arriving
+ * after a release is still recorded (`settleLateProof`).
  */
-function invoiceCanNoLongerBePaid(bolt11: string | null, now: Date): boolean {
-  if (!bolt11) return false
+function failureIsFinal(
+  link: Pick<WithdrawLink, 'bolt11' | 'claimedAt'>,
+  now: Date
+): boolean {
+  if (!link.bolt11 || !link.claimedAt) return false
+  if (now.getTime() < link.claimedAt.getTime() + RELEASE_AFTER_CLAIM_MS) {
+    return false
+  }
   try {
     return (
       now.getTime() >
-      parseExactPaymentInvoice(bolt11).expiresAt +
+      parseExactPaymentInvoice(link.bolt11).expiresAt +
         RELEASE_AFTER_INVOICE_EXPIRY_MS
     )
   } catch {
@@ -63,7 +83,10 @@ function invoiceCanNoLongerBePaid(bolt11: string | null, now: Date): boolean {
  */
 export async function reconcileWithdrawLink(
   link: WithdrawLink,
-  lookupWaitMs = LOOKUP_WAIT_MS
+  {
+    lookupWaitMs = LOOKUP_WAIT_MS,
+    evenIfNotDue = false
+  }: { lookupWaitMs?: number; evenIfNotDue?: boolean } = {}
 ): Promise<WithdrawLink> {
   if (link.status !== 'PENDING' || !link.paymentHash) return link
   const now = new Date()
@@ -76,7 +99,11 @@ export async function reconcileWithdrawLink(
         status: 'PENDING',
         attempt: link.attempt,
         paymentHash: link.paymentHash,
-        OR: [{ nextReconcileAt: null }, { nextReconcileAt: { lte: now } }]
+        ...(evenIfNotDue
+          ? {}
+          : {
+              OR: [{ nextReconcileAt: null }, { nextReconcileAt: { lte: now } }]
+            })
       },
       data: {
         nextReconcileAt: new Date(now.getTime() + RECONCILE_INTERVAL_MS)
@@ -94,18 +121,37 @@ export async function reconcileWithdrawLink(
       }),
       lookupWaitMs
     )
-    if (found === TIMED_OUT || found.state === 'pending') return link
+    if (found === TIMED_OUT || found.state === 'unknown') return link
     if (found.state === 'settled' && found.preimage) {
       await markPaid(link, {
         preimage: found.preimage,
         feesPaidSats: found.feesPaidSats
       })
     } else if (found.state === 'failed') {
-      if (invoiceCanNoLongerBePaid(link.bolt11, now)) {
+      if (failureIsFinal(link, now)) {
         await releaseClaim(link, 'PAYMENT_FAILED')
       } else {
-        await noteUnresolved(link, 'FAILED_UNTIL_INVOICE_EXPIRES')
+        await noteUnresolved(link, { reason: WALLET_REPORTS_FAILED })
       }
+    } else if (found.state === 'expired') {
+      // About the invoice, not the payment. What counts is whether this
+      // wallet reported a failure before, and nothing since contradicts it.
+      const row = await prisma.withdrawLink.findUnique({
+        where: { id: link.id },
+        select: { lastError: true }
+      })
+      if (
+        row?.lastError === WALLET_REPORTS_FAILED &&
+        failureIsFinal(link, now)
+      ) {
+        await releaseClaim(link, 'PAYMENT_FAILED')
+      }
+    } else {
+      // In flight again: the failure it reported before was wrong.
+      await noteUnresolved(link, {
+        reason: 'PAYMENT_PENDING',
+        replaces: WALLET_REPORTS_FAILED
+      })
     }
     return (
       (await prisma.withdrawLink.findUnique({ where: { id: link.id } })) ?? link
@@ -164,7 +210,9 @@ export async function reconcileDueWithdrawLinks(
       ...(await Promise.all(
         due
           .slice(i, i + SWEEP_CONCURRENCY)
-          .map(l => reconcileWithdrawLink(l, SWEEP_LOOKUP_WAIT_MS))
+          .map(l =>
+            reconcileWithdrawLink(l, { lookupWaitMs: SWEEP_LOOKUP_WAIT_MS })
+          )
       ))
     )
   }

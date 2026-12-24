@@ -62,7 +62,13 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
   vi.mocked(prismaMock.withdrawLinkAttempt.findFirst).mockImplementation(
     (async () => {
       const [paid] = store.paidAttempts
-      return paid ? { paymentHash: paid[0], ...paid[1] } : null
+      return paid
+        ? {
+            paymentHash: paid[0],
+            ...paid[1],
+            link: { amountSats: store.row.amountSats }
+          }
+        : null
     }) as never
   )
   vi.mocked(prismaMock.$transaction).mockImplementation((async (
@@ -71,11 +77,13 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
     if (typeof fn !== 'function') return Promise.all(fn as Promise<unknown>[])
     const row = store.row
     const hashes = new Set(store.attemptedHashes)
+    const paid = new Map(store.paidAttempts)
     try {
       return await fn(prismaMock)
     } catch (err) {
       store.row = row
       store.attemptedHashes = hashes
+      store.paidAttempts = paid
       throw err
     }
   }) as never)

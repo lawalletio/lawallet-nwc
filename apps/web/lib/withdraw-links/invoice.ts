@@ -48,6 +48,12 @@ export class ClaimRejection extends ApiError {
 
 /** An invoice must stay payable while we route it. */
 export const MIN_INVOICE_TTL_MS = 30_000
+/**
+ * …and must not stay payable for much longer than wallets ask by default: a
+ * payment that fails keeps the link from being claimed again until its invoice
+ * has expired. The longest default known is 7 days (Core Lightning).
+ */
+export const MAX_INVOICE_TTL_MS = 8 * 24 * 3_600_000
 
 export interface ClaimInvoice {
   bolt11: string
@@ -116,6 +122,15 @@ export function validateClaimInvoice(
     throw new ClaimRejection(
       'INVOICE_EXPIRED',
       'This invoice has expired or is about to. Create a new one.'
+    )
+  }
+  if (
+    invoice.paymentHash !== repeatOf &&
+    invoice.expiresAt - now > MAX_INVOICE_TTL_MS
+  ) {
+    throw new ClaimRejection(
+      'INVALID_INVOICE',
+      'This invoice stays valid for too long. Create one that expires within a week.'
     )
   }
   return { bolt11, paymentHash: invoice.paymentHash }

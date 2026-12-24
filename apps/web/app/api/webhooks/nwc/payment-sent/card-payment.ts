@@ -18,6 +18,13 @@ export async function findAttempt(event: PaymentSentEvent) {
   })
 }
 
+/** Whether the wallet's proof can be this attempt's: it was not refused. */
+export function mayHavePaid(
+  attempt: Awaited<ReturnType<typeof findAttempt>>
+): boolean {
+  return !!attempt && attempt.status !== 'REJECTED'
+}
+
 /** Marks a PENDING or UNKNOWN card payment SUCCEEDED on a valid preimage. */
 export async function settleFromPaymentSent(
   event: PaymentSentEvent,

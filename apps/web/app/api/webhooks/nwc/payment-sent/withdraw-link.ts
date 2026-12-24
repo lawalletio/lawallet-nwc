@@ -14,7 +14,9 @@ export async function findClaim(event: PaymentSentEvent) {
     where: { paymentHash },
     select: {
       attempt: true,
-      link: { select: { id: true, userId: true, walletId: true } }
+      link: {
+        select: { id: true, userId: true, walletId: true, paymentHash: true }
+      }
     }
   })
   if (!attempt || attempt.link.walletId !== event.walletId) return null
@@ -22,7 +24,9 @@ export async function findClaim(event: PaymentSentEvent) {
     id: attempt.link.id,
     userId: attempt.link.userId,
     paymentHash,
-    attempt: attempt.attempt
+    attempt: attempt.attempt,
+    /** The link let go of this claim, because its payment was said to fail. */
+    released: attempt.link.paymentHash !== paymentHash
   }
 }
 

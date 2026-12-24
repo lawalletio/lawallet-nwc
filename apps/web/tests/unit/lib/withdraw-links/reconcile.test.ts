@@ -65,45 +65,89 @@ describe('reconcileWithdrawLink', () => {
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
-  it('releases a reported failure once the invoice can no longer be paid', async () => {
-    // Expired eleven minutes ago: past the expiry and its margin.
-    const dead = signedInvoice({ ageSeconds: 3600 + 11 * 60 })
-    const store = pendingStore({
-      paymentHash: dead.paymentHash,
-      bolt11: dead.bolt11
+  describe('a reported failure', () => {
+    const HOUR = 3_600_000
+    const ago = (ms: number) => new Date(Date.now() - ms)
+    // Expired hours ago: past the expiry and its margin.
+    const dead = signedInvoice({ ageSeconds: 30 * 3600 })
+    const oldClaim = (overrides: Record<string, unknown> = {}) =>
+      pendingStore({
+        paymentHash: dead.paymentHash,
+        bolt11: dead.bolt11,
+        claimedAt: ago(24 * HOUR + 1_000),
+        ...overrides
+      })
+    const lookups = async (
+      store: ReturnType<typeof pendingStore>,
+      ...states: string[]
+    ) => {
+      for (const state of states) {
+        store.row = { ...store.row, nextReconcileAt: null }
+        driver.lookupPayment.mockResolvedValueOnce({ state })
+        await reconcileWithdrawLink(store.row)
+      }
+    }
+
+    it('releases the link once the invoice is dead and the claim is a day old', async () => {
+      const store = oldClaim()
+      await lookups(store, 'failed')
+      expect(store.row).toMatchObject({
+        status: 'ACTIVE',
+        paymentHash: null,
+        lastError: 'PAYMENT_FAILED'
+      })
     })
-    driver.lookupPayment.mockResolvedValue({ state: 'failed' })
-    expect(await reconcileWithdrawLink(store.row)).toMatchObject({
-      status: 'ACTIVE',
-      paymentHash: null,
-      lastError: 'PAYMENT_FAILED'
+
+    it.each([
+      ['its invoice is still payable', { bolt11: inv.bolt11 }],
+      ['its invoice expired minutes ago', { bolt11: recent.bolt11 }],
+      ['its invoice cannot be read', { bolt11: 'lnbc-not-an-invoice' }],
+      ['its invoice is missing', { bolt11: null }],
+      // The payee picks the expiry: a one-minute invoice must not shorten it.
+      ['it was claimed 23 hours ago', { claimedAt: ago(23 * HOUR) }],
+      ['nobody knows when it was claimed', { claimedAt: null }]
+    ])('is only noted while %s', async (_case, overrides) => {
+      const store = oldClaim(overrides)
+      await lookups(store, 'failed')
+      expect(store.row).toMatchObject({
+        status: 'PENDING',
+        paymentHash: dead.paymentHash,
+        lastError: 'WALLET_REPORTS_FAILED'
+      })
+    })
+
+    it('still counts when the wallet later answers only that the invoice expired', async () => {
+      const store = oldClaim({ claimedAt: ago(HOUR) })
+      await lookups(store, 'failed', 'expired', 'unknown', 'expired')
+      expect(store.row).toMatchObject({
+        status: 'PENDING',
+        lastError: 'WALLET_REPORTS_FAILED'
+      })
+
+      store.row = { ...store.row, claimedAt: ago(25 * HOUR) }
+      // No answer is not an answer.
+      await lookups(store, 'unknown')
+      expect(store.row.status).toBe('PENDING')
+      await lookups(store, 'expired')
+      expect(store.row).toMatchObject({ status: 'ACTIVE', paymentHash: null })
+    })
+
+    it('is never assumed from an expired invoice alone', async () => {
+      const store = oldClaim({ lastError: 'OUTCOME_UNKNOWN' })
+      await lookups(store, 'expired', 'expired')
+      expect(store.row.status).toBe('PENDING')
+    })
+
+    it('is dropped when the payment turns out to be in flight', async () => {
+      const store = oldClaim({ claimedAt: ago(HOUR) })
+      await lookups(store, 'failed', 'pending')
+      expect(store.row.lastError).toBe('PAYMENT_PENDING')
+
+      store.row = { ...store.row, claimedAt: ago(25 * HOUR) }
+      await lookups(store, 'expired')
+      expect(store.row.status).toBe('PENDING')
     })
   })
-
-  it.each([
-    ['is still payable', () => inv.bolt11, inv.paymentHash],
-    [
-      'expired inside the margin',
-      () => recent.bolt11,
-      // Five minutes past its expiry.
-      recent.paymentHash
-    ],
-    ['cannot be read', () => 'lnbc-not-an-invoice', inv.paymentHash],
-    ['is missing', () => null, inv.paymentHash]
-  ])(
-    'keeps a reported failure PENDING while the invoice %s',
-    async (_case, bolt11, paymentHash) => {
-      // A wallet can report `failed` and settle afterwards: until the invoice
-      // is dead, freeing the link could pay it twice.
-      const store = pendingStore({ paymentHash, bolt11: bolt11() })
-      driver.lookupPayment.mockResolvedValue({ state: 'failed' })
-      expect(await reconcileWithdrawLink(store.row)).toMatchObject({
-        status: 'PENDING',
-        paymentHash,
-        lastError: 'FAILED_UNTIL_INVOICE_EXPIRES'
-      })
-    }
-  )
 
   it('returns the claim as it was when the final read fails', async () => {
     const store = pendingStore()

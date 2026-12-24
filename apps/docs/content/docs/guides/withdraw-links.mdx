@@ -57,12 +57,14 @@ anything was sent, the link stays claimable. If the outcome is uncertain (a
 slow route or a held invoice), the link waits in **Paying** until the payment
 settles or provably fails.
 
-A wallet that reports the payment as failed is believed only once the
-recipient's invoice has expired, plus ten minutes: until then the link stays
-in **Paying**, and the list shows since when and why. Some wallets report a
-failure and settle the payment afterwards, and a link freed too early could be
-paid twice. You cannot permanently delete a wallet while one of its links is
-in **Paying**.
+If your wallet reports the payment as failed, the link stays in **Paying** for
+24 hours before it can be claimed again, and longer if the recipient's invoice
+is still valid then (some wallets make invoices that last a week). The list
+shows since when and why. Some wallets report a failure and settle the payment
+afterwards, and a link freed too early could be paid twice. A payment your
+wallet refuses before sending anything, for example for lack of balance, frees
+the link at once. You cannot permanently delete a wallet while one of its links
+is in **Paying**.
 
 ## Reclaiming
 

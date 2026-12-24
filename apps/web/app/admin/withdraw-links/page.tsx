@@ -171,7 +171,7 @@ function LinksTable({
                   {link.status === 'PENDING' && link.claimedAt && (
                     <span
                       className="text-xs text-muted-foreground"
-                      title="The paying wallet has not confirmed this payment yet. The link cannot be claimed again meanwhile."
+                      title="The paying wallet has not confirmed this payment yet, and the link cannot be claimed again meanwhile. If the wallet says it failed, the link opens again 24 hours after the claim, once the recipient's invoice has expired."
                     >
                       Claimed {fromNow(link.claimedAt)}
                       {link.lastError &&

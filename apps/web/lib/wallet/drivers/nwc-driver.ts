@@ -366,12 +366,11 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
   },
 
   async lookupPayment(config, input): Promise<LookupPaymentResult> {
-    const found = await reconcileDirectNwcPayment(
+    const found = await lookupOwnPayment(
       config.connectionString,
       input.paymentHash
     )
-    if (found === 'rejected') return { state: 'failed' }
-    if (!found) return { state: 'pending' }
+    if (typeof found === 'string') return { state: found }
     return {
       state: 'settled',
       preimage: found.preimage,
@@ -530,15 +529,35 @@ export async function reconcileDirectNwcPayment(
   connectionString: string,
   paymentHash: string
 ): Promise<PayInvoiceResult | 'rejected' | null> {
+  const found = await lookupOwnPayment(connectionString, paymentHash)
+  if (found === 'failed') return 'rejected'
+  return typeof found === 'string' ? null : found
+}
+
+/**
+ * The payment if the wallet proves it settled, else the state it reports. A
+ * `settled` without valid proof is not a result: it counts as in flight.
+ */
+async function lookupOwnPayment(
+  connectionString: string,
+  paymentHash: string
+): Promise<
+  PayInvoiceResult | Exclude<LookupPaymentResult['state'], 'settled'>
+> {
   try {
     const client = await getServerNwcClient(connectionString)
     const tx = await client.lookupInvoice({ payment_hash: paymentHash })
-    if (tx.state === 'failed') return 'rejected'
-    if (tx.state !== 'settled' || !tx.preimage) return null
+    if (tx.state === 'failed') return 'failed'
+    if (tx.state !== 'settled') {
+      // Not trusted to be one of the SDK's states: it is the wallet's text.
+      const state: string | undefined = tx.state
+      return state === 'pending' || state === 'expired' ? state : 'unknown'
+    }
+    if (!tx.preimage) return 'pending'
     const actualHash = createHash('sha256')
       .update(Buffer.from(tx.preimage, 'hex'))
       .digest('hex')
-    if (actualHash !== paymentHash.toLowerCase()) return null
+    if (actualHash !== paymentHash.toLowerCase()) return 'pending'
     return {
       preimage: tx.preimage,
       feesPaidSats: Math.floor((tx.fees_paid ?? 0) / 1000),
@@ -546,7 +565,7 @@ export async function reconcileDirectNwcPayment(
       transport: 'DIRECT'
     }
   } catch {
-    return null
+    return 'unknown'
   }
 }
 

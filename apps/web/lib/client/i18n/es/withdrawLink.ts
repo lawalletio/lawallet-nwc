@@ -62,7 +62,7 @@ export const withdrawLink: typeof En = {
   claiming: 'Enviando tus sats…',
   pending: {
     title: 'El pago está en camino',
-    body: 'Lightning está enrutando tus sats. La página se actualiza sola, y podés cerrarla: el pago sigue.'
+    body: 'Lightning está enrutando tus sats. La página se actualiza sola, y podés cerrarla: el resultado se registra igual.'
   },
   paid: {
     title: 'Sats recibidos.',

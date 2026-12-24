@@ -214,7 +214,39 @@ describe('claimWithdrawLink', () => {
     const stale = { ...store.row, status: 'ACTIVE' as const, paymentHash: null }
     await expect(claimWithdrawLink(stale, inv.bolt11)).resolves.toBe('PENDING')
     expect(driver.payInvoice).toHaveBeenCalledTimes(1)
-    expect(driver.lookupPayment).not.toHaveBeenCalled()
+    // Once, right after the wallet's error; the repeats wait their turn.
+    expect(driver.lookupPayment).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the wallet right after an uncertain error, before a short invoice expires', async () => {
+    const store = withdrawLinkStore()
+    driver.payInvoice.mockRejectedValue(new Error('PAYMENT_FAILED'))
+    driver.lookupPayment.mockResolvedValue({ state: 'failed' })
+
+    await expect(
+      claimWithdrawLink(store.row, signedInvoice({ expirySeconds: 60 }).bolt11)
+    ).resolves.toBe('PENDING')
+
+    // Remembered for when the claim is old enough to act on it.
+    expect(store.row).toMatchObject({
+      status: 'PENDING',
+      lastError: 'WALLET_REPORTS_FAILED'
+    })
+  })
+
+  it('does not forget a reported failure when the wallet call ends in an error later', async () => {
+    const { noteUnresolved } = await import('@/lib/withdraw-links/lifecycle')
+    const store = withdrawLinkStore({
+      status: 'PENDING',
+      paymentHash: 'h',
+      attempt: 1,
+      lastError: 'WALLET_REPORTS_FAILED'
+    })
+    await noteUnresolved(store.row, {
+      reason: 'OUTCOME_UNKNOWN',
+      replaces: null
+    })
+    expect(store.row.lastError).toBe('WALLET_REPORTS_FAILED')
   })
 
   it('answers a retry from the row after its invoice ran out, PAID or PENDING', async () => {
@@ -463,7 +495,9 @@ describe('lifecycle without a claim', () => {
     const { noteUnresolved } = await import('@/lib/withdraw-links/lifecycle')
     const idle = { id: 'l', userId: 'u', paymentHash: null, attempt: 0 }
     await expect(releaseClaim(idle, 'X')).resolves.toBe(false)
-    await expect(noteUnresolved(idle, 'X')).resolves.toBeUndefined()
+    await expect(
+      noteUnresolved(idle, { reason: 'X', replaces: null })
+    ).resolves.toBeUndefined()
     expect(prismaMock.withdrawLink.updateMany).not.toHaveBeenCalled()
   })
 
@@ -475,7 +509,7 @@ describe('lifecycle without a claim', () => {
     await expect(
       noteUnresolved(
         { id: 'l', userId: 'u', paymentHash: 'h', attempt: 1 },
-        'OUTCOME_UNKNOWN'
+        { reason: 'OUTCOME_UNKNOWN', replaces: null }
       )
     ).resolves.toBeUndefined()
   })

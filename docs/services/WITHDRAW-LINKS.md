@@ -70,19 +70,36 @@ A PENDING row resolves through `reconcileWithdrawLink()` (`reconcile.ts`).
 It calls the driver's read-only `lookupPayment` (NWC `lookup_invoice`):
 
 - **settled**: PAID, even after expiry, because paid is final.
-- **failed**: believed only once the claim's invoice expired more than ten
-  minutes ago (`RELEASE_AFTER_INVOICE_EXPIRY_MS`). Then the claim is released
-  to ACTIVE, which reads as EXPIRED if the link's own time ran out. Before
-  that it stays PENDING with `lastError = FAILED_UNTIL_INVOICE_EXPIRES`. A
-  wallet's `failed` is its opinion at that moment: a node that restarts with a
-  payment in flight can record it as failed and settle it afterwards, and a
-  link freed on that word would be paid twice.
-- **otherwise**: untouched.
+- **failed**: noted at once (`lastError = WALLET_REPORTS_FAILED`), and acted on
+  only when **both** are true: the claim is at least 24 hours old
+  (`RELEASE_AFTER_CLAIM_MS`) and its invoice expired more than ten minutes ago
+  (`RELEASE_AFTER_INVOICE_EXPIRY_MS`). Then the claim is released to ACTIVE,
+  which reads as EXPIRED if the link's own time ran out. A wallet's `failed` is
+  its opinion at that moment: a node that restarts with a payment in flight can
+  record it as failed and settle it afterwards, and a link freed on that word
+  would be paid twice.
+- **expired**: about the invoice, not the payment. It never proves a failure.
+  It only lets a failure the wallet reported earlier be acted on, under the
+  same two conditions.
+- **pending**: the payment is in flight, so an earlier `failed` is forgotten.
+- **no answer**: untouched. A release always needs an answer at that moment.
 
-What the expiry does not rule out: a payee that accepted the payment before
-the invoice expired and settles it afterwards (a hold invoice). That case
-cannot be told apart from a real failure, so it is handled on the other side:
-see "Proof after a release" below.
+Why 24 hours: the payee picks the invoice's expiry, so the expiry alone could
+be a one-minute wait. A payee that holds a payment can settle it until the last
+hop's timeout, which is 18 blocks by the BOLT11 default and 80 by LND's; 24
+hours is about 144 blocks. So a payment that failed for an ordinary reason (no
+route) keeps the link in "Paying" for 24 hours, or until its invoice expires if
+that is later: up to 8 days, the longest a claim accepts.
+
+What this does not rule out: an invoice that asks for a longer timeout on
+purpose, held by its payee. That case cannot be told apart from a real failure,
+so it is handled on the other side: see "Proof after a release" below.
+
+**A failure has to be seen to count.** The wallet is asked right after an
+uncertain error, on every read, and on every tick. If none of those sees
+`failed` (the claim request died, nobody read the link, and the invoice expired
+before the first tick), a wallet that then only answers `expired` leaves the
+claim PENDING for good.
 
 It runs lazily from the public preview, the owner list/detail, and repeat
 claims. An atomic `nextReconcileAt` marker throttles it to one lookup per 15
@@ -103,8 +120,8 @@ revoked or archived after the claim); only paying requires an active wallet.
 A wallet with a PENDING claim cannot be permanently deleted, because nothing
 else can say what became of the payment.
 
-A claim leaves PENDING on proof of payment, or on a reported failure once its
-invoice is dead, and on nothing else. While the wallet cannot be reached, or
+A claim leaves PENDING on proof of payment, or on a reported failure under the
+two conditions above, and on nothing else. While the wallet cannot be reached, or
 answers without a verdict, the link stays PENDING and is asked about again on
 a later tick. The owner's list shows since when a claim has been pending and
 the last reason.
@@ -116,18 +133,28 @@ re-dispatch. Reconcile finishes the job when the HTLC resolves.
 **Proof after a release.** A wallet can report a payment failed and settle it
 afterwards. The `payment_sent` webhook therefore finds the claim through the
 hash ledger (`WithdrawLinkAttempt`), not the link's current claim, and
-`markPaid` records the proof on the ledger row before anything else. From that
-write on, the claim gate and `releaseClaim` both refuse the link.
+`markPaid` records the proof on that claim's ledger row. (A claim that is still
+the link's own is simply marked PAID; the ledger row is not written.) The
+ledger and the link are written in one transaction that holds the link's row
+lock, and `releaseClaim` takes the same lock, so once the proof is committed no
+claim and no release can win. One that finished just before it is seen by it,
+and raised as below.
+
+This depends on the listener: after a release nothing asks the wallet about
+that hash again, so without the listener, or if it misses the event, late proof
+goes unnoticed.
 
 - **Nobody claimed it again** (ACTIVE, expired or revoked): the link becomes
   PAID for the released claim. Activity log: `WARN`, `paidAfterRelease`.
 - **A second claim is in flight**: it is left alone, because its payment is
-  already out. If it settles too the link was paid twice; if it provably fails
-  the link is settled by the first claim instead of being freed.
+  already out. If it settles too the link was paid twice, and that is raised
+  again as a fact; if it provably fails the link is settled by the first claim
+  instead of being freed.
 - **A second claim was already paid**: a double payment. Nothing can undo it.
 
 The last two raise `withdraw_link.paid_after_reclaim`: an `ERROR` activity
-entry (with `linkId`, `paymentHash`, `linkStatus`) and a Sentry event. The
+entry (with `linkId`, `paymentHash`, `amountSats`, `linkStatus`) and a Sentry
+event. The
 ledger row keeps the preimage either way:
 `SELECT * FROM "WithdrawLinkAttempt" WHERE preimage IS NOT NULL`.
 
@@ -147,8 +174,10 @@ the recipient needs a fresh one.
 
 - a signature-verified bolt11;
 - an amount of exactly `amountSats × 1000` msat;
-- at least 30 s left before the invoice expires (not applied to a repeat of
-  the claim already on the row, which is never paid);
+- at least 30 s and at most 8 days left before the invoice expires (not applied
+  to a repeat of the claim already on the row, which is never paid). The upper
+  bound is there because a failed payment keeps the link closed until the
+  invoice expires; the longest default we know of is 7 days (Core Lightning);
 - mainnet (`lnbc`) in production; `lntb`/`lnbcrt` only outside production.
 
 A claim into the caller's own wallet also refuses the source wallet
@@ -182,9 +211,10 @@ Any wallet whose driver implements both `payInvoice` and the optional
 uncertain payment could never be resolved safely. An NWC wallet must also hold
 `pay_invoice` permission. To make a new driver eligible, implement
 `lookupPayment(config, { paymentHash })`, returning
-`{ state: 'settled' | 'failed' | 'pending', preimage?, feesPaidSats? }`. Only
-return `failed` when the payment provably can never settle; even then it is
-acted on only after the invoice has expired.
+`{ state: 'settled' | 'failed' | 'pending' | 'expired' | 'unknown', preimage?, feesPaidSats? }`.
+Only return `failed` when the payment provably can never settle; even then it is
+acted on only a day later. Return `unknown`, not `pending`, when there is no
+answer: `pending` cancels an earlier `failed`.
 
 ## Limits
 

@@ -201,7 +201,11 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
           break
         }
         const claim = await claimLookup
-        if (claim) {
+        // One invoice, tried by a link that let it go and then by a card of
+        // the same wallet: the proof belongs to the card.
+        const paidByCard =
+          claim?.released && cardPayment.mayHavePaid(await cardLookup)
+        if (claim && !paidByCard) {
           await withdrawLink.settleFromPaymentSent(event, claim)
           break
         }

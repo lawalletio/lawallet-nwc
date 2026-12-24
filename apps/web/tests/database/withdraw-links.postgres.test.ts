@@ -25,6 +25,7 @@ describe.skipIf(!runDatabaseTests)(
     let reconcileDueWithdrawLinks: typeof import('@/lib/withdraw-links/reconcile').reconcileDueWithdrawLinks
     const lookupPayment = vi.fn()
     let lifecycle: typeof import('@/lib/withdraw-links/lifecycle')
+    const reportError = vi.fn()
     const userId = `withdraw-link-user-${randomUUID()}`
     // The wallet answers slowly, so every racer reaches the gate while the
     // first payment is still in flight.
@@ -64,7 +65,7 @@ describe.skipIf(!runDatabaseTests)(
       vi.doMock('@/lib/logger', () => ({
         logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
       }))
-      vi.doMock('@/lib/observability/report', () => ({ reportError: vi.fn() }))
+      vi.doMock('@/lib/observability/report', () => ({ reportError }))
       vi.doMock('@/lib/events/event-bus', () => ({
         eventBus: { emit: vi.fn() }
       }))
@@ -198,6 +199,7 @@ describe.skipIf(!runDatabaseTests)(
             attempt: 1,
             paymentHash: inv?.paymentHash ?? randomBytes(32).toString('hex'),
             bolt11: inv?.bolt11,
+            claimedAt: minutes(-25 * 60),
             nextReconcileAt
           }
         })
@@ -245,7 +247,7 @@ describe.skipIf(!runDatabaseTests)(
       expect(byId.get(due[1].id)).toMatchObject({
         status: 'PENDING',
         paymentHash: live.paymentHash,
-        lastError: 'FAILED_UNTIL_INVOICE_EXPIRES'
+        lastError: 'WALLET_REPORTS_FAILED'
       })
       expect(byId.get(due[1].id)!.nextReconcileAt!.getTime()).toBeGreaterThan(
         Date.now()
@@ -306,6 +308,101 @@ describe.skipIf(!runDatabaseTests)(
         preimage: inv.preimage
       })
       expect(row.attempts).toMatchObject([{ preimage: inv.preimage }])
+    })
+
+    it('leaves nothing behind when a late proof fails halfway, so the next delivery raises it', async () => {
+      const link = await newLink()
+      const first = await claimInFlight(link.id)
+      await lifecycle.releaseClaim(first.claim, 'PAYMENT_FAILED')
+      await claimInFlight(link.id)
+      vi.mocked(reportError).mockClear()
+
+      // The ledger write goes through and the link's fails, inside a real
+      // transaction.
+      const real = prisma.$transaction.bind(prisma)
+      const spy = vi.spyOn(prisma, '$transaction')
+      spy.mockImplementation(((fn: (tx: unknown) => Promise<unknown>) =>
+        real(async tx => {
+          let recorded = false
+          return fn({
+            $queryRaw: tx.$queryRaw.bind(tx),
+            withdrawLinkAttempt: {
+              findFirst: tx.withdrawLinkAttempt.findFirst,
+              updateMany: async (args: never) => {
+                recorded = true
+                return tx.withdrawLinkAttempt.updateMany(args)
+              }
+            },
+            withdrawLink: {
+              findUnique: tx.withdrawLink.findUnique,
+              updateMany: async (args: never) => {
+                if (recorded) throw new Error('connection lost')
+                return tx.withdrawLink.updateMany(args)
+              }
+            }
+          })
+        })) as never)
+      const proof = { preimage: first.inv.preimage }
+      await expect(lifecycle.markPaid(first.claim, proof)).rejects.toThrow(
+        'connection lost'
+      )
+      spy.mockRestore()
+
+      expect(
+        await prisma.withdrawLinkAttempt.findUniqueOrThrow({
+          where: { paymentHash: first.inv.paymentHash }
+        })
+      ).toMatchObject({ preimage: null })
+      expect(reportError).not.toHaveBeenCalled()
+
+      await lifecycle.markPaid(first.claim, proof)
+      expect(reportError).toHaveBeenCalledWith(
+        'withdraw_link.paid_after_reclaim',
+        'withdraw-link'
+      )
+    })
+
+    it('settles a link whose second claim is released while the first proof lands', async () => {
+      const link = await newLink()
+      const first = await claimInFlight(link.id)
+      await lifecycle.releaseClaim(first.claim, 'PAYMENT_FAILED')
+      const second = await claimInFlight(link.id)
+
+      // Hold the link's row until the release is waiting for it, and only
+      // then let the proof in: the release started before the proof existed.
+      const waiting = async () => {
+        const [{ n }] = await prisma.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        return Number(n)
+      }
+      let release!: Promise<boolean>
+      let proof!: Promise<boolean>
+      await prisma.$transaction(
+        async tx => {
+          await tx.$queryRaw`SELECT 1 FROM "WithdrawLink" WHERE id = ${link.id} FOR UPDATE`
+          release = lifecycle.releaseClaim(second.claim, 'PAYMENT_FAILED')
+          await vi.waitFor(async () => expect(await waiting()).toBe(1))
+          proof = lifecycle.markPaid(first.claim, {
+            preimage: first.inv.preimage
+          })
+          // It waits too, or (without the lock) is done already.
+          await Promise.race([
+            proof,
+            vi.waitFor(async () => expect(await waiting()).toBe(2))
+          ])
+        },
+        { timeout: 10_000 }
+      )
+      await Promise.all([release, proof])
+
+      expect(
+        await prisma.withdrawLink.findUniqueOrThrow({ where: { id: link.id } })
+      ).toMatchObject({
+        status: 'PAID',
+        paymentHash: first.inv.paymentHash,
+        preimage: first.inv.preimage
+      })
     })
 
     it('never frees a link again once an earlier claim is known to be paid', async () => {

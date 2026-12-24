@@ -1105,7 +1105,12 @@ describe('POST /api/webhooks/nwc — withdraw links', () => {
   /** The ledger row of the claim: link-1, attempt 2, dispatched by wallet-1. */
   const ledgerRow = {
     attempt: 2,
-    link: { id: 'link-1', userId: 'user-1', walletId: 'wallet-1' }
+    link: {
+      id: 'link-1',
+      userId: 'user-1',
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH
+    }
   }
 
   it('settles the claim in flight for that exact attempt', async () => {
@@ -1208,7 +1213,12 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
   /** The ledger row of the claim: link-1, attempt 2, dispatched by wallet-1. */
   const ledgerRow = {
     attempt: 2,
-    link: { id: 'link-1', userId: 'user-1', walletId: 'wallet-1' }
+    link: {
+      id: 'link-1',
+      userId: 'user-1',
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH
+    }
   }
   const cardAttempt = {
     id: 'attempt-1',
@@ -1520,6 +1530,33 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     // The claim took the event: the card payment is left for its own proof.
     expect(prismaMock.cardPaymentAttempt.updateMany).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['UNKNOWN', 'the card'],
+    ['SUCCEEDED', 'the card'],
+    ['REJECTED', 'the link']
+  ])(
+    'gives the proof of an invoice a link let go of and a card then tried (%s) to %s',
+    async (status, owner) => {
+      vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue({
+        ...ledgerRow,
+        link: { ...ledgerRow.link, paymentHash: null }
+      } as never)
+      vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+        ...cardAttempt,
+        status
+      } as never)
+      vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
+        count: 1
+      })
+
+      await assertResponse(await POST(signedRequest(sent)), 200)
+
+      expect(
+        vi.mocked(prismaMock.withdrawLink.updateMany).mock.calls.length > 0
+      ).toBe(owner === 'the link')
+    }
+  )
 
   it('answers the listener before it stamps lastListenerSeenAt, and survives the stamp failing', async () => {
     let stamp: (() => Promise<void>) | undefined
