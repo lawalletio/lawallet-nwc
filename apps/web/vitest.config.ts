@@ -1,10 +1,15 @@
 import { defineConfig } from 'vitest/config'
 import path from 'path'
 
-// Floors sit at least half a point under the measurement, so a small
-// unrelated change does not turn CI red, and never move down.
-const ratchet = (measured: number, floor: number) =>
-  Math.max(floor, Math.floor(measured - 0.5))
+// Raising the floors is opt-in: `COVERAGE_RATCHET=1 pnpm test:coverage`.
+// Vitest also rewrites them after a run narrowed with a file filter or
+// `--coverage.include`, where the numbers mean nothing, so it must not happen
+// on its own. Floors sit at least half a point under the measurement, so a
+// small unrelated change does not turn CI red, and never move down.
+const ratchet =
+  !!process.env.COVERAGE_RATCHET &&
+  ((measured: number, floor: number) =>
+    Math.max(floor, Math.floor(measured - 0.5)))
 
 export default defineConfig({
   test: {
@@ -37,9 +42,9 @@ export default defineConfig({
         'lib/client/i18n/{en,es}/**',
         'plugins/_template/**'
       ],
-      // A ratchet, not a target. A full `pnpm test:coverage` rewrites these
-      // numbers when coverage goes up, and that edit gets committed. Nothing
-      // lowers them.
+      // A ratchet, not a target. A full `COVERAGE_RATCHET=1 pnpm
+      // test:coverage` rewrites these numbers when coverage has gone up, and
+      // that edit gets committed. Nothing lowers them.
       thresholds: {
         autoUpdate: ratchet,
         statements: 59,
