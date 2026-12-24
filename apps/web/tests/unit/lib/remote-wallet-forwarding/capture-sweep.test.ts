@@ -107,27 +107,31 @@ describe('sweepMissedPayments', () => {
     )
   })
 
-  it.each([
+  describe.each([
     ['the listener', true],
     ['the direct relay', false]
-  ])(
-    'recovers nothing, and still advances the cursor, when %s answers without a transaction list',
-    async (_label, bridgeEnabled) => {
+  ])('when %s answers without a transaction list', (_label, bridgeEnabled) => {
+    beforeEach(() => {
       resolveListenerBridge.mockResolvedValue({ enabled: bridgeEnabled })
       listenerNwcRequest.mockResolvedValue({})
       getServerNwcClient.mockResolvedValue({
         listTransactions: vi.fn().mockResolvedValue({})
       })
+    })
 
+    it('recovers nothing', async () => {
       await expect(sweepMissedPayments()).resolves.toBe(0)
 
       expect(captureForwardingReceipt).not.toHaveBeenCalled()
-      expect(receiveAction.update).toHaveBeenCalledWith({
-        where: { id: 'action-1' },
-        data: { lastSweepAt: expect.any(Date) }
-      })
-    }
-  )
+    })
+
+    // The source reads a missing list as "no payments" and moves the cursor on.
+    it.fails('keeps its cursor, so the window is swept again', async () => {
+      await sweepMissedPayments()
+
+      expect(receiveAction.update).not.toHaveBeenCalled()
+    })
+  })
 
   it('does not go around a wallet that answered with an error, and keeps its cursor for the next sweep', async () => {
     listenerNwcRequest.mockRejectedValue(
