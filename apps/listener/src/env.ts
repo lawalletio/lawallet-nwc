@@ -43,6 +43,24 @@ const boolEnv = (fallback: boolean) =>
       .pipe(z.boolean())
   )
 
+/**
+ * LISTEN needs a session that stays on one backend. A transaction-mode pooler
+ * (Neon's `-pooler` endpoint, Supabase's pooler on 6543) accepts the LISTEN and
+ * then hands the backend to someone else, so NOTIFYs never arrive and nothing
+ * reports it. Supabase's session pooler (same host, 5432) is fine.
+ */
+export function isPoolerHost(databaseUrl: string): boolean {
+  try {
+    const { hostname, port } = new URL(databaseUrl)
+    return (
+      hostname.split('.')[0].endsWith('-pooler') ||
+      (hostname.endsWith('.pooler.supabase.com') && port === '6543')
+    )
+  } catch {
+    return false
+  }
+}
+
 /** Product lock: a reported wallet is retried every 6h, not every 60s. */
 const WALLET_ARCHIVE_RETRY_MS = 6 * 60 * 60 * 1000
 
@@ -64,7 +82,13 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1, 'DATABASE_URL is required')
-    .describe('Postgres connection URL — same database as apps/web'),
+    .refine(url => !isPoolerHost(url), {
+      message:
+        'DATABASE_URL points at a pooled endpoint (host ends in -pooler). The listener holds a LISTEN session, which a transaction pooler silently drops: use the direct (unpooled) host'
+    })
+    .describe(
+      'Postgres connection URL — same database as apps/web, on the direct (unpooled) host'
+    ),
 
   LISTENER_PORT: intEnv(4100).describe(
     'HTTP port for health, status, legacy proxy and idempotent payment APIs'
@@ -164,8 +188,19 @@ const envSchema = z.object({
     'Inline webhook delivery attempts before deferring to the sweep'
   ),
 
-  EVENT_RETENTION_DAYS: intEnv(30).describe(
-    'Days of processed events kept for dedup + the dashboard feed'
+  // Events older than (retention − 1 day) are refused before storage so a
+  // pruned row can never be re-accepted. At 1 day that margin is zero and every
+  // event is refused, so a smaller value is raised to 2 rather than rejected:
+  // an upgrade must not stop a running deployment over a tunable.
+  EVENT_RETENTION_DAYS: blankIsUnset(
+    z
+      .string()
+      .default('30')
+      .transform(val => parseInt(val, 10))
+      .pipe(z.number().int().min(1))
+      .transform(days => Math.max(days, 2))
+  ).describe(
+    'Days of processed events kept for dedup + the dashboard feed (minimum 2)'
   ),
 
   CATCHUP_ENABLED: boolEnv(true).describe(

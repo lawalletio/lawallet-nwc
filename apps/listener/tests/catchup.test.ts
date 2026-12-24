@@ -279,6 +279,31 @@ describe('CatchupRunner.runForWallet', () => {
     expect(listTransactions).toHaveBeenCalledTimes(2)
   })
 
+  it('does NOT advance the cursor when the page cap ends the scan early', async () => {
+    vi.mocked(getCursor).mockResolvedValue(
+      new Date(Date.now() - 60 * 60 * 1000)
+    )
+    // A full page every time: the wallet always has more to give.
+    const listTransactions = vi.fn(async ({ offset }: { offset: number }) => ({
+      transactions: Array.from({ length: 50 }, (_, i) =>
+        settledTx(`${offset + i}`.padStart(64, 'a'))
+      ),
+      total_count: 5000
+    }))
+    const { runner, metrics, process } = makeRunner()
+
+    await runner.runForWallet(wallet, fakeClient({ listTransactions }))
+
+    expect(listTransactions).toHaveBeenCalledTimes(20)
+    // What was read is still delivered...
+    expect(process).toHaveBeenCalledTimes(1000)
+    expect(metrics.eventsRecovered).toBe(1000)
+    expect(metrics.catchupErrors).toBe(0)
+    // ...but the unread tail of the window must stay inside the next one.
+    expect(advanceCursor).not.toHaveBeenCalled()
+    expect(runner.getLastCatchupAt(wallet.id)).toBeUndefined()
+  })
+
   it('does NOT advance the cursor when the wallet path fails hard', async () => {
     vi.mocked(getCursor).mockResolvedValue(
       new Date(Date.now() - 60 * 60 * 1000)

@@ -112,6 +112,46 @@ describe('listener env', () => {
     expect(env.WALLET_ARCHIVE_RETRY_MS).toBe(3600000)
   })
 
+  it('refuses a pooled database endpoint, where LISTEN is silently dropped', () => {
+    bareEnvironment({
+      DATABASE_URL:
+        'postgresql://u:pw@ep-cool-name-123456-pooler.us-east-1.aws.neon.tech/db'
+    })
+
+    expect(() => getEnv()).toThrow(/pooled endpoint/)
+  })
+
+  it('accepts the direct endpoint of the same database', () => {
+    bareEnvironment({
+      DATABASE_URL:
+        'postgresql://u:pw@ep-cool-name-123456.us-east-1.aws.neon.tech/db'
+    })
+
+    expect(() => getEnv()).not.toThrow()
+  })
+
+  it('tells a transaction pooler from a session pooler on the same host', () => {
+    const host = 'aws-0-us-east-1.pooler.supabase.com'
+    bareEnvironment({ DATABASE_URL: `postgresql://u:pw@${host}:6543/postgres` })
+    expect(() => getEnv()).toThrow(/pooled endpoint/)
+
+    resetEnv()
+    bareEnvironment({ DATABASE_URL: `postgresql://u:pw@${host}:5432/postgres` })
+    expect(() => getEnv()).not.toThrow()
+  })
+
+  it('raises a retention below two days instead of refusing every event', () => {
+    bareEnvironment({ EVENT_RETENTION_DAYS: '1' })
+
+    expect(getEnv().EVENT_RETENTION_DAYS).toBe(2)
+  })
+
+  it('keeps a retention of two days or more as set', () => {
+    bareEnvironment({ EVENT_RETENTION_DAYS: '7' })
+
+    expect(getEnv().EVENT_RETENTION_DAYS).toBe(7)
+  })
+
   it('still rejects a nonsense override rather than silently defaulting', () => {
     bareEnvironment({ WALLET_ARCHIVE_IDLE_HOURS: 'soon' })
 

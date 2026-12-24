@@ -236,8 +236,13 @@ the store, the `/status` feed and the webhook payload. Rules:
 - Window: `from = max(cursor − CATCHUP_OVERLAP_SECONDS, now −
 CATCHUP_MAX_WINDOW_HOURS)`, `until = now` (after the live subscription is
   re-established, so the overlap is dedup-covered).
-- The cursor only advances after a successful run — failures retry the same
-  window next time. Live events also advance it (`GREATEST`, never backward).
+- The cursor only advances after a run that covered its whole window —
+  failures retry the same window next time. Nothing else moves it: a live
+  event says nothing about the events before it, so letting it advance the
+  cursor would put an event the relay dropped out of reach of every later run.
+- A window with more settled transactions than one run pages through (20 pages
+  of 50) does not advance the cursor either. What was read is delivered, and
+  the next run covers the same window again until it fits.
 
 ## Auto-archival (dead and idle wallets)
 
@@ -356,8 +361,8 @@ Disable the whole feature per deployment with
 
 | Endpoint                          | Auth   | Description                                                                                                                               |
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                     | none   | Liveness (+ informational `db` flag)                                                                                                      |
-| `GET /ready`                      | none   | Readiness, `nwc_payments_v1` capability, and ready/not-ready wallet counts                                                                |
+| `GET /health`                     | none   | `200` while the service can do its job, `503` once Postgres has gone unanswered for 45s or no full reconcile has run for 3 intervals      |
+| `GET /ready`                      | none   | Readiness, `nwc_payments_v1` capability, and ready/not-ready wallet counts. `503` under the same conditions as `/health`                  |
 | `GET /status`                     | Bearer | Relays, connections, counters, recent events. **Never 5xx** — each part degrades independently and a failed part is named in `degraded[]` |
 | `POST /v1/nwc/payments`           | Bearer | Start or join an idempotent wallet-ID-routed card payment                                                                                 |
 | `GET /v1/nwc/payments/:requestId` | Bearer | Read/reconcile a durable payment outcome without publishing                                                                               |
@@ -390,8 +395,16 @@ probes:
 }
 ```
 
+Both endpoints answer `503` (`status: "unhealthy"` / `"not_ready"`) when the
+service is cut off from its database or its reconcile loop has stopped:
+Postgres unanswered for 45 seconds, or no full reconcile for three
+`RECONCILE_INTERVAL_MS` (15 minutes by default). `/health` also returns `db`
+(this probe's result) and `reconcileAgeSeconds`. A single slow probe does not
+flip the answer. Web reads a non-2xx `/ready` as "pay direct".
+
 The HTTP server starts only after database/schema bootstrap and the initial
-wallet reconcile. An individual wallet can still be negotiating or errored;
+wallet reconcile, so a slow start shows up as a refused connection, never as a
+`503`. An individual wallet can still be negotiating or errored;
 that is reflected in the counts and does not make the optional service itself
 unready.
 
@@ -518,10 +531,19 @@ Delivery: up to `WEBHOOK_MAX_ATTEMPTS` (default 5) inline attempts with
 backoff (1s→2min); 2xx = delivered, 4xx≠429 = failed-for-now, 5xx/429/network
 = retry. **Payment webhooks are never dropped.** Anything not delivered inline
 is persisted `failed` with a `webhook_next_attempt_at` gate and picked up by a
-sweep every 5 minutes — one attempt per event per sweep, with exponential
+sweep every 5 minutes — one attempt per event per round, with exponential
 backoff (2min→1h cap) per event. There is **no attempt cap**: a payment
 webhook keeps retrying until apps/web accepts it, so an arbitrarily long web
 outage heals with zero data loss and no DLQ.
+
+The backoff only paces retries against a web app that is down. The first 2xx
+of a sweep lifts it for the whole backlog, and the sweep keeps taking rounds
+(50 events, 8 at a time) until nothing is left or a whole round is refused. A
+backlog that is entirely backed off is probed with its oldest event on every
+sweep, so recovery starts within five minutes of web coming back.
+
+At most 32 inline deliveries run at once. Events past that (a catch-up burst)
+stay `pending` and are delivered by the sweep.
 
 Observability: `/status` `counters.webhooksPending` is a live gauge of
 currently-undelivered webhooks (0 = fully caught up). When the oldest
@@ -557,7 +579,7 @@ Upgrading into a release that adds one never means editing a deployment —
 | `RELAY_MAX_SUBS_PER_SOCKET`     | REQs per shared relay socket before another socket to that relay is opened                     | `100`                                |
 | `CONNECT_STAGGER_MS`            | Minimum gap between wallet connect starts (0 disables)                                         | `200`                                |
 | `WEBHOOK_MAX_ATTEMPTS`          | Inline delivery attempts                                                                       | `5`                                  |
-| `EVENT_RETENTION_DAYS`          | Dedup/feed retention                                                                           | `30`                                 |
+| `EVENT_RETENTION_DAYS`          | Dedup/feed retention (values below 2 are raised to 2)                                          | `30`                                 |
 | `CATCHUP_ENABLED`               | Missed-event recovery on/off                                                                   | `true`                               |
 | `CATCHUP_MAX_WINDOW_HOURS`      | Furthest back a catch-up looks                                                                 | `24`                                 |
 | `CATCHUP_OVERLAP_SECONDS`       | Overlap subtracted from the cursor                                                             | `300`                                |
@@ -640,7 +662,9 @@ Three constraints bite on managed platforms:
   mode poolers (PgBouncer, Neon's `-pooler` host, Supabase's `:6543`) silently
   drop `LISTEN/NOTIFY`. Use the unpooled host — Neon exposes it as
   `DATABASE_URL_UNPOOLED`. Symptom: wallets only reconcile on the 5-minute
-  `RECONCILE_INTERVAL_MS` safety net instead of instantly.
+  `RECONCILE_INTERVAL_MS` safety net instead of instantly. The listener
+  refuses to boot on a host it can recognise as pooled (a Neon `-pooler` host,
+  Supabase's `pooler.supabase.com:6543`).
 - **On Vercel, add the shared secrets with `--no-sensitive`.** `vercel env add`
   defaults Production variables to sensitive/write-only: `vercel env pull`
   returns them empty and the value is unrecoverable. `NWC_VAULT_SECRET` added

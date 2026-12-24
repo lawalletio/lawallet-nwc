@@ -800,11 +800,12 @@ export async function lastEventAtByWallet(
  * Rows the sweep should re-attempt: not yet delivered, older than
  * `olderThanMs` (must exceed the inline retry loop's worst-case duration so
  * sweep and `dispatch()` don't race on fresh events), and not gated by
- * `webhook_next_attempt_at`.
+ * `webhook_next_attempt_at` — unless `ignoreBackoff` asks for the oldest ones
+ * regardless, which is how the sweep probes a backlog that is all backed off.
  */
 export async function undeliveredEvents(
   pool: pg.Pool,
-  opts: { olderThanMs: number; limit: number }
+  opts: { olderThanMs: number; limit: number; ignoreBackoff?: boolean }
 ): Promise<StoredEvent[]> {
   // No attempt cap: an undelivered event is retried for as long as it takes
   // (the per-event `webhook_next_attempt_at` backoff paces it). A payment
@@ -814,12 +815,27 @@ export async function undeliveredEvents(
        FROM listener.processed_events e
       WHERE e.webhook_status <> 'delivered'
         AND e.received_at < now() - ($1::bigint * interval '1 millisecond')
-        AND (e.webhook_next_attempt_at IS NULL OR e.webhook_next_attempt_at <= now())
+        AND ($3::boolean OR e.webhook_next_attempt_at IS NULL OR e.webhook_next_attempt_at <= now())
       ORDER BY e.received_at ASC
       LIMIT $2`,
-    [opts.olderThanMs, opts.limit]
+    [opts.olderThanMs, opts.limit, opts.ignoreBackoff ?? false]
   )
   return rows.map(toStored)
+}
+
+/**
+ * Makes every undelivered event due now. The backoff paces retries against a
+ * web app that is down; once it has answered 2xx there is nothing left to wait
+ * for. Returns how many events were released.
+ */
+export async function clearWebhookBackoff(pool: pg.Pool): Promise<number> {
+  const result = await pool.query(
+    `UPDATE listener.processed_events
+        SET webhook_next_attempt_at = NULL
+      WHERE webhook_status <> 'delivered'
+        AND webhook_next_attempt_at > now()`
+  )
+  return result.rowCount ?? 0
 }
 
 /**

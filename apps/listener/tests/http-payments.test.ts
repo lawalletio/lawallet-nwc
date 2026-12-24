@@ -18,7 +18,8 @@ const requestId = 'a'.repeat(64)
 const env = {
   LISTENER_AUTH_SECRET: LEGACY_SECRET,
   LISTENER_REQUEST_AUTH_SECRET: REQUEST_SECRET,
-  NWC_REQUEST_TIMEOUT_MS: 30000
+  NWC_REQUEST_TIMEOUT_MS: 30000,
+  RECONCILE_INTERVAL_MS: 300000
 } as ListenerEnv
 
 function freshMetrics(): Metrics {
@@ -57,6 +58,7 @@ describe('idempotent payment HTTP API', () => {
       statusDbTimeoutMs?: number
       nwcRequest?: ReturnType<typeof vi.fn>
       onInvoiceMinted?: () => void
+      lastReconcileAt?: () => Date
     } = {}
   ) {
     const server = createHttpServer({
@@ -80,7 +82,8 @@ describe('idempotent payment HTTP API', () => {
         'submit' | 'status'
       >,
       healthDbTimeoutMs: options.healthDbTimeoutMs,
-      statusDbTimeoutMs: options.statusDbTimeoutMs
+      statusDbTimeoutMs: options.statusDbTimeoutMs,
+      lastReconcileAt: options.lastReconcileAt
     })
     servers.push(server)
     return new Promise<string>((resolve, reject) => {
@@ -178,7 +181,7 @@ describe('idempotent payment HTTP API', () => {
     })
   })
 
-  it('keeps health responsive when the database probe stalls', async () => {
+  it('keeps health responsive, and still healthy, when one database probe stalls', async () => {
     const origin = await start(payments, {
       pgPool: {
         query: vi.fn(() => new Promise(() => undefined))
@@ -188,8 +191,78 @@ describe('idempotent payment HTTP API', () => {
 
     const response = await fetch(`${origin}/health`)
 
+    // A single slow probe is a blip, not an outage.
     expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toEqual({ status: 'ok', db: false })
+    await expect(response.json()).resolves.toEqual({
+      status: 'ok',
+      db: false,
+      reconcileAgeSeconds: null
+    })
+  })
+
+  describe('with the clock moving', () => {
+    beforeEach(() => {
+      // Only Date: the HTTP round-trip still needs real timers.
+      vi.useFakeTimers({ toFake: ['Date'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('answers 503 once the database has gone unanswered for too long', async () => {
+      const query = vi.fn().mockRejectedValue(new Error('connection refused'))
+      const origin = await start(payments, {
+        pgPool: { query } as unknown as pg.Pool
+      })
+
+      expect((await fetch(`${origin}/health`)).status).toBe(200)
+
+      vi.setSystemTime(Date.now() + 60_000)
+      const health = await fetch(`${origin}/health`)
+      expect(health.status).toBe(503)
+      await expect(health.json()).resolves.toMatchObject({
+        status: 'unhealthy',
+        db: false
+      })
+
+      const ready = await fetch(`${origin}/ready`)
+      expect(ready.status).toBe(503)
+      await expect(ready.json()).resolves.toMatchObject({
+        status: 'not_ready',
+        capabilities: ['nwc_payments_v1']
+      })
+
+      // The first answer from the database clears it.
+      query.mockResolvedValue({ rows: [], rowCount: 1 })
+      expect((await fetch(`${origin}/health`)).status).toBe(200)
+      expect((await fetch(`${origin}/ready`)).status).toBe(200)
+    })
+
+    it('answers 503 when the pool has not been reconciled for three intervals', async () => {
+      const reconciledAt = new Date()
+      const origin = await start(payments, {
+        lastReconcileAt: () => reconciledAt
+      })
+
+      vi.setSystemTime(Date.now() + 2 * env.RECONCILE_INTERVAL_MS)
+      const fresh = await fetch(`${origin}/health`)
+      expect(fresh.status).toBe(200)
+      await expect(fresh.json()).resolves.toEqual({
+        status: 'ok',
+        db: true,
+        reconcileAgeSeconds: 600
+      })
+
+      vi.setSystemTime(Date.now() + env.RECONCILE_INTERVAL_MS)
+      const stale = await fetch(`${origin}/health`)
+      expect(stale.status).toBe(503)
+      await expect(stale.json()).resolves.toEqual({
+        status: 'unhealthy',
+        db: true,
+        reconcileAgeSeconds: 900
+      })
+      expect((await fetch(`${origin}/ready`)).status).toBe(503)
+    })
   })
 
   it('degrades status instead of hanging when its event query stalls', async () => {
