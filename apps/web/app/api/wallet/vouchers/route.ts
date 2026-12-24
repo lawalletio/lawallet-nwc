@@ -37,7 +37,9 @@ export const GET = withErrorHandling(async (request: Request) => {
     // `id` breaks ties so a page boundary never repeats or skips a row.
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     ...(limit ? { take: limit + 1 } : {}),
-    ...(limit && cursor ? { cursor: { id: cursor, userId: account.id }, skip: 1 } : {})
+    ...(limit && cursor
+      ? { cursor: { id: cursor, userId: account.id }, skip: 1 }
+      : {})
   })
   if (!limit) return NextResponse.json(rows.map(toVoucherDto))
 
