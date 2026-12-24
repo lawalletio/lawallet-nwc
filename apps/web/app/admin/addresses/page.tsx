@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { ProtocolChips } from '@/components/wallet/shared/protocol-chips'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -137,7 +138,7 @@ export default function AdminAddressesPage() {
     isAdmin
   )
   const data = adminView ? all.data?.items : mine.data
-  const { loading, refetch } = adminView ? all : mine
+  const { loading, error, refetch } = adminView ? all : mine
 
   function handleSearch(value: string) {
     setSearch(value)
@@ -307,6 +308,7 @@ export default function AdminAddressesPage() {
               <Input
                 placeholder="Search by address or pubkey..."
                 aria-label="Search addresses"
+                maxLength={200}
                 value={search}
                 onChange={e => handleSearch(e.target.value)}
                 className="pl-11"
@@ -336,6 +338,16 @@ export default function AdminAddressesPage() {
                       className="py-16 text-center"
                     >
                       <Spinner size={24} className="mx-auto" />
+                    </TableCell>
+                  </TableRow>
+                ) : error ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={adminView ? 5 : 4} className="p-4">
+                      <EndpointError
+                        error={error}
+                        label="Couldn’t load the addresses"
+                        onRetry={refetch}
+                      />
                     </TableCell>
                   </TableRow>
                 ) : !displayedAddresses || displayedAddresses.length === 0 ? (
