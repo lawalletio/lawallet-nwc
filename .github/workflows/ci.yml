@@ -84,6 +84,50 @@ jobs:
           path: apps/web/coverage/
           retention-days: 30
 
+  # tests/database/*.postgres.test.ts skip themselves unless these URLs name a
+  # database ending in _test, so the Test job above never runs them. They are
+  # the only tests that race real transactions (double spends, claim gates).
+  test-postgres:
+    name: Test (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: lawallet_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/lawallet_test
+      CARD_PAYMENT_TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/lawallet_test
+      NWC_VAULT_TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/lawallet_test
+      # Non-sensitive CI values, like the build job's JWT_SECRET.
+      NWC_VAULT_SECRET: ci-nwc-vault-secret-minimum-32-characters
+      JWT_SECRET: ci-build-secret-minimum-32-characters-long
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lawallet-nwc/web exec prisma migrate deploy
+      # One file at a time: the files share this database, and two of them
+      # rewrite the singleton proxy config row.
+      - run: pnpm --filter @lawallet-nwc/web exec vitest run tests/database --no-file-parallelism --reporter=default --reporter=json --outputFile.json=postgres-tier.json
+      # A skipped test is how this tier went unrun: a renamed variable must
+      # fail the job, not turn it green with nothing executed.
+      - name: Fail if any test was skipped
+        run: jq -e '.numTotalTests > 0 and .numPendingTests == 0 and .numTodoTests == 0' apps/web/postgres-tier.json
+
   docs:
     name: Docs Drift
     runs-on: ubuntu-latest
