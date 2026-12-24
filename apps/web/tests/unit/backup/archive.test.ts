@@ -87,6 +87,9 @@ describe('backup archive (parseBackupFile)', () => {
         updatedAt: USER.createdAt
       }
     ])
+    ;(
+      prismaMock.proxyServiceConfig.findMany as ReturnType<typeof vi.fn>
+    ).mockResolvedValue([])
     const { buffer } = await buildBackup(['settings'], options, undefined)
     const parsed = await parseBackupFile(toFile(buffer))
     expect(parsed.manifest.schemaVersion).toBe(BACKUP_SCHEMA_VERSION)

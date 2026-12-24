@@ -938,6 +938,7 @@ export const backupTableName = z.enum([
   'invoices',
   'activityLogs',
   'settings',
+  'proxyServiceConfig',
   'nostrProfileCache',
   'nostrProfileImageCache',
   'pluginRecords'
@@ -951,7 +952,7 @@ export type BackupTableName = z.infer<typeof backupTableName>
  */
 export const backupCategoryEnum = z.enum([
   'core', // users, cardDesigns, ntag424s, remoteWallets, lightningAddresses, cards, cardActivationTokens
-  'settings',
+  'settings', // settings, proxyServiceConfig
   'plugins',
   'activityLogs',
   'invoices',

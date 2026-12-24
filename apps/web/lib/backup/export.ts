@@ -16,6 +16,7 @@ import {
 } from '@/lib/backup/serialize'
 import { encryptArchive } from '@/lib/backup/crypto'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
+import { decryptProxySecret } from '@/lib/proxy/vault'
 import { InternalServerError } from '@/types/server/errors'
 import packageJson from '../../package.json'
 
@@ -70,6 +71,33 @@ async function gatherTable(
           // encrypted); restore encrypts this field under the destination key.
           config: decryptRemoteWalletConfig(row.id, row.type, row.config),
           nwcConfigEncryptedAt: null
+        }
+      }),
+      truncated: false
+    }
+  }
+  if (table === 'proxyServiceConfig') {
+    return {
+      rows: rows.map(raw => {
+        const row = raw as {
+          id: string
+          nwcCiphertext: Uint8Array | null
+          receiptNsecCiphertext: Uint8Array | null
+        }
+        return {
+          ...(raw as Record<string, unknown>),
+          // Same reason as the wallets above: the archive must open under
+          // another installation's vault key. Restore seals both again.
+          nwcCiphertext:
+            row.nwcCiphertext &&
+            decryptProxySecret(row.nwcCiphertext, row.id, 'nwc'),
+          receiptNsecCiphertext:
+            row.receiptNsecCiphertext &&
+            decryptProxySecret(
+              row.receiptNsecCiphertext,
+              row.id,
+              'receipt-nsec'
+            )
         }
       }),
       truncated: false

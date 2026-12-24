@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { backupDb, parsedBackup, row } from '@/tests/helpers/backup-db'
 
 // What these tests protect: a restore must never half-apply, overwrite a live
@@ -25,6 +25,7 @@ vi.mock('@/lib/settings', async importOriginal => ({
 import { applyBackup } from '@/lib/backup/import'
 import { invalidateHotSettingsCache } from '@/lib/settings'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
+import { decryptProxySecret } from '@/lib/proxy/vault'
 import {
   backupImportRequestSchema,
   type BackupImportRequest
@@ -613,19 +614,35 @@ describe('applyBackup replace', () => {
     expect(db.writesOutsideTx()).toBe(0)
   })
 
-  it('does not insert a row whose required parent the archive does not restore', async () => {
+  it('refuses, before deleting anything, an archive with a row whose required parent it does not restore', async () => {
     const db = backupDb({ cardDesigns: [row.cardDesign('old-design')] })
 
+    await expect(
+      applyBackup(
+        parsedBackup(['core'], {
+          cardDesigns: [],
+          cards: [row.card('c1', 'old-design')]
+        }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('parent is neither in it nor here: cards.designId (1)')
+
+    expect(db.rows.cardDesigns.map(r => r.id)).toEqual(['old-design'])
+    expect(db.writes).toEqual([])
+    expect(db.transactions).toBe(0)
+  })
+
+  it('accepts a row whose required parent lives in a table the archive leaves alone', async () => {
+    const db = backupDb({ cardDesigns: [row.cardDesign('live-design')] })
+
     const result = await applyBackup(
-      parsedBackup(['core'], {
-        cardDesigns: [],
-        cards: [row.card('c1', 'old-design')]
-      }),
+      parsedBackup(['core'], { cards: [row.card('c1', 'live-design')] }),
       options({ mode: 'replace' })
     )
 
-    expect(db.rows.cards).toEqual([])
-    expect(result.tables.cards).toMatchObject({ imported: 0, skipped: 1 })
+    expect(db.rows.cards.map(r => r.id)).toEqual(['c1'])
+    expect(db.rows.cardDesigns).toHaveLength(1)
+    expect(result.hadErrors).toBe(false)
   })
 
   it('keeps an invoice linked to a user that exists here and detaches one whose user does not', async () => {
@@ -648,36 +665,194 @@ describe('applyBackup replace', () => {
     expect(db.rows.users).toHaveLength(1)
   })
 
-  // Suspicious, see the report: the live rows are gone although part of the
-  // archive could not be read.
-  it('replaces the table even when some archive rows are invalid: those rows are lost and reported as failed', async () => {
-    const db = backupDb({
-      settings: [
-        row.setting('domain', 'live.test'),
-        row.setting('title', 'Live')
-      ]
-    })
+  it('refuses to replace when an archive row is invalid: the live rows stay', async () => {
+    const live = [
+      row.setting('domain', 'live.test'),
+      row.setting('title', 'Live')
+    ]
+    const db = backupDb({ settings: live })
 
-    const result = await applyBackup(
-      parsedBackup(['settings'], {
-        settings: [
-          row.setting('domain', 'backup.test'),
-          { ...row.setting('title', 'Backup'), value: null }
-        ]
+    await expect(
+      applyBackup(
+        parsedBackup(['settings'], {
+          settings: [
+            row.setting('domain', 'backup.test'),
+            { ...row.setting('title', 'Backup'), value: null }
+          ]
+        }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('rows that are not valid: settings (1)')
+
+    expect(db.rows.settings).toEqual(live)
+    expect(db.writes).toEqual([])
+  })
+})
+
+describe('applyBackup replace — what it refuses to destroy', () => {
+  const count = (model: 'proxyPayment' | 'passkeyCredential' | 'voucher') =>
+    vi.mocked(prismaMock[model].count) as unknown as ReturnType<typeof vi.fn>
+  /** `unsettled` answers the status-filtered count, `all` the plain one. */
+  const proxyPayments = (unsettled: number, all: number) =>
+    count('proxyPayment').mockImplementation(
+      async (args?: { where?: unknown }) => (args?.where ? unsettled : all)
+    )
+
+  it('refuses to replace invoices while proxy payments are unsettled, and says how many', async () => {
+    const db = backupDb({ invoices: [row.invoice('live')] })
+    proxyPayments(3, 5)
+
+    await expect(
+      applyBackup(
+        parsedBackup(['invoices'], { invoices: [row.invoice('i1')] }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('3 LUD-16 proxy payment(s) are not settled yet')
+
+    expect(count('proxyPayment')).toHaveBeenCalledWith({
+      where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
+    })
+    expect(db.rows.invoices.map(r => r.id)).toEqual(['live'])
+    expect(db.writes).toEqual([])
+  })
+
+  it('refuses to replace the proxy configuration while proxy payments are unsettled', async () => {
+    const db = backupDb({ proxyServiceConfig: [row.proxyConfig()] })
+    proxyPayments(1, 1)
+
+    await expect(
+      applyBackup(
+        parsedBackup(['settings'], { settings: [], proxyServiceConfig: [] }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('1 LUD-16 proxy payment(s) are not settled yet')
+
+    expect(db.rows.proxyServiceConfig).toHaveLength(1)
+  })
+
+  it('refuses to replace invoices when settled proxy payments would be deleted with them', async () => {
+    const db = backupDb({ invoices: [row.invoice('live')] })
+    proxyPayments(0, 4)
+
+    await expect(
+      applyBackup(
+        parsedBackup(['invoices'], { invoices: [row.invoice('i1')] }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('data this backup does not carry: proxyPayment (4)')
+
+    expect(db.rows.invoices.map(r => r.id)).toEqual(['live'])
+  })
+
+  it('refuses to replace users while their passkeys or vouchers would be deleted with them, naming each table', async () => {
+    const db = backupDb({ users: [row.user('live')] })
+    count('passkeyCredential').mockResolvedValue(2)
+    count('voucher').mockResolvedValue(1)
+
+    await expect(
+      applyBackup(
+        parsedBackup(['core'], { users: [row.user('u1')] }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow(
+      'data this backup does not carry: passkeyCredential (2), voucher (1). Restore in merge mode instead.'
+    )
+
+    expect(db.rows.users.map(r => r.id)).toEqual(['live'])
+    expect(db.writes).toEqual([])
+    expect(db.transactions).toBe(0)
+  })
+
+  it('refuses a partial archive that would empty, by cascade, a backup table it does not carry', async () => {
+    backupDb({ users: [row.user('live')] })
+    vi.mocked(prismaMock.lightningAddress.count).mockResolvedValue(7)
+
+    await expect(
+      applyBackup(
+        parsedBackup(['core'], { users: [row.user('u1')] }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('lightningAddress (7)')
+  })
+
+  it('lets a cascade through when the archive restores that table itself', async () => {
+    const db = backupDb({ users: [row.user('live')] })
+    vi.mocked(prismaMock.lightningAddress.count).mockResolvedValue(7)
+
+    await applyBackup(
+      parsedBackup(['core'], {
+        users: [row.user('u1')],
+        remoteWallets: [],
+        lightningAddresses: [row.lightningAddress('alice', 'u1')]
       }),
       options({ mode: 'replace' })
     )
 
-    expect(db.rows.settings.map(r => [r.name, r.value])).toEqual([
-      ['domain', 'backup.test']
-    ])
-    expect(result.tables.settings).toMatchObject({
-      deleted: 2,
-      imported: 1,
-      failed: 1,
-      notes: [{ id: 'row-1', reason: 'invalid-row' }]
+    expect(db.rows.users.map(r => r.id)).toEqual(['u1'])
+    expect(db.rows.lightningAddresses.map(r => r.username)).toEqual(['alice'])
+  })
+})
+
+describe('applyBackup merge — the proxy configuration', () => {
+  it('keeps the live configuration while proxy payments are unsettled, and says why', async () => {
+    const db = backupDb({
+      proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
     })
-    expect(result.hadErrors).toBe(true)
+    vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(2)
+
+    const result = await applyBackup(
+      parsedBackup(['settings'], {
+        proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })]
+      }),
+      options({}, { 'proxyServiceConfig:default': 'overwrite' })
+    )
+
+    expect(db.rows.proxyServiceConfig[0].feeBps).toBe(50)
+    expect(db.writes).toEqual([])
+    expect(result.tables.proxyServiceConfig).toMatchObject({
+      overwritten: 0,
+      skipped: 1,
+      notes: [
+        { id: 'proxyServiceConfig:default', reason: 'proxy-payments-unsettled' }
+      ]
+    })
+  })
+
+  it('overwrites it when asked and nothing is in flight, sealing the secrets under this vault key', async () => {
+    const db = backupDb({
+      proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
+    })
+    vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(0)
+
+    await applyBackup(
+      parsedBackup(['settings'], {
+        proxyServiceConfig: [
+          row.proxyConfig({
+            feeBps: 900,
+            nwcCiphertext:
+              'nostr+walletconnect://relay.test?secret=proxysecret',
+            receiptNsecCiphertext: 'a'.repeat(64)
+          })
+        ]
+      }),
+      options({}, { 'proxyServiceConfig:default': 'overwrite' })
+    )
+
+    const stored = db.rows.proxyServiceConfig[0]
+    expect(stored.feeBps).toBe(900)
+    expect(
+      Buffer.from(stored.nwcCiphertext as Uint8Array).toString()
+    ).not.toContain('proxysecret')
+    expect(
+      decryptProxySecret(stored.nwcCiphertext as Uint8Array, 'default', 'nwc')
+    ).toBe('nostr+walletconnect://relay.test?secret=proxysecret')
+    expect(
+      decryptProxySecret(
+        stored.receiptNsecCiphertext as Uint8Array,
+        'default',
+        'receipt-nsec'
+      )
+    ).toBe('a'.repeat(64))
   })
 })
 
@@ -749,24 +924,42 @@ describe('applyBackup — a write fails in the middle', () => {
     expect(result.hadErrors).toBe(true)
   })
 
-  // BUG: the table's transaction rolled back, so none of its rows were
-  // imported; the report should say imported 0 (as the atomic path does).
-  it.fails(
-    'non-atomic merge: reports no imported rows for the table that was rolled back',
-    async () => {
-      const db = backupDb(live())
-      db.tx.pluginRecord.create
-        .mockImplementationOnce(
-          db.tx.pluginRecord.create.getMockImplementation()!
-        )
-        .mockRejectedValueOnce(new Error('unique constraint violated'))
+  it('non-atomic merge: reports no imported rows for the table that was rolled back', async () => {
+    const db = backupDb(live())
+    db.tx.pluginRecord.create
+      .mockImplementationOnce(
+        db.tx.pluginRecord.create.getMockImplementation()!
+      )
+      .mockRejectedValueOnce(new Error('unique constraint violated'))
 
-      const result = await applyBackup(twoTables(), options({ atomic: false }))
+    const result = await applyBackup(twoTables(), options({ atomic: false }))
 
-      expect(db.rows.pluginRecords).toEqual([])
-      expect(result.tables.pluginRecords!.imported).toBe(0)
-    }
-  )
+    expect(db.rows.pluginRecords).toEqual([])
+    expect(result.tables.pluginRecords!.imported).toBe(0)
+  })
+
+  it('non-atomic merge: a row whose parent was in the table that rolled back is skipped, not inserted', async () => {
+    const db = backupDb()
+    db.tx.user.create
+      .mockImplementationOnce(db.tx.user.create.getMockImplementation()!)
+      .mockRejectedValueOnce(new Error('unique constraint violated'))
+
+    const result = await applyBackup(
+      parsedBackup(['core'], {
+        users: [row.user('u1'), row.user('u2')],
+        lightningAddresses: [row.lightningAddress('alice', 'u1')]
+      }),
+      options({ atomic: false })
+    )
+
+    expect(db.rows.users).toEqual([])
+    expect(db.rows.lightningAddresses).toEqual([])
+    expect(result.tables.lightningAddresses).toMatchObject({
+      imported: 0,
+      skipped: 1,
+      notes: [{ id: 'lightningAddresses:alice', reason: 'fk-target-missing' }]
+    })
+  })
 
   it('non-atomic replace still runs in one transaction: a failure leaves every live row in place', async () => {
     const db = backupDb(live())
@@ -784,48 +977,36 @@ describe('applyBackup — a write fails in the middle', () => {
     expect(result.hadErrors).toBe(true)
   })
 
-  // BUG: everything rolled back, yet the report keeps the counts staged inside
-  // the transaction; it should say deleted 0 / imported 0 for every table.
-  it.fails(
-    'non-atomic replace: reports nothing deleted or imported after its transaction rolled back',
-    async () => {
-      const db = backupDb(live())
-      db.tx.pluginRecord.create.mockRejectedValueOnce(new Error('disk full'))
+  it('non-atomic replace: reports nothing deleted or imported after its transaction rolled back', async () => {
+    const db = backupDb(live())
+    db.tx.pluginRecord.create.mockRejectedValueOnce(new Error('disk full'))
 
-      const result = await applyBackup(
-        twoTables(),
-        options({ mode: 'replace', atomic: false })
-      )
+    const result = await applyBackup(
+      twoTables(),
+      options({ mode: 'replace', atomic: false })
+    )
 
-      expect(db.rows.settings).toEqual(live().settings)
-      expect(result.tables.settings).toMatchObject({ deleted: 0, imported: 0 })
-    }
-  )
+    expect(db.rows.settings).toEqual(live().settings)
+    expect(result.tables.settings).toMatchObject({ deleted: 0, imported: 0 })
+  })
 
-  // BUG: a fresh insert nulls an optional link whose target is gone; an
-  // overwrite writes it as is, which Postgres rejects (FK), failing the restore.
-  it.fails(
-    'overwrite does not write a link to a wallet that is neither in the archive nor here',
-    async () => {
-      const db = backupDb({
-        users: [row.user('u1')],
-        lightningAddresses: [row.lightningAddress('bob', 'u1')]
-      })
+  it('overwrite does not write a link to a wallet that is neither in the archive nor here', async () => {
+    const db = backupDb({
+      users: [row.user('u1')],
+      lightningAddresses: [row.lightningAddress('bob', 'u1')]
+    })
 
-      await applyBackup(
-        parsedBackup(['core'], {
-          lightningAddresses: [
-            row.lightningAddress('bob', 'u1', { remoteWalletId: 'wallet-gone' })
-          ]
-        }),
-        options({}, { 'lightningAddresses:bob': 'overwrite' })
-      )
+    await applyBackup(
+      parsedBackup(['core'], {
+        lightningAddresses: [
+          row.lightningAddress('bob', 'u1', { remoteWalletId: 'wallet-gone' })
+        ]
+      }),
+      options({}, { 'lightningAddresses:bob': 'overwrite' })
+    )
 
-      expect(db.rows.lightningAddresses[0].remoteWalletId).not.toBe(
-        'wallet-gone'
-      )
-    }
-  )
+    expect(db.rows.lightningAddresses[0].remoteWalletId).not.toBe('wallet-gone')
+  })
 })
 
 describe('applyBackup merge — strategies that must not reach further than they say', () => {

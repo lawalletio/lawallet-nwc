@@ -14,6 +14,7 @@ import {
 } from '@/lib/validation/schemas'
 import {
   BACKUP_TABLE_ORDER,
+  CASCADE_CHILDREN,
   type TableDescriptor,
   TABLE_DESCRIPTORS,
   fieldsKey,
@@ -28,6 +29,8 @@ import {
 } from '@/lib/backup/classify'
 import type { ParsedBackup } from '@/lib/backup/archive'
 import { encryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
+import { encryptProxySecret } from '@/lib/proxy/vault'
+import { ConflictError, ValidationError } from '@/types/server/errors'
 
 const IMPORT_TX_TIMEOUT_MS = 60_000
 const IMPORT_TX_MAX_WAIT_MS = 10_000
@@ -282,6 +285,48 @@ export async function applyBackup(
     row.nwcConfigEncryptedAt = new Date()
   }
 
+  // The proxy's two secrets travel as plaintext too; seal them the same way.
+  for (const row of validByTable.proxyServiceConfig ?? []) {
+    const id = String(row.id)
+    if (row.nwcCiphertext)
+      row.nwcCiphertext = encryptProxySecret(
+        String(row.nwcCiphertext),
+        id,
+        'nwc'
+      )
+    if (row.receiptNsecCiphertext)
+      row.receiptNsecCiphertext = encryptProxySecret(
+        String(row.receiptNsecCiphertext),
+        id,
+        'receipt-nsec'
+      )
+  }
+
+  // Sats a payer already sent sit in the wallet the live proxy configuration
+  // names until they are forwarded. The settings route refuses to change that
+  // wallet meanwhile; a restore must not be the way around it.
+  const unsettled =
+    tablesInScope.includes('proxyServiceConfig') ||
+    (resolution.mode === 'replace' && tablesInScope.includes('invoices'))
+      ? await prisma.proxyPayment.count({
+          where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
+        })
+      : 0
+
+  if (resolution.mode === 'replace') {
+    await assertReplaceIsSafe(tablesInScope, validByTable, result, unsettled)
+  } else if (unsettled > 0 && validByTable.proxyServiceConfig?.length) {
+    const tableResult = result.tables.proxyServiceConfig!
+    for (const row of validByTable.proxyServiceConfig) {
+      tableResult.skipped++
+      tableResult.notes.push({
+        id: `proxyServiceConfig:${String(row.id)}`,
+        reason: 'proxy-payments-unsettled'
+      })
+    }
+    validByTable.proxyServiceConfig = []
+  }
+
   const state: MergeState = {
     renames: [],
     livePks: {},
@@ -339,6 +384,90 @@ export async function applyBackup(
 }
 
 // ── Replace mode ─────────────────────────────────────────────────────────────
+
+/**
+ * Everything that can make a replace lose data is checked here, before the
+ * first delete, and refuses the whole restore: replace is all or nothing.
+ *
+ * ponytail: the checks read the live database before the transaction opens, so
+ * a row written in between is not seen. Restore with the instance in
+ * maintenance mode; lock the tables inside the transaction if replace ever has
+ * to be safe on a busy instance.
+ */
+async function assertReplaceIsSafe(
+  tables: BackupTableName[],
+  validByTable: Partial<Record<BackupTableName, Row[]>>,
+  result: BackupImportResult,
+  unsettledProxyPayments: number
+) {
+  const refuse = 'Replace refused, nothing was changed:'
+
+  // 1. A row the archive cannot give back must not cost the live row its place.
+  const invalid = tables
+    .filter(t => result.tables[t]!.failed > 0)
+    .map(t => `${t} (${result.tables[t]!.failed})`)
+  if (invalid.length > 0) {
+    throw new ValidationError(
+      `${refuse} the backup holds rows that are not valid: ${invalid.join(', ')}.`
+    )
+  }
+
+  // 2. Every required parent is in the archive, or in a table replace leaves
+  //    alone. (An optional link to a missing row is cleared on insert.)
+  const orphans: string[] = []
+  for (const table of tables) {
+    const rows = validByTable[table] ?? []
+    for (const fk of TABLE_DESCRIPTORS[table].fks) {
+      if (!fk.required) continue
+      const target = TABLE_DESCRIPTORS[fk.target]
+      const wanted = new Set(rows.map(r => r[fk.field]).filter(v => v != null))
+      if (wanted.size === 0) continue
+      const pk = target.pk[0]
+      const present = new Set(
+        (tables.includes(fk.target)
+          ? (validByTable[fk.target] ?? [])
+          : ((await (prisma as unknown as DbClient)[target.model].findMany({
+              where: { [pk]: { in: [...wanted] } },
+              select: { [pk]: true }
+            })) as Row[])
+        ).map(r => String(r[pk]))
+      )
+      const missing = [...wanted].filter(v => !present.has(String(v))).length
+      if (missing > 0) orphans.push(`${table}.${fk.field} (${missing})`)
+    }
+  }
+  if (orphans.length > 0) {
+    throw new ValidationError(
+      `${refuse} the backup holds rows whose parent is neither in it nor here: ${orphans.join(', ')}.`
+    )
+  }
+
+  // 3. Money in flight.
+  if (unsettledProxyPayments > 0) {
+    throw new ConflictError(
+      `${refuse} ${unsettledProxyPayments} LUD-16 proxy payment(s) are not settled yet. Replacing invoices or the proxy configuration now would lose track of sats already received. Wait until they complete or expire.`
+    )
+  }
+
+  // 4. Emptying a table also empties, by cascade, the tables that hang from it.
+  //    Those must all come back from the archive.
+  const replaced = new Set(tables.map(t => TABLE_DESCRIPTORS[t].model))
+  const children = new Set(
+    tables.flatMap(t => CASCADE_CHILDREN[t] ?? []).filter(m => !replaced.has(m))
+  )
+  const lost: string[] = []
+  for (const model of children) {
+    const count = await (
+      prisma as unknown as Record<string, { count: () => Promise<number> }>
+    )[model].count()
+    if (count > 0) lost.push(`${model} (${count})`)
+  }
+  if (lost.length > 0) {
+    throw new ConflictError(
+      `${refuse} it would also delete data this backup does not carry: ${lost.join(', ')}. Restore in merge mode instead.`
+    )
+  }
+}
 
 async function runReplace(
   tables: BackupTableName[],
@@ -402,6 +531,8 @@ async function runReplace(
       )
     } catch (err) {
       const wrapped = wrapTransactionError(err)
+      // Replace is one transaction either way: nothing above was kept.
+      markAtomicRollback(result, tables)
       result.errors.push({
         message: wrapped instanceof Error ? wrapped.message : 'Replace failed'
       })
@@ -482,6 +613,16 @@ async function runMerge(
 
       if (c.kind === 'pk') {
         if (strategy === 'overwrite') {
+          // Same rule as a fresh insert: never write a link to a missing row.
+          if (fkGuard(desc, row, state).skip) {
+            result.tables[table]!.skipped++
+            result.tables[table]!.notes.push({
+              id: c.id,
+              reason: 'fk-target-missing'
+            })
+            markLive(state, desc, row)
+            continue
+          }
           await reconcilePartialUniques(
             db,
             desc,
@@ -588,7 +729,10 @@ async function runMerge(
         )
       } catch (err) {
         const wrapped = wrapTransactionError(err)
-        result.tables[table]!.failed++
+        // This table's transaction rolled back: none of its rows were kept,
+        // so they must not count, nor pass for parents of later tables.
+        markAtomicRollback(result, [table])
+        delete state.livePks[table]
         result.errors.push({
           table,
           message: wrapped instanceof Error ? wrapped.message : 'Import failed'

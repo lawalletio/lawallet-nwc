@@ -413,24 +413,20 @@ describe('applyBackup — atomic transaction rollback counters', () => {
       expect(result.tables.pluginRecords!.failed).toBe(1)
     })
 
-    it('preserves per-row validation failures across an atomic rollback', async () => {
+    it('refuses an archive with an invalid row before it opens a transaction', async () => {
       seedSettingsReplace()
-      transactionRejectsAfterCallback('Transaction already closed')
 
       const invalidRow = { ...SETTINGS_ROW, name: '' }
-      const result = await applyBackup(
-        buildParsedBackup(['settings'], {
-          settings: [SETTINGS_ROW, invalidRow]
-        }),
-        atomicReplace
-      )
+      await expect(
+        applyBackup(
+          buildParsedBackup(['settings'], {
+            settings: [SETTINGS_ROW, invalidRow]
+          }),
+          atomicReplace
+        )
+      ).rejects.toThrow('rows that are not valid: settings (1)')
 
-      expect(result.tables.settings!.imported).toBe(0)
-      expect(result.tables.settings!.failed).toBe(2)
-      expect(result.tables.settings!.notes).toEqual([
-        { id: 'row-1', reason: 'invalid-row' }
-      ])
-      expect(result.hadErrors).toBe(true)
+      expect(prismaMock.$transaction).not.toHaveBeenCalled()
     })
 
     it('re-throws non-timeout/non-connection errors instead of swallowing them', async () => {

@@ -29,6 +29,7 @@ const TABLE_NOUNS: Record<BackupTableName, string> = {
   invoices: 'invoice',
   activityLogs: 'activity log',
   settings: 'setting',
+  proxyServiceConfig: 'LUD-16 proxy configuration',
   nostrProfileCache: 'cached profile',
   nostrProfileImageCache: 'cached image',
   pluginRecords: 'plugin record'

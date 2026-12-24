@@ -287,6 +287,27 @@ export const row = {
     createdAt: T,
     ...over
   }),
+  /** The singleton LUD-16 proxy configuration; both secrets as plaintext. */
+  proxyConfig: (over: Row = {}): Row => ({
+    id: 'default',
+    enabled: true,
+    feeBps: 50,
+    walletId: '__lawallet_proxy__',
+    nwcCiphertext: null,
+    receiptNsecCiphertext: null,
+    receiptPubkey: null,
+    capabilities: null,
+    balanceMsats: null,
+    lastProbeAt: null,
+    lastProbeError: null,
+    lastListenerSeenAt: null,
+    lastCronAt: null,
+    archivedAt: null,
+    archivedReason: null,
+    createdAt: T,
+    updatedAt: T,
+    ...over
+  }),
   activityLog: (id: string, over: Row = {}): Row => ({
     id,
     createdAt: T,

@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { resetPrismaMock } from '@/tests/helpers/prisma-mock'
-import { backupDb, row, type Tables } from '@/tests/helpers/backup-db'
+import {
+  backupDb,
+  parsedBackup,
+  row,
+  type Tables
+} from '@/tests/helpers/backup-db'
 
 // What these tests protect: an instance restored from its own export holds the
 // same data. Anything the archive or the row schemas leave out is lost for
@@ -28,6 +33,7 @@ import { ROW_SCHEMAS } from '@/lib/backup/row-schemas'
 import { TABLE_DESCRIPTORS } from '@/lib/backup/tables'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import { encryptRemoteWalletEnvelope } from '@/lib/wallet/remote-wallet-vault-core'
+import { decryptProxySecret, encryptProxySecret } from '@/lib/proxy/vault'
 import {
   backupCategoryEnum,
   backupImportRequestSchema,
@@ -122,18 +128,25 @@ describe('backup round trip — export, then replace-restore', () => {
     })
   })
 
-  // BUG: the row schemas strip every column they do not list, so a restore
-  // silently resets those columns to their defaults. Every stored column of a
-  // backed-up model should have a row-schema key.
-  it.fails('every column of a backed-up table survives the row schema', () => {
+  // A row schema strips every column it does not list, and a restore then
+  // silently resets that column. A column left out on purpose goes here, with
+  // the reason; anything else must have a row-schema key.
+  const NOT_BACKED_UP: Partial<
+    Record<BackupTableName, Record<string, string>>
+  > = {}
+
+  it('every column of a backed-up table has a row-schema key, or a stated reason not to', () => {
     const dropped: Record<string, string[]> = {}
     for (const desc of Object.values(TABLE_DESCRIPTORS)) {
       const model = Prisma.dmmf.datamodel.models.find(
         m => m.name[0].toLowerCase() + m.name.slice(1) === desc.model
       )!
-      const known = Object.keys(
-        (ROW_SCHEMAS[desc.name] as unknown as { shape: object }).shape
-      )
+      const known = [
+        ...Object.keys(
+          (ROW_SCHEMAS[desc.name] as unknown as { shape: object }).shape
+        ),
+        ...Object.keys(NOT_BACKED_UP[desc.name] ?? {})
+      ]
       const missing = model.fields
         .filter(f => f.kind !== 'object' && !known.includes(f.name))
         .map(f => f.name)
@@ -143,28 +156,25 @@ describe('backup round trip — export, then replace-restore', () => {
     expect(dropped).toEqual({})
   })
 
-  // BUG (same cause): the account comes back with card recovery re-enabled
-  // and its voucher deposit policy reopened to anyone.
-  it.fails(
-    'restores an account with the security settings it was exported with',
-    async () => {
-      const settings = {
-        cardRecoveryEnabled: false,
-        cardBalanceShared: false,
-        voucherDepositPolicy: 'ALLOWLIST',
-        voucherSenderAllowlist: ['a'.repeat(64)]
-      }
-
-      const { db } = await exportThenRestore({
-        users: [row.user('u1', settings)]
-      })
-
-      expect(db.rows.users[0]).toMatchObject(settings)
+  it('restores an account with the security settings it was exported with', async () => {
+    const settings = {
+      cardRecoveryEnabled: false,
+      cardBalanceShared: false,
+      allowVouchers: true,
+      voucherDepositPolicy: 'ALLOWLIST',
+      voucherSenderAllowlist: ['a'.repeat(64)],
+      currencyPrefs: { display: 'ARS' },
+      pollsDismissedAt: '2026-02-02T00:00:00.000Z'
     }
-  )
 
-  // BUG (same cause): `purpose` falls back to its default, ACTIVATE.
-  it.fails('restores a card-recovery token as a recovery token', async () => {
+    const { db } = await exportThenRestore({
+      users: [row.user('u1', settings)]
+    })
+
+    expect(plain(db.rows.users[0])).toMatchObject(settings)
+  })
+
+  it('restores a card-recovery token as a recovery token', async () => {
     const { db } = await exportThenRestore({
       users: [row.user('u1')],
       cardDesigns: [row.cardDesign('d1')],
@@ -181,5 +191,127 @@ describe('backup round trip — export, then replace-restore', () => {
       purpose: 'RECOVER',
       recoverFromUserId: 'u1'
     })
+  })
+
+  it('restores an invoice with its wallet link, zap data and settlement polling state', async () => {
+    const zap = {
+      remoteWalletId: 'w1',
+      zapRequest: { kind: 9734 },
+      zapRequestJson: '{"kind":9734}',
+      zapReceipt: { kind: 9735 },
+      zapReceiptJson: '{"kind":9735}',
+      zapReceiptEventId: 'e'.repeat(64),
+      zapReceiptPublishedAt: '2026-02-02T00:00:00.000Z',
+      zapReceiptError: null,
+      zapReceiptNextRetryAt: null,
+      settlementNextPollAt: '2026-02-03T00:00:00.000Z',
+      settlementPollAttempts: 4
+    }
+
+    const { db } = await exportThenRestore({
+      users: [row.user('u1')],
+      remoteWallets: [row.remoteWallet('w1', 'u1')],
+      invoices: [row.invoice('i1', { userId: 'u1', ...zap })]
+    })
+
+    expect(plain(db.rows.invoices[0])).toMatchObject(zap)
+  })
+
+  it('restores a wallet with why it was archived and an address with its alias protocols', async () => {
+    const wallet = {
+      status: 'DEAD',
+      diedAt: '2026-02-02T00:00:00.000Z',
+      diedReason: 'unresponsive',
+      lastBalanceSats: 2100,
+      lastBalanceAt: '2026-02-01T00:00:00.000Z'
+    }
+    const aliasProtocols = { lnurl: true, bolt12: false }
+
+    const { db } = await exportThenRestore({
+      users: [row.user('u1')],
+      remoteWallets: [row.remoteWallet('w1', 'u1', wallet)],
+      lightningAddresses: [
+        row.lightningAddress('alice', 'u1', { aliasProtocols })
+      ]
+    })
+
+    expect(plain(db.rows.remoteWallets[0])).toMatchObject(wallet)
+    expect(db.rows.lightningAddresses[0].aliasProtocols).toEqual(aliasProtocols)
+  })
+
+  it('carries the LUD-16 proxy configuration across: secrets opened for the archive, sealed again on arrival', async () => {
+    const nsec = 'b'.repeat(64)
+    const { db } = await exportThenRestore({
+      proxyServiceConfig: [
+        row.proxyConfig({
+          feeBps: 120,
+          receiptPubkey: 'c'.repeat(64),
+          balanceMsats: BigInt(21000),
+          nwcCiphertext: encryptProxySecret(NWC, 'default', 'nwc'),
+          receiptNsecCiphertext: encryptProxySecret(
+            nsec,
+            'default',
+            'receipt-nsec'
+          )
+        })
+      ]
+    })
+
+    const stored = db.rows.proxyServiceConfig[0]
+    expect(stored).toMatchObject({
+      id: 'default',
+      enabled: true,
+      feeBps: 120,
+      receiptPubkey: 'c'.repeat(64),
+      balanceMsats: BigInt(21000)
+    })
+    expect(
+      decryptProxySecret(stored.nwcCiphertext as Uint8Array, 'default', 'nwc')
+    ).toBe(NWC)
+    expect(
+      decryptProxySecret(
+        stored.receiptNsecCiphertext as Uint8Array,
+        'default',
+        'receipt-nsec'
+      )
+    ).toBe(nsec)
+  })
+})
+
+describe('an archive made before a column existed', () => {
+  // `row.user()` is what such an archive holds: none of the later columns.
+  const restore = async (target: Tables, mode: 'merge' | 'replace') => {
+    const db = backupDb(target)
+    await applyBackup(
+      parsedBackup(['core'], { users: [row.user('u1', { role: 'ADMIN' })] }),
+      backupImportRequestSchema.parse({
+        mode,
+        perConflict: [{ id: 'users:u1', strategy: 'overwrite' }]
+      })
+    )
+    return db.rows.users[0]
+  }
+
+  it('still restores, and leaves the column out of the insert so the database default applies', async () => {
+    const stored = await restore({}, 'replace')
+
+    expect(stored.role).toBe('ADMIN')
+    for (const column of [
+      'cardRecoveryEnabled',
+      'voucherDepositPolicy',
+      'voucherSenderAllowlist',
+      'currencyPrefs'
+    ]) {
+      expect(stored, column).not.toHaveProperty(column)
+    }
+  })
+
+  it('overwriting a live account from it keeps the settings the archive knows nothing about', async () => {
+    const stored = await restore(
+      { users: [row.user('u1', { cardRecoveryEnabled: false })] },
+      'merge'
+    )
+
+    expect(stored).toMatchObject({ role: 'ADMIN', cardRecoveryEnabled: false })
   })
 })
