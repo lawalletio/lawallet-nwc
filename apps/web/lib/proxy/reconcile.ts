@@ -227,6 +227,16 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
     previous = await prisma.proxyForwardAttempt.findUnique({
       where: { id: latest.id }
     })
+    // The settlement webhook can land while the journal is being read: the
+    // attempt it settled is finished, never retried.
+    if (previous?.status === 'SUCCEEDED') {
+      return finishForwarding(
+        current,
+        previous,
+        workerId,
+        config.receiptPrivateKey
+      )
+    }
   }
 
   // A wallet can report a failure for a payment whose HTLC settled, or is
@@ -361,6 +371,22 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
       blockedHosts: current.blockedHosts
     })
     if (local) await recordForwardHop(invoice.paymentHash, depth + 1)
+  }
+
+  // A settlement can land at any point above: during the wallet lookup, or
+  // while the destination is asked for an invoice. Last look before another
+  // payment exists.
+  const settledMeanwhile = await prisma.proxyForwardAttempt.findFirst({
+    where: { proxyPaymentId: current.id, status: 'SUCCEEDED' },
+    orderBy: { resolvedAt: 'asc' }
+  })
+  if (settledMeanwhile) {
+    return finishForwarding(
+      current,
+      settledMeanwhile,
+      workerId,
+      config.receiptPrivateKey
+    )
   }
 
   const attemptNo = (latest?.attemptNo ?? 0) + 1

@@ -470,15 +470,22 @@ async function reconcileLeg(
       )
       return
     }
+    const reread = await prisma.remoteWalletForwardAttempt.findUnique({
+      where: { id: latest.id }
+    })
+    // The settlement webhook can land while the journal is being read: the
+    // attempt it settled completes the batch, never a retry.
+    if (reread?.status === 'SUCCEEDED') {
+      await completeBatch(receipt.id, batch.anchorId, reread)
+      return
+    }
     await setBatchLegState(
       batch.anchorId,
       'REJECTED',
       latest.errorMessage ?? 'Forwarding attempt was rejected',
       true
     )
-    latest = await prisma.remoteWalletForwardAttempt.findUnique({
-      where: { id: latest.id }
-    })
+    latest = reread
     lastAttemptNo = Math.max(lastAttemptNo, latest?.attemptNo ?? 0)
   }
   // A wallet can report a failure for a payment whose HTLC settled, or is
@@ -645,6 +652,33 @@ async function reconcileLeg(
       return
     }
     if (local) await recordForwardHop(invoice.paymentHash, depth + 1)
+  }
+
+  // A settlement can land at any point above: during the wallet lookup, or
+  // while the destination is asked for an invoice. It can also settle an
+  // attempt older than the latest. Last look before another payment exists.
+  const settledMeanwhile = await prisma.remoteWalletForwardAttempt.findFirst({
+    where: { legId: batch.anchorId, status: 'SUCCEEDED' }
+  })
+  if (settledMeanwhile) {
+    // The batch may have grown since that attempt was created. Legs it cannot
+    // have paid for go back to waiting for a batch of their own.
+    await prisma.remoteWalletForwardLeg.updateMany({
+      where: {
+        batchAnchorId: batch.anchorId,
+        status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] },
+        createdAt: { gt: settledMeanwhile.createdAt }
+      },
+      data: {
+        batchAnchorId: null,
+        status: 'READY',
+        routingReserveMsats: BigInt(0),
+        lastError: null,
+        nextRetryAt: new Date()
+      }
+    })
+    await completeBatch(receipt.id, batch.anchorId, settledMeanwhile)
+    return
   }
 
   const attemptNo = lastAttemptNo + 1
@@ -945,6 +979,14 @@ async function reconcileAttempt(
       if (error instanceof ListenerPaymentAmbiguousError) return 'WAIT'
       throw error
     }
+    // `not_started` from a resubmission is the listener's word (or this
+    // process's own circuit), not the wallet's: it only says this submission
+    // was not dispatched, and the first one may have been. The outcome is
+    // unknown until the wallet rules the payment out.
+    if (!result.ok && result.status === 'not_started') {
+      const resolution = await resolveUnknownAttempt(receipt, attempt)
+      if (resolution !== 'RETRY') return resolution
+    }
   }
   if (result.ok) {
     await settleAttempt(attempt, result.preimage, result.feesPaidMsats)
@@ -958,7 +1000,11 @@ async function reconcileAttempt(
       result.error?.message ?? null
     )
     if (attempt.expiresAt > new Date()) return 'WAIT'
-    return resolveExpiredAttempt(receipt, attempt)
+    const resolution = await resolveUnknownAttempt(receipt, attempt)
+    if (resolution === 'RETRY') {
+      await markAttempt(attempt.id, 'EXPIRED', 'invoice_expired', null)
+    }
+    return resolution
   }
   await markAttempt(
     attempt.id,
@@ -969,7 +1015,12 @@ async function reconcileAttempt(
   return 'RETRY'
 }
 
-async function resolveExpiredAttempt(
+/**
+ * An attempt whose outcome is unknown: the journal cannot say, and its invoice
+ * has expired or its resubmission was not dispatched. `RETRY` only once the
+ * wallet rules the payment out.
+ */
+async function resolveUnknownAttempt(
   receipt: ReceiptWithRelations,
   attempt: RemoteWalletForwardAttempt
 ): Promise<'SUCCEEDED' | 'RETRY' | 'WAIT'> {
@@ -982,8 +1033,8 @@ async function resolveExpiredAttempt(
     await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
     return 'SUCCEEDED'
   }
-  // Expiry alone never permits a fresh invoice: the wallet has to rule the
-  // payment out first. One that refuses the lookup has not.
+  // Neither expiry nor `not_started` permits a fresh invoice: the wallet has
+  // to rule the payment out first. One that refuses the lookup has not.
   if (lookup.outcome !== 'NOT_PAID') {
     const log = {
       remoteWalletForwardAttemptId: attempt.id,
@@ -992,17 +1043,16 @@ async function resolveExpiredAttempt(
     if (lookup.outcome === 'UNCHECKED') {
       logger.warn(
         { ...log, err: lookup.error },
-        'remote_wallet_forwarding.expired_attempt_lookup_failed'
+        'remote_wallet_forwarding.unknown_attempt_lookup_failed'
       )
     } else if (lookup.outcome !== 'IN_FLIGHT' || lookup.state !== 'pending') {
       logger.warn(
         { ...log, state: lookup.state, err: lookup.error },
-        'remote_wallet_forwarding.expired_attempt_unproven'
+        'remote_wallet_forwarding.unknown_attempt_unproven'
       )
     }
     return 'WAIT'
   }
-  await markAttempt(attempt.id, 'EXPIRED', 'invoice_expired', null)
   return 'RETRY'
 }
 
