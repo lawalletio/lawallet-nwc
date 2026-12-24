@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+
+// While its encoder loads, the QR shows a status of its own; the one under
+// test here is the deposit's.
+vi.mock('@/components/ui/qr-code', () => ({ QRCodeSVG: () => null }))
+
 import { UsdtDeposit } from '@/components/admin/swaps/onchain-pay'
 
 const ADDR = '0x' + 'a1b2c3d4e5'.repeat(4)
