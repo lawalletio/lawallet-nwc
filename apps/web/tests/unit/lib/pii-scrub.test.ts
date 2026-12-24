@@ -5,7 +5,8 @@ import {
   scrubPii,
   scrubEvent,
   scrubLog,
-  redactPathBearerTokens
+  redactPathBearerTokens,
+  BEARER_TOKEN_PATH_PATTERNS
 } from '@/lib/observability/pii'
 
 const HEX_A = 'a'.repeat(64)
@@ -363,6 +364,91 @@ describe('scrubLog', () => {
       __sentry_template_string__: 'x'
     })
     expect(scrubLog({ message })).toEqual({ message })
+  })
+})
+
+describe('link tokens inside free text', () => {
+  const TOKEN = 'AbC_dEf-0123456789abcdefghijklmnopqrstuvwxy'
+  // One raw path per entry of BEARER_TOKEN_PATH_PATTERNS, in its order.
+  const ROUTES: [raw: string, redacted: string][] = [
+    [`/api/cards/otc/${TOKEN}/activate`, '/api/cards/otc/[otc]/activate'],
+    [
+      `/api/remote-connections/${TOKEN}/cards`,
+      '/api/remote-connections/[externalDeviceKey]/cards'
+    ],
+    [
+      `/api/activation-tokens/${TOKEN}/claim`,
+      '/api/activation-tokens/[id]/claim'
+    ],
+    [`/wallet/activate/${TOKEN}`, '/wallet/activate/[id]'],
+    [`/w/${TOKEN}`, '/w/[token]'],
+    [`/api/withdraw-links/claim/${TOKEN}`, '/api/withdraw-links/claim/[token]'],
+    [`/api/withdraw-links/lnurl/${TOKEN}`, '/api/withdraw-links/lnurl/[token]']
+  ]
+
+  it('has a case for every bearer route', () => {
+    expect(ROUTES).toHaveLength(BEARER_TOKEN_PATH_PATTERNS.length)
+    BEARER_TOKEN_PATH_PATTERNS.forEach(({ match }, i) => {
+      expect(ROUTES[i]![0]).toMatch(match)
+    })
+  })
+
+  it.each(ROUTES)('redacts %s in a span description', (raw, redacted) => {
+    const describeSpan = (description: string) =>
+      scrubEvent({ spans: [{ description }] }).spans![0]!.description
+
+    expect(describeSpan(raw)).toBe(redacted)
+    expect(describeSpan(`GET ${raw}`)).toBe(`GET ${redacted}`)
+    expect(describeSpan(`POST https://w.example:8443${raw}?a=1`)).toBe(
+      `POST https://w.example:8443${redacted}?a=1`
+    )
+    expect(describeSpan(`fetch("${raw}") failed, see ${raw}`)).toBe(
+      `fetch("${redacted}") failed, see ${redacted}`
+    )
+  })
+
+  it('redacts the k1 of a withdraw callback, relative and absolute', () => {
+    const path = '/api/withdraw-links/lnurl/cb'
+    for (const origin of ['', 'https://w.example']) {
+      expect(scrubPii(`GET ${origin}${path}?k1=${TOKEN}&pr=x`)).toBe(
+        `GET ${origin}${path}?k1=[redacted]&pr=x`
+      )
+      expect(scrubPii(`GET ${origin}${path}?pr=x&k1=${TOKEN}`)).toBe(
+        `GET ${origin}${path}?pr=x&k1=[redacted]`
+      )
+    }
+  })
+
+  it('keeps identifiers that grant nothing on their own', () => {
+    for (const text of [
+      `GET /api/cards/${'a'.repeat(32)}`,
+      `GET https://w.example/api/cards/${'a'.repeat(32)}/scan?x=1`,
+      'GET /api/withdraw-links/abc123/reclaim',
+      'GET /api/withdraw-links/lnurl/cb?pr=x'
+    ]) {
+      expect(scrubPii(text)).toBe(text)
+    }
+  })
+
+  it.each(ROUTES)('leaves %s nowhere in an event or a log', raw => {
+    const text = `GET https://w.example${raw}?k1=${TOKEN}`
+    const event = scrubEvent({
+      message: text,
+      transaction: text,
+      exception: { values: [{ value: text }] },
+      breadcrumbs: [{ message: text, data: { url: text, to: raw } }],
+      request: { url: `https://w.example${raw}`, query_string: `k1=${TOKEN}` },
+      spans: [{ description: text, data: { 'http.target': raw } }],
+      tags: { path: text },
+      contexts: { trace: { data: { 'url.full': text } } }
+    })
+    expect(JSON.stringify(event)).not.toContain(TOKEN)
+
+    const log = scrubLog({
+      message: text,
+      attributes: { url: text, err: { message: text } }
+    })
+    expect(JSON.stringify(log)).not.toContain(TOKEN)
   })
 })
 
