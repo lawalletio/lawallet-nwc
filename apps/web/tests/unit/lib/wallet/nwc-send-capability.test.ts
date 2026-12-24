@@ -45,6 +45,24 @@ describe('probeNwcCanSend', () => {
     expect(await probeNwcCanSend(CONNECTION)).toBeNull()
   })
 
+  it('gives up on a wallet that does not answer within three seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      getInfo.mockReturnValue(new Promise(() => {}))
+      let verdict: boolean | null | undefined
+      void probeNwcCanSend(CONNECTION).then(result => {
+        verdict = result
+      })
+
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(verdict).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(verdict).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reports whether pay_invoice is granted', async () => {
     getInfo.mockResolvedValue(SENDABLE)
     expect(await probeNwcCanSend(CONNECTION)).toBe(true)
