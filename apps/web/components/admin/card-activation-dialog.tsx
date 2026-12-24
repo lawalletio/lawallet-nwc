@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import {
   Ban,
   Copy,
@@ -70,7 +70,9 @@ export function CardActivationDialog({
   const [state, setState] = useState<MintState>('loading')
   const [token, setToken] = useState<ActivationTokenResponse | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const qrRef = useRef<HTMLDivElement>(null)
+  // The drawn QR. Null while its encoder loads and when it could not be
+  // drawn, and there is nothing to print in either case.
+  const [qrSvg, setQrSvg] = useState<SVGSVGElement | null>(null)
 
   const url = token?.qrPayload ?? null
 
@@ -131,8 +133,7 @@ export function CardActivationDialog({
   }
 
   function handlePrint() {
-    const svg = qrRef.current?.querySelector('svg')
-    if (!url || !svg) return
+    if (!url || !qrSvg) return
 
     const win = window.open('', '_blank', 'width=460,height=640')
     if (!win) {
@@ -181,7 +182,7 @@ export function CardActivationDialog({
     <h1>Activate your card</h1>
     <p class="hint">Scan this QR with your wallet app to activate the card and link it to your account.</p>
     <!-- nosemgrep: unknown-value-with-script-tag -- svg is the locally rendered QR element, not user input -->
-    <div class="qr">${svg.outerHTML}</div>
+    <div class="qr">${qrSvg.outerHTML}</div>
     <p class="url">${escapeHtml(url)}</p>
     <script>window.focus();window.print();</script>
   </body>
@@ -220,9 +221,14 @@ export function CardActivationDialog({
           // `min-w-0` lets this column shrink to the dialog width so the long,
           // unbreakable activation URL truncates instead of forcing overflow.
           <div className="flex w-full min-w-0 flex-col items-center gap-4 py-2">
-            <div ref={qrRef} className="rounded-3xl bg-white p-4">
+            <div className="rounded-3xl bg-white p-4">
               {state === 'ready' && url ? (
-                <QRCodeSVG value={url} size={208} className="animate-fade" />
+                <QRCodeSVG
+                  ref={setQrSvg}
+                  value={url}
+                  size={208}
+                  className="animate-fade"
+                />
               ) : (
                 <div className="flex size-52 items-center justify-center">
                   <Spinner size={24} className="text-black/50" />
@@ -262,7 +268,7 @@ export function CardActivationDialog({
                 variant="secondary"
                 size="sm"
                 onClick={handlePrint}
-                disabled={!url}
+                disabled={!url || !qrSvg}
               >
                 <Printer />
                 Print
