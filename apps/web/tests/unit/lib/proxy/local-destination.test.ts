@@ -117,25 +117,20 @@ describe('local destination recognition', () => {
     })
   })
 
-  it.each([
-    [
-      'cannot be resolved',
-      () => resolvePublicEndpoint.mockRejectedValue(new Error('db down'))
-    ],
-    [
-      'are blank or unparseable',
-      () => {
-        resolvePublicEndpoint.mockResolvedValue({ host: '  ', url: '' })
-        resolveAddressDomain.mockResolvedValue('pay example com')
-        resolveApiUrl.mockResolvedValue('https://app.example.com')
-      }
-    ]
-  ])(
-    "treats the destination as remote when this instance's hosts %s",
-    async (_case, arrange) => {
-      arrange()
+  it("treats the destination as remote when this instance's hosts are blank or unparseable", async () => {
+    resolvePublicEndpoint.mockResolvedValue({ host: '  ', url: '' })
+    resolveAddressDomain.mockResolvedValue('pay example com')
+    resolveApiUrl.mockResolvedValue('https://app.example.com')
 
-      expect(await resolveLocalDestination('bob@pay.example.com')).toBeNull()
-    }
-  )
+    expect(await resolveLocalDestination('bob@pay.example.com')).toBeNull()
+  })
+
+  // Answering "remote" here would skip the cycle check and the hop count.
+  it("fails, rather than calling the destination remote, when this instance's hosts cannot be read", async () => {
+    resolvePublicEndpoint.mockRejectedValue(new Error('db down'))
+
+    await expect(
+      resolveLocalDestination('bob@pay.example.com')
+    ).rejects.toThrow('db down')
+  })
 })

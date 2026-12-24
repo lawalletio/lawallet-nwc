@@ -171,6 +171,24 @@ describe('zap request validation edges', () => {
     expect(result.relays).toEqual(relays.slice(0, 8))
     expect(repeated.relays).toEqual([relays[0]])
   })
+
+  it('does not let a repeated relay use up one of the eight places', () => {
+    const relays = Array.from(
+      { length: 8 },
+      (_, index) => `wss://relay-${index}.example`
+    )
+
+    const result = validate(
+      zapRequest({
+        tags: [
+          ['p', recipient],
+          ['relays', relays[0], ...relays]
+        ]
+      })
+    )
+
+    expect(result.relays).toEqual(relays)
+  })
 })
 
 describe('zap receipt', () => {
