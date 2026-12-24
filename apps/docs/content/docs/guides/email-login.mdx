@@ -28,13 +28,22 @@ link uses the `Host` header of the request.
 
 ### About the key vault secret
 
-| Variable           | Role                                                                                                                  |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `KEY_VAULT_SECRET` | Optional. Encrypts every server-held Nostr key (AES-256-GCM). Back it up: without it those keys cannot be decrypted.  |
-| `JWT_SECRET`       | The vault key is derived from it when `KEY_VAULT_SECRET` is unset. While you rely on that fallback, do not rotate it. |
+| Variable           | Role                                                                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KEY_VAULT_SECRET` | Optional. Encrypts every server-held Nostr key (AES-256-GCM). Back it up: without it those keys cannot be decrypted.                          |
+| `JWT_SECRET`       | The vault key is derived from it when `KEY_VAULT_SECRET` is unset. A key sealed that way can only ever be opened with that same `JWT_SECRET`. |
 
-To move off the fallback, set `KEY_VAULT_SECRET` first. Keys stored under the
-fallback stay readable afterwards, and `JWT_SECRET` can then be rotated. See
+**Never change `JWT_SECRET` while any key sealed under it exists.** A key is
+sealed once, when the account is created or an email is linked, with whichever
+secret is active at that moment. Nothing re-seals it later. Setting
+`KEY_VAULT_SECRET` afterwards only changes which secret seals **new** keys: the
+older ones stay readable because the server also tries the current
+`JWT_SECRET`, and they are lost for good the day that value changes. There is
+no tool to re-seal them.
+
+If email login was ever on without `KEY_VAULT_SECRET`, treat `JWT_SECRET` as a
+vault secret too: back it up and keep it. Set `KEY_VAULT_SECRET` before you
+turn email login on to avoid the situation. See
 [Environment variables](/docs/deploy/environment#vault-secrets-are-not-rotatable).
 
 ## Configure a provider

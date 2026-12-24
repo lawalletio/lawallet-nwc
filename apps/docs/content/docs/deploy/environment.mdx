@@ -76,14 +76,14 @@ For accurate API rate limits across function instances, also set the optional
 
 ## What the generator creates
 
-| Variable                       | Where it goes    | Purpose                                                                                                                     |
-| ------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `POSTGRES_PASSWORD`            | Compose Postgres | Password for the bundled database. Not used when a cloud `DATABASE_URL` is supplied.                                        |
-| `JWT_SECRET`                   | Web              | Signs browser/API sessions. Changing it signs every user out.                                                               |
-| `KEY_VAULT_SECRET`             | Web              | Encrypts server-custodied Nostr keys. It is deliberately separate from the NWC vault.                                       |
-| `NWC_VAULT_SECRET`             | Web + listener   | Encrypts all RemoteWallet NWC URIs, the proxy NWC URI, and the settings-managed NIP-57 signer. The two services must match. |
-| `LISTENER_AUTH_SECRET`         | Web + listener   | Signs listener-to-web payment webhooks and provides the compatibility authentication fallback.                              |
-| `LISTENER_REQUEST_AUTH_SECRET` | Web + listener   | Separately authenticates web-to-listener requests.                                                                          |
+| Variable                       | Where it goes    | Purpose                                                                                                                                                                                          |
+| ------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POSTGRES_PASSWORD`            | Compose Postgres | Password for the bundled database. Not used when a cloud `DATABASE_URL` is supplied.                                                                                                             |
+| `JWT_SECRET`                   | Web              | Signs browser/API sessions. Changing it signs every user out, and destroys every email-login key sealed under it while `KEY_VAULT_SECRET` was unset ([below](#vault-secrets-are-not-rotatable)). |
+| `KEY_VAULT_SECRET`             | Web              | Encrypts the Nostr keys the server holds for email-login accounts. Optional: unset, those keys are sealed with a key derived from `JWT_SECRET`. Separate from the NWC vault.                     |
+| `NWC_VAULT_SECRET`             | Web + listener   | Encrypts all RemoteWallet NWC URIs, the proxy NWC URI, and the settings-managed NIP-57 signer. The two services must match.                                                                      |
+| `LISTENER_AUTH_SECRET`         | Web + listener   | Signs listener-to-web payment webhooks and provides the compatibility authentication fallback.                                                                                                   |
+| `LISTENER_REQUEST_AUTH_SECRET` | Web + listener   | Separately authenticates web-to-listener requests.                                                                                                                                               |
 
 Every generated secret is independent. Do not use `JWT_SECRET`,
 `KEY_VAULT_SECRET`, or either listener secret as `NWC_VAULT_SECRET`.
@@ -197,10 +197,18 @@ Unset, that path returns `404`.
 ## Vault secrets are not rotatable
 
 `KEY_VAULT_SECRET` and `NWC_VAULT_SECRET` each have exactly one value, and it
-is the only key that opens what it sealed. There is no previous-secret
-fallback: changing either one makes the existing ciphertext unreadable.
+is the only key that opens what it sealed. Changing either one makes the
+existing ciphertext unreadable, and nothing re-encrypts existing data under a
+new value.
 
-Back both up and keep them stable. Recovery from a changed secret is per
+`JWT_SECRET` belongs in the same list whenever email login ran without
+`KEY_VAULT_SECRET`. In that case the server-held Nostr keys were sealed with a
+key derived from `JWT_SECRET`. The server still opens them, because it tries
+`KEY_VAULT_SECRET` first and the current `JWT_SECRET` second, but only while
+`JWT_SECRET` keeps the value they were sealed with. Setting `KEY_VAULT_SECRET`
+later does not move them. Rotate `JWT_SECRET` and those keys are gone.
+
+Back all of them up and keep them stable. Recovery from a changed secret is per
 credential, not automatic:
 
 | Credential                 | If the secret changed                                                                                                                                        |

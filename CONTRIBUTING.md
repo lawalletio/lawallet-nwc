@@ -316,7 +316,7 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 pnpm --filter @lawallet-nwc/web test:ui          # Vitest UI
 pnpm --filter @lawallet-nwc/web test:coverage
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts   # single file
+cd apps/web && npx vitest run tests/unit/lib/jwt.test.ts   # single file
 ```
 
 ### Build caching (Turborepo)
@@ -361,11 +361,11 @@ pnpm --filter @lawallet-nwc/web test
 # Watch mode
 pnpm --filter @lawallet-nwc/web test:watch
 
-# Single file
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts
+# Single file (`pnpm ... test -- <file>` runs the whole suite)
+cd apps/web && npx vitest run tests/unit/lib/jwt.test.ts
 
 # Filter by test name
-pnpm --filter @lawallet-nwc/web test -- -t "validates NIP-98"
+cd apps/web && npx vitest run tests/unit/lib/jwt.test.ts -t "encodes userId in the payload"
 
 # With coverage report (writes to apps/web/coverage/)
 pnpm --filter @lawallet-nwc/web test:coverage
@@ -538,8 +538,9 @@ sure `apps/web/.env` has at least `DATABASE_URL` and `JWT_SECRET`.
 - **Testing strategy** — [docs/TESTING.md](./docs/TESTING.md)
 - **JWT / NIP-98 details** — [docs/JWT_USAGE.md](./docs/JWT_USAGE.md)
 - **Roadmap & open work** — [docs/ROADMAP.md](./docs/ROADMAP.md)
-- **Questions & proposals** — open a draft pull request; work is not tracked in GitHub issues
-- **Security reports** — [SECURITY.md](./SECURITY.md), never a public pull request
+- **Bugs** — [open a GitHub issue](https://github.com/lawalletio/lawallet-nwc/issues)
+- **Security problems** — privately to `security@lawallet.io` ([SECURITY.md](./SECURITY.md)), never an issue or a public pull request
+- **Questions & proposals for a change** — open a draft pull request; development work is tracked in pull requests, not issues
 
 By contributing you agree your contributions are licensed under the MIT
 license referenced in [`README.md`](./README.md).

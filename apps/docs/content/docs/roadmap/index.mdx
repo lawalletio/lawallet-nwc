@@ -157,20 +157,21 @@ The plans are in [Month 7](/docs/roadmap/month-7) and [Month 8](/docs/roadmap/mo
 
 ### Shipped from the Month 7 plan
 
-| Plan item                                     | What shipped                                                                                                                                              | Release          |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| MASTER card account-share                     | The MASTER designation (one per holder) and recovery of a whole account with its NFC card. FOREVER share QRs are not built: the API rejects that QR kind. | v2.2.0, v2.9.0   |
-| Lightning address settlement and compliance   | Deferred Lightning address proxy settlement; NIP-57 zap receipts and LUD-21 verification for wallet-backed invoices, later extended to every NWC wallet.  | v2.1.0 to v2.7.0 |
-| `@lawallet-nwc/sdk` and `@lawallet-nwc/react` | Client SDK and React hooks. They now live in [lawalletio/sdk](https://github.com/lawalletio/sdk).                                                         | v2.6.0           |
-| Resend email adapter                          | Email sending through SMTP, AWS SES or Resend, and email magic-link login.                                                                                | v2.10.0          |
-| Vercel and Netlify deploy configs             | Netlify one-click deploy, a Coolify guide and fixes to the Vercel deploy.                                                                                 | v2.0.0           |
-| Internationalization                          | The wallet UI has English and Spanish strings (`apps/web/lib/client/i18n`). The planned `next-intl` setup and `pt-BR` locale are not in the code.         | v2.9.0           |
+| Plan item                                     | What shipped                                                                                                                                                                                                                                             | Release          |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| MASTER card account-share                     | The MASTER designation (one per holder) and recovery of a whole account with its NFC card. FOREVER share QRs are not built: the API rejects that QR kind.                                                                                                | v2.2.0, v2.9.0   |
+| Lightning address settlement and compliance   | Deferred Lightning address proxy settlement; NIP-57 zap receipts and LUD-21 verification for wallet-backed invoices, later extended to every NWC wallet.                                                                                                 | v2.1.0 to v2.7.0 |
+| `@lawallet-nwc/sdk` and `@lawallet-nwc/react` | Client SDK and React hooks. They now live in [lawalletio/sdk](https://github.com/lawalletio/sdk).                                                                                                                                                        | v2.6.0           |
+| WordPress plugin                              | Published as [Accept Bitcoin with your Lightning Address](https://wordpress.org/plugins/lawallet-lightning-address/). It lives in [lawalletio/lawallet-wordpress](https://github.com/lawalletio/lawallet-wordpress), outside this repository's releases. | separate repo    |
+| Resend email adapter                          | Email sending through SMTP, AWS SES or Resend, and email magic-link login.                                                                                                                                                                               | v2.10.0          |
+| Vercel and Netlify deploy configs             | Netlify one-click deploy, a Coolify guide and fixes to the Vercel deploy.                                                                                                                                                                                | v2.0.0           |
+| Internationalization                          | The wallet UI has English and Spanish strings (`apps/web/lib/client/i18n`). The planned `next-intl` setup and `pt-BR` locale are not in the code.                                                                                                        | v2.9.0           |
 
 ### Not shipped
 
 Nothing in the code at v2.12.0 implements these plan items:
 
-- **Month 7:** Subscription Manager (paid tiers) and its perks, Nostr chat DMs (NIP-17), the email-to-Nostr bridge, operator-to-user broadcast, FOREVER share QRs for MASTER cards, and a separate `lawallet-nwc-proxy` container.
+- **Month 7:** Subscription Manager (paid tiers) and its perks, Nostr chat DMs (NIP-17), the Nostr scheduler, the email-to-Nostr bridge, operator-to-user broadcast, FOREVER share QRs for MASTER cards, and a separate `lawallet-nwc-proxy` container.
 - **Month 8:** operator-spawned AI agents with their own Lightning address, Nostr identity and wallet, including scheduled tasks and sat-metered runs.
 
 A different AI integration did ship: since v2.7.2 an instance exposes a remote MCP server with OAuth 2.1, so an external assistant can act on a member's account. See the [MCP guide](/docs/guides/mcp).

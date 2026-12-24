@@ -37,6 +37,13 @@ An open-source platform for creating, managing, and serving Lightning Addresses 
 > [roadmap](https://docs.lawallet.io/docs/roadmap) says what is built and what
 > is not. The software comes with no warranty ([MIT](./LICENSE)).
 
+**What the server holds.** An instance stores its members' NWC connection
+strings, which can spend from the wallets they connect to, and, for accounts
+created by email login, those members' Nostr private keys. Both are encrypted
+with secrets the operator keeps, so whoever runs the server, or breaks into
+it, can use them. Members who sign in with their own Nostr key or a passkey
+keep that key themselves.
+
 ## Try the demo
 
 <p align="center">
@@ -277,12 +284,14 @@ The per-month plans are in [`docs/roadmap/`](./docs/roadmap/).
 
 ## Contributing
 
-Contributions are welcome. Work is not planned or tracked in GitHub issues, so
-there is no issue to open or pick first. Cut a branch from `main` (`feat/`,
+Contributions are welcome. Report a bug in a
+[GitHub issue](https://github.com/lawalletio/lawallet-nwc/issues). Development
+work is tracked in pull requests, not issues, so there is no issue to pick
+before you start: cut a branch from `main` (`feat/`,
 `fix/`, `chore/` or `docs/`), open a draft pull request early, and discuss the
 change there. [CONTRIBUTING.md](./CONTRIBUTING.md) has the setup and the pull
 request process, [docs/TESTING.md](./docs/TESTING.md) the testing strategy, and
-[CLAUDE.md](./CLAUDE.md) the repo conventions.
+[AGENTS.md](./AGENTS.md) the repo conventions.
 
 Report security problems privately: see [SECURITY.md](./SECURITY.md).
 

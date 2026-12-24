@@ -40,8 +40,11 @@ default.
 | **Nostr cache**     | Cached Nostr profiles and images                                                                         |
 
 The archive holds secrets in plaintext: NWC connection strings, NTAG424 card
-keys, one-time card programming tokens and invoice preimages. Encrypt it, and
-store it like a password vault.
+keys, one-time card programming tokens and invoice preimages. **System
+settings** adds every secret an admin typed into the settings: the SMTP
+password, the AWS SES secret access key, the Resend API key, the listener secret and any other
+provider key stored there. Encrypt the archive, and store it like a password
+vault.
 
 ## What is not in the archive
 
@@ -57,6 +60,22 @@ including:
 - Forwarding rules and their receipts, wallet notification channels, vouchers,
   swaps, polls, withdraw links, card payment attempts, and the apps a member
   connected through MCP.
+- **The Lightning address proxy**: its configuration (the proxy wallet's NWC
+  connection, the fee, the zap receipt signer) and its payment records, which
+  say which received sats were forwarded to the member and which were not.
+
+### Columns left out of exported tables
+
+An exported table does not carry every column. The archive keeps the columns
+its format lists and drops the rest without a warning, so after a restore they
+hold their default value:
+
+| Table               | Dropped                                                                                     | After a restore                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Users               | The card recovery opt-out                                                                   | Recovery by NFC card is on again for a member who had turned it off.                                               |
+| Activation tokens   | The token's purpose and the account a recovery token restores                               | A recovery token comes back as an ordinary activation token.                                                       |
+| Lightning addresses | The alias protocols                                                                         | The address has none.                                                                                              |
+| Invoices            | The wallet the invoice was issued on, the zap request and receipt, settlement polling state | The instance no longer knows which wallet issued the invoice, and the zap request a receipt is built from is gone. |
 
 Settings rows are exported exactly as stored. A value the instance stores
 encrypted stays encrypted with the source instance's key, so keep the same
@@ -117,17 +136,17 @@ They do not block the restore.
 
 ## Limits and failure modes
 
-| Situation                                        | What happens                                                                                                     |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| Encrypted archive, no password                   | `400 BACKUP_PASSWORD_REQUIRED`. The wizard shows the password field.                                             |
-| Wrong password                                   | `400 BACKUP_PASSWORD_INVALID`.                                                                                   |
-| Not a zip, or the manifest is missing or invalid | `400`, nothing is read further.                                                                                  |
-| A table's checksum or row count does not match   | `400`. The archive is treated as corrupt.                                                                        |
-| Archive made by a newer archive format           | `400`. Update the instance first.                                                                                |
-| File over 100 MB, or more than one file          | Rejected before parsing.                                                                                         |
-| A row fails its schema                           | The row is counted as failed and never written. Rows that depend on it through a required reference are skipped. |
-| The restore takes longer than 60 seconds         | The transaction times out and everything rolls back.                                                             |
-| Any write fails                                  | The wizard runs the restore as one transaction, so nothing is applied.                                           |
+| Situation                                        | What happens                                                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Encrypted archive, no password                   | `400 BACKUP_PASSWORD_REQUIRED`. The wizard shows the password field.                                                                                   |
+| Wrong password                                   | `400 BACKUP_PASSWORD_INVALID`.                                                                                                                         |
+| Not a zip, or the manifest is missing or invalid | `400`, nothing is read further.                                                                                                                        |
+| A table's checksum or row count does not match   | `400`. The archive is treated as corrupt.                                                                                                              |
+| Archive made by a newer archive format           | `400`. Update the instance first.                                                                                                                      |
+| File over 100 MB, or more than one file          | Rejected before parsing.                                                                                                                               |
+| A row fails its schema                           | The row is counted as failed and never written. Rows that depend on it through a required reference are skipped. **Every other row is still written.** |
+| The restore takes longer than 60 seconds         | The transaction times out and everything rolls back.                                                                                                   |
+| Any write fails                                  | The wizard runs the restore as one transaction, so nothing is applied.                                                                                 |
 
 ### What replace mode deletes
 
@@ -144,8 +163,25 @@ archive that means, for every account on the instance:
 None of these come back from the archive. Use replace mode on an empty
 instance, or take a PostgreSQL dump of the destination first.
 
-A restore from the wizard is all or nothing. The import endpoint also accepts
-`atomic: false` for a best-effort restore table by table; the wizard never
-sends it.
+With **Invoices** in the archive, replace mode also deletes the Lightning
+address proxy's payment records, by cascade from the invoices. Each one is the
+only record of sats received on the operator's proxy wallet for a member, and
+of whether they were forwarded yet. **Do not restore in replace mode while
+proxy payments are in flight**: the sats stay in the proxy wallet and the
+instance no longer knows whom they are owed to. Wait until every proxy payment
+is `COMPLETED` or `EXPIRED`.
+
+### What "one transaction" covers
+
+The wizard runs the database writes as one transaction: if a write fails or
+the 60 seconds run out, nothing is applied. It does not make the restore all
+or nothing. A row that fails validation is dropped before the transaction
+starts, and the rest of the archive is committed without it. In replace mode
+the rows it would have replaced are already deleted, so a restore can finish
+with fewer rows than either the archive or the database had. Read the failed
+count on the result screen.
+
+The import endpoint also accepts `atomic: false` for a best-effort restore
+table by table; the wizard never sends it.
 
 Replace mode cannot be undone.
