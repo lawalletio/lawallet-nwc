@@ -10,6 +10,9 @@ import { clearSwapRecipients } from '@/lib/client/swap-recipients-store'
 import { clearCurrencyPreferences } from '@/lib/client/currencies-store'
 import { clearNostrProfileCache } from '@/lib/client/cache/nostr-profile-cache'
 import { clearAllAvatars } from '@/lib/client/cache/avatar-cache'
+import { clearPaymentDestinations } from '@/lib/client/payment-destinations'
+import { clearActivityDetailStore } from '@/lib/client/activity-detail-store'
+import { resetAllFlows } from '@/lib/client/wallet-flow-store'
 
 // API reads only. The page cache holds the precached app shell, which is not
 // account data; the service worker prunes its other entries on logout.
@@ -92,6 +95,9 @@ export function clearSessionCaches(): Promise<void> {
   clearCurrencyPreferences()
   clearNostrProfileCache()
   clearAllAvatars()
+  clearPaymentDestinations()
+  clearActivityDetailStore()
+  resetAllFlows()
   removeSessionStorageData()
   notifyServiceWorker()
 

@@ -131,7 +131,13 @@ export function splitPaymentDescription(description: string): {
     : { label: trimmed, comment: null }
 }
 
-/** Test-only. */
-export function __resetPaymentDestinationsForTests(): void {
+/** Forget every remembered destination: on logout, and between tests. */
+export function clearPaymentDestinations(): void {
   cache = null
+  try {
+    window.localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Storage can be disabled in private browsing.
+  }
+  for (const listener of listeners) listener()
 }
