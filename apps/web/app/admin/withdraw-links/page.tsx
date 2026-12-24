@@ -22,6 +22,7 @@ import {
   useCursorPagination
 } from '@/components/wallet/shared/cursor-pagination'
 import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
+import { EmptyStateHero } from '@/components/admin/empty-state'
 import {
   useWithdrawLinksPage,
   type WithdrawLinkData,
@@ -111,20 +112,11 @@ export default function WithdrawLinksPage() {
 
 function EmptyState() {
   return (
-    <div className="flex animate-fade flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
-      <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
-        <Gift className="size-6" aria-hidden />
-      </span>
-      <div className="flex flex-col gap-2">
-        <p className="text-2xl font-extrabold tracking-tight">
-          No withdraw links yet.
-        </p>
-        <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-          Gift sats, pay a bounty or hand out a printed voucher: create a link,
-          share its QR, and whoever opens it claims the sats once.
-        </p>
-      </div>
-    </div>
+    <EmptyStateHero
+      icon={<Gift className="size-6" aria-hidden />}
+      title="No withdraw links yet."
+      body="Gift sats, pay a bounty or hand out a printed voucher: create a link, share its QR, and whoever opens it claims the sats once."
+    />
   )
 }
 
