@@ -59,12 +59,24 @@ registry.registerPath({
   tags: [TAG],
   summary: 'List cards.',
   operationId: 'cards.list',
+  description:
+    'Without `limit` the whole list is returned as an array. With `limit` the ' +
+    'response is one page, `{ items, nextCursor }`: pass `nextCursor` back as ' +
+    '`cursor` for the next page; `null` means there is none. `q` searches the ' +
+    'card id, the owner pubkey and the owner’s primary lightning address, ' +
+    'case-insensitively. `paired`, `used` and `designId` filter either shape.',
   security: protectedSecurity,
   request: { query: schemas.CardListQuery },
   responses: {
     200: inlineJsonResponse(
-      'Paginated list of cards.',
-      z.object({ data: z.array(cardSchema) })
+      'Cards: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(cardSchema),
+        z.object({
+          items: z.array(cardSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
     ),
     ...commonErrorResponses
   }

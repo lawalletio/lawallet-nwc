@@ -4,7 +4,8 @@ import { useMemo } from 'react'
 import {
   invalidateApiPath,
   useApi,
-  useMutation
+  useMutation,
+  withQuery
 } from '@/lib/client/hooks/use-api'
 
 export interface CardData {
@@ -176,6 +177,43 @@ export function useCards(
   const result = useApi<ApiCard[]>(enabled ? `/api/cards${queryParams}` : null)
   const data = useMemo(
     () => (result.data ? result.data.map(toCardData) : null),
+    [result.data]
+  )
+  return { ...result, data }
+}
+
+/**
+ * GET /api/cards?limit= — one page of the admin list. The server searches (`q`:
+ * card id, owner pubkey, owner's primary address) and filters by design.
+ */
+export function useCardsPage(
+  params: {
+    limit: number
+    cursor: string | null
+    q: string
+    designId?: string
+  },
+  options?: { enabled?: boolean }
+) {
+  const enabled = options?.enabled ?? true
+  const result = useApi<{ items: ApiCard[]; nextCursor: string | null }>(
+    enabled
+      ? withQuery('/api/cards', {
+          limit: params.limit,
+          cursor: params.cursor ?? undefined,
+          q: params.q.trim(),
+          designId: params.designId
+        })
+      : null
+  )
+  const data = useMemo(
+    () =>
+      result.data
+        ? {
+            items: result.data.items.map(toCardData),
+            nextCursor: result.data.nextCursor
+          }
+        : null,
     [result.data]
   )
   return { ...result, data }

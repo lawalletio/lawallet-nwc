@@ -1,0 +1,244 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+type PageParams = {
+  limit: number
+  cursor: string | null
+  q: string
+  designId?: string
+}
+
+const mocks = vi.hoisted(() => ({
+  pageCalls: [] as { params: PageParams; enabled: boolean }[],
+  page: (_: PageParams): { items: unknown[]; nextCursor: string | null } => ({
+    items: [],
+    nextCursor: null
+  }),
+  own: [] as unknown[]
+}))
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() })
+}))
+
+vi.mock('@/components/admin/auth-context', () => ({
+  useAuth: () => ({ role: 'ADMIN', isAuthorized: () => true })
+}))
+
+vi.mock('@/lib/client/hooks/use-settings', () => ({
+  useSettings: () => ({ data: null })
+}))
+
+vi.mock('@/lib/client/hooks/use-cards', () => ({
+  useCardsPage: (params: PageParams, options?: { enabled?: boolean }) => {
+    const enabled = options?.enabled ?? true
+    mocks.pageCalls.push({ params, enabled })
+    return {
+      data: enabled ? mocks.page(params) : null,
+      loading: false,
+      refetch: vi.fn()
+    }
+  },
+  useMyCards: (options?: { enabled?: boolean }) => ({
+    data: (options?.enabled ?? true) ? mocks.own : null,
+    loading: false,
+    refetch: vi.fn()
+  }),
+  useCardCounts: () => ({
+    data: { total: 41, paired: 17, blocked: 3 },
+    loading: false,
+    refetch: vi.fn()
+  }),
+  useCardMutations: () => ({ setCardKind: vi.fn() }),
+  useMyCardMutations: () => ({ setCardKind: vi.fn() })
+}))
+
+vi.mock('@/lib/client/hooks/use-designs', () => ({
+  useDesigns: () => ({
+    data: [
+      {
+        id: 'design-1',
+        description: 'Blue',
+        image: null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        archivedAt: null
+      }
+    ],
+    loading: false,
+    refetch: vi.fn()
+  }),
+  useDesignMutations: () => ({})
+}))
+
+// Radix Select does not open in happy-dom; a native select drives the same
+// `onValueChange`.
+vi.mock('@/components/ui/select', () => ({
+  Select: ({
+    value,
+    onValueChange,
+    children
+  }: {
+    value: string
+    onValueChange: (value: string) => void
+    children: React.ReactNode
+  }) => (
+    <select
+      aria-label="Design filter"
+      value={value}
+      onChange={e => onValueChange(e.target.value)}
+    >
+      {children}
+    </select>
+  ),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
+  SelectContent: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
+  SelectItem: ({
+    value,
+    children
+  }: {
+    value: string
+    children: React.ReactNode
+  }) => <option value={value}>{children}</option>
+}))
+
+vi.mock('@/components/admin/admin-topbar', () => ({ AdminTopbar: () => null }))
+vi.mock('@/components/admin/create-card-dialog', () => ({
+  CreateCardDialog: () => null
+}))
+vi.mock('@/components/admin/bulk-card-guide-dialog', () => ({
+  BulkCardGuideDialog: () => null
+}))
+vi.mock('@/components/admin/dev-remove-all-cards', () => ({
+  DevRemoveAllCards: () => null
+}))
+vi.mock('@/components/admin/upload-design-dialog', () => ({
+  UploadDesignDialog: () => null
+}))
+vi.mock('@/components/admin/design-image', () => ({ DesignImage: () => null }))
+vi.mock('@/components/admin/permission-guard', () => ({
+  PermissionGuard: () => null
+}))
+vi.mock('@/components/admin/master-card-toggle', () => ({
+  CardRowActions: () => null,
+  MasterCardIcon: () => null
+}))
+
+import CardsPage from '@/app/admin/cards/page'
+
+function card(id: string) {
+  return {
+    id,
+    title: null,
+    designId: 'design-1',
+    design: null,
+    ntag424: null,
+    lightningAddress: null,
+    remoteWalletId: null,
+    defaultRemoteWalletId: null,
+    blocked: false,
+    disabled: false,
+    kind: 'SIMPLE',
+    masterCardId: null,
+    createdAt: '2026-01-02T03:04:05.000Z',
+    updatedAt: '2026-01-02T03:04:05.000Z'
+  }
+}
+
+const lastCall = () => mocks.pageCalls.at(-1)!
+const shown = (id: string) =>
+  document.querySelector(`a[href="/admin/cards/${id}"]`) !== null
+
+async function showAllCards() {
+  await userEvent.click(screen.getByRole('switch', { name: 'Show all cards' }))
+}
+
+beforeEach(() => {
+  mocks.pageCalls.length = 0
+  mocks.page = ({ cursor }) =>
+    cursor === 'card-a'
+      ? { items: [card('card-b')], nextCursor: null }
+      : { items: [card('card-a')], nextCursor: 'card-a' }
+  mocks.own = Array.from({ length: 25 }, (_, n) => card(`own-${n}`))
+})
+
+describe('CardsPage', () => {
+  it('keeps the own-cards view on the whole list with numbered pages', async () => {
+    render(<CardsPage />)
+
+    // The admin list is not asked for until the toggle is on.
+    expect(mocks.pageCalls.every(call => !call.enabled)).toBe(true)
+    expect(screen.getByText('Showing 1–10 of 25')).toBeInTheDocument()
+    expect(shown('own-0')).toBe(true)
+
+    await userEvent.click(screen.getByRole('button', { name: '3' }))
+    expect(screen.getByText('Showing 21–25 of 25')).toBeInTheDocument()
+    expect(shown('own-24')).toBe(true)
+  })
+
+  it('asks the server for one page of all cards and shows the global totals', async () => {
+    render(<CardsPage />)
+    await showAllCards()
+
+    expect(lastCall()).toEqual({
+      params: { limit: 10, cursor: null, q: '', designId: undefined },
+      enabled: true
+    })
+    // One row is loaded; the stat cards still show every card.
+    expect(shown('card-a')).toBe(true)
+    expect(screen.getByText('41')).toBeInTheDocument()
+    expect(screen.getByText('17')).toBeInTheDocument()
+    expect(screen.queryByText(/^Showing/)).not.toBeInTheDocument()
+  })
+
+  it('moves to the next page by cursor and comes back', async () => {
+    render(<CardsPage />)
+    await showAllCards()
+
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+    expect(lastCall().params.cursor).toBe('card-a')
+    expect(shown('card-b')).toBe(true)
+    expect(shown('card-a')).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: /previous/i }))
+    expect(lastCall().params.cursor).toBeNull()
+    expect(shown('card-a')).toBe(true)
+  })
+
+  it('sends the search to the server and restarts from the first page', async () => {
+    render(<CardsPage />)
+    await showAllCards()
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+    expect(lastCall().params.cursor).toBe('card-a')
+
+    await userEvent.type(
+      screen.getByPlaceholderText('Search cards by title or pubkey...'),
+      'ali'
+    )
+
+    // The cursor of the old search is dropped at once; the query follows
+    // after the typing pause.
+    expect(lastCall().params.cursor).toBeNull()
+    await waitFor(() => expect(lastCall().params.q).toBe('ali'))
+    expect(lastCall().params.cursor).toBeNull()
+  })
+
+  it('sends the design filter to the server and restarts from the first page', async () => {
+    render(<CardsPage />)
+    await showAllCards()
+    await userEvent.click(screen.getByRole('button', { name: /next/i }))
+
+    await userEvent.selectOptions(
+      screen.getByLabelText('Design filter'),
+      'design-1'
+    )
+
+    expect(lastCall().params).toMatchObject({
+      cursor: null,
+      designId: 'design-1'
+    })
+  })
+})

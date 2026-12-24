@@ -60,7 +60,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Permission, Role } from '@/lib/auth/permissions'
 import { useAuth } from '@/components/admin/auth-context'
 import {
-  useCards,
+  useCardsPage,
   useMyCards,
   useCardCounts,
   useCardMutations,
@@ -76,6 +76,11 @@ import {
   type DesignData
 } from '@/lib/client/hooks/use-designs'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
+import {
+  CursorPagination,
+  useCursorPagination
+} from '@/components/wallet/shared/cursor-pagination'
 import {
   truncateNpub,
   formatRelativeTime,
@@ -103,9 +108,25 @@ export default function CardsPage() {
   const [showAll, setShowAll] = useState(false)
   const viewingAll = canReadAll && showAll
   const { data: settings } = useSettings()
-  const adminCards = useCards(undefined, { enabled: viewingAll })
+  const [search, setSearch] = useState('')
+  const [designFilter, setDesignFilter] = useState('all')
+  const [page, setPage] = useState(1)
+  // All-cards view: the server searches, filters and pages. Wait for a pause
+  // in typing before asking it.
+  const query = useDebouncedValue(search, 250)
+  const pagination = useCursorPagination()
+  const adminCards = useCardsPage(
+    {
+      limit: PAGE_SIZE,
+      cursor: pagination.cursor,
+      q: query,
+      designId: designFilter === 'all' ? undefined : designFilter
+    },
+    { enabled: viewingAll }
+  )
+  // Own-cards view: one user's cards, held whole and filtered in the browser.
   const ownCards = useMyCards({ enabled: !viewingAll })
-  const cards = viewingAll ? adminCards.data : ownCards.data
+  const cards = ownCards.data
   const cardsLoading = viewingAll ? adminCards.loading : ownCards.loading
   const refetchCards = viewingAll ? adminCards.refetch : ownCards.refetch
   const {
@@ -134,9 +155,6 @@ export default function CardsPage() {
     removingVeintiuno
   } = useDesignMutations()
 
-  const [search, setSearch] = useState('')
-  const [designFilter, setDesignFilter] = useState('all')
-  const [page, setPage] = useState(1)
   const [designTab, setDesignTab] = useState('active')
   const [designSearch, setDesignSearch] = useState('')
   const [designPage, setDesignPage] = useState(1)
@@ -164,16 +182,37 @@ export default function CardsPage() {
     return result
   }, [cards, search, designFilter])
 
-  const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const rows = viewingAll
+    ? (adminCards.data?.items ?? [])
+    : filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+
+  // Rendered under the table, and under the empty state too: a page emptied
+  // by a delete must still offer the way back.
+  const cursorPager = viewingAll && (
+    <CursorPagination
+      label="cards"
+      page={pagination.page}
+      hasNext={Boolean(adminCards.data?.nextCursor)}
+      loading={adminCards.loading}
+      onPrevious={pagination.previous}
+      onNext={() => pagination.next(adminCards.data?.nextCursor)}
+    />
+  )
+
+  /** A cursor belongs to the search and filter it was issued for. */
+  function resetPaging() {
+    setPage(1)
+    pagination.reset()
+  }
 
   function handleSearchChange(value: string) {
     setSearch(value)
-    setPage(1)
+    resetPaging()
   }
 
   function handleDesignFilterChange(value: string) {
     setDesignFilter(value)
-    setPage(1)
+    resetPaging()
   }
 
   async function handleSyncDesigns() {
@@ -357,7 +396,7 @@ export default function CardsPage() {
                   checked={viewingAll}
                   onCheckedChange={next => {
                     setShowAll(next)
-                    setPage(1)
+                    resetPaging()
                   }}
                 />
               </div>
@@ -392,12 +431,15 @@ export default function CardsPage() {
         {/* Cards Table */}
         {cardsLoading ? (
           <TableSkeleton rows={5} columns={5} />
-        ) : !paginated.length ? (
-          <EmptyState icon={<CreditCard className="size-5" />}>
-            {search || designFilter !== 'all'
-              ? 'No cards match your filters'
-              : 'No cards found'}
-          </EmptyState>
+        ) : !rows.length ? (
+          <>
+            <EmptyState icon={<CreditCard className="size-5" />}>
+              {search || designFilter !== 'all'
+                ? 'No cards match your filters'
+                : 'No cards found'}
+            </EmptyState>
+            {cursorPager}
+          </>
         ) : (
           <>
             <div className="lw-card overflow-hidden rounded-3xl">
@@ -416,7 +458,7 @@ export default function CardsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paginated.map(card => {
+                  {rows.map(card => {
                     const isPaired = !!card.lightningAddress
 
                     return (
@@ -521,14 +563,17 @@ export default function CardsPage() {
                   })}
                 </TableBody>
               </Table>
+              {cursorPager}
             </div>
 
-            <Pagination
-              page={page}
-              total={filtered.length}
-              pageSize={PAGE_SIZE}
-              onPage={setPage}
-            />
+            {!viewingAll && (
+              <Pagination
+                page={page}
+                total={filtered.length}
+                pageSize={PAGE_SIZE}
+                onPage={setPage}
+              />
+            )}
           </>
         )}
 

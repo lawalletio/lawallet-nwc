@@ -243,6 +243,21 @@
       "CardListQuery": {
         "type": "object",
         "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
           "paired": {
             "type": "string",
             "enum": [
@@ -256,6 +271,11 @@
               "true",
               "false"
             ]
+          },
+          "designId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         }
       },
@@ -5564,6 +5584,7 @@
         ],
         "summary": "List cards.",
         "operationId": "cards.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. `q` searches the card id, the owner pubkey and the owner’s primary lightning address, case-insensitively. `paired`, `used` and `designId` filter either shape.",
         "security": [
           {
             "BearerJWT": []
@@ -5573,6 +5594,36 @@
           }
         ],
         "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string",
@@ -5596,17 +5647,26 @@
             "required": false,
             "name": "used",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "designId",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Paginated list of cards.",
+            "description": "Cards: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -5658,10 +5718,75 @@
                         ],
                         "description": "Card resource as returned by /api/cards endpoints."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "designId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "paired": {
+                                "type": "boolean"
+                              },
+                              "used": {
+                                "type": "boolean"
+                              },
+                              "blocked": {
+                                "type": "boolean",
+                                "description": "True once the card’s reset (wipe) keys were exported — decommissioned and pending delete; can no longer be re-used."
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "SIMPLE",
+                                  "MASTER"
+                                ],
+                                "description": "MASTER designates the holder’s account-recovery card. At most one per holder."
+                              },
+                              "masterCardId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "paired",
+                              "used",
+                              "createdAt"
+                            ],
+                            "description": "Card resource as returned by /api/cards endpoints."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
                     }
-                  },
-                  "required": [
-                    "data"
                   ]
                 }
               }

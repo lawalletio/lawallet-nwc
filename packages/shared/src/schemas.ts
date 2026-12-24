@@ -149,9 +149,11 @@ export const listPageQuerySchema = z.object({
   q: z.string().trim().min(1).max(200).optional()
 })
 
-export const cardListQuerySchema = z.object({
+/** `q` matches the card id, the owner's pubkey and their primary address. */
+export const cardListQuerySchema = listPageQuerySchema.extend({
   paired: z.enum(['true', 'false']).optional(),
-  used: z.enum(['true', 'false']).optional()
+  used: z.enum(['true', 'false']).optional(),
+  designId: z.string().min(1).max(100).optional()
 })
 
 /**

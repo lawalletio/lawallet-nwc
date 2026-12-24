@@ -18,10 +18,19 @@ interface CardFilters {
   used?: boolean
 }
 
+/**
+ * GET /api/cards
+ *
+ * Without `limit` the whole list comes back as an array (the original
+ * contract, kept for existing clients). With `limit` it is one keyset page,
+ * `{ items, nextCursor }`. `paired`, `used`, `designId` and `q` filter either
+ * shape.
+ */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticateWithPermission(request, Permission.CARDS_READ)
 
   const query = validateQuery(request.url, cardListQuerySchema)
+  const { limit, cursor, q, designId } = query
 
   // Parse filters from query params
   const filters: CardFilters = {
@@ -50,12 +59,39 @@ export const GET = withErrorHandling(async (request: Request) => {
     }
   }
 
+  if (designId) where.designId = designId
+
+  // What the admin table matches: card id, owner pubkey, owner's primary
+  // lightning address.
+  if (q) {
+    where.OR = [
+      { id: { contains: q, mode: 'insensitive' } },
+      { user: { pubkey: { contains: q, mode: 'insensitive' } } },
+      {
+        user: {
+          lightningAddresses: {
+            some: {
+              isPrimary: true,
+              username: { contains: q, mode: 'insensitive' }
+            }
+          }
+        }
+      }
+    ]
+  }
+
   // Which card holds each holder's MASTER designation. Queried separately
-  // rather than derived from `cards` because the paired/used filters can hide
-  // the master from this page while a sibling row still needs to point at it.
-  // Bounded by the partial unique index: at most one row per holder. It is
-  // independent of the page read, so both share one round-trip.
-  const [cards, masterCards] = await Promise.all([
+  // rather than derived from `cards` because the filters (and the page cut)
+  // can hide the master from this response while a sibling row still needs to
+  // point at it. Bounded by the partial unique index: at most one row per
+  // holder.
+  const findMasters = (userId: { not: null } | { in: string[] }) =>
+    prisma.card.findMany({
+      where: { kind: 'MASTER', userId },
+      select: { id: true, userId: true }
+    })
+
+  const [rows, allMasters] = await Promise.all([
     prisma.card.findMany({
       where,
       select: {
@@ -98,15 +134,19 @@ export const GET = withErrorHandling(async (request: Request) => {
           }
         }
       },
-      orderBy: {
-        createdAt: 'desc'
-      }
+      // `id` breaks ties so a page boundary never repeats or skips a row.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(limit ? { take: limit + 1 } : {}),
+      ...(limit && cursor ? { cursor: { id: cursor }, skip: 1 } : {})
     }),
-    prisma.card.findMany({
-      where: { kind: 'MASTER', userId: { not: null } },
-      select: { id: true, userId: true }
-    })
+    // Unpaged: every master, independent of the list read, so both share one
+    // round-trip. Paged: only the page's holders, once the page is known.
+    limit ? null : findMasters({ not: null })
   ])
+  const cards = limit ? rows.slice(0, limit) : rows
+  const holderIds = [...new Set(cards.flatMap(card => card.userId ?? []))]
+  const masterCards =
+    allMasters ?? (holderIds.length ? await findMasters({ in: holderIds }) : [])
   const masterCardByUserId = new Map(
     masterCards.map(card => [card.userId, card.id])
   )
@@ -136,7 +176,12 @@ export const GET = withErrorHandling(async (request: Request) => {
     disabled: card.disabledAt !== null
   }))
 
-  return NextResponse.json(transformedCards)
+  if (!limit) return NextResponse.json(transformedCards)
+
+  return NextResponse.json({
+    items: transformedCards,
+    nextCursor: rows.length > limit ? cards[cards.length - 1].id : null
+  })
 })
 
 export const POST = withErrorHandling(async (request: Request) => {
