@@ -4,7 +4,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { LUD06CallbackSuccess } from '@/types/lnurl'
 import { prisma } from '@/lib/prisma'
 import {
-  InternalServerError,
   NotFoundError,
   ServiceUnavailableError,
   ValidationError
@@ -407,7 +406,7 @@ export default async function pay(
 
   const pr = made.bolt11
   if (!pr) {
-    throw new InternalServerError('Failed to generate invoice')
+    throw new ServiceUnavailableError('Wallet returned no invoice')
   }
 
   if (

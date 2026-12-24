@@ -333,6 +333,13 @@ describe('GET /api/cards/[id]/scan', () => {
     const res = await ScanGet(req, createParamsPromise({ id: 'nonexistent' }))
 
     expect(res.status).toBe(404)
+    // A wallet reads the LNURL pair; our own clients read the envelope.
+    expect(await res.json()).toMatchObject({
+      status: 'ERROR',
+      reason: 'Card not found',
+      success: false,
+      error: { message: 'Card not found' }
+    })
   })
 
   it('rejects missing query params', async () => {
