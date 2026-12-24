@@ -13,3 +13,8 @@ pnpm-lock.yaml
 # Vendored upstream skills, pinned by computedHash in skills-lock.json.
 # Reformatting invalidates those hashes and buries real upstream diffs.
 .agents/skills/
+
+# Vendored from the brand kit by `pnpm brand:sync`, which overwrites them
+# byte-for-byte. Reformatting shows up as a diff the next sync reverts.
+apps/web/DESIGN.md
+apps/web/app/brand/tokens.css
