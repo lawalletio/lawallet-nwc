@@ -86,13 +86,15 @@ walks through a merge:
 The merge runs in one transaction:
 
 - Lightning addresses, wallets and their history, cards, card designs,
-  invoices, vouchers, swaps, linked emails and the activity log move to the
-  account that started the merge.
+  invoices, vouchers, swaps, withdraw links, poll answers, linked emails and
+  the activity log move to the account that started the merge.
 - All identities of both accounts end up on it. The chosen main identity
   becomes primary.
 - Relay lists are combined. A wallet whose name collides gets a suffix.
-- The other account's withdraw links and poll answers do **not** move: they are
-  deleted with it.
+- Withdraw links move in every state: one that could be claimed before the merge
+  still can.
+- If both accounts answered the same poll, the answer of the surviving account
+  is kept and the other one is deleted.
 - The other account is deleted. This cannot be undone.
 
 The surviving account keeps its own role. The role of the deleted account is

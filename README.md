@@ -18,7 +18,7 @@
 [![Last Commit](https://img.shields.io/github/last-commit/lawalletio/lawallet-nwc)](https://github.com/lawalletio/lawallet-nwc/commits/main)
 
 [![Status: Pre-Alpha](https://img.shields.io/badge/status-pre--alpha-FBBF24)](./README.md)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0%2B-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
 [![Node](https://img.shields.io/badge/node-%E2%89%A524.22-339933?logo=node.js&logoColor=white)](./.nvmrc)
 [![⚡ Lightning](https://img.shields.io/badge/⚡-Lightning_Network-4C8DFF)](https://lightning.network)
@@ -139,7 +139,7 @@ Two containerized services ship today. A third, the NWC proxy, is designed but n
 
 | Layer           | Technology                                                                                                                                                                                                                      |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Language        | [TypeScript 5.9](https://www.typescriptlang.org/)                                                                                                                                                                               |
+| Language        | [TypeScript 6.0](https://www.typescriptlang.org/)                                                                                                                                                                               |
 | Framework       | [Next.js 16](https://nextjs.org/) (App Router)                                                                                                                                                                                  |
 | Database        | [PostgreSQL](https://www.postgresql.org/) via [Prisma 7.10](https://www.prisma.io/)                                                                                                                                             |
 | Styling         | [LaWallet brand kit](https://github.com/lawalletio/branding) on [Tailwind CSS 4](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) + [Radix UI](https://www.radix-ui.com/), [Geist](https://vercel.com/font) type |
