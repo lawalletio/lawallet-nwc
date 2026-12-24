@@ -13,7 +13,8 @@ import type {
 } from '@lawallet-nwc/shared'
 import type { DesiredWallet } from '../db'
 import { diffWallets, type CurrentWallet } from './reconcile'
-import { SharedRelayHub } from './shared-relays'
+import { RelayRefusedError } from './private-relay'
+import { SharedRelayHub, type RelaySocket } from './shared-relays'
 
 const SUBSCRIBED_TYPES: Nip47NotificationType[] = [
   'payment_received',
@@ -120,10 +121,15 @@ export interface NwcPoolDeps {
   /** REQs per shared relay socket before spilling to another (env RELAY_MAX_SUBS_PER_SOCKET). */
   relayMaxSubsPerSocket?: number
   /**
-   * Runs before every connect and throws to refuse the wallet's relays
-   * (`assertPublicRelays`, unless env NWC_ALLOW_PRIVATE_RELAYS).
+   * Keeps wallets off relays on a private network; omitted when env
+   * NWC_ALLOW_PRIVATE_RELAYS is set. `check` runs before every connect and
+   * throws to refuse the wallet, `webSocket` is what every relay socket is
+   * opened with, reconnects included.
    */
-  checkRelays?: (connectionString: string) => Promise<void>
+  relayGuard?: {
+    check: (wallet: DesiredWallet) => Promise<void>
+    webSocket: RelaySocket
+  }
   onNotification: (
     wallet: DesiredWallet,
     notification: Nip47Notification
@@ -232,7 +238,10 @@ export class NwcPool {
     this.cooldownBaseMs = deps.relayCooldownBaseMs ?? 5000
     this.cooldownMaxMs = deps.relayCooldownMaxMs ?? 300000
     this.connectStaggerMs = deps.connectStaggerMs ?? 0
-    this.relayHub = new SharedRelayHub(deps.relayMaxSubsPerSocket ?? 100)
+    this.relayHub = new SharedRelayHub(
+      deps.relayMaxSubsPerSocket ?? 100,
+      deps.relayGuard?.webSocket
+    )
     // State accuracy matters to the payment fast path even when missed-event
     // catch-up is disabled, so the relay watcher always runs. onReconnected
     // remains optional.
@@ -273,6 +282,19 @@ export class NwcPool {
   noteCatchup(walletId: string, at: Date): void {
     const conn = this.connections.get(walletId)
     if (conn) conn.lastCatchupAt = at
+  }
+
+  /**
+   * True when this service itself refuses the wallet's relays right now. Then
+   * its silence says nothing about whether the wallet is alive.
+   */
+  async refusesRelays(wallet: DesiredWallet): Promise<boolean> {
+    try {
+      await this.deps.relayGuard?.check(wallet)
+      return false
+    } catch (err) {
+      return err instanceof RelayRefusedError && err.isPolicy
+    }
   }
 
   /** Bump the liveness clock — called by the prober on a successful probe. */
@@ -712,7 +734,7 @@ export class NwcPool {
     let client: NWCClient | null = null
 
     try {
-      await this.deps.checkRelays?.(conn.wallet.connectionString)
+      await this.deps.relayGuard?.check(conn.wallet)
       if (conn.generation !== generation) return
       client = new NWCClient({
         nostrWalletConnectUrl: conn.wallet.connectionString

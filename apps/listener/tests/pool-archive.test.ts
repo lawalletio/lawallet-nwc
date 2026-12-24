@@ -43,6 +43,7 @@ vi.mock('@getalby/sdk', () => {
   return { NWCClient, Nip47Error, Nip47WalletError, Nip47TimeoutError }
 })
 
+import { RelayRefusedError } from '../src/nwc/private-relay'
 import { NwcPool } from '../src/nwc/pool'
 
 const log = pino({ level: 'silent' })
@@ -275,22 +276,29 @@ describe('NwcPool — relay check', () => {
   })
 
   it('never opens a client for a wallet whose relays are refused', async () => {
-    const checkRelays = vi.fn(async () => {
-      throw new Error('NWC relay 10.0.0.5 is on a private network')
+    const check = vi.fn(async () => {
+      throw new RelayRefusedError('private', 'on a private network')
     })
     const onWalletError = vi.fn()
     const pool = new NwcPool({
       log,
       onNotification: vi.fn(),
       onWalletError,
-      checkRelays
+      relayGuard: { check, webSocket: WebSocket }
     })
     await pool.reconcile([wallet])
     await vi.waitFor(() => expect(onWalletError).toHaveBeenCalled())
 
-    expect(checkRelays).toHaveBeenCalledWith(wallet.connectionString)
+    expect(check).toHaveBeenCalledWith(wallet)
     expect(control.connects).toBe(0)
     expect(pool.livenessSnapshot()[0]).toMatchObject({ state: 'error' })
+    await expect(pool.refusesRelays(wallet)).resolves.toBe(true)
+
+    // A name that does not resolve may be a wallet that is gone: not policy.
+    check.mockRejectedValueOnce(
+      new RelayRefusedError('unresolved', 'no answer')
+    )
+    await expect(pool.refusesRelays(wallet)).resolves.toBe(false)
 
     await pool.closeAll()
   })
@@ -299,7 +307,7 @@ describe('NwcPool — relay check', () => {
     const pool = new NwcPool({
       log,
       onNotification: vi.fn(),
-      checkRelays: vi.fn(async () => {})
+      relayGuard: { check: vi.fn(async () => {}), webSocket: WebSocket }
     })
     await pool.reconcile([wallet])
     await vi.waitFor(() => expect(control.connects).toBe(1))

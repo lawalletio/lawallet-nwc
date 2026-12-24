@@ -373,6 +373,17 @@ export class DeadWalletProber {
       // archived on a snapshot taken a moment earlier.
       if (pool.isReady(walletId)) continue
 
+      // We refuse to connect to this wallet's relays, so its silence is ours.
+      // The time it spends refused is not idleness either: once the operator
+      // allows the relay, it starts with a fresh window.
+      if (await pool.refusesRelays(entry.wallet)) {
+        log.info({ walletId }, 'dead_prober.relays_refused_not_idle')
+        await recordWalletActivity(db, walletId, new Date()).catch(err =>
+          log.debug({ err, walletId }, 'dead_prober.liveness_persist_failed')
+        )
+        continue
+      }
+
       const everReady = entry.everReady || !!row?.readyAt
       const reason: NwcWalletDeadReason = everReady ? 'idle' : 'warmup_failed'
       const unresponsiveSeconds = Math.floor(unresponsiveMs / 1000)
