@@ -36,13 +36,18 @@ function isPrivate(address: string): boolean {
   return family !== 0 && blocked.check(address, family === 4 ? 'ipv4' : 'ipv6')
 }
 
+const RELAY_LOOKUP_TIMEOUT_MS = 5000
+
 /**
  * A connection string names its own relays, and whoever adds a wallet picks
  * them. Left unchecked, a relay URL on a private network makes this service
  * open a socket (an HTTP upgrade request, path included) to a host only it can
  * reach. Throws when any relay is, or resolves to, a private address.
  *
- * A name that does not resolve passes: there is nothing to connect to.
+ * A name that does not resolve passes: there is nothing to connect to. Hosts
+ * are resolved once each, together, under one deadline, and a lookup that
+ * outlasts it refuses the wallet: whoever owns the names also decides how
+ * slowly they answer, and the caller is holding a connect slot.
  *
  * ponytail: check-then-connect, the socket resolves the name again. A relay
  * whose DNS answer changes between the two gets through; closing that needs a
@@ -57,23 +62,39 @@ export async function assertPublicRelays(
   } catch {
     return // not a URL: the SDK rejects it with its own message
   }
+  const hosts = new Set<string>()
   for (const relay of relays) {
-    let host: string
     try {
-      host = new URL(relay).hostname.replace(/^\[|\]$/g, '')
+      hosts.add(new URL(relay).hostname.replace(/^\[|\]$/g, ''))
     } catch {
-      continue
+      // not a URL: the SDK skips or rejects it
     }
-    const addresses = isIP(host)
-      ? [host]
-      : await lookup(host, { all: true }).then(
-          found => found.map(item => item.address),
-          () => []
-        )
-    if (addresses.some(isPrivate)) {
-      throw new Error(
-        `NWC relay ${host} is on a private network. Set NWC_ALLOW_PRIVATE_RELAYS=true if you run a relay there.`
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const refused = await Promise.race([
+    Promise.all(
+      [...hosts].map(async host => {
+        const addresses = isIP(host)
+          ? [host]
+          : await lookup(host, { all: true }).then(
+              found => found.map(item => item.address),
+              () => []
+            )
+        return addresses.some(isPrivate) ? host : null
+      })
+    ).then(found => found.find(Boolean) ?? null),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error('NWC relay lookup timed out')),
+        RELAY_LOOKUP_TIMEOUT_MS
       )
-    }
+    })
+  ]).finally(() => clearTimeout(timer))
+
+  if (refused) {
+    throw new Error(
+      `NWC relay ${refused} is on a private network. Set NWC_ALLOW_PRIVATE_RELAYS=true if you run a relay there.`
+    )
   }
 }

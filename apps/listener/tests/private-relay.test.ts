@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const lookup = vi.hoisted(() => vi.fn())
 vi.mock('node:dns/promises', () => ({ lookup }))
@@ -9,6 +9,11 @@ const nwc = (...relays: string[]) =>
   `nostr+walletconnect://${'a'.repeat(64)}?${relays
     .map(relay => `relay=${encodeURIComponent(relay)}`)
     .join('&')}&secret=${'b'.repeat(64)}`
+
+afterEach(() => {
+  vi.useRealTimers()
+  lookup.mockReset()
+})
 
 describe('assertPublicRelays', () => {
   it.each([
@@ -49,5 +54,23 @@ describe('assertPublicRelays', () => {
       assertPublicRelays(nwc('wss://relay.example', 'wss://gone.example'))
     ).resolves.toBeUndefined()
     await expect(assertPublicRelays('not a url')).resolves.toBeUndefined()
+  })
+
+  it('resolves each host once, together, and gives up after five seconds', async () => {
+    vi.useFakeTimers()
+    // Names whose owner never answers.
+    lookup.mockImplementation(() => new Promise(() => {}))
+    const relays = Array.from(
+      { length: 200 },
+      (_, i) => `wss://r${i % 4}.example`
+    )
+
+    const outcome = expect(assertPublicRelays(nwc(...relays))).rejects.toThrow(
+      'NWC relay lookup timed out'
+    )
+    // All four distinct hosts were asked at once, not one after another.
+    expect(lookup).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(5000)
+    await outcome
   })
 })
