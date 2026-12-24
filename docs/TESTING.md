@@ -62,8 +62,7 @@ All scripts are defined in [apps/web/package.json](../apps/web/package.json). Te
 Configuration lives in [apps/web/vitest.config.ts](../apps/web/vitest.config.ts). Key settings:
 
 - `globals: true` — `describe`, `it`, `expect` are global (no per-file imports needed)
-- `environment: 'happy-dom'` — DOM is available in every test
-- `setupFiles: ['./tests/setup.ts']` — boots MSW + jest-dom matchers + fake IndexedDB
+- Two projects. `node` runs every `.test.ts` file in plain Node, with `tests/setup.node.ts` (MSW only). `dom` runs every `.test.tsx` file, and the `.ts` tests listed in `domTests` (those under `tests/unit/lib/client/` and `tests/unit/components/`), in happy-dom with `tests/setup.ts`, which adds the jest-dom matchers and a fake IndexedDB. A `.ts` test outside that list has no DOM.
 - `@/*` path alias resolves to `apps/web/`
 
 ---
@@ -87,7 +86,8 @@ Configuration lives in [apps/web/vitest.config.ts](../apps/web/vitest.config.ts)
 
 ```
 apps/web/tests/
-├── setup.ts                 # Vitest setup — MSW, IndexedDB polyfill, jest-dom
+├── setup.node.ts            # Vitest setup for the node project — MSW
+├── setup.ts                 # Vitest setup for the dom project — adds jest-dom, IndexedDB polyfill
 ├── helpers/                 # see "Helpers reference"
 ├── mocks/
 │   ├── handlers.ts          # MSW handlers for outbound HTTP
