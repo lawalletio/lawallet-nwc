@@ -31,6 +31,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { useAccount } from '@/lib/client/hooks/use-account'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
+import type { RemoteSigner } from '@/lib/client/nostr-signer'
 import { publishProfile, type ProfileFields } from '@/lib/client/nostr-publish'
 import {
   commitMerge,
@@ -429,6 +430,9 @@ export function MergeDialog({
                     if (!jwt) throw new Error('Not authenticated')
                     const res = await proveNostrKey(jwt, signer)
                     await handleProofResult(res, proceed)
+                    // It was only needed for the proof; nothing keeps it.
+                    if ('close' in signer)
+                      await (signer as RemoteSigner).close()
                   }}
                 />
               </TabsContent>

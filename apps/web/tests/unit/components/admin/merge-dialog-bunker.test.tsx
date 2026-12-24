@@ -112,3 +112,30 @@ describe('MergeDialog closed while a bunker is asked to sign', () => {
     ).toBeInTheDocument()
   })
 })
+
+describe('MergeDialog once a bunker signed the proof', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('closes the bunker connection when the preview opens', async () => {
+    mocks.close.mockReset()
+    const side = (primaryPubkey: string) => ({
+      identities: [],
+      primaryPubkey,
+      relays: []
+    })
+    stubFetch(async (url: string) => {
+      if (url.endsWith('/link/begin')) {
+        return json({ challenge: 'c', nonce: 'n' })
+      }
+      if (url.endsWith('/link/verify')) {
+        return json({ linked: false, mergeTicket: 'ticket' })
+      }
+      return json({ survivor: side('a'), absorbed: side('b') })
+    })
+    mocks.signEvent.mockResolvedValue({ id: 'signed' })
+    await askToSign()
+
+    await waitFor(() => expect(mocks.close).toHaveBeenCalledTimes(1))
+    expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+})

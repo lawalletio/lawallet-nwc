@@ -48,7 +48,8 @@ export type RemoteSigner = NostrSigner & { close: () => Promise<void> }
 /**
  * Creates a NostrSigner from a bunker:// URL (NIP-46 remote signing).
  * This establishes a relay connection to the remote signer. A timeout or an
- * aborted `signal` rejects and closes the relay connections.
+ * aborted `signal` rejects and closes the relay connections; once connected,
+ * the signal has no effect.
  */
 export async function createBunkerSigner(
   bunkerUrl: string,
@@ -65,6 +66,7 @@ export async function createBunkerSigner(
 
   const timeoutMs = opts?.timeout ?? 30_000
   let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
 
   try {
     await Promise.race([
@@ -79,7 +81,7 @@ export async function createBunkerSigner(
             ),
           timeoutMs
         )
-        const onAbort = () => {
+        onAbort = () => {
           reject(new Error('Connection aborted'))
           // Now, not in the `catch`: a request may be about to be published.
           void signer.close()
@@ -93,6 +95,9 @@ export async function createBunkerSigner(
     throw error
   } finally {
     clearTimeout(timer)
+    // Once connected the signer belongs to the caller: a form that goes away
+    // after signing in aborts its signal, and must not close the session's.
+    if (onAbort) opts?.signal?.removeEventListener('abort', onAbort)
   }
 
   return wrapNip46Signer(signer)
@@ -335,6 +340,8 @@ class Nip46Signer {
                 event.content,
                 event.pubkey
               )
+              // Given up while decrypting: do not connect again.
+              if (settled) return
               const response = JSON.parse(plaintext)
 
               if (response.result === expectedSecret) {
@@ -379,6 +386,7 @@ class Nip46Signer {
         if (!settled) {
           settled = true
           sub.close()
+          signer.pool.close(relays)
           reject(new Error('Connection timed out'))
         }
       }, timeoutMs)
@@ -387,6 +395,7 @@ class Nip46Signer {
         if (!settled) {
           settled = true
           sub.close()
+          signer.pool.close(relays)
           clearTimeout(timer)
           reject(new Error('Connection aborted'))
         }
