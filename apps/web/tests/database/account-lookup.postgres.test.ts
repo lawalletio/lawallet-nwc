@@ -115,10 +115,11 @@ describe.skipIf(!runDatabaseTests)(
         mocks.db as unknown as Parameters<typeof accountLookupFrom>[0]
       )
       for (const pubkey of [PRIMARY, SECONDARY, UNLINKED, UNKNOWN]) {
-        const [row] = (await fake(
-          ['FROM "NostrIdentity" i'],
-          pubkey
-        )) as { id: string; pubkey: string; role: string }[]
+        const [row] = (await fake(['FROM "NostrIdentity" i'], pubkey)) as {
+          id: string
+          pubkey: string
+          role: string
+        }[]
         const real = await resolve(pubkey)
         expect(real?.id).toBe(row?.id)
         expect(real?.primaryPubkey).toBe(row?.pubkey)
