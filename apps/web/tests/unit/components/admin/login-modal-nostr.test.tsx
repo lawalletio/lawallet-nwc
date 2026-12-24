@@ -29,6 +29,7 @@ vi.mock('@/components/ui/use-mobile', () => ({
 vi.mock('@/lib/analytics/gtag', () => ({ trackEvent: mocks.trackEvent }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
+import { toast } from 'sonner'
 import { LoginStepContent } from '@/components/admin/login-modal'
 import { SignerUnlockDialog } from '@/components/admin/signer-unlock-dialog'
 import {
@@ -132,6 +133,26 @@ describe('admin login modal, Nostr step', () => {
 
     expect(await screen.findByText(/nsec\.app/)).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /amber/i })).toBeNull()
+  })
+
+  it('says so when the pairing URI could not be copied', async () => {
+    vi.mocked(createNostrConnectSigner).mockImplementation(({ onURI }) => {
+      onURI?.('nostrconnect://pairing')
+      return new Promise(() => {}) as never
+    })
+    renderNostrStep()
+    await userEvent.setup().click(screen.getByRole('tab', { name: /bunker/i }))
+    const copy = await screen.findByRole('button', { name: 'Copy URI' })
+
+    // After `userEvent.setup()`, which installs its own clipboard.
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      configurable: true
+    })
+    fireEvent.click(copy)
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Copy failed'))
+    expect(screen.getByRole('button', { name: 'Copy URI' })).toBeInTheDocument()
   })
 
   it('signs in with a pasted bunker URL without handing it over to be stored', async () => {
