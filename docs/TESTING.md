@@ -421,13 +421,11 @@ const admin = createAdminUserFixture({ pubkey: 'a'.repeat(64) })
 
 ## Coverage requirements
 
-The Vitest config enforces global thresholds for statements, branches, functions and lines. The numbers are under `coverage.thresholds` in `apps/web/vitest.config.ts`; read them there.
+Coverage is measured over the whole web app: `app/`, `components/`, `lib/`, `plugins/`, `types/` and the root `*.ts` files, tested or not. Generated code, the vendored shadcn primitives, the translation tables and the plugin template are left out. `apps/web/vitest.config.ts` has the exact `include` and `exclude` lists.
 
-Coverage is computed over `app/api/**`, `lib/**`, and `hooks/**`. The following are excluded by design: `tests/`, `mocks/`, `**/*.config.*`, `**/types/**`, `prisma/`, and `lib/client/**` (the latter is browser code that requires a real DOM and component-level testing — covered separately as the component test suite grows).
+The same file enforces the floors, under `coverage.thresholds`: one for the whole app and a higher one for each of `app/api/**`, the server side of `lib/`, `lib/client/**` and `components/**`. Read the numbers there; they are not repeated here because they move. They are a ratchet, not a target: a full run with `COVERAGE_RATCHET=1` raises them when coverage has gone up, and nothing lowers them.
 
-**A PR fails CI if coverage falls under any threshold.** Run `pnpm --filter @lawallet-nwc/web test:coverage` locally before opening a PR that touches lib or API code. If you intentionally lower coverage (e.g. removing a tested module), call it out in the PR description.
-
-The numbers above are a floor, not a target. New API routes and lib utilities should aim for 90%+ — the global threshold is intentionally lower to absorb hard-to-test code (third-party adapters, error fallback branches).
+**A PR fails CI if coverage falls under any floor.** Run `pnpm --filter @lawallet-nwc/web test:coverage` locally before opening a PR that touches lib or API code. If you intentionally lower coverage (e.g. removing a tested module), call it out in the PR description.
 
 ---
 
