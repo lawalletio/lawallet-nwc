@@ -149,7 +149,9 @@ async function scrollToEnd() {
 beforeEach(async () => {
   vi.clearAllMocks()
   mocks.me = { effectiveNwcString: NWC, nwcString: '' }
-  mocks.listTransactions.mockResolvedValue([])
+  // Reset, not clear: a page a failed test never consumed must not be served
+  // to the next one.
+  mocks.listTransactions.mockReset().mockResolvedValue([])
   observed.clear()
   vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver)
   window.localStorage.clear()
@@ -398,7 +400,7 @@ describe('ActivityScreen paging', () => {
     await row(25)
 
     await scrollToEnd()
-    expect(screen.getByText('Loading more…')).toBeInTheDocument()
+    expect(await screen.findByText('Loading more…')).toBeInTheDocument()
     await scrollToEnd()
     await act(async () => next.resolve(page(26, 2)))
 
