@@ -68,9 +68,9 @@ describe('admin login modal, Nostr step', () => {
     await submitKey()
 
     await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
-    // Exactly two arguments: a third would be the credentials the auth
-    // provider writes to localStorage.
-    expect(mocks.login.mock.calls[0]).toEqual([mocks.signer, 'nsec'])
+    // No credentials: a third argument is what the auth provider writes to
+    // localStorage.
+    expect(mocks.login.mock.calls[0]).toEqual([mocks.signer, 'nsec', undefined])
     expect(mocks.trackEvent).toHaveBeenCalledWith(
       AnalyticsEvent.LOGIN_STARTED,
       { method: 'nsec' }
@@ -140,9 +140,123 @@ describe('admin login modal, Nostr step', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
 
     await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
-    expect(mocks.login.mock.calls[0]).toEqual([mocks.signer, 'bunker'])
+    expect(mocks.login.mock.calls[0]).toEqual([
+      mocks.signer,
+      'bunker',
+      undefined
+    ])
     expect(createBunkerSigner).toHaveBeenCalledWith(bunkerUrl, {
       timeout: 30_000
     })
+    expect(mocks.trackEvent).toHaveBeenCalledWith(
+      AnalyticsEvent.LOGIN_STARTED,
+      { method: 'bunker', flow: 'paste' }
+    )
+  })
+
+  it('accepts a pasted bunker URL with spaces around it and an upper-case key', async () => {
+    const bunkerUrl = `bunker://${'AB'.repeat(32)}?relay=wss://relay.example`
+    vi.mocked(createBunkerSigner).mockResolvedValue(mocks.signer as never)
+    renderNostrStep()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /bunker/i }))
+    await user.click(screen.getByRole('button', { name: /paste url/i }))
+    await user.type(screen.getByLabelText('Bunker URL'), `  ${bunkerUrl}  `)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
+    expect(createBunkerSigner).toHaveBeenCalledWith(bunkerUrl, {
+      timeout: 30_000
+    })
+  })
+
+  it('reports a bunker that never connects, in both modes', async () => {
+    vi.mocked(createNostrConnectSigner).mockRejectedValue(
+      new Error('Connection timed out')
+    )
+    vi.mocked(createBunkerSigner).mockRejectedValue(new Error('Refused'))
+    renderNostrStep()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /bunker/i }))
+
+    // QR: no signer ever existed, so `login` was never reached.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/timed out/i)
+    expect(mocks.trackEvent).toHaveBeenCalledWith(
+      AnalyticsEvent.LOGIN_STARTED,
+      { method: 'bunker', flow: 'qr' }
+    )
+    expect(mocks.trackEvent).toHaveBeenCalledWith(AnalyticsEvent.LOGIN_FAILED, {
+      method: 'bunker',
+      flow: 'qr'
+    })
+
+    await user.click(screen.getByRole('button', { name: /paste url/i }))
+    await user.type(
+      screen.getByLabelText('Bunker URL'),
+      `bunker://${'b'.repeat(64)}?relay=wss://relay.example`
+    )
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused')
+    expect(mocks.trackEvent).toHaveBeenCalledWith(AnalyticsEvent.LOGIN_FAILED, {
+      method: 'bunker',
+      flow: 'paste'
+    })
+    expect(mocks.login).not.toHaveBeenCalled()
+  })
+
+  it('takes the tabs and the QR/paste switch away while a bunker sign-in settles', async () => {
+    let paired: (signer: unknown) => void = () => {}
+    vi.mocked(createNostrConnectSigner).mockImplementation(({ onURI }) => {
+      onURI?.('nostrconnect://pairing')
+      return new Promise(resolve => {
+        paired = resolve
+      }) as never
+    })
+    let failLogin: (error: Error) => void = () => {}
+    mocks.login.mockReturnValue(
+      new Promise((_, reject) => {
+        failLogin = reject
+      })
+    )
+    renderNostrStep()
+    await userEvent.setup().click(screen.getByRole('tab', { name: /bunker/i }))
+    await screen.findByText(/nsec\.app/)
+    expect(screen.getByRole('button', { name: /paste url/i })).toBeVisible()
+
+    paired(mocks.signer)
+
+    // Nothing left that would unmount the form or start a second sign-in.
+    await waitFor(() => expect(screen.queryByRole('tablist')).toBeNull())
+    expect(screen.queryByRole('button', { name: /paste url/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /show qr/i })).toBeNull()
+    expect(mocks.onBusy).toHaveBeenLastCalledWith(true)
+
+    failLogin(new Error('Not allowed'))
+
+    // The failure is shown, announced, and the controls come back.
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not allowed')
+    expect(await screen.findByRole('tablist')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /paste url/i })).toBeVisible()
+    expect(mocks.onBusy).toHaveBeenLastCalledWith(false)
+  })
+
+  it('names the key field and its show/hide button, and announces an error', async () => {
+    mocks.login.mockRejectedValue(new Error('Not allowed'))
+    renderNostrStep()
+
+    expect(screen.getByLabelText('Private key (nsec or hex)')).toHaveAttribute(
+      'type',
+      'password'
+    )
+    const toggle = screen.getByRole('button', {
+      name: 'Show or hide private key'
+    })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.setup().click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+    await submitKey()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not allowed')
   })
 })
