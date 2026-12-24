@@ -99,6 +99,12 @@ function expectNothingStored() {
   expect(prismaMock.proxyPayment.create).not.toHaveBeenCalled()
 }
 
+function expectIntentDropped() {
+  expect(prismaMock.proxyInvoiceIntent.delete).toHaveBeenCalledWith({
+    where: { id: 'intent-1' }
+  })
+}
+
 function expectNothingMinted() {
   expect(prismaMock.proxyInvoiceIntent.create).not.toHaveBeenCalled()
   expect(makeInvoice).not.toHaveBeenCalled()
@@ -260,9 +266,7 @@ describe('createProxyPayRequest edges', () => {
       await expect(createProxyPayRequest(input())).rejects.toThrow(
         'NWC request timed out'
       )
-      expect(prismaMock.proxyInvoiceIntent.delete).toHaveBeenCalledWith({
-        where: { id: 'intent-1' }
-      })
+      expectIntentDropped()
       expectNothingStored()
     })
 
@@ -281,7 +285,7 @@ describe('createProxyPayRequest edges', () => {
         'Proxy wallet returned inconsistent payment hashes'
       ]
     ])(
-      'answers 503 and stores no payer invoice when it %s',
+      'answers 503, drops the stored intent and stores no payer invoice when it %s',
       async (_case, invoice, message) => {
         walletReturns(invoice())
 
@@ -290,16 +294,19 @@ describe('createProxyPayRequest edges', () => {
           statusCode: 503,
           message
         })
+        expectIntentDropped()
         expectNothingStored()
       }
     )
 
-    it('stores no payer invoice when the wallet returns something that is not a BOLT11', async () => {
+    it('answers 503, drops the stored intent and stores no payer invoice when the wallet returns something that is not a BOLT11', async () => {
       walletReturns({ bolt11: 'lnbc1notaninvoice' })
 
-      await expect(createProxyPayRequest(input())).rejects.toThrow(
-        'Invalid Lightning invoice'
-      )
+      await expect(createProxyPayRequest(input())).rejects.toMatchObject({
+        name: 'ServiceUnavailableError',
+        statusCode: 503
+      })
+      expectIntentDropped()
       expectNothingStored()
     })
   })
@@ -343,6 +350,7 @@ describe('createProxyPayRequest edges', () => {
         name: 'ServiceUnavailableError',
         message: 'Proxy wallet did not commit the zap request into the invoice'
       })
+      expectIntentDropped()
       expectNothingStored()
     })
 
