@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import {
-  authenticateSettingsReadRequest,
-  authenticateSettingsWriteRequest
-} from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { getListenerConfig } from '@/lib/listener-config'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import { closeServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
@@ -66,7 +64,7 @@ function readStoredSecret(
 }
 
 export const GET = withErrorHandling(async (request: NextRequest) => {
-  await authenticateSettingsReadRequest(request)
+  await authenticateWithPermission(request, Permission.SETTINGS_READ)
   const [config, outstandingPayments, pendingIntents, listener] =
     await Promise.all([
       prisma.proxyServiceConfig.findUnique({ where: { id: PROXY_CONFIG_ID } }),
@@ -102,7 +100,7 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
 })
 
 export const PUT = withErrorHandling(async (request: NextRequest) => {
-  await authenticateSettingsWriteRequest(request)
+  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
   await checkRequestLimits(request, 'json')
   const body = await validateBody(request, updateSchema)
   if (
