@@ -15,6 +15,17 @@ export function waitAtMost<T>(
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
+/** Rejects with `message` after `ms`; the operation itself keeps running. */
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string
+): Promise<T> {
+  const result = await waitAtMost(promise, ms)
+  if (result === TIMED_OUT) throw new Error(message)
+  return result
+}
+
 /**
  * NIP-47 errors a wallet returns before any HTLC leaves it. Only these prove a
  * payment did not happen. Everything else — PAYMENT_FAILED, INTERNAL, OTHER,

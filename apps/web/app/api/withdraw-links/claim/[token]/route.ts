@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { resolveApiUrl } from '@/lib/public-url'
 import { validateBody } from '@/lib/validation/middleware'
@@ -52,7 +51,6 @@ export const GET = withErrorHandling(async (request: Request, ctx: Ctx) => {
  */
 export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
   await rateLimit(request, RateLimitPresets.withdrawLinkClaim)
-  await checkRequestLimits(request, 'json')
   const { token } = await ctx.params
   const body = await validateBody(request, claimWithdrawLinkSchema)
   const link = await findLinkByToken(token)
