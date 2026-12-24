@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { emailLoginRequestSchema } from '@/lib/validation/schemas'
@@ -22,7 +21,6 @@ import {
  * exists.
  */
 export const POST = withErrorHandling(async (request: NextRequest) => {
-  await checkRequestLimits(request, 'json')
   await rateLimit(request, RateLimitPresets.sensitive)
   await assertEmailLoginEnabled()
 

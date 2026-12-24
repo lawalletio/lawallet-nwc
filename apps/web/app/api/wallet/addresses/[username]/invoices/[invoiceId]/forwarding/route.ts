@@ -11,7 +11,6 @@ import {
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import {
   proxyForwardingCommandParams,
   proxyForwardingCommandSchema
@@ -43,7 +42,6 @@ type RouteParams = {
  */
 export const POST = withErrorHandling(
   async (request: Request, { params }: RouteParams) => {
-    await checkRequestLimits(request, 'json')
     const { pubkey } = await authenticate(request)
     const { username, invoiceId } = validateParams(
       await params,

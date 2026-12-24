@@ -6,7 +6,6 @@ import { Permission } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError } from '@/types/server/errors'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { idParam, updateCardDesignSchema } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -27,7 +26,6 @@ export const revalidate = 0
 // across the whole client surface wasn't worth the churn for one route.
 export const PUT = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    await checkRequestLimits(request, 'json')
     const auth = await authenticateWithPermission(
       request,
       Permission.CARD_DESIGNS_WRITE

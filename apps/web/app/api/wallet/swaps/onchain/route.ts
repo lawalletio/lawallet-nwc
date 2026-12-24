@@ -3,7 +3,6 @@ import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { createOnchainSwapSchema } from '@/lib/validation/schemas'
@@ -21,7 +20,6 @@ export const revalidate = 0
  */
 export const POST = withErrorHandling(async (request: Request) => {
   await rateLimit(request, RateLimitPresets.sensitive)
-  await checkRequestLimits(request, 'json')
   const { pubkey } = await authenticate(request)
   const account = await resolveAccountByPubkey(pubkey)
   if (!account) throw new NotFoundError('User not found')

@@ -12,7 +12,6 @@ import {
   updateLightningAddressSchema
 } from '@/lib/validation/schemas'
 import { validateParams, validateBody } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { requireAddressRegistration } from '@/lib/auth/paid-registration-guard'
@@ -32,7 +31,6 @@ export const PUT = withErrorHandling(
     request: Request,
     { params }: { params: Promise<{ userId: string }> }
   ) => {
-    await checkRequestLimits(request, 'json')
     const { pubkey: authenticatedPubkey, role: actorRole } =
       await authenticate(request)
 

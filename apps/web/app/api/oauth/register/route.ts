@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { validateBody } from '@/lib/validation/middleware'
 import { oauthClientRegistrationSchema } from '@/lib/validation/schemas'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit } from '@/lib/middleware/rate-limit'
 import { NO_STORE_HEADERS, withOAuthErrors } from '@/lib/oauth/protocol'
 import {
@@ -20,7 +19,6 @@ export const dynamic = 'force-dynamic'
  */
 export const POST = withErrorHandling(
   withOAuthErrors(async (request: Request) => {
-    await checkRequestLimits(request, 'json')
     // Per-IP, and hosted clients (Claude, ChatGPT) register for all their
     // users from a handful of addresses — roomier than the `auth` preset.
     await rateLimit(request, { bucket: 'oauthRegister', maxRequests: 30 })

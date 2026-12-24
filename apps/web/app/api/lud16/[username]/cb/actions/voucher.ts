@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { voucherTransferSchema } from '@/lib/validation/schemas'
@@ -39,7 +38,6 @@ export default async function voucher(
   req: NextRequest,
   username: string
 ): Promise<NextResponse> {
-  await checkRequestLimits(req, 'json')
   // Recipient-scoped first: an attacker rotates IPs freely, but cannot rotate
   // the victim they are trying to fill up.
   await rateLimit(req, {

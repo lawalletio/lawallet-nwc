@@ -5,7 +5,6 @@ import type { Event as NostrEvent } from 'nostr-tools/pure'
 import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { AuthenticationError, ConflictError } from '@/types/server/errors'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { passkeyRegistrationVerifyRequestSchema } from '@/lib/validation/schemas'
@@ -48,7 +47,6 @@ const GENERIC_FAILURE = 'Passkey verification failed'
  *   the UI turns into the merge suggestion.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   await rateLimit(request, { ...RateLimitPresets.auth })
 
   // Optional authentication: an absent header means signup; a PRESENT but

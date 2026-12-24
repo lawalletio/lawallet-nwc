@@ -4,7 +4,6 @@ import {
   remoteWalletNotificationToggleSchema
 } from '@lawallet-nwc/shared'
 import { requireUserId } from '@/lib/auth/account'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { setRemoteWalletNotificationEnabled } from '@/lib/remote-wallet-notifications/service'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { withErrorHandling } from '@/types/server/error-handler'
@@ -15,7 +14,6 @@ export const PATCH = withErrorHandling(
     request: Request,
     { params }: { params: Promise<{ id: string; notificationId: string }> }
   ) => {
-    await checkRequestLimits(request, 'json')
     const userId = await requireUserId(request)
     const { id, notificationId } = validateParams(
       await params,

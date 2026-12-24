@@ -4,7 +4,6 @@ import {
   remoteWalletReceiveActionToggleSchema
 } from '@lawallet-nwc/shared'
 import { requireUserId } from '@/lib/auth/account'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import {
   getViewableReceiveActionDto,
   putReceiveAction,
@@ -30,7 +29,6 @@ export const GET = withErrorHandling(
 
 export const PUT = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    await checkRequestLimits(request, 'json')
     const userId = await requireUserId(request)
     const { id } = validateParams(await params, idParam)
     const body = await validateBody(
@@ -47,7 +45,6 @@ export const PUT = withErrorHandling(
 
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    await checkRequestLimits(request, 'json')
     const userId = await requireUserId(request)
     const { id } = validateParams(await params, idParam)
     const body = await validateBody(

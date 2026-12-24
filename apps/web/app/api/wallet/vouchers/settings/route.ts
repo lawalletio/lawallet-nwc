@@ -6,7 +6,6 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { validateBody } from '@/lib/validation/middleware'
 import { updateVoucherSettingsSchema } from '@/lib/validation/schemas'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { toNpub } from '@/lib/nostr/profile'
 import { resolveVoucherSenders } from '@/lib/vouchers/sender'
 
@@ -70,7 +69,6 @@ export const GET = withErrorHandling(async (request: Request) => {
  * them believing a sender is allowed when they aren't.
  */
 export const PUT = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   const { pubkey } = await authenticate(request)
   const account = await resolveAccountByPubkey(pubkey)
   if (!account) throw new NotFoundError('User not found')

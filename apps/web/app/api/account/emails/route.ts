@@ -4,7 +4,6 @@ import { ConflictError, NotFoundError } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { prisma } from '@/lib/prisma'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { accountEmailLinkRequestSchema } from '@/lib/validation/schemas'
@@ -28,7 +27,6 @@ export const dynamic = 'force-dynamic'
  * taken is never revealed here.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   const auth = await authenticate(request)
   await rateLimit(request, {
     ...RateLimitPresets.sensitive,

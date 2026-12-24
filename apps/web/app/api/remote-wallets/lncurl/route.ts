@@ -15,7 +15,6 @@ import {
   ServiceUnavailableError,
   ValidationError
 } from '@/types/server/errors'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody } from '@/lib/validation/middleware'
 import { createLncurlWalletSchema } from '@/lib/validation/schemas'
 import { logger } from '@/lib/logger'
@@ -42,7 +41,6 @@ async function resolveUserId(pubkey: string): Promise<string> {
  * errors are not remapped to 503 — only `P2002` becomes 409.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
 
   const auth = await authenticate(request)
   const userId = await resolveUserId(auth.pubkey)

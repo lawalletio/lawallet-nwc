@@ -11,7 +11,6 @@ import {
 } from '@/types/server/errors'
 import { idParam, updateWalletCardSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import {
@@ -40,7 +39,6 @@ export const revalidate = 0
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    await checkRequestLimits(request, 'json')
     const { pubkey } = await authenticate(request)
     const { id } = validateParams(await params, idParam)
     const body = await validateBody(request, updateWalletCardSchema)

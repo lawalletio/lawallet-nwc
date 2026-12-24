@@ -8,7 +8,6 @@ import { toCredentialSummary } from '@/lib/auth/passkey'
 import { decryptNsec, isVaultConfigured } from '@/lib/auth/key-vault'
 import { getPublicKeyFromPrivate } from '@/lib/nostr'
 import { logger } from '@/lib/logger'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { JsonParseError, validateBody } from '@/lib/validation/middleware'
 import { accountDeleteRequestSchema } from '@/lib/validation/schemas'
@@ -100,7 +99,6 @@ export const GET = withErrorHandling(async (request: Request) => {
  * call this from Settings, then wipe the local key.
  */
 export const DELETE = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   const auth = await authenticate(request)
   await rateLimit(request, {
     ...RateLimitPresets.sensitive,

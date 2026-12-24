@@ -3,7 +3,6 @@ import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { Role } from '@/lib/auth/permissions'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { idParam, renameCustomAnswerSchema } from '@/lib/validation/schemas'
 import { NotFoundError } from '@/types/server/errors'
@@ -18,7 +17,6 @@ export const revalidate = 0
  */
 export const PUT = withErrorHandling(
   async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
-    await checkRequestLimits(request, 'json')
     await authenticateWithRole(request, Role.ADMIN)
     const { id } = validateParams(await ctx.params, idParam)
     const { from, to } = await validateBody(request, renameCustomAnswerSchema)

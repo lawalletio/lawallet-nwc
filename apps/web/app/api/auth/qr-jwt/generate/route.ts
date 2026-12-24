@@ -9,7 +9,6 @@ import {
 } from '@/lib/auth/permissions'
 import { qrJwtGenerateSchema } from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/prisma'
@@ -51,7 +50,6 @@ export const revalidate = 0
  * Body: `{ userId, permissions: string[], expiresIn: string }` → `{ jwt, … }`.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
 
   // Accepts Nostr *or* Bearer — the dashboard calls this with its session JWT.
   const admin = await authenticateWithRole(request, Role.OPERATOR)

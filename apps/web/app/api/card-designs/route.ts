@@ -5,7 +5,6 @@ import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { Permission } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { validateBody } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { createCardDesignSchema } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -22,7 +21,6 @@ export const revalidate = 0
  * the resulting URL plus a human-readable description.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   const auth = await authenticateWithPermission(
     request,
     Permission.CARD_DESIGNS_WRITE

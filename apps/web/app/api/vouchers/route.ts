@@ -6,7 +6,6 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { validateBody } from '@/lib/validation/middleware'
 import { depositVoucherSchema } from '@/lib/validation/schemas'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { normalizeNostrPubkey } from '@/lib/nostr/profile'
 import { eventBus } from '@/lib/events/event-bus'
@@ -44,7 +43,6 @@ const REFUSED = 'Recipient does not accept vouchers from this sender'
  * returns 200 instead of a conflict.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   await rateLimit(request, {
     ...RateLimitPresets.public,
     bucket: 'vouchers-deposit'

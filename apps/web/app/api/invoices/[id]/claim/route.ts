@@ -14,7 +14,6 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { requireUserAddressRegistration } from '@/lib/auth/paid-registration-guard'
 import { validateBody } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { claimInvoiceSchema } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
 import { dispatchHookAndForget } from '@/plugins/index'
@@ -50,7 +49,6 @@ export const POST = withErrorHandling(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
   ) => {
-    await checkRequestLimits(request, 'json')
     const { pubkey, role } = await authenticate(request)
     const { id } = await params
     const body = await validateBody(request, claimInvoiceSchema)

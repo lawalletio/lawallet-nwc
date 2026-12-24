@@ -5,7 +5,6 @@ import {
   remoteWalletForwardRetrySchema
 } from '@lawallet-nwc/shared'
 import { requireUserId } from '@/lib/auth/account'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { prisma } from '@/lib/prisma'
 import { reconcileRemoteWalletForwarding } from '@/lib/remote-wallet-forwarding/reconcile'
 import { emitForwardingUpdated } from '@/lib/remote-wallet-forwarding/service'
@@ -23,7 +22,6 @@ export const POST = withErrorHandling(
     request: Request,
     { params }: { params: Promise<{ id: string; receiptId: string }> }
   ) => {
-    await checkRequestLimits(request, 'json')
     const userId = await requireUserId(request)
     const { id, receiptId } = validateParams(
       await params,

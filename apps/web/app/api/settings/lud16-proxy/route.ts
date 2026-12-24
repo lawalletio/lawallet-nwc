@@ -8,7 +8,6 @@ import {
 import { getListenerConfig } from '@/lib/listener-config'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import { closeServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody } from '@/lib/validation/middleware'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ConflictError, ValidationError } from '@/types/server/errors'
@@ -103,7 +102,6 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
 
 export const PUT = withErrorHandling(async (request: NextRequest) => {
   await authenticateSettingsWriteRequest(request)
-  await checkRequestLimits(request, 'json')
   const body = await validateBody(request, updateSchema)
   if (
     (body.nwcUri !== undefined || body.receiptNsec !== undefined) &&

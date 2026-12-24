@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse, after } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import {
@@ -21,7 +20,6 @@ import {
  * confirms with a tap, which calls `/verify`.
  */
 export const POST = withErrorHandling(async (request: NextRequest) => {
-  await checkRequestLimits(request, 'json')
   await rateLimit(request, RateLimitPresets.auth)
   await assertEmailLoginEnabled()
 

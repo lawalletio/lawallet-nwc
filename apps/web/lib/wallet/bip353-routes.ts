@@ -6,7 +6,6 @@ import { AuthenticationError, NotFoundError } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { walletAddressUsernameParam } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
@@ -118,7 +117,6 @@ export function bip353Handlers(field: Bip353Field) {
   }
 
   const PUT = withErrorHandling(async (request: Request, ctx: Ctx) => {
-    await checkRequestLimits(request, 'json')
     const address = await ownedAddress(request, ctx)
     const body = await validateBody(request, field.bodySchema)
     const value = field.parse(body.address)

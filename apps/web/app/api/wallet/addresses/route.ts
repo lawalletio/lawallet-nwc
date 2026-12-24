@@ -15,7 +15,6 @@ import {
   redeemFreeAddressReservation
 } from '@/lib/wallet/card-activation-onboarding'
 import { validateBody } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { createWalletAddressSchema } from '@/lib/validation/schemas'
 import { createLightningAddressForUser } from '@/lib/wallet/create-address'
 import {
@@ -88,7 +87,6 @@ export const GET = withErrorHandling(async (request: Request) => {
  * ConflictError instead of letting a P2002 leak.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   const { pubkey, role } = await authenticate(request)
   const { username, mode } = await validateBody(
     request,

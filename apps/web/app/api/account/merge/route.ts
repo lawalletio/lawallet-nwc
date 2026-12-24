@@ -3,7 +3,6 @@ import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
 import { accountMergeRequestSchema } from '@/lib/validation/schemas'
@@ -29,7 +28,6 @@ export const dynamic = 'force-dynamic'
  * session presents the new primary.
  */
 export const POST = withErrorHandling(async (request: Request) => {
-  await checkRequestLimits(request, 'json')
   const auth = await authenticate(request)
   await rateLimit(request, {
     ...RateLimitPresets.sensitive,

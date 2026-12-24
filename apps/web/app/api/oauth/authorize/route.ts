@@ -6,7 +6,6 @@ import {
   oauthAuthorizeQuerySchema,
   type OAuthAuthorizeContext
 } from '@/lib/validation/schemas'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit } from '@/lib/middleware/rate-limit'
 import { resolveApiUrl } from '@/lib/public-url'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
@@ -72,7 +71,6 @@ export const GET = withErrorHandling(
  * (RFC 9207 — on every response, or ChatGPT and Claude Code reject the flow).
  */
 export const POST = withErrorHandling(async (request: NextRequest) => {
-  await checkRequestLimits(request, 'json')
   const auth = await authenticateSession(request)
   const body = await validateBody(request, oauthAuthorizeDecisionSchema)
   const apiUrl = await resolveApiUrl(request)
