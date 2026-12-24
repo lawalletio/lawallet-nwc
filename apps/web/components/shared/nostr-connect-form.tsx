@@ -37,6 +37,7 @@ import {
   hasBrowserExtension
 } from '@/lib/client/nostr-signer'
 import { useT, type Dict } from '@/lib/client/i18n'
+import { copyText } from '@/components/ui/copy-text'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
@@ -525,7 +526,10 @@ function BunkerQRMode({
 
   async function handleCopy() {
     if (!uri) return
-    await navigator.clipboard.writeText(uri)
+    if (!(await copyText(uri))) {
+      toast.error(t.shared.qr.copyFailed)
+      return
+    }
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
