@@ -225,6 +225,33 @@ describe('POST proxy forwarding recovery', () => {
     expect(mocks.reconcileProxyPayments).not.toHaveBeenCalled()
   })
 
+  // The wallet may stop saying the payment failed once its invoice expires, so
+  // what is known about it has to survive the new destination.
+  it.each(['payment_failed_confirmed', 'INSUFFICIENT_BALANCE'])(
+    'keeps the proof of a %s attempt when the destination changes',
+    async errorCode => {
+      const proven = { ...rejected, errorCode }
+      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+        payment({ attempts: [proven] }) as never
+      )
+      mocks.fetchDestinationMetadata.mockResolvedValue(newDestination)
+      lockedState({ status: 'BLOCKED', leaseExpiresAt: null }, [proven])
+
+      await assertResponse(await changeDestination(), 200)
+
+      expect(prismaMock.proxyForwardAttempt.update).toHaveBeenCalledWith({
+        where: { id: 'attempt-1' },
+        data: expect.objectContaining({
+          errorCode: 'destination_changed_confirmed'
+        })
+      })
+      expect(
+        vi.mocked(prismaMock.proxyForwardAttempt.findMany).mock.calls[0][0]
+          ?.select
+      ).toMatchObject({ errorCode: true })
+    }
+  )
+
   describe('destination change against a running reconciler', () => {
     const live = () => new Date(Date.now() + 60_000)
     const expired = () => new Date(Date.now() - 60_000)

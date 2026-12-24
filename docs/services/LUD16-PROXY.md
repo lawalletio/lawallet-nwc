@@ -26,8 +26,13 @@ This is separate from the courtesy NWC provisioning service described in
    payment:
    - The wallet proves it settled (a preimage matching the payment hash): the
      payment completes.
-   - The wallet rules it out (`failed`, `expired` or `NOT_FOUND`): the same
-     invoice is retried, or a new one is requested if it has expired.
+   - The wallet rules it out (`failed` or `NOT_FOUND`): the same invoice is
+     retried, or a new one is requested if it has expired.
+   - The wallet only says the invoice expired (`expired`): that is no proof that
+     the payment failed. A new invoice is requested only if the attempt was
+     already known not to have been paid: the wallet refused it before sending
+     anything (`PRE_FLIGHT_REJECTIONS`), or an earlier lookup answered `failed`.
+     Otherwise the payment waits.
    - The wallet answers, but not about this payment (it refuses the lookup or
      does not support it, or returns the unpaid invoice it issued itself): a
      failure the wallet reported itself stands and is retried. An attempt whose
@@ -39,9 +44,15 @@ This is separate from the courtesy NWC provisioning service described in
 
    While it waits the payment stays in `FORWARDING` and is checked again on the
    next pass. A wait that follows a lookup is logged as a warning, unless the
-   wallet answered a plain `pending`. An attempt the listener still reports as
-   pending or unknown, with its invoice not yet expired, waits without a lookup
-   and without a log.
+   wallet answered a plain `pending`.
+
+   Because a wallet may stop reporting `failed` once the invoice expires, the
+   answer is looked for early and stored on the attempt
+   (`payment_failed_confirmed`): right after a rejection that proves nothing by
+   itself, and on every pass over an unknown attempt whose invoice can still be
+   paid. On such an attempt only `failed` or a settlement counts, since the
+   request may not have reached the wallet yet. An attempt the listener is still
+   waiting on (`pending`) is not looked up until its invoice expires.
 
 6. A successful NIP-57 payment publishes its kind `9735` receipt. Receipt
    retries never repeat the Lightning payment.

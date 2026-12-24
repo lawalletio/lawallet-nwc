@@ -30,7 +30,14 @@ import {
   listenerNwcRequest,
   ListenerPaymentAmbiguousError
 } from '@/lib/wallet/drivers/listener-transport'
-import { lookupOutgoingPayment } from '@/lib/wallet/outgoing-payment-lookup'
+import {
+  CONFIRMED_FAILED,
+  confirmRejection,
+  lookupOutgoingPayment,
+  paymentErrorCode,
+  provesNotPaid,
+  rejectionStands
+} from '@/lib/wallet/outgoing-payment-lookup'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import {
   absorbSubSatRemainder,
@@ -52,6 +59,22 @@ import {
 
 const INSUFFICIENT_BALANCE_ERROR =
   'The source wallet does not have enough balance to cover this forward and its routing fee.'
+
+/** Error code and message of a rejected attempt that may not be paid again. */
+const UNRESOLVED_REJECTION = {
+  PENDING: [
+    'payment_in_flight',
+    'Rejected forwarding payment is still in flight'
+  ],
+  UNPROVEN: [
+    'payment_unproven',
+    'The source wallet cannot say whether the rejected forwarding payment failed'
+  ],
+  UNCHECKED: [
+    'lookup_failed',
+    'Rejected forwarding payment could not be checked with the source wallet'
+  ]
+} as const
 
 type ReceiptWithRelations = RemoteWalletForwardReceipt & {
   action: { id: string; enabled: boolean }
@@ -488,6 +511,8 @@ async function reconcileLeg(
     latest = reread
     lastAttemptNo = Math.max(lastAttemptNo, latest?.attemptNo ?? 0)
   }
+  // The wallet's own code decides below whether a rejection is proof by itself.
+  latest = await hydrateRejectedWalletError(latest)
   // A wallet can report a failure for a payment whose HTLC settled, or is
   // still in flight. Paying again would send the destination the same money
   // twice, so prove the rejection before building another attempt — and before
@@ -495,20 +520,12 @@ async function reconcileLeg(
   // invoice.
   if (latest?.status === 'REJECTED') {
     const paid = await lookupRejectedAttempt(receipt, latest)
-    if (paid === 'PENDING' || paid === 'UNCHECKED') {
-      const message =
-        paid === 'PENDING'
-          ? 'Rejected forwarding payment is still in flight'
-          : 'Rejected forwarding payment could not be checked with the source wallet'
+    if (typeof paid === 'string') {
+      const [errorCode, message] = UNRESOLVED_REJECTION[paid]
       // The attempt goes back to UNKNOWN with its leg: the next pass re-reads
       // it from there, and the guards that keep an owner from re-pointing
       // money in flight (`service.ts`) look at the attempt, not the leg.
-      await markAttempt(
-        latest.id,
-        'UNKNOWN',
-        paid === 'PENDING' ? 'payment_in_flight' : 'lookup_failed',
-        message
-      )
+      await markAttempt(latest.id, 'UNKNOWN', errorCode, message)
       await setBatchLegState(batch.anchorId, 'UNKNOWN', message)
       return
     }
@@ -537,7 +554,6 @@ async function reconcileLeg(
     latest = null
   }
 
-  latest = await hydrateRejectedWalletError(latest)
   batch = await loadForwardingBatch(receipt, leg, true)
 
   const insufficientBalance = isInsufficientBalance(latest)
@@ -826,10 +842,19 @@ async function reconcileLeg(
       : result.status === 'unknown'
         ? 'UNKNOWN'
         : 'REJECTED'
+  let errorCode = paymentErrorCode(result) ?? result.status
+  if (status === 'REJECTED') {
+    errorCode = await confirmRejection(
+      bridge,
+      walletConfig(receipt).connectionString,
+      attempt.paymentHash,
+      errorCode
+    )
+  }
   await markAttempt(
     attempt.id,
     status,
-    paymentErrorCode(result) ?? result.status,
+    errorCode,
     result.error?.message ?? null
   )
   await setBatchLegState(
@@ -999,7 +1024,12 @@ async function reconcileAttempt(
       paymentErrorCode(result) ?? result.status,
       result.error?.message ?? null
     )
-    if (attempt.expiresAt > new Date()) return 'WAIT'
+    if (attempt.expiresAt > new Date()) {
+      // `pending` is a payment the listener is still waiting on.
+      return result.status === 'unknown'
+        ? resolveUnknownAttempt(receipt, attempt, true)
+        : 'WAIT'
+    }
     const resolution = await resolveUnknownAttempt(receipt, attempt)
     if (resolution === 'RETRY') {
       await markAttempt(attempt.id, 'EXPIRED', 'invoice_expired', null)
@@ -1019,10 +1049,15 @@ async function reconcileAttempt(
  * An attempt whose outcome is unknown: the journal cannot say, and its invoice
  * has expired or its resubmission was not dispatched. `RETRY` only once the
  * wallet rules the payment out.
+ *
+ * `payable`: the invoice has not expired, so the request may not have reached
+ * the wallet yet and "no such payment" proves nothing. A reported failure does,
+ * and it is recorded, since the wallet may stop reporting it after the expiry.
  */
 async function resolveUnknownAttempt(
   receipt: ReceiptWithRelations,
-  attempt: RemoteWalletForwardAttempt
+  attempt: RemoteWalletForwardAttempt,
+  payable = false
 ): Promise<'SUCCEEDED' | 'RETRY' | 'WAIT'> {
   const lookup = await lookupOutgoingPayment(
     await getListenerConfig(),
@@ -1053,6 +1088,15 @@ async function resolveUnknownAttempt(
     }
     return 'WAIT'
   }
+  if (!payable) return 'RETRY'
+  if (lookup.state !== 'failed') return 'WAIT'
+  // An earlier attempt on the same invoice may be the one that failed.
+  const reused = await prisma.remoteWalletForwardAttempt.findFirst({
+    where: { paymentHash: attempt.paymentHash, id: { not: attempt.id } },
+    select: { id: true }
+  })
+  if (reused) return 'WAIT'
+  await markAttempt(attempt.id, 'REJECTED', CONFIRMED_FAILED, null)
   return 'RETRY'
 }
 
@@ -1060,14 +1104,17 @@ async function resolveUnknownAttempt(
  * Ask the source wallet what became of a rejected attempt. Returns the settled
  * attempt when it was paid after all, so the caller completes the batch
  * instead of paying the destination a second time; `'PENDING'` while the
- * payment is in flight or settled without proof, and `'UNCHECKED'` when the
- * wallet could not be asked, since either may yet settle; `null` only when the
- * wallet answered and nothing contradicts its rejection.
+ * payment is in flight or settled without proof, `'UNPROVEN'` when the wallet
+ * only says the invoice expired, and `'UNCHECKED'` when it could not be asked,
+ * since any of them may yet settle; `null` only when the wallet answered and its
+ * rejection stands.
  */
 async function lookupRejectedAttempt(
   receipt: ReceiptWithRelations,
   attempt: RemoteWalletForwardAttempt
-): Promise<RemoteWalletForwardAttempt | 'PENDING' | 'UNCHECKED' | null> {
+): Promise<
+  RemoteWalletForwardAttempt | keyof typeof UNRESOLVED_REJECTION | null
+> {
   const log = {
     remoteWalletForwardAttemptId: attempt.id,
     paymentHash: attempt.paymentHash
@@ -1087,9 +1134,17 @@ async function lookupRejectedAttempt(
       where: { id: attempt.id }
     })
   }
-  // The wallet rejected this payment itself: that stands unless the lookup
-  // contradicts it.
-  if (lookup.outcome === 'NOT_PAID' || lookup.outcome === 'NO_EVIDENCE') {
+  if (rejectionStands(lookup, attempt.errorCode)) {
+    // Keep the proof: this pass can still fail before it pays again, and by the
+    // next one the invoice may have expired.
+    if (lookup.state === 'failed' && !provesNotPaid(attempt.errorCode)) {
+      await markAttempt(
+        attempt.id,
+        'REJECTED',
+        CONFIRMED_FAILED,
+        attempt.errorMessage
+      )
+    }
     return null
   }
   if (lookup.outcome === 'UNCHECKED') {
@@ -1107,7 +1162,7 @@ async function lookupRejectedAttempt(
       'remote_wallet_forwarding.rejected_attempt_unproven'
     )
   }
-  return 'PENDING'
+  return lookup.outcome === 'EXPIRED' ? 'UNPROVEN' : 'PENDING'
 }
 
 async function settleAttempt(
@@ -1577,12 +1632,6 @@ function nextRoutingReserve(
         ? increased
         : base
   )
-}
-
-function paymentErrorCode(result: {
-  error?: { code: string; walletErrorCode?: string }
-}): string | null {
-  return result.error?.walletErrorCode ?? result.error?.code ?? null
 }
 
 function walletConfig(receipt: ReceiptWithRelations): {
