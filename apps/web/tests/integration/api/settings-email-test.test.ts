@@ -26,13 +26,14 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
   rateLimit: vi.fn(),
   RateLimitPresets: { sensitive: {} }
 }))
-vi.mock('@/lib/settings-auth', () => ({
-  authenticateSettingsWriteRequest: vi.fn()
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
 }))
 vi.mock('@/lib/email/send', () => ({ sendEmail: vi.fn() }))
 
 import { POST } from '@/app/api/settings/email-test/route'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { sendEmail } from '@/lib/email/send'
 import { AuthorizationError } from '@/types/server/errors'
 
@@ -45,20 +46,24 @@ const post = (body: unknown) =>
   )
 
 beforeEach(() => {
-  vi.mocked(authenticateSettingsWriteRequest)
+  vi.mocked(authenticateWithPermission)
     .mockReset()
-    .mockResolvedValue('a'.repeat(64))
+    .mockResolvedValue({ pubkey: 'a'.repeat(64) } as never)
   vi.mocked(sendEmail).mockReset()
 })
 
 describe('POST /api/settings/email-test', () => {
   it('requires the settings-write permission', async () => {
-    vi.mocked(authenticateSettingsWriteRequest).mockRejectedValue(
+    vi.mocked(authenticateWithPermission).mockRejectedValue(
       new AuthorizationError('Forbidden')
     )
     const res = await post({ provider: 'smtp', to: 'a@b.co' })
     expect(res.status).toBe(403)
     expect(sendEmail).not.toHaveBeenCalled()
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
   })
 
   it('sends the test template through the chosen provider', async () => {

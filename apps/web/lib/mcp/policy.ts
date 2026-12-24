@@ -52,8 +52,6 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'auth.qrJwt.generate': exclude(
     'mints a device JWT; credential minting stays with the signed-in user'
   ),
-  'auth.protected.get': exclude(TOKEN_PLUMBING),
-  'auth.protected.post': exclude(TOKEN_PLUMBING),
 
   // Passkeys
   'passkey.registration.options': exclude(WEBAUTHN),
