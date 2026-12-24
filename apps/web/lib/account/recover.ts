@@ -482,7 +482,6 @@ export async function recoverAccountViaCard(params: {
   const metadata = {
     recoveryId: result.recoveryId,
     cardId: result.cardId,
-    tokenId,
     fromUserId: result.fromUserId,
     toUserId: claimerId,
     mergedIntoExisting: result.mergedIntoExisting,

@@ -76,7 +76,7 @@ export const POST = withErrorHandling(
       event: ActivityEvent.CARD_RESCUED,
       message: `Card ${id} rescued — fresh ONE_TIME QR issued`,
       userId: issuer?.id ?? undefined,
-      metadata: { cardId: id, tokenId: token.id }
+      metadata: { cardId: id }
     })
 
     return NextResponse.json(

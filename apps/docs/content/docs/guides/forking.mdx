@@ -14,11 +14,12 @@ pnpm start:dev-server
 One command boots everything: dependencies, env files, an isolated Postgres,
 migrations, seed data, and the dev server. Re-runs never wipe data.
 
-The full golden path — verification gates, the extension seam
-(wallet drivers), the merge-safety rule, and staying in sync with upstream —
-lives in the repo at
+The full golden path — verification gates, the two extension seams
+(wallet drivers and in-codebase plugins), the merge-safety rule, and staying
+in sync with upstream — lives in the repo at
 [`docs/FORKING.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/FORKING.md).
 
 To add support for a new wallet protocol, follow
 [Add a Wallet Driver](/docs/guides/add-a-driver) — one module, one
-registration line, zero core edits.
+registration line, zero core edits. To add pages, routes or hooks, see
+[`docs/PLUGINS.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/PLUGINS.md).
