@@ -586,7 +586,9 @@ A token in a configuration file is a credential:
   carries admin powers. Prefer OAuth: its access is scoped, revocable, and
   refreshes itself.
 - Session JWTs cannot be revoked before they expire (only
-  rotating `JWT_SECRET` ends them all). Use the shortest workable lifetime.
+  rotating `JWT_SECRET` ends them all, and that also destroys any email-login
+  key sealed while `KEY_VAULT_SECRET` was unset). Use the shortest workable
+  lifetime.
 - Keep tokens out of shared or committed configuration: reference an
   environment variable (`${LAWALLET_MCP_TOKEN}` in Claude Code's `.mcp.json`,
   `${env:LAWALLET_MCP_TOKEN}` in Cursor's `mcp.json`).
