@@ -52,7 +52,6 @@ The main application serving frontend, API, and lightning address resolution.
 - App Router (Next.js 16) serving frontend and API routes
 - Frontend consumes React Hooks for all data operations
 - LUD-16 lightning address resolution via `/api/lud16/[username]`
-- NIP-05 identity verification via `/api/lightning-addresses/relays`
 - Alias/redirect resolution: proxies LNURL-pay to target address when user has no NWC
 - Admin dashboard for platform management
 - Own PostgreSQL database via Prisma ORM
@@ -742,11 +741,10 @@ Pino-based structured logging with AsyncLocalStorage for request ID correlation.
 
 ### JWT
 
-| Method | Path                 | Auth   | Purpose                     |
-| ------ | -------------------- | ------ | --------------------------- |
-| POST   | `/api/jwt`           | NIP-98 | Exchange NIP-98 for JWT     |
-| GET    | `/api/jwt`           | Bearer | Validate JWT, return claims |
-| GET    | `/api/jwt/protected` | Bearer | Test protected endpoint     |
+| Method | Path       | Auth   | Purpose                     |
+| ------ | ---------- | ------ | --------------------------- |
+| POST   | `/api/jwt` | NIP-98 | Exchange NIP-98 for JWT     |
+| GET    | `/api/jwt` | Bearer | Validate JWT, return claims |
 
 ### Cards
 
@@ -761,31 +759,29 @@ Pino-based structured logging with AsyncLocalStorage for request ID correlation.
 | GET    | `/api/cards/[id]/scan/cb`       | Public   | LUD-03 callback, pay an invoice from the card wallet                                                                                                                                                                                       |
 | GET    | `/api/cards/[id]/lnurlp`        | Public   | LUD-19 target: LUD-06 payRequest that tops up the card’s RemoteWallet (not the owner’s Lightning Address)                                                                                                                                  |
 | GET    | `/api/cards/[id]/lnurlp/cb`     | Public   | LUD-06 callback; mints a `CARD_TOPUP` invoice on that RemoteWallet                                                                                                                                                                         |
-| POST   | `/api/cards/[id]/write-token`   | OPERATOR | Mint a single-use BoltCard programming URL — only while the card is **fresh** (never tapped); **409** otherwise. `?purpose=wipe` mints the reset token for `/wipe` instead, for any card with NTAG424 data |
+| POST   | `/api/cards/[id]/write-token`   | OPERATOR | Mint a single-use BoltCard programming URL — only while the card is **fresh** (never tapped); **409** otherwise. `?purpose=wipe` mints the reset token for `/wipe` instead, for any card with NTAG424 data                                 |
 | GET    | `/api/cards/[id]/write`         | Public   | NFC program payload (keys). **Requires** the single-use `?token=` from `/write-token` (replay-protected; **403** without it or once tapped); **unpairs** the card and **consumes** the token                                               |
 | GET    | `/api/cards/[id]/wipe`          | Public   | NFC reset payload (keys). **Requires** a single-use `?token=` from `/write-token?purpose=wipe` or a `CARDS_WRITE` credential; **blocks** the card (unpairs + marks `Blocked`). Re-fetchable; delete to remove                              |
-| POST   | `/api/cards/[id]/emulate-tap`   | Auth     | Server-side SUN signing for the card emulator (no keys). `CARDS_WRITE`, and only an ADMIN session or the person who owns both the card and its bound wallet; a card nobody owns yet is ADMIN-only |
+| POST   | `/api/cards/[id]/emulate-tap`   | Auth     | Server-side SUN signing for the card emulator (no keys). `CARDS_WRITE`, and only an ADMIN session or the person who owns both the card and its bound wallet; a card nobody owns yet is ADMIN-only                                          |
 | GET    | `/api/cards/otc/[otc]`          | Public   | Lookup card by one-time code                                                                                                                                                                                                               |
 | POST   | `/api/cards/otc/[otc]/activate` | Auth     | Activate card with username                                                                                                                                                                                                                |
 
 ### Card Designs
 
-| Method | Path                         | Auth | Purpose                      |
-| ------ | ---------------------------- | ---- | ---------------------------- |
-| GET    | `/api/card-designs/list`     | Auth | List all designs             |
-| POST   | `/api/card-designs/import`   | Auth | Import design from image URL |
-| GET    | `/api/card-designs/count`    | Auth | Design count                 |
-| GET    | `/api/card-designs/get/[id]` | Auth | Get design by ID             |
+| Method | Path                       | Auth | Purpose                      |
+| ------ | -------------------------- | ---- | ---------------------------- |
+| GET    | `/api/card-designs/list`   | Auth | List all designs             |
+| POST   | `/api/card-designs/import` | Auth | Import design from image URL |
+| GET    | `/api/card-designs/count`  | Auth | Design count                 |
 
 ### Lightning Addresses
 
-| Method | Path                              | Auth   | Purpose                     |
-| ------ | --------------------------------- | ------ | --------------------------- |
-| GET    | `/api/lightning-addresses`        | Auth   | List user addresses         |
-| POST   | `/api/lightning-addresses`        | Auth   | Create new address          |
-| GET    | `/api/lightning-addresses/check`  | Auth   | Check username availability |
-| GET    | `/api/lightning-addresses/counts` | Auth   | Address statistics          |
-| GET    | `/api/lightning-addresses/relays` | Public | NIP-05 relay list           |
+| Method | Path                              | Auth | Purpose                     |
+| ------ | --------------------------------- | ---- | --------------------------- |
+| GET    | `/api/lightning-addresses`        | Auth | List user addresses         |
+| POST   | `/api/lightning-addresses`        | Auth | Create new address          |
+| GET    | `/api/lightning-addresses/check`  | Auth | Check username availability |
+| GET    | `/api/lightning-addresses/counts` | Auth | Address statistics          |
 
 ### LUD-16
 

@@ -179,13 +179,13 @@ with a readable error. Source of truth: [`apps/web/.env.example`](./apps/web/.en
 
 ### Frequently Used Optional
 
-| Variable                                                                | Purpose                                                                  |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `NODE_ENV`                                                              | `development` \| `test` \| `production`                                  |
-| `LOG_LEVEL`                                                             | `fatal` \| `error` \| `warn` \| `info` \| `debug` \| `trace` \| `silent` |
-| `LOG_PRETTY`                                                            | `true` for human-readable logs in dev                                    |
-| `MAINTENANCE_MODE`                                                      | `true` returns 503 for non-admin requests                                |
-| `NEXT_PUBLIC_LAWALLET_LANDING_URL`                                      | Where `/` redirects (defaults to `https://lawallet.io`)                  |
+| Variable                           | Purpose                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| `NODE_ENV`                         | `development` \| `test` \| `production`                                  |
+| `LOG_LEVEL`                        | `fatal` \| `error` \| `warn` \| `info` \| `debug` \| `trace` \| `silent` |
+| `LOG_PRETTY`                       | `true` for human-readable logs in dev                                    |
+| `MAINTENANCE_MODE`                 | `true` returns 503 for non-admin requests                                |
+| `NEXT_PUBLIC_LAWALLET_LANDING_URL` | Where `/` redirects (defaults to `https://lawallet.io`)                  |
 
 See [`apps/web/.env.example`](./apps/web/.env.example) for the full list.
 
@@ -452,7 +452,10 @@ Next.js App Router params.
    - Note anything reviewers should look at carefully (auth, schema, public APIs).
 6. **CI must be green.** The [CI workflow](./.github/workflows/ci.yml) runs
    `lint`, `typecheck`, `test` (with coverage), and `build`. The `test` and
-   `build` jobs gate the PR.
+   `build` jobs gate the PR. "Skipped" on Test, Test (Postgres), Build,
+   Playwright and Benchmarks is expected only when `Changes / Classify`
+   printed `code=false`, which happens for a pull request into `main` that
+   changes nothing but documentation.
 7. **Request review.** Address feedback in additional commits — we squash on
    merge, so don't worry about a tidy commit history.
 
