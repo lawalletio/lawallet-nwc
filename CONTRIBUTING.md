@@ -452,7 +452,10 @@ Next.js App Router params.
    - Note anything reviewers should look at carefully (auth, schema, public APIs).
 6. **CI must be green.** The [CI workflow](./.github/workflows/ci.yml) runs
    `lint`, `typecheck`, `test` (with coverage), and `build`. The `test` and
-   `build` jobs gate the PR.
+   `build` jobs gate the PR. "Skipped" on Test, Test (Postgres), Build,
+   Playwright and Benchmarks is expected only when `Changes / Classify`
+   printed `code=false`, which happens for a pull request into `main` that
+   changes nothing but documentation.
 7. **Request review.** Address feedback in additional commits — we squash on
    merge, so don't worry about a tidy commit history.
 
