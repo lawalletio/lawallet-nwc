@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { useUsernameAvailability } from '@/lib/client/hooks/use-username-availability'
 import { useAddressMutations } from '@/lib/client/hooks/use-wallet-addresses'
 import { useAuth } from '@/components/admin/auth-context'
 import { pollVerifyUrl, checkVerifyOnce } from '@/lib/client/lnurl'
@@ -114,8 +115,6 @@ export function useNewAddressFlow({
 
   const [step, setStep] = useState<NewAddressStep>('username')
   const [username, setUsername] = useState(initialUsername)
-  const [available, setAvailable] = useState<boolean | null>(null)
-  const [checking, setChecking] = useState(false)
   // Local submitting flag covers BOTH legs of the create path — the
   // `createAddress` mutation and the follow-up invoice mint on 402 —
   // so the Create button stays in its spinner state until the UI
@@ -159,38 +158,9 @@ export function useNewAddressFlow({
           ? tc.errors.charset
           : null
 
-  // Debounced availability check. The endpoint is public and cheap; we keep
-  // it simple rather than introducing a generic debounce hook.
-  useEffect(() => {
-    if (!active) return
-    if (step !== 'username') return
-    if (formatError || !username) {
-      setAvailable(null)
-      return
-    }
-    let cancelled = false
-    setChecking(true)
-    const handle = setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `/api/lightning-addresses/check?username=${encodeURIComponent(username)}`
-        )
-        // Only a 2xx carries a meaningful `available`. Coercing an error body
-        // (429, 400, 500) would render a free username as "taken" and disable
-        // submit with nothing explaining why — treat it as "unknown" instead.
-        const body = (await res.json()) as { available?: boolean }
-        if (!cancelled) setAvailable(res.ok ? Boolean(body.available) : null)
-      } catch {
-        if (!cancelled) setAvailable(null)
-      } finally {
-        if (!cancelled) setChecking(false)
-      }
-    }, 300)
-    return () => {
-      cancelled = true
-      clearTimeout(handle)
-    }
-  }, [username, formatError, active, step])
+  const { available, checking } = useUsernameAvailability(
+    active && step === 'username' && !formatError ? username : ''
+  )
 
   // Reset when the flow goes inactive.
   useEffect(() => {
@@ -202,8 +172,6 @@ export function useNewAddressFlow({
       }
       setStep('username')
       setUsername(initialUsername)
-      setAvailable(null)
-      setChecking(false)
       setInvoice(null)
       setMintError(null)
       setPaymentStatus('waiting')
