@@ -45,6 +45,11 @@ export const PRE_FLIGHT_REJECTIONS: ReadonlySet<string> = new Set([
 /** The rejection code when `error` proves nothing was sent, else null. */
 export function preFlightRejectionCode(error: unknown): string | null {
   if (!(error instanceof PaymentRejectedError)) return null
-  const code = (error.code ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, '_')
+  return asPreFlightCode(error.code)
+}
+
+/** The normalized code when it is one of `PRE_FLIGHT_REJECTIONS`, else null. */
+export function asPreFlightCode(raw: string | null | undefined): string | null {
+  const code = (raw ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, '_')
   return PRE_FLIGHT_REJECTIONS.has(code) ? code : null
 }

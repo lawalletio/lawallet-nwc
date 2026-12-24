@@ -1004,7 +1004,10 @@ describe('remote wallet forwarding safety', () => {
     }
   )
 
-  const rejectedLeg = (expiresAt = new Date(Date.now() + 60_000)) =>
+  const rejectedLeg = (
+    expiresAt = new Date(Date.now() + 60_000),
+    errorCode = 'payment_failed'
+  ) =>
     vi
       .mocked(prismaMock.remoteWalletForwardReceipt.findUnique)
       .mockResolvedValue(
@@ -1015,7 +1018,7 @@ describe('remote wallet forwarding safety', () => {
               attempts: [
                 attempt({
                   status: 'REJECTED',
-                  errorCode: 'payment_failed',
+                  errorCode,
                   expiresAt
                 })
               ]
@@ -1032,6 +1035,11 @@ describe('remote wallet forwarding safety', () => {
     [
       'is in flight and its invoice expired',
       () => ({ state: 'pending' }),
+      new Date(Date.now() - 60_000)
+    ],
+    [
+      'only has its invoice reported as expired',
+      () => ({ type: 'outgoing', state: 'expired' }),
       new Date(Date.now() - 60_000)
     ],
     ['settled without a preimage', () => ({ state: 'settled' }), undefined],
@@ -1081,6 +1089,175 @@ describe('remote wallet forwarding safety', () => {
       )
     }
   )
+
+  // Once the invoice expires the wallet may only say so, whatever became of the
+  // payment. The rejection then stands on what is already known about it.
+  it.each(['INSUFFICIENT_BALANCE', 'payment_failed_confirmed'])(
+    'pays again after a rejection with %s when the invoice is reported expired',
+    async errorCode => {
+      rejectedLeg(new Date(Date.now() - 60_000), errorCode)
+      listenerNwcRequest.mockResolvedValue({ state: 'expired' })
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(requestDestinationInvoice).toHaveBeenCalled()
+    }
+  )
+
+  // An attempt stored before the wallet's own code was kept: the journal still
+  // has it, and it has to be read before the rejection is judged.
+  it('reads the wallet code of an old rejection before judging it', async () => {
+    rejectedLeg(new Date(Date.now() - 60_000), 'wallet_error')
+    getListenerNwcPayment.mockResolvedValue({
+      ok: false,
+      status: 'rejected',
+      error: { code: 'wallet_error', walletErrorCode: 'QUOTA_EXCEEDED' }
+    })
+    listenerNwcRequest.mockResolvedValue({ state: 'expired' })
+
+    await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+    expect(requestDestinationInvoice).toHaveBeenCalled()
+  })
+
+  it('records that the wallet reported a rejected attempt as failed', async () => {
+    rejectedLeg()
+
+    await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+    expect(
+      vi.mocked(prismaMock.remoteWalletForwardAttempt.updateMany).mock
+        .calls[0][0].data
+    ).toMatchObject({
+      status: 'REJECTED',
+      errorCode: 'payment_failed_confirmed'
+    })
+  })
+
+  it.each([
+    ['PAYMENT_FAILED', { state: 'failed' }, 'payment_failed_confirmed'],
+    ['PAYMENT_FAILED', { state: 'pending' }, 'PAYMENT_FAILED']
+  ])(
+    'checks a fresh %s rejection with the wallet at once, which answers %o',
+    async (walletErrorCode, lookup, stored) => {
+      listenerNwcPayment.mockResolvedValue({
+        ok: false,
+        status: 'rejected',
+        requestId: 'request-1',
+        error: { code: 'wallet_error', message: 'no', walletErrorCode }
+      })
+      listenerNwcRequest.mockResolvedValue(lookup)
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(listenerNwcRequest).toHaveBeenCalledOnce()
+      expect(
+        prismaMock.remoteWalletForwardAttempt.updateMany
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'REJECTED',
+            errorCode: stored,
+            errorMessage: 'no'
+          })
+        })
+      )
+    }
+  )
+
+  // The invoice can still be paid, so only a settlement or a failure the wallet
+  // reports ends the wait. The failure is recorded while it still says so.
+  describe('an unknown attempt with a live invoice', () => {
+    const unknownLive = (status = 'unknown') => {
+      const unknown = attempt()
+      vi.mocked(
+        prismaMock.remoteWalletForwardReceipt.findUnique
+      ).mockResolvedValue(
+        receipt({
+          legs: [leg({ status: 'UNKNOWN', attempts: [unknown] })]
+        }) as never
+      )
+      getListenerNwcPayment.mockResolvedValue({
+        ok: false,
+        status,
+        error: { code: 'outcome_unknown', message: 'still unknown' }
+      })
+      return unknown
+    }
+    const attemptWrites = () =>
+      vi
+        .mocked(prismaMock.remoteWalletForwardAttempt.updateMany)
+        .mock.calls.map(([args]) => (args.data as { status: string }).status)
+
+    it.each([
+      ['is in flight', () => ({ state: 'pending' })],
+      [
+        'is not known to the wallet yet',
+        () => {
+          throw new DriverRemoteError('NWC wallet error (NOT_FOUND): no', {
+            code: 'NOT_FOUND'
+          })
+        }
+      ],
+      ['is reported expired', () => ({ state: 'expired' })]
+    ])('keeps waiting while the payment %s', async (_label, lookup) => {
+      unknownLive()
+      listenerNwcRequest.mockImplementation(async () => lookup())
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(listenerNwcRequest).toHaveBeenCalledOnce()
+      expect(attemptWrites()).toEqual(['UNKNOWN'])
+      expect(requestDestinationInvoice).not.toHaveBeenCalled()
+      expect(listenerNwcPayment).not.toHaveBeenCalled()
+    })
+
+    it('does not ask while the listener still waits for the wallet', async () => {
+      unknownLive('pending')
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(listenerNwcRequest).not.toHaveBeenCalled()
+      expect(attemptWrites()).toEqual(['PENDING'])
+    })
+
+    it('does not take the failure of an earlier attempt on the same invoice for its own', async () => {
+      unknownLive()
+      vi.mocked(
+        prismaMock.remoteWalletForwardAttempt.findFirst
+      ).mockResolvedValue({ id: 'earlier' } as never)
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(attemptWrites()).toEqual(['UNKNOWN'])
+      expect(requestDestinationInvoice).not.toHaveBeenCalled()
+    })
+
+    it('retries once the wallet reports it failed', async () => {
+      const unknown = unknownLive()
+      vi.mocked(
+        prismaMock.remoteWalletForwardAttempt.findUnique
+      ).mockResolvedValue({
+        ...unknown,
+        status: 'REJECTED',
+        errorCode: 'payment_failed_confirmed'
+      } as never)
+
+      await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+      expect(attemptWrites().slice(0, 2)).toEqual(['UNKNOWN', 'REJECTED'])
+      expect(
+        prismaMock.remoteWalletForwardAttempt.updateMany
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            errorCode: 'payment_failed_confirmed'
+          })
+        })
+      )
+      expect(requestDestinationInvoice).toHaveBeenCalled()
+    })
+  })
 
   // The pass after a wait: the journal still says rejected, so the attempt is
   // re-read from there (which restores the wallet's own error code) and the
@@ -1499,6 +1676,11 @@ describe('remote wallet forwarding safety', () => {
       [
         'the lookup returns the unpaid invoice itself',
         () => ({ type: 'incoming', state: 'pending' }),
+        'unknown_attempt_unproven'
+      ],
+      [
+        'the wallet only says the invoice expired',
+        () => ({ type: 'outgoing', state: 'expired' }),
         'unknown_attempt_unproven'
       ]
     ])('keeps waiting while %s', async (_label, lookup, warned) => {
