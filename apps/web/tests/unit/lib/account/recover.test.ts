@@ -843,6 +843,20 @@ describe('recoverAccountViaCard', () => {
       })
     })
 
+    it("revokes the old account's unclaimed withdraw links before the move", async () => {
+      await recover()
+
+      const { updateMany } = vi.mocked(prismaMock.withdrawLink)
+      expect(updateMany).toHaveBeenCalledTimes(1)
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { userId: FROM, status: 'ACTIVE' },
+        data: { status: 'REVOKED', revokedAt: expect.any(Date) }
+      })
+      expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        reparentMock.mock.invocationCallOrder[0]
+      )
+    })
+
     it('records the recovery with its summary', async () => {
       await recover()
 

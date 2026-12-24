@@ -31,6 +31,10 @@ ACTIVE ──claim gate──▶ PENDING ──preimage verified──▶ PAID  
 `EXPIRED` is **derived**: an `ACTIVE` row with `expiresAt <= now`. No cron
 ever flips state, so a claim can't lose a race with an expiry job.
 
+Links follow the account: a merge moves them as they are, and a recovery with
+a card revokes the `ACTIVE` ones and moves the rest. A claim in flight settles
+by link id, so it lands on the moved link.
+
 ### The gate
 
 Every claim path goes through `claimWithdrawLink()` (`claim.ts`), whatever

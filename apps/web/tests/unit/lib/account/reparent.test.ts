@@ -29,6 +29,8 @@ const REPARENTED_MODELS = [
   'voucherTransfer',
   'remoteWalletForwardReceipt',
   'remoteWalletNotificationDelivery',
+  'withdrawLink',
+  'proxyInvoiceIntent',
   'cardActivationBonus'
 ] as const
 
@@ -113,6 +115,18 @@ describe('reparentAccountResources', () => {
     ).toHaveBeenCalledWith({ where: { userId: FROM }, data: { userId: TO } })
     expect(prismaMock.cardActivationBonus.updateMany).toHaveBeenCalledWith({
       where: { userId: FROM },
+      data: { userId: TO }
+    })
+  })
+
+  it('moves only the poll answers the target has not given', async () => {
+    await reparentAccountResources(tx, params())
+
+    expect(prismaMock.pollResponse.updateMany).toHaveBeenCalledWith({
+      where: {
+        userId: FROM,
+        poll: { responses: { none: { userId: TO } } }
+      },
       data: { userId: TO }
     })
   })

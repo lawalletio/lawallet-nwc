@@ -252,7 +252,8 @@ export type RecoverAccountResult =
  *
  * The old account keeps its login material — identities, passkeys, managed
  * key — so it stays a valid, now-empty login that sees the transfer notice.
- * Its connected apps are revoked: they were authorized by the old key.
+ * Its connected apps and unclaimed withdraw links are revoked: they were
+ * authorized by the old key.
  * `role` never travels, so an admin's card can't hand out admin rights.
  *
  * Every precondition is re-checked inside the transaction (card still held
@@ -351,6 +352,13 @@ export async function recoverAccountViaCard(params: {
     const summary = await summarizeForRecovery(tx, fromId, {
       cardId,
       title: card.title
+    })
+
+    // Unclaimed withdraw links were handed out by the old key, like its QRs
+    // and connected apps below. A claim in flight is left to settle.
+    await tx.withdrawLink.updateMany({
+      where: { userId: fromId, status: 'ACTIVE' },
+      data: { status: 'REVOKED', revokedAt: new Date() }
     })
 
     await reparentAccountResources(tx, {

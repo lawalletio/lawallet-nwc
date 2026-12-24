@@ -53,8 +53,9 @@ export interface ReparentResult {
 
 /**
  * Re-parents every resource account `fromId` owns onto `toId`: addresses,
- * wallets and their history, cards, designs, invoices, vouchers, activation
- * bonuses and the activity log. Shared by account merge and card recovery.
+ * wallets and their history, cards, designs, invoices, vouchers, withdraw
+ * links, poll answers, activation bonuses and the activity log. Shared by
+ * account merge and card recovery.
  *
  * Login material is deliberately NOT touched — identities, passkeys, the
  * managed key, OAuth grants and the User row stay put. Merge moves them
@@ -165,6 +166,26 @@ export async function reparentAccountResources(
   // Cash-outs (swaps) are payment history; they cascade on User delete.
   await tx.swap.updateMany({
     where: { userId: fromId },
+    data: { userId: toId }
+  })
+  // Links follow the wallet that pays them, in every state: a claim in flight
+  // settles by link id, whoever owns the row. Attempts hang off the link.
+  await tx.withdrawLink.updateMany({
+    where: { userId: fromId },
+    data: { userId: toId }
+  })
+  // Invoices still being issued for the addresses that just moved.
+  await tx.proxyInvoiceIntent.updateMany({
+    where: { userId: fromId },
+    data: { userId: toId }
+  })
+  // One answer per person and poll: where both answered, the target's stands
+  // and the incoming row stays behind.
+  await tx.pollResponse.updateMany({
+    where: {
+      userId: fromId,
+      poll: { responses: { none: { userId: toId } } }
+    },
     data: { userId: toId }
   })
   // Linked emails follow the account they sign in to.
