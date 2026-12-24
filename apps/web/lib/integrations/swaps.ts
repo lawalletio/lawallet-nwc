@@ -599,6 +599,8 @@ export async function markSwapPaid(
 
 const CANCEL_TOO_LATE =
   'This order can no longer be canceled. Reload it to see its current status.'
+const CANCEL_ON_ITS_WAY =
+  'A payment for this order is on its way, so it cannot be canceled. Wait for the provider to confirm it.'
 const CANCEL_UNCHECKED =
   'We could not check whether this order was paid, so it stays open. Try again in a few minutes. If you already paid it, wait for its status to update.'
 
@@ -612,6 +614,10 @@ export async function cancelSwap(swap: Swap): Promise<Swap> {
   if (swap.status === 'CANCELED') return swap
   if (swap.status !== 'PENDING' || swap.paidAt) {
     throw new ConflictError(CANCEL_TOO_LATE)
+  }
+  // What is stored can only refuse; allowing it takes a fresh answer.
+  if (payinState(swap, swap.payinWatch as UsdtWatch | null) === 'seen') {
+    throw new ConflictError(CANCEL_ON_ITS_WAY)
   }
   let next: ProviderStatus
   let scan: UsdtWatch | undefined
@@ -634,9 +640,7 @@ export async function cancelSwap(swap: Swap): Promise<Swap> {
   }
   // The chain was read, but not up to its latest block yet.
   if (payin === 'unknown') throw new ServiceUnavailableError(CANCEL_UNCHECKED)
-  throw new ConflictError(
-    'A payment for this order is on its way, so it cannot be canceled. Wait for the provider to confirm it.'
-  )
+  throw new ConflictError(CANCEL_ON_ITS_WAY)
 }
 
 /** Past this age a pending swap is checked once a day, not on every tick. */

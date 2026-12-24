@@ -402,6 +402,7 @@ registry.registerPath({
     ...commonErrorResponses,
     404: responses.notFound,
     409: responses.conflict,
+    429: responses.rateLimited,
     503: responses.serviceUnavailable
   }
 })

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
@@ -5,7 +6,9 @@ import { resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { swapRow, swapStore } from '@/tests/helpers/swap-store'
 
 vi.mock('@/lib/config', async () =>
-  (await import('@/tests/helpers/module-mocks')).configMock()
+  (await import('@/tests/helpers/module-mocks')).configMock({
+    rateLimit: { enabled: true }
+  })
 )
 vi.mock('@/lib/logger', async () =>
   (await import('@/tests/helpers/module-mocks')).loggerMock()
@@ -61,7 +64,8 @@ beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
   vi.mocked(authenticate).mockResolvedValue({
-    pubkey: 'a'.repeat(64),
+    // Its own caller per test: cancels are limited per account.
+    pubkey: randomBytes(32).toString('hex'),
     role: 'USER',
     method: 'jwt'
   } as never)
@@ -248,6 +252,53 @@ describe('POST /api/wallet/swaps/[id]/cancel', () => {
 
     expect(res.status).toBe(409)
     expect(store.get().status).toBe('PENDING')
+  })
+
+  it.each([
+    [
+      'a deposit seen on chain',
+      swapRow({
+        network: 'polygon',
+        payinAddress: '0x' + 'a1'.repeat(20),
+        payinWatch: {
+          scannedTo: 100,
+          txs: [{ id: '0xt:0', hash: '0xt', amount: 29.3, block: 98 }],
+          confirmations: 3,
+          caughtUp: true
+        }
+      })
+    ],
+    [
+      'a pay-in the provider reported',
+      swapRow({ providerStatus: 'In progress (payment on its way)' })
+    ]
+  ])(
+    'refuses at once an order with %s, without asking anyone again',
+    async (_label, row) => {
+      const store = swapStore(row)
+
+      const res = await cancel()
+
+      expect(res.status).toBe(409)
+      expect(store.get().status).toBe('PENDING')
+      expect(provider.status).not.toHaveBeenCalled()
+      expect(watchUsdtDeposit).not.toHaveBeenCalled()
+    }
+  )
+
+  it('stops asking the provider when the same account keeps trying', async () => {
+    swapStore(swapRow())
+    provider.status.mockResolvedValue({
+      status: 'PENDING',
+      providerStatus: 'PROCESSING',
+      payin: 'unknown'
+    })
+
+    const codes: number[] = []
+    for (let i = 0; i < 6; i++) codes.push((await cancel()).status)
+
+    expect(codes).toEqual([503, 503, 503, 503, 503, 429])
+    expect(provider.status).toHaveBeenCalledTimes(5)
   })
 
   it('answers 503 and leaves the order open when the provider does not say whether it was paid', async () => {
