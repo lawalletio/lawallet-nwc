@@ -71,6 +71,7 @@ export function buildInstallState({
   jwtSecret,
   keyVaultSecret,
   nwcVaultSecret,
+  publicUrl,
   composeProjectName
 }) {
   const services = buildServiceMap({
@@ -98,6 +99,7 @@ export function buildInstallState({
     jwtSecret,
     keyVaultSecret,
     nwcVaultSecret,
+    publicUrl,
     paths: {
       webDir: getWebDir(repoRoot),
       docsDir: getDocsDir(repoRoot),
@@ -136,10 +138,9 @@ export async function writeRootEnvFile(repoRoot, state) {
     `OPENAPI_PORT=${state.services.openapi.port}`,
     `OPENAPI_SERVER_URL=${state.app.url}`,
     `NODE_ENV=production`,
-    // The CLI does not know a public address. Until the operator sets
-    // PUBLIC_URL or the `endpoint` setting, Nostr sign-in works on this
-    // machine and its local network only.
-    `NIP98_ALLOW_LAN_ORIGINS=true`,
+    // The one address Nostr sign-in is accepted on until an admin sets the
+    // `endpoint` setting. Install states from before this was asked have none.
+    ...(state.publicUrl ? [`PUBLIC_URL=${state.publicUrl}`] : []),
     `JWT_SECRET=${state.jwtSecret}`,
     // Older install states predate the key vault; omit rather than write an
     // empty value so passkey signup reports "not configured" cleanly.
@@ -166,7 +167,7 @@ export async function writeNativeEnvFile(repoRoot, state) {
       ? [`NWC_VAULT_SECRET="${state.nwcVaultSecret}"`]
       : []),
     'NODE_ENV="production"',
-    'NIP98_ALLOW_LAN_ORIGINS="true"',
+    ...(state.publicUrl ? [`PUBLIC_URL="${state.publicUrl}"`] : []),
     `PORT="${state.app.port}"`
   ].join('\n')
 

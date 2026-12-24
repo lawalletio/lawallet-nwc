@@ -129,17 +129,19 @@ trusting the `Host` header of the request, which a client controls on any
 instance reachable without a header-rewriting proxy. The rest of the app keeps
 working, and the refusal names the variable to set.
 
-| Platform           | What supplies the address before `endpoint` is set                                           |
-| ------------------ | -------------------------------------------------------------------------------------------- |
-| Docker / Coolify   | Set `PUBLIC_URL` in `.env` (or `NIP98_ALLOW_LAN_ORIGINS=true` for a LAN-only install).       |
-| Vercel             | Nothing to set: the project's own URLs (Vercel system variables) are used.                   |
-| Netlify            | Set `PUBLIC_URL` to the site's `https://` address.                                           |
-| Umbrel / StartOS   | The package sets `NIP98_ALLOW_LAN_ORIGINS=true`: sign-in works on the LAN address.           |
-| `lawallet install` | The installer sets `NIP98_ALLOW_LAN_ORIGINS=true`: sign-in works on the machine and its LAN. |
+| Platform           | What supplies the address before `endpoint` is set                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------- |
+| Docker / Coolify   | Set `PUBLIC_URL` in `.env` (or `NIP98_ALLOW_LAN_ORIGINS=true` for a LAN-only install).                |
+| Vercel             | Nothing to set: the project's own URLs (Vercel system variables) are used.                            |
+| Netlify            | Set `PUBLIC_URL` to the site's `https://` address.                                                    |
+| Umbrel / StartOS   | The package sets `NIP98_ALLOW_LAN_ORIGINS=true`: sign-in works on the LAN address.                    |
+| `lawallet install` | Set at install time: `--public-url`, which defaults to `http://127.0.0.1:<port>` (this machine only). |
 
-On a home node or an installer-made instance, open it on its local address
-first, then set `endpoint` to the public address under Admin Settings; sign-in
-works on both from then on.
+On a home node, open it on its local address first, then set `endpoint` to the
+public address under Admin Settings; sign-in works on both from then on. An
+instance made by `lawallet install` accepts sign-in on the one address it was
+installed with; change `PUBLIC_URL` in its `.env`, or set `endpoint`, to move
+it.
 
 <Callout type="warn">
   Upgrading an instance that has no `endpoint` and is opened on a public address

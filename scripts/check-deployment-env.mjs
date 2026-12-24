@@ -448,13 +448,14 @@ requireOccurrences(
   1,
   'CLI state must write the NWC vault key'
 )
-// The installer knows no public address, so a fresh install can only sign in
-// through the LAN opt-in. Both env files it writes must carry it.
+// A fresh install has no `endpoint` setting yet, so the address the installer
+// was given is the only one sign-in is accepted on. Both env files it writes
+// must carry it.
 requireOccurrences(
   cliState,
-  'NIP98_ALLOW_LAN_ORIGINS=',
+  'PUBLIC_URL=',
   2,
-  'CLI state must let a fresh install sign in on its local address'
+  'CLI state must write the address a fresh install is opened at'
 )
 requireMatch(
   netlify,

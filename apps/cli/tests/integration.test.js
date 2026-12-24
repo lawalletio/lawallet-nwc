@@ -503,10 +503,18 @@ test(
     assert.match(rootEnv, new RegExp(`^OPENAPI_PORT=${openapiPort}$`, 'm'))
     assert.match(rootEnv, new RegExp(`^POSTGRES_PORT=${postgresPort}$`, 'm'))
     assert.match(rootEnv, /^NWC_VAULT_SECRET=.{32,}$/m)
-    // A fresh install has no public URL: sign-in must work on its own address.
-    assert.match(rootEnv, /^NIP98_ALLOW_LAN_ORIGINS=true$/m)
+    // Sign-in is accepted on the one address the install was given, and
+    // LAN-looking request hosts are not trusted wholesale.
+    assert.match(
+      rootEnv,
+      new RegExp(`^PUBLIC_URL=http://127\\.0\\.0\\.1:${appPort}$`, 'm')
+    )
+    assert.doesNotMatch(rootEnv, /NIP98_ALLOW_LAN_ORIGINS/)
     assert.match(webEnv, new RegExp(`^PORT="${appPort}"$`, 'm'))
-    assert.match(webEnv, /^NIP98_ALLOW_LAN_ORIGINS="true"$/m)
+    assert.match(
+      webEnv,
+      new RegExp(`^PUBLIC_URL="http://127\\.0\\.0\\.1:${appPort}"$`, 'm')
+    )
     assert.match(webEnv, /^NWC_VAULT_SECRET=".{32,}"$/m)
     assert.equal(state.nwcVaultSecret.length >= 32, true)
 

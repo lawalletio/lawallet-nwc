@@ -38,8 +38,10 @@ function configuredEndpoint(endpoint?: string | null) {
  *
  * Priority:
  * 1. `endpoint` (parsed as URL — protocol respected, https default).
- * 2. `PUBLIC_URL` environment variable, same parsing.
- * 3. `domain` (https default).
+ * 2. `domain` (https default).
+ * 3. `PUBLIC_URL` environment variable, parsed like `endpoint`. Below both
+ *    settings: an installer writes it before any admin exists, and what an
+ *    admin configures afterwards must win.
  * 4. Request `host` header (fallback for local/dev).
  *
  * @param options.configuredOnly - For URLs that end up in a credential (a
@@ -56,7 +58,10 @@ export async function resolvePublicEndpoint(
     cache: 'hot'
   })
 
-  const parsed = configuredEndpoint(settings.endpoint)
+  const domainHost = buildPublicHost(settings.domain)
+  const parsed =
+    parseEndpoint(settings.endpoint) ??
+    (domainHost ? null : parseEndpoint(process.env.PUBLIC_URL))
   if (parsed) {
     return {
       host: parsed.host,
@@ -64,7 +69,6 @@ export async function resolvePublicEndpoint(
     }
   }
 
-  const domainHost = buildPublicHost(settings.domain)
   if (domainHost) {
     return { host: domainHost, url: buildPublicUrl(domainHost) }
   }

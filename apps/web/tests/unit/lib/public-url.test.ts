@@ -145,6 +145,19 @@ describe('PUBLIC_URL', () => {
     expect(await resolveAddressDomain(req('evil.test'))).toBe('lacrypta.ar')
   })
 
+  it('loses to the domain setting when building URLs', async () => {
+    // An installer writes PUBLIC_URL before any admin exists (its local
+    // address). Once an admin names the domain, links must not keep
+    // pointing at the install-time address.
+    vi.stubEnv('PUBLIC_URL', 'http://127.0.0.1:3000')
+    vi.mocked(getSettings).mockResolvedValue({ domain: 'lacrypta.ar' })
+
+    expect(await resolvePublicEndpoint(req('evil.test'))).toEqual({
+      host: 'lacrypta.ar',
+      url: 'https://lacrypta.ar'
+    })
+  })
+
   it('is nothing configured when blank', async () => {
     vi.stubEnv('PUBLIC_URL', '')
     vi.mocked(getSettings).mockResolvedValue({})

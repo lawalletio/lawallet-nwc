@@ -83,6 +83,24 @@ async function findAvailableDistinctPort(
   throw new Error(`Could not find an available port starting at ${startPort}.`)
 }
 
+function parsePublicUrl(value) {
+  let url
+
+  try {
+    url = new URL(value)
+  } catch {
+    url = null
+  }
+
+  if (!url || !['http:', 'https:'].includes(url.protocol)) {
+    throw new Error(
+      'The public URL must be an http(s) address, e.g. https://wallet.example.com.'
+    )
+  }
+
+  return url.origin
+}
+
 function assertDistinctPorts(entries) {
   const seen = new Map()
 
@@ -116,6 +134,7 @@ function parseInstallArguments(args) {
       'docs-port': { type: 'string' },
       'openapi-port': { type: 'string' },
       'postgres-port': { type: 'string' },
+      'public-url': { type: 'string' },
       help: { type: 'boolean', short: 'h' }
     }
   })
@@ -153,6 +172,9 @@ function parseInstallArguments(args) {
       : undefined,
     postgresPort: values['postgres-port']
       ? parsePort(values['postgres-port'], 'The Postgres port')
+      : undefined,
+    publicUrl: values['public-url']
+      ? parsePublicUrl(values['public-url'])
       : undefined
   }
 }
@@ -163,6 +185,11 @@ function printInstallHelp() {
 Usage:
   lawallet install [--dir <path>] [--mode auto|docker|native] [--repo <url>] [--yes]
     [--app-port <port>] [--docs-port <port>] [--openapi-port <port>] [--postgres-port <port>]
+    [--public-url <url>]
+
+--public-url is the address people will open this instance at. Nostr sign-in is
+only accepted there until an admin sets the endpoint setting. It defaults to
+http://127.0.0.1:<app-port>, which works from this machine only.
 `)
 }
 
@@ -241,6 +268,18 @@ export async function runInstallCommand(args) {
         ))
       : DEFAULT_DOCKER_POSTGRES_PORT
 
+  const localUrl = `http://127.0.0.1:${appPort}`
+  const publicUrl =
+    options.publicUrl ||
+    parsePublicUrl(
+      await promptText({
+        message:
+          'Address this instance will be opened at (sign-in is only accepted there)',
+        defaultValue: localUrl,
+        skipPrompt: options.yes
+      })
+    )
+
   assertDistinctPorts([
     ['The web app port', appPort],
     ['The docs port', docsPort],
@@ -261,6 +300,7 @@ export async function runInstallCommand(args) {
     jwtSecret: createJwtSecret(),
     keyVaultSecret: createJwtSecret(),
     nwcVaultSecret: createJwtSecret(),
+    publicUrl,
     composeProjectName: createComposeProjectName(instanceId)
   })
 
