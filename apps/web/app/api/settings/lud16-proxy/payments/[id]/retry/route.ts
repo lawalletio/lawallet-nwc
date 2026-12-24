@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError, ValidationError } from '@/types/server/errors'
 import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
@@ -10,7 +11,7 @@ export const POST = withErrorHandling(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
   ) => {
-    await authenticateSettingsWriteRequest(request)
+    await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
     const { id } = await params
     if (!id) throw new ValidationError('Payment id is required')
     const updated = await prisma.proxyPayment.updateMany({
