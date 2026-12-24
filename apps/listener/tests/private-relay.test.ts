@@ -173,7 +173,7 @@ describe('assertPublicRelays', () => {
 
     dns.resolve.mockReturnValue('silent')
     const slow = Array.from({ length: 64 }, (_, i) =>
-      outcomeOf(resolvePublicRelay(`slow${i}.test`))
+      outcomeOf(resolvePublicRelay(`slow${i}.test`, `user-${i}`))
     )
     await expect(resolvePublicRelay('relay.example')).resolves.toEqual([PUBLIC])
     expect(await outcomeOf(resolvePublicRelay('new.example'))).toBe('busy')
@@ -224,11 +224,39 @@ describe('assertPublicRelays', () => {
     ).toBe('passed')
   })
 
+  it('leaves room to check wallets when many sockets redial at once', async () => {
+    vi.useFakeTimers()
+    dns.resolve.mockReturnValue([PUBLIC])
+    await resolvePublicRelay('relay.example')
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    dns.resolve.mockReturnValue('silent')
+    const redials = Array.from({ length: 70 }, (_, i) =>
+      outcomeOf(resolvePublicRelay(`slow${i}.test`))
+    )
+    // One more redial goes on with the addresses its relay had.
+    await expect(resolvePublicRelay('relay.example')).resolves.toEqual([PUBLIC])
+
+    dns.resolve.mockReturnValue([PUBLIC])
+    for (const owner of ['user-1', null]) {
+      const check = assertPublicRelays(wallet([`wss://${owner}.test`], owner))
+      expect(await outcomeOf(check)).toBe('passed')
+    }
+
+    await vi.advanceTimersByTimeAsync(2000)
+    const outcomes = await Promise.all(redials)
+    expect(outcomes.filter(outcome => outcome === 'unresolved')).toHaveLength(
+      32
+    )
+    // Their places are free again.
+    expect(await outcomeOf(resolvePublicRelay('new.test'))).toBe('passed')
+  })
+
   it('has at most 64 lookups out at once', async () => {
     vi.useFakeTimers()
     dns.resolve.mockReturnValue('silent')
     const checks = Array.from({ length: 70 }, (_, i) =>
-      outcomeOf(resolvePublicRelay(`slow${i}.test`))
+      outcomeOf(resolvePublicRelay(`slow${i}.test`, `user-${i}`))
     )
     await vi.advanceTimersByTimeAsync(2000)
     const outcomes = await Promise.all(checks)

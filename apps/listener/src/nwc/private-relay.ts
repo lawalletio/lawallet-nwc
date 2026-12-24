@@ -131,6 +131,12 @@ const MAX_RELAY_HOSTS = 5
 // Slow names from one owner hold up only that owner's other wallets.
 const MAX_PENDING_PER_OWNER = 5
 const MAX_PENDING_LOOKUPS = 64
+// A socket that redials serves the wallets of several owners, so all redials
+// share one allowance, half of the total: the rest stays free to check wallets.
+// ponytail: one allowance for every redial. Past it a redial uses the relay's
+// last addresses or waits for its next attempt; count per relay if that hurts.
+const REDIALS = 'redials'
+const MAX_PENDING_REDIALS = 32
 
 const refusedPrivate = (host: string) =>
   new RelayRefusedError(
@@ -192,12 +198,12 @@ function recentlyPassed(host: string): string[] | null {
  * `dns.lookup`. Names that exist only in `/etc/hosts` are not found. Those are
  * private addresses, which need the opt-out anyway.
  *
- * @param owner whose wallet asks. A socket that redials has no owner: it only
+ * @param owner whose wallet asks. Left out by a socket that dials, which only
  *   asks about a relay that already passed the check.
  */
 export function resolvePublicRelay(
   rawHost: string,
-  owner?: string
+  owner = REDIALS
 ): Promise<string[]> {
   const host = rawHost.replace(/^\[|\]$/g, '').toLowerCase()
   if (isIP(host)) {
@@ -210,10 +216,11 @@ export function resolvePublicRelay(
   }
   const hit = checked.get(host)
   if (hit && Date.now() - hit.at < CHECK_TTL_MS) return hit.addresses
-  const ownPending = owner ? (pendingByOwner.get(owner) ?? 0) : 0
+  const ownPending = pendingByOwner.get(owner) ?? 0
   if (
     pendingLookups >= MAX_PENDING_LOOKUPS ||
-    ownPending >= MAX_PENDING_PER_OWNER
+    ownPending >=
+      (owner === REDIALS ? MAX_PENDING_REDIALS : MAX_PENDING_PER_OWNER)
   ) {
     const last = recentlyPassed(host)
     return last
@@ -224,7 +231,7 @@ export function resolvePublicRelay(
   }
 
   pendingLookups++
-  if (owner) pendingByOwner.set(owner, ownPending + 1)
+  pendingByOwner.set(owner, ownPending + 1)
   const resolver = new Resolver({
     timeout: SERVER_TIMEOUT_MS,
     tries: LOOKUP_TRIES
@@ -251,7 +258,6 @@ export function resolvePublicRelay(
     .finally(() => {
       clearTimeout(deadline)
       pendingLookups--
-      if (!owner) return
       const left = (pendingByOwner.get(owner) ?? 1) - 1
       if (left > 0) pendingByOwner.set(owner, left)
       else pendingByOwner.delete(owner)
@@ -317,7 +323,7 @@ export async function assertPublicRelays(wallet: {
   }
   assertUsable(
     await Promise.allSettled(
-      hosts.map(host => resolvePublicRelay(host, wallet.userId ?? undefined))
+      hosts.map(host => resolvePublicRelay(host, wallet.userId ?? 'operator'))
     )
   )
 }
