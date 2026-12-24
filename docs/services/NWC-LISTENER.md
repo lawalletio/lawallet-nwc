@@ -448,10 +448,33 @@ Responses use one flat contract:
 | ------------------------- | ---- | ---------------------------------------------------- | --------------------- |
 | `succeeded`               | 200  | Verified preimage, terminal success                  | no                    |
 | `pending` / `unknown`     | 202  | NWC publication may have happened; reconcile this ID | **no**                |
-| `rejected`                | 422  | Wallet rejection, terminal                           | **no**                |
+| `rejected`                | 422  | The wallet answered an error; the journal keeps it   | **no**                |
 | `not_started`             | 503  | Listener definitively did not invoke NWC             | **yes**               |
 | `request_conflict`        | 409  | ID belongs to another payload                        | **no**                |
 | `request_not_found` (GET) | 404  | No durable journal row                               | n/a                   |
+
+`rejected` says what the wallet answered. An ambiguous error is not proof of
+failure, so for a card web closes the attempt only when `walletErrorCode` is one
+that proves nothing was sent (`PRE_FLIGHT_REJECTIONS` in
+`apps/web/lib/wallet/payment-outcome.ts`). Any other error leaves it `UNKNOWN`
+with `errorCode` `WALLET_ERROR_UNPROVEN`, and the card pays nothing else. From
+then on web does not ask the listener about that attempt, because its journal
+row is pruned after 30 days and has nothing to add. Web asks the wallet itself
+with `lookup_invoice`, over its own connection: once in the background right
+after the error, and again when the same payment is retried or the card is
+tapped. The attempt is settled by that lookup or by a `payment_sent` event with
+the preimage, also while the listener is down.
+
+An unresolved attempt whose invoice has expired is never posted again. If the
+listener has no final answer for it, web asks the wallet, unless the journal
+still says `pending`: the listener may be waiting for the wallet's reply.
+
+The journal row is written before anything is sent, so for such an attempt a
+`request_not_found` about that request id proves nothing went out. Web then
+closes it as `NOT_STARTED` when the invoice expired at least five minutes ago,
+the attempt is younger than the journal's retention
+(`NWC_REQUEST_RETENTION_DAYS`, with a day to spare) and the wallet has no record
+of the payment. An unreachable listener or any other `404` closes nothing.
 
 Network timeout/reset after POST, an unparseable response, and any unexpected
 listener response are ambiguous from web's perspective: it must keep the
