@@ -9,7 +9,12 @@ import {
   waitAtMost
 } from '@/lib/wallet/payment-outcome'
 import { ClaimRejection, validateClaimInvoice } from './invoice'
-import { markPaid, noteUnresolved, releaseClaim } from './lifecycle'
+import {
+  markPaid,
+  noteUnresolved,
+  releaseClaim,
+  type Claimed
+} from './lifecycle'
 import { RECONCILE_AFTER_MS, reconcileWithdrawLink } from './reconcile'
 import { loadSourceWallet } from './source-wallet'
 import { effectiveStatus } from './status'
@@ -98,47 +103,38 @@ export async function claimWithdrawLink(
   }
 
   const now = new Date()
-  let won: number
+  let won: { attempt: number }[]
   try {
-    won = await prisma.$transaction(async tx => {
-      // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
-      // a raw `now()` predicate if hosts ever drift meaningfully.
-      const { count } = await tx.withdrawLink.updateMany({
-        where: {
-          id: link.id,
-          status: 'ACTIVE',
-          revokedAt: null,
-          expiresAt: { gt: now }
-        },
-        data: {
-          status: 'PENDING',
-          paymentHash: invoice.paymentHash,
-          bolt11: invoice.bolt11,
-          claimedAt: now,
-          attempt: { increment: 1 },
-          lastError: null,
-          nextReconcileAt: new Date(now.getTime() + RECONCILE_AFTER_MS)
-        }
-      })
-      if (count === 0) return 0
-      // A wallet lookup by hash can't tell attempts apart, so a hash is paid
-      // at most once ever, on any link. A reused one fails this insert and
-      // rolls the gate back.
-      const row = await tx.withdrawLink.findUnique({
-        where: { id: link.id },
-        select: { attempt: true }
-      })
-      await tx.withdrawLinkAttempt.create({
-        data: {
-          paymentHash: invoice.paymentHash,
-          linkId: link.id,
-          attempt: row!.attempt
-        }
-      })
-      return count
-    })
+    // The gate and its ledger row are one statement: they commit or fail
+    // together. A wallet lookup by hash can't tell attempts apart, so a hash
+    // is paid at most once ever, on any link; a reused one violates a unique
+    // index and takes the gate's update down with it.
+    // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
+    // a raw `now()` predicate if hosts ever drift meaningfully.
+    won = await prisma.$queryRaw<{ attempt: number }[]>`
+      WITH gate AS (
+        UPDATE "WithdrawLink"
+           SET "status" = 'PENDING',
+               "paymentHash" = ${invoice.paymentHash},
+               "bolt11" = ${invoice.bolt11},
+               "claimedAt" = ${now},
+               "attempt" = "attempt" + 1,
+               "lastError" = NULL,
+               "nextReconcileAt" = ${new Date(now.getTime() + RECONCILE_AFTER_MS)},
+               "updatedAt" = ${now}
+         WHERE "id" = ${link.id}
+           AND "status" = 'ACTIVE'
+           AND "revokedAt" IS NULL
+           AND "expiresAt" > ${now}
+        RETURNING "id", "paymentHash", "attempt", "claimedAt"
+      ), ledger AS (
+        INSERT INTO "WithdrawLinkAttempt"
+               ("paymentHash", "linkId", "attempt", "createdAt")
+        SELECT "paymentHash", "id", "attempt", "claimedAt" FROM gate
+      )
+      SELECT "attempt" FROM gate`
   } catch (err) {
-    if ((err as { code?: string } | null)?.code === 'P2002') {
+    if (isUniqueViolation(err)) {
       throw new ClaimRejection(
         'INVOICE_ALREADY_USED',
         'This invoice was already used. Create a new one.'
@@ -147,14 +143,14 @@ export async function claimWithdrawLink(
     throw err
   }
 
-  const current = await prisma.withdrawLink.findUnique({
-    where: { id: link.id }
-  })
-  if (won === 0) {
+  if (won.length === 0) {
     // Lost the gate. A concurrent request with this same invoice is just a
     // retry of the winner; anything else is told why the link is closed.
+    const current = await prisma.withdrawLink.findUnique({
+      where: { id: link.id }
+    })
     if (current?.paymentHash === invoice.paymentHash) {
-      const repeat = current && repeatOutcome(current)
+      const repeat = repeatOutcome(current)
       if (repeat) return repeat
     }
     assertClaimable(current)
@@ -163,20 +159,29 @@ export async function claimWithdrawLink(
       'This withdraw link has already been claimed.'
     )
   }
-  if (!current || current.paymentHash !== invoice.paymentHash) {
-    // Cannot happen: only the gate winner sets paymentHash while PENDING.
-    throw new Error('withdraw link claim row changed under the gate')
-  }
 
+  const claim = {
+    id: link.id,
+    userId: link.userId,
+    paymentHash: invoice.paymentHash,
+    attempt: won[0].attempt
+  }
   logger.info(
-    { linkId: current.id, attempt: current.attempt },
+    { linkId: claim.id, attempt: claim.attempt },
     'withdraw_link.claimed'
   )
-  return pay(current, source, invoice.bolt11)
+  return pay(claim, source, invoice.bolt11)
+}
+
+/** A raw statement's unique violation: Prisma wraps the driver's 23505. */
+function isUniqueViolation(err: unknown): boolean {
+  const meta = (err as { meta?: unknown } | null)?.meta as
+    { driverAdapterError?: { cause?: { originalCode?: string } } } | undefined
+  return meta?.driverAdapterError?.cause?.originalCode === '23505'
 }
 
 async function pay(
-  link: WithdrawLink,
+  link: Claimed,
   source: NonNullable<Awaited<ReturnType<typeof loadSourceWallet>>>,
   bolt11: string
 ): Promise<ClaimOutcome> {

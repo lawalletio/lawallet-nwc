@@ -82,6 +82,18 @@ describe('claimWithdrawLink', () => {
     })
   })
 
+  it('wins the gate in one statement and pays without reading the row back', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+
+    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe('PAID')
+
+    expect(prismaMock.$queryRaw).toHaveBeenCalledOnce()
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(prismaMock.withdrawLink.findUnique).not.toHaveBeenCalled()
+  })
+
   it('releases a pre-flight rejection so the link can be claimed again', async () => {
     const store = withdrawLinkStore()
     driver.payInvoice.mockRejectedValueOnce(
@@ -233,17 +245,6 @@ describe('claimWithdrawLink', () => {
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
-  it('refuses an invoice already used by another link', async () => {
-    const store = withdrawLinkStore()
-    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce({
-      code: 'P2002'
-    })
-    expect(
-      await reason(claimWithdrawLink(store.row, signedInvoice().bolt11))
-    ).toBe('INVOICE_ALREADY_USED')
-    expect(driver.payInvoice).not.toHaveBeenCalled()
-  })
-
   it('consumes nothing when the invoice or the paying wallet is unusable', async () => {
     const store = withdrawLinkStore()
     expect(
@@ -342,10 +343,10 @@ describe('claimWithdrawLink', () => {
     const store = withdrawLinkStore()
     const inv = signedInvoice()
     driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
-    const update = vi.mocked(prismaMock.withdrawLink.updateMany)
-    const real = update.getMockImplementation()!
     // The gate succeeds; the PAID write after the wallet answered throws.
-    update.mockImplementationOnce(real).mockRejectedValueOnce(new Error('db'))
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+      new Error('db')
+    )
     await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
       'PENDING'
     )
@@ -356,7 +357,7 @@ describe('claimWithdrawLink', () => {
 describe('claimWithdrawLink, infrastructure failures', () => {
   it('surfaces an unexpected database error at the gate without paying', async () => {
     const store = withdrawLinkStore()
-    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+    vi.mocked(prismaMock.$queryRaw).mockRejectedValueOnce(
       new Error('connection reset')
     )
     await expect(

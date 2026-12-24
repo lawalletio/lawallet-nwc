@@ -12,7 +12,10 @@ import { prisma } from '@/lib/prisma'
  * reconcile, a webhook and a retry can race freely: whichever lands first
  * wins, the rest no-op, and nothing for one attempt can touch a later one.
  */
-type Claimed = Pick<WithdrawLink, 'id' | 'userId' | 'paymentHash' | 'attempt'>
+export type Claimed = Pick<
+  WithdrawLink,
+  'id' | 'userId' | 'paymentHash' | 'attempt'
+>
 
 function ownAttempt(link: Claimed) {
   return {

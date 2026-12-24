@@ -116,6 +116,20 @@ describe.skipIf(!runDatabaseTests)(
         where: { id: link.id }
       })
       expect(row).toMatchObject({ status: 'PAID', attempt: 1 })
+      // The winner's gate wrote the one ledger row, with the app's clock.
+      const ledger = await prisma.withdrawLinkAttempt.findMany({
+        where: { linkId: link.id }
+      })
+      expect(ledger).toEqual([
+        expect.objectContaining({
+          paymentHash: row.paymentHash,
+          attempt: 1,
+          createdAt: row.claimedAt
+        })
+      ])
+      expect(Math.abs(row.claimedAt!.getTime() - Date.now())).toBeLessThan(
+        60_000
+      )
     })
 
     it('pays once when the same invoice is retried concurrently', async () => {
@@ -149,6 +163,38 @@ describe.skipIf(!runDatabaseTests)(
         paymentHash: null
       })
       expect(payInvoice).toHaveBeenCalledTimes(1)
+    })
+
+    it('pays one invoice once when two links race for it', async () => {
+      for (let i = 0; i < 5; i++) {
+        payInvoice.mockClear()
+        const links = [await newLink(), await newLink()]
+        const bolt11 = invoice()
+        const results = await Promise.allSettled(
+          links.map(link => claimWithdrawLink(link, bolt11))
+        )
+
+        expect(results.filter(r => r.status === 'fulfilled')).toEqual([
+          { status: 'fulfilled', value: 'PAID' }
+        ])
+        const loser = links[results.findIndex(r => r.status === 'rejected')]
+        expect(
+          (results.find(r => r.status === 'rejected') as PromiseRejectedResult)
+            .reason
+        ).toMatchObject({ reason: 'INVOICE_ALREADY_USED' })
+        // The refused link's gate left nothing behind: it can be claimed.
+        expect(
+          await prisma.withdrawLink.findUniqueOrThrow({
+            where: { id: loser.id }
+          })
+        ).toMatchObject({ status: 'ACTIVE', attempt: 0, paymentHash: null })
+        expect(
+          await prisma.withdrawLinkAttempt.count({
+            where: { linkId: loser.id }
+          })
+        ).toBe(0)
+        expect(payInvoice).toHaveBeenCalledTimes(1)
+      }
     })
 
     it('lets either a reclaim or a claim win, never both', async () => {
