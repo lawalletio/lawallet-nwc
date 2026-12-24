@@ -35,10 +35,11 @@ registry.registerPath({
     'opaque and holds a position in the order (newest first), not a row: the ' +
     'next page is right whether or not the last row still exists or still ' +
     'matches `q`. A `cursor` without `limit`, or one this list did not issue, ' +
-    'is a 400. Users are never reordered, so a walk neither repeats nor skips ' +
-    'one; a user created during it is not shown. `q` searches the pubkey and ' +
-    'the primary lightning address, case-insensitively and literally (`%` and ' +
-    '`_` are not wildcards).',
+    'is a 400. It is not signed and grants nothing: the same permission ' +
+    'check and filters apply whatever it holds. Users are never reordered, ' +
+    'so a walk neither repeats nor skips one; a user created during it is ' +
+    'not shown. `q` searches the pubkey and the primary lightning address, ' +
+    'case-insensitively and literally (`%` and `_` are not wildcards).',
   security: protectedSecurity,
   request: { query: schemas.ListPageQuery },
   responses: {

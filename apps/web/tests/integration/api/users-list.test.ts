@@ -156,9 +156,14 @@ describe('GET /api/users', () => {
     expect(args.where.AND).toHaveLength(2)
     expect(args.where.AND[0].OR).toHaveLength(2)
     expect(args.where.AND[1]).toEqual({
-      OR: [
-        { AND: [{ createdAt: { lt: CREATED_AT } }] },
-        { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'u2' } }] }
+      AND: [
+        { createdAt: { lte: CREATED_AT } },
+        {
+          OR: [
+            { AND: [{ createdAt: { lt: CREATED_AT } }] },
+            { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'u2' } }] }
+          ]
+        }
       ]
     })
     expect(body).toEqual({
@@ -208,6 +213,10 @@ describe('GET /api/users', () => {
     [
       'a cursor of another list',
       `limit=2&cursor=${Buffer.from(JSON.stringify(['cards', CREATED_AT.toISOString(), 'u2'])).toString('base64url')}`
+    ],
+    [
+      'a cursor dated before any timestamp the database holds',
+      `limit=2&cursor=${Buffer.from(JSON.stringify(['users', '0000-01-01T00:00:00.000Z', 'u2'])).toString('base64url')}`
     ],
     ['a cursor without a limit', `cursor=${cursorAt('u2')}`],
     ['a NUL byte in the search', 'q=ali%00ce']

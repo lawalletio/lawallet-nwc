@@ -1,5 +1,5 @@
 // Authenticated reads: the wallet dashboard's /api/users/me plus two admin
-// list endpoints (/api/users and /api/cards are unpaginated findMany calls).
+// list endpoints, called without `limit`, so each answers its whole list.
 import http from 'k6/http'
 import { check, sleep } from 'k6'
 import {
