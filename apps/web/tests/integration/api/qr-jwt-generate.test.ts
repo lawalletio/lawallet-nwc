@@ -36,6 +36,11 @@ vi.mock('@/lib/prisma', () => ({
   }
 }))
 
+vi.mock('@/lib/activity-log', () => ({
+  ActivityEvent: { USER_DEVICE_TOKEN_ISSUED: 'user.device_token_issued' },
+  logActivity: Object.assign(vi.fn(), { fireAndForget: vi.fn() })
+}))
+
 vi.mock('@/lib/jwt', () => ({
   createJwtToken: vi.fn(() => 'signed.device.jwt')
 }))
@@ -54,6 +59,7 @@ import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { prisma } from '@/lib/prisma'
 import { createJwtToken } from '@/lib/jwt'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { logActivity } from '@/lib/activity-log'
 
 const ADMIN_PUBKEY = 'a'.repeat(64)
 const TARGET_PUBKEY = 'b'.repeat(64)
@@ -131,6 +137,54 @@ describe('POST /api/auth/qr-jwt/generate', () => {
       'test-secret',
       expect.objectContaining({ issuer: 'lawallet-nwc' })
     )
+  })
+
+  const mint = () =>
+    POST(
+      createNextRequest('/api/auth/qr-jwt/generate', {
+        method: 'POST',
+        headers: { authorization: 'Bearer admin-jwt' },
+        body: { userId: 'user_123', permissions: ['cards:read'] }
+      })
+    )
+
+  it('records the token id in the activity log before answering', async () => {
+    asAdmin()
+    configEnabled()
+    targetUser()
+    // The write is still pending when the handler reaches it: the response
+    // must wait for it instead of racing ahead.
+    let recorded = false
+    vi.mocked(logActivity).mockImplementationOnce((async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      recorded = true
+    }) as any)
+
+    const body: any = await assertResponse(await mint(), 200)
+
+    expect(recorded).toBe(true)
+    expect(logActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'user.device_token_issued',
+        userId: 'user_123',
+        metadata: expect.objectContaining({
+          jti: body.jti,
+          issuedBy: ADMIN_PUBKEY
+        })
+      })
+    )
+  })
+
+  it('hands out no token when its id cannot be recorded', async () => {
+    asAdmin()
+    configEnabled()
+    targetUser()
+    vi.mocked(logActivity).mockRejectedValueOnce(new Error('db down'))
+
+    const res = await mint()
+
+    expect(res.status).toBe(500)
+    expect(JSON.stringify(await res.json())).not.toContain('signed.device.jwt')
   })
 
   it('de-duplicates repeated permissions', async () => {

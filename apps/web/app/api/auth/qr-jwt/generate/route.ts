@@ -137,7 +137,9 @@ export const POST = withErrorHandling(async (request: Request) => {
     secret: config.jwt.secret
   })
 
-  logActivity.fireAndForget({
+  // Awaited, not fire-and-forget: this entry is the only server-side record of
+  // the `jti`, so a token whose id could not be recorded is not handed out.
+  await logActivity({
     category: 'USER',
     event: ActivityEvent.USER_DEVICE_TOKEN_ISSUED,
     message: `Device token issued for ${user.pubkey.slice(0, 8)}… (${scopes.length} scope${scopes.length === 1 ? '' : 's'})`,

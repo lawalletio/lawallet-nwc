@@ -77,6 +77,14 @@ describe('POST /api/auth/qr-jwt/revoke', () => {
     expect(revokeDeviceToken).toHaveBeenCalledWith(JTI, ADMIN_PUBKEY)
   })
 
+  it('revokes the minted lowercase id when it is typed in uppercase', async () => {
+    const typed = `  ${JTI.toUpperCase()} `
+    const body: any = await assertResponse(await revoke({ jti: typed }), 200)
+
+    expect(body).toEqual({ revoked: true, jti: JTI })
+    expect(revokeDeviceToken).toHaveBeenCalledWith(JTI, ADMIN_PUBKEY)
+  })
+
   it('revokes nothing for a caller below ADMIN', async () => {
     vi.mocked(authenticateWithRole).mockRejectedValue(
       new AuthorizationError('Not authorized to access this resource')

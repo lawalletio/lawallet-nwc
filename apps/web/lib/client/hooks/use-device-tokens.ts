@@ -46,3 +46,20 @@ export function useGenerateDeviceToken() {
     error
   }
 }
+
+/**
+ * Revokes a device token by the id (`jti`) its mint returned. ADMIN only. The
+ * server answers the same for an unknown id, since issued tokens are not
+ * recorded.
+ */
+export function useRevokeDeviceToken() {
+  const { mutate, loading, error } = useMutation<
+    { jti: string },
+    { revoked: true; jti: string }
+  >()
+  return {
+    revoke: (jti: string) => mutate('post', '/api/auth/qr-jwt/revoke', { jti }),
+    loading,
+    error
+  }
+}

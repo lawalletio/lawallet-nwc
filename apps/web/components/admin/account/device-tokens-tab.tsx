@@ -1,9 +1,19 @@
 'use client'
 
 import { useState } from 'react'
-import { KeyRound, ShieldAlert, RotateCcw } from 'lucide-react'
+import { Ban, KeyRound, ShieldAlert, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '@/components/ui/alert-dialog'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,6 +31,7 @@ import { QrDisplay } from '@/components/wallet/shared/qr-display'
 import { UserSelector } from '@/components/admin/user-selector'
 import {
   useGenerateDeviceToken,
+  useRevokeDeviceToken,
   type GenerateDeviceTokenResult
 } from '@/lib/client/hooks/use-device-tokens'
 import { Permission, Role, getRolePermissions } from '@/lib/auth/permissions'
@@ -112,6 +123,91 @@ const EXPIRY_PRESETS: { value: string; label: string }[] = [
 /** `ADMIN` → `Admin`: sentence case everywhere outside mono labels. */
 function roleLabel(role: string) {
   return role.charAt(0) + role.slice(1).toLowerCase()
+}
+
+/** A token id is the UUID its mint returned. */
+const TOKEN_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+/** Admin-only: revoke one token by its id, behind a confirmation. */
+function RevokeDeviceToken() {
+  const { revoke, loading: revoking } = useRevokeDeviceToken()
+  const [tokenId, setTokenId] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const jti = tokenId.trim()
+
+  async function handleRevoke() {
+    try {
+      await revoke(jti)
+      setTokenId('')
+      toast.success('Device token revoked')
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to revoke device token'
+      )
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-5 md:grid-cols-[260px_1fr] md:gap-10">
+      <div>
+        <h3 className="lw-label lw-label-slashes">Revoke a token</h3>
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+          A revoked token is refused from its next request. When you demote or
+          remove a user, revoke the tokens minted for them.
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="device-token-revoke-id">Token ID</Label>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Input
+            id="device-token-revoke-id"
+            placeholder="00000000-0000-0000-0000-000000000000"
+            value={tokenId}
+            onChange={e => setTokenId(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono"
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            className="shrink-0"
+            disabled={!TOKEN_ID.test(jti) || revoking}
+            onClick={() => setConfirming(true)}
+          >
+            {revoking ? <Spinner size={16} /> : <Ban aria-hidden />}
+            Revoke
+          </Button>
+        </div>
+        <p className="text-[13px] leading-relaxed text-subtle">
+          The token ID is shown when the token is generated and is in its
+          &ldquo;Device token issued&rdquo; entry in the activity log.
+        </p>
+      </div>
+
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Revoke this token?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The device holding token{' '}
+              <span className="break-all font-mono">{jti}</span> is signed out
+              and needs a new token. This can&apos;t be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
+              onClick={() => void handleRevoke()}
+            >
+              Revoke
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
 }
 
 export function DeviceTokensTab() {
@@ -349,9 +445,9 @@ export function DeviceTokensTab() {
           <div>
             <h3 className="lw-label lw-label-slashes">Expiration</h3>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              Tokens can&apos;t be revoked, so prefer short lifetimes. No
-              maximum, but a longer lifetime is a longer-lived risk if the token
-              leaks.
+              From 1 minute to 30 days. A token can be revoked by its token ID,
+              but prefer short lifetimes: a leaked token works until it expires
+              or is revoked.
             </p>
           </div>
           <div className="space-y-3">
@@ -405,6 +501,13 @@ export function DeviceTokensTab() {
             )}
           </Button>
         </div>
+
+        {isAdmin && (
+          <>
+            <Separator />
+            <RevokeDeviceToken />
+          </>
+        )}
       </div>
     </div>
   )

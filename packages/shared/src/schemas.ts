@@ -882,10 +882,10 @@ export const jwtRequestSchema = z.object({
 
 /**
  * `expiresIn` accepts a `ms`-style duration (`30m`, `8h`, `7d`, `2w`) or a bare
- * number of seconds. The route enforces only a 1-minute floor (no maximum) —
- * device tokens are stateless and unrevocable, so prefer short lifetimes even
- * though long ones are allowed. Bounds are checked in the route, not here (this
- * package has no access to those constants).
+ * number of seconds. The route enforces a 1-minute floor and a 30-day maximum.
+ * A device token can be revoked by its `jti`, but prefer short lifetimes
+ * anyway. Bounds are checked in the route, not here (this package has no
+ * access to those constants).
  */
 const deviceTokenExpiresIn = z
   .string()
@@ -913,9 +913,12 @@ export const qrJwtGenerateSchema = z.object({
   expiresIn: deviceTokenExpiresIn.default('8h')
 })
 
-/** Body for `POST /api/auth/qr-jwt/revoke` — the `jti` the mint returned. */
+/**
+ * Body for `POST /api/auth/qr-jwt/revoke` — the `jti` the mint returned.
+ * Lowercased: minted ids are lowercase and a revocation is matched as text.
+ */
 export const qrJwtRevokeSchema = z.object({
-  jti: z.string().uuid('Token id must be a UUID')
+  jti: z.string().trim().uuid('Token id must be a UUID').toLowerCase()
 })
 
 // ── Backup & Restore ─────────────────────────────────────────────────────────
