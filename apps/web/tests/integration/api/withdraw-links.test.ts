@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  mockRawQueryRows,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 import { createRemoteWalletFixture } from '@/tests/helpers/fixtures'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -152,6 +156,7 @@ describe('owner routes', () => {
 
   it('creates a link with share URLs and moves no funds', async () => {
     signIn(OWNER)
+    mockRawQueryRows([{ id: 'wallet-row' }])
     vi.mocked(prismaMock.withdrawLink.create).mockImplementation((async ({
       data
     }: {
@@ -188,6 +193,14 @@ describe('owner routes', () => {
     expect(data.tokenHash).toBe(hashToken(token))
     expect(JSON.stringify(data)).not.toContain(token)
     expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('creates nothing when the wallet changed owner meanwhile', async () => {
+    signIn(OWNER)
+    mockRawQueryRows([])
+
+    expect((await post(createBody())).status).toBe(404)
+    expect(prismaMock.withdrawLink.create).not.toHaveBeenCalled()
   })
 
   it('rejects unauthenticated callers, foreign wallets and out-of-range input', async () => {

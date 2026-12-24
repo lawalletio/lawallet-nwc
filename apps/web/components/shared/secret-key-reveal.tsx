@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/client/i18n'
+import { copyText } from '@/components/ui/copy-text'
 
 interface SecretKeyRevealProps {
   /** The bech32 nsec (or any secret string) to reveal/copy. */
@@ -38,12 +39,11 @@ export function SecretKeyReveal({
   const [copied, setCopied] = useState(false)
 
   async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(nsec)
+    if (await copyText(nsec)) {
       setCopied(true)
       toast.success(t.auth.keyCopied)
       setTimeout(() => setCopied(false), 2000)
-    } catch {
+    } else {
       toast.error(t.auth.keyCopyFailed)
     }
   }
