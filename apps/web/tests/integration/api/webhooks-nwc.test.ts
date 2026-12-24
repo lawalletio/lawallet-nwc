@@ -93,6 +93,7 @@ vi.mock('@/lib/remote-wallet-notifications/reconcile', () => ({
 
 import { POST } from '@/app/api/webhooks/nwc/route'
 import { eventBus } from '@/lib/events/event-bus'
+import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
 
 // A payment_received only settles with a preimage of the hash, so HASH is the
@@ -994,6 +995,32 @@ describe('POST /api/webhooks/nwc', () => {
           message: 'Payment preimage does not match the invoice payment hash'
         }),
         'nwc-webhook'
+      )
+      expect(eventBus.emit).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'cards:updated' })
+      )
+    })
+
+    it('card payment attempt without a preimage: stays unresolved, never guessed paid', async () => {
+      vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+        id: 'attempt-1',
+        requestId: 'request-1',
+        walletId: 'wallet-1',
+        paymentHash: SENT_HASH,
+        transport: 'DIRECT',
+        status: 'PENDING'
+      } as never)
+
+      const { preimage: _omitted, ...payment } = sentWithWrongPreimage.payment
+      const res = await POST(
+        signedRequest({ ...sentWithWrongPreimage, payment })
+      )
+      await assertResponse(res, 200)
+
+      expect(prismaMock.cardPaymentAttempt.updateMany).not.toHaveBeenCalled()
+      expect(logger.warn).toHaveBeenCalledWith(
+        { requestId: 'request-1', paymentHash: SENT_HASH },
+        'nwc.payment_sent_missing_preimage'
       )
       expect(eventBus.emit).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: 'cards:updated' })
