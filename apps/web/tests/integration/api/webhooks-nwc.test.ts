@@ -420,6 +420,12 @@ describe('POST /api/webhooks/nwc', () => {
     vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({
       count: 1
     } as never)
+    vi.mocked(prismaMock.proxyPayment.updateMany).mockImplementation((({
+      where
+    }: any) =>
+      Promise.resolve({
+        count: where.status.in.includes('PENDING_INBOUND') ? 1 : 0
+      })) as never)
 
     const res = await POST(
       signedRequest({
@@ -443,7 +449,7 @@ describe('POST /api/webhooks/nwc', () => {
     })
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'inv-1', status: { in: ['PENDING', 'EXPIRED'] } },
+        where: { id: 'inv-1', status: 'PENDING' },
         data: expect.objectContaining({ status: 'PAID' })
       })
     )
@@ -451,7 +457,7 @@ describe('POST /api/webhooks/nwc', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           id: 'proxy-payment-1',
-          status: { in: ['PENDING_INBOUND', 'BLOCKED', 'EXPIRED'] }
+          status: { in: ['PENDING_INBOUND', 'BLOCKED'] }
         }),
         data: { status: 'READY_TO_FORWARD' }
       })

@@ -201,6 +201,7 @@ describe('proxy reconciler error paths', () => {
     vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
       count: 1
     })
+    vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 1 })
     vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
       count: 1
     })
@@ -489,10 +490,6 @@ describe('proxy reconciler error paths', () => {
         'paid more than the destination amount',
         settledAttempt({ amountMsats: BigInt(99_501) })
       ],
-      [
-        'undershot the destination amount by more than 10 sats',
-        settledAttempt({ amountMsats: BigInt(89_499) })
-      ],
       ['has no preimage', settledAttempt({ preimage: null })]
     ])(
       'blocks instead of completing a settled attempt that %s',
@@ -665,7 +662,7 @@ describe('proxy reconciler error paths', () => {
       expect(listenerNwcPayment).toHaveBeenCalledOnce()
     })
 
-    it('forwards a payment whose invoice the webhook already marked paid, without asking the wallet', async () => {
+    it('forwards a payment proven after its invoice expired once the wallet confirms it', async () => {
       const paidAt = new Date('2026-01-02T03:04:05Z')
       load(
         payment({
@@ -674,17 +671,23 @@ describe('proxy reconciler error paths', () => {
           invoice: invoice({ paidAt, preimage: sourcePreimage })
         })
       )
+      // Not every wallet returns the preimage: the one it was proven with stays.
+      listenerNwcRequest.mockResolvedValue({ state: 'settled' })
       listenerNwcPayment.mockResolvedValue(walletPaid())
 
       const result = await run()
 
       expect(result.completed).toBe(1)
-      expect(listenerNwcRequest).not.toHaveBeenCalled()
-      expect(paymentWrites()[0]).toEqual({
-        status: 'FORWARDING',
-        sourcePaidAt: paidAt,
-        sourcePreimage
-      })
+      expect(listenerNwcRequest).toHaveBeenCalledOnce()
+      expect(prismaMock.proxyPayment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            status: 'FORWARDING',
+            sourcePaidAt: paidAt,
+            sourcePreimage
+          }
+        })
+      )
       expect(listenerNwcPayment).toHaveBeenCalledOnce()
     })
   })

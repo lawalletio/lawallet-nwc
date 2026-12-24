@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
 import { getListenerConfig } from '@/lib/listener-config'
+import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import {
   getListenerNwcPayment,
   listenerNwcPayment,
@@ -33,12 +34,15 @@ import {
   recordForwardHop
 } from './forward-hops'
 import {
+  CLOCK_SKEW_MS,
   PROXY_BATCH_SIZE,
   PROXY_LEASE_MS,
-  PROXY_RETRY_INTERVAL_MS
+  PROXY_RETRY_INTERVAL_MS,
+  PROXY_UNKNOWN_INVOICE_GRACE_MS
 } from './constants'
 import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
 import { fetchDestinationMetadata, requestDestinationInvoice } from './lnurl'
+import { isDestinationInvoiceAmountAcceptable } from './money'
 import { publishZapReceipt } from './nostr'
 
 type PaymentWithAttempts = ProxyPayment & {
@@ -132,7 +136,7 @@ async function claimDuePayments(
         'RECEIPT_PENDING'::"ProxyPaymentStatus",
         'BLOCKED'::"ProxyPaymentStatus"
       )
-        AND p."nextRetryAt" <= CURRENT_TIMESTAMP
+        AND p."nextRetryAt" <= CURRENT_TIMESTAMP + (${CLOCK_SKEW_MS} * INTERVAL '1 millisecond')
         AND (p."leaseExpiresAt" IS NULL OR p."leaseExpiresAt" < CURRENT_TIMESTAMP)
         AND (
           cardinality(${normalizedIds}::text[]) = 0
@@ -256,6 +260,7 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   // outlive its invoice. An attempt already written off is checked too, unless
   // its code says that it was ruled out first.
   const superseded = isSuperseded(previous?.errorCode)
+  let mayBePaid = false
   if (
     previous?.status === 'REJECTED' ||
     (previous?.status === 'EXPIRED' && previous.errorCode !== EXPIRED_UNPAID)
@@ -291,6 +296,7 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
       previous,
       lookup
     )
+    mayBePaid = unproven.length > 0
     if (!ruledOut) {
       if (lookup.outcome === 'UNCHECKED') {
         logger.warn(
@@ -332,6 +338,19 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
         errorCode: EXPIRED_UNPAID
       }
     })
+    reusable = null
+  }
+  // An invoice accepted under an earlier, wider shortfall allowance is not paid
+  // under it again. While an attempt on it may still have been paid it is kept:
+  // the wallet pays one invoice once, and a new one would be a second payment.
+  if (
+    reusable &&
+    !mayBePaid &&
+    !isDestinationInvoiceAmountAcceptable(
+      current.destinationAmountMsats,
+      reusable.amountMsats
+    )
+  ) {
     reusable = null
   }
 
@@ -501,20 +520,9 @@ async function reconcileSourceInvoice(
   payment: PaymentWithAttempts,
   connectionString: string
 ): Promise<boolean> {
-  if (payment.invoice.status === 'PAID') {
-    const paidAt = payment.invoice.paidAt ?? new Date()
-    await prisma.proxyPayment.updateMany({
-      where: { id: payment.id, status: 'PENDING_INBOUND' },
-      data: {
-        status: 'FORWARDING',
-        sourcePaidAt: paidAt,
-        sourcePreimage: payment.invoice.preimage
-      }
-    })
-    payment.sourcePaidAt = paidAt
-    payment.sourcePreimage = payment.invoice.preimage
-    return true
-  }
+  // `PAID` here is a payment proven after it had expired. The wallet configured
+  // now may not be the one that received it, so it is asked like any other.
+  const alreadyPaid = payment.invoice.status === 'PAID'
   const bridge = await getListenerConfig()
   const tx = await listenerNwcRequest<{
     state?: string
@@ -525,41 +533,56 @@ async function reconcileSourceInvoice(
     connectionString,
     method: 'lookup_invoice',
     params: { payment_hash: payment.invoice.paymentHash }
-  }).catch(error => {
-    // An expired invoice this wallet no longer knows (it dropped it, or the
-    // proxy wallet was replaced) will never settle here. It expires.
-    if (
-      payment.invoice.expiresAt <= new Date() &&
-      error instanceof DriverRemoteError &&
-      error.code === 'NOT_FOUND'
-    ) {
+  }).catch(async (error: unknown) => {
+    // Already found unpaid, and asked about again by an administrator. Left
+    // open it would hold the proxy credential in place, which may be the very
+    // thing to replace.
+    if (payment.invoice.status === 'EXPIRED') {
+      await expirePayment(
+        payment,
+        `The proxy wallet could not be asked again: ${errorMessage(error)}`
+      )
       return null
     }
-    throw error
+    if (!(error instanceof DriverRemoteError) || error.code !== 'NOT_FOUND') {
+      throw error
+    }
+    if (alreadyPaid) return { state: 'unknown' }
+    // The wallet dropped the invoice, or is not the one that issued it. It may
+    // have been paid, so that is not the end of it until a day has passed.
+    if (
+      payment.invoice.expiresAt.getTime() + PROXY_UNKNOWN_INVOICE_GRACE_MS >
+      Date.now()
+    ) {
+      throw error
+    }
+    const lastError =
+      'The proxy wallet does not know this invoice, so whether the payer paid could not be checked'
+    await expirePayment(payment, lastError)
+    logActivity.fireAndForget({
+      category: 'INVOICE',
+      event: ActivityEvent.INVOICE_EXPIRED,
+      level: 'WARN',
+      message: `Proxy payment for ${payment.username} expired unchecked`,
+      metadata: {
+        proxyPaymentId: payment.id,
+        paymentHash: payment.invoice.paymentHash,
+        reason: lastError
+      }
+    })
+    return null
   })
-  if (tx?.state !== 'settled') {
+  if (!tx) return false
+  if (tx.state !== 'settled') {
+    if (alreadyPaid) {
+      throw new Error(
+        'The payer paid, but the proxy wallet configured now does not confirm that it received the payment'
+      )
+    }
     // Always ask NWC first: a source invoice may have settled before expiry
     // while its live webhook was missed or delayed until after the timestamp.
     if (payment.invoice.expiresAt <= new Date()) {
-      await prisma.$transaction([
-        prisma.invoice.updateMany({
-          where: { id: payment.invoice.id, status: 'PENDING' },
-          data: { status: 'EXPIRED' }
-        }),
-        prisma.proxyPayment.updateMany({
-          where: {
-            id: payment.id,
-            status: 'PENDING_INBOUND',
-            sourcePaidAt: null
-          },
-          data: {
-            status: 'EXPIRED',
-            leaseOwner: null,
-            leaseExpiresAt: null,
-            lastError: 'Payer invoice expired before settlement'
-          }
-        })
-      ])
+      await expirePayment(payment, 'Payer invoice expired before settlement')
     }
     return false
   }
@@ -576,13 +599,16 @@ async function reconcileSourceInvoice(
   ) {
     throw new Error('Proxy source preimage does not match payment hash')
   }
-  const paidAt = new Date(tx.settled_at ? tx.settled_at * 1000 : Date.now())
+  const preimage = tx.preimage ?? payment.invoice.preimage
+  const paidAt =
+    payment.invoice.paidAt ??
+    new Date(tx.settled_at ? tx.settled_at * 1000 : Date.now())
   await prisma.$transaction([
     prisma.invoice.update({
       where: { id: payment.invoice.id },
       data: {
         status: 'PAID',
-        preimage: tx.preimage ?? null,
+        ...(tx.preimage ? { preimage: tx.preimage } : {}),
         paidAt
       }
     }),
@@ -591,16 +617,47 @@ async function reconcileSourceInvoice(
       data: {
         status: 'FORWARDING',
         sourcePaidAt: paidAt,
-        sourcePreimage: tx.preimage ?? null
+        sourcePreimage: preimage
       }
     })
   ])
   payment.invoice.status = 'PAID'
   payment.invoice.paidAt = paidAt
-  payment.invoice.preimage = tx.preimage ?? null
+  payment.invoice.preimage = preimage
   payment.sourcePaidAt = paidAt
-  payment.sourcePreimage = tx.preimage ?? null
+  payment.sourcePreimage = preimage
   return true
+}
+
+/** Close a payment whose payer never paid, unless a settlement lands first. */
+async function expirePayment(
+  payment: PaymentWithAttempts,
+  lastError: string
+): Promise<void> {
+  await prisma.$transaction(async tx => {
+    // Also locks the invoice, which a settlement writes first.
+    const unpaid = await tx.invoice.updateMany({
+      where: {
+        id: payment.invoice.id,
+        status: { in: ['PENDING', 'EXPIRED'] }
+      },
+      data: { status: 'EXPIRED' }
+    })
+    if (unpaid.count === 0) return
+    await tx.proxyPayment.updateMany({
+      where: {
+        id: payment.id,
+        status: { in: ['PENDING_INBOUND', 'BLOCKED'] },
+        sourcePaidAt: null
+      },
+      data: {
+        status: 'EXPIRED',
+        leaseOwner: null,
+        leaseExpiresAt: null,
+        lastError: lastError.slice(0, 2000)
+      }
+    })
+  })
 }
 
 async function reconcileExistingAttempt(
@@ -724,14 +781,16 @@ async function resolveUnknownAttempt(
   // lookup has not ruled the payment out.
   if (lookup.outcome === 'NOT_PAID') {
     if (payable && lookup.state !== 'failed') return 'WAIT'
-    const { unproven } = await ruleOutPayment(
+    const { ruledOut, unproven } = await ruleOutPayment(
       prisma.proxyForwardAttempt,
       bridge,
       attempt,
       lookup
     )
     // This attempt is resolved. The caller checks the others on its invoice.
-    if (!unproven.some(row => row.id === attempt.id)) return 'RETRY'
+    if (ruledOut || !unproven.some(row => row.id === attempt.id)) {
+      return 'RETRY'
+    }
   }
   const log = {
     proxyForwardAttemptId: attempt.id,

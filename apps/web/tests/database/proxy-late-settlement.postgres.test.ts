@@ -99,6 +99,9 @@ import { POST as webhook } from '@/app/api/webhooks/nwc/route'
 import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { settleInvoiceFromWallet } from '@/lib/invoices/settle-from-wallet'
 
+/** Source invoices the proxy wallet says it was paid for. */
+const paidSourceHashes = new Set<string>()
+
 const sha256 = (input: string | Buffer) =>
   createHash('sha256').update(input).digest('hex')
 
@@ -150,6 +153,7 @@ describe.skipIf(!runDatabaseTests)(
     beforeEach(() => {
       vi.clearAllMocks()
       // One destination invoice and preimage per request, as a provider would.
+      paidSourceHashes.clear()
       requestDestinationInvoice.mockImplementation(async () => {
         const preimage = sha256(randomUUID())
         const paymentHash = sha256(Buffer.from(preimage, 'hex'))
@@ -166,7 +170,13 @@ describe.skipIf(!runDatabaseTests)(
           expiresAt: new Date(Date.now() + 60 * 60 * 1000)
         }
       })
-      listenerNwcRequest.mockResolvedValue({ state: 'expired' })
+      // The proxy wallet: it knows which source invoices were paid to it.
+      listenerNwcRequest.mockImplementation(
+        async (_bridge, { params }: { params: { payment_hash: string } }) =>
+          paidSourceHashes.has(params.payment_hash)
+            ? { state: 'settled', amount: 10_000 }
+            : { state: 'expired' }
+      )
     })
 
     /** A payment whose source invoice is past its expiry, not yet reconciled. */
@@ -222,7 +232,11 @@ describe.skipIf(!runDatabaseTests)(
       })
 
     /** The listener reporting that the payer did pay. */
-    async function paymentReceived({ invoice, preimage }: Seeded) {
+    async function paymentReceived(
+      { invoice, preimage }: Seeded,
+      { sameWallet = true } = {}
+    ) {
+      if (sameWallet) paidSourceHashes.add(invoice.paymentHash)
       const body = JSON.stringify({
         type: 'payment_received',
         eventKey: `late-event-${randomUUID()}`,
@@ -274,7 +288,8 @@ describe.skipIf(!runDatabaseTests)(
         settlementIds: [seeded.id]
       })
       expect(await state(seeded)).toMatchObject({
-        status: 'READY_TO_FORWARD',
+        status: 'PENDING_INBOUND',
+        sourcePaidAt: null,
         lastError: null,
         invoice: { status: 'PAID' }
       })
@@ -286,16 +301,58 @@ describe.skipIf(!runDatabaseTests)(
     it('forwards it once when two webhooks and two reconcilers race', async () => {
       const seeded = await expiredPayment()
 
-      await Promise.all([paymentReceived(seeded), paymentReceived(seeded)])
+      const reconcile = () => reconcileProxyPayments({ ids: [seeded.id] })
       await Promise.all([
-        reconcileProxyPayments({ ids: [seeded.id] }),
-        reconcileProxyPayments({ ids: [seeded.id] })
+        paymentReceived(seeded).then(reconcile),
+        paymentReceived(seeded).then(reconcile),
+        reconcile(),
+        reconcile()
       ])
       // A redelivery after the fact changes nothing.
       await paymentReceived(seeded)
       await reconcileProxyPayments({ ids: [seeded.id] })
 
       await expectForwardedOnce(seeded)
+    })
+
+    it('never forwards from a wallet that did not receive the payment', async () => {
+      const seeded = await expiredPayment()
+
+      await paymentReceived(seeded, { sameWallet: false })
+      await reconcileProxyPayments({ ids: [seeded.id] })
+
+      expect(listenerNwcPayment).not.toHaveBeenCalled()
+      expect(await state(seeded)).toMatchObject({
+        status: 'BLOCKED',
+        lastError: expect.stringMatching(/does not confirm/),
+        attempts: [],
+        invoice: { status: 'PAID' }
+      })
+
+      // It recovers once the wallet that received it is configured.
+      paidSourceHashes.add(seeded.invoice.paymentHash)
+      await prisma.proxyPayment.update({
+        where: { id: seeded.id },
+        data: { nextRetryAt: new Date() }
+      })
+      await reconcileProxyPayments({ ids: [seeded.id] })
+      await expectForwardedOnce(seeded)
+    })
+
+    it('claims work due now even when the database clock is behind', async () => {
+      const seeded = await expiredPayment()
+      paidSourceHashes.add(seeded.invoice.paymentHash)
+      await prisma.proxyPayment.update({
+        where: { id: seeded.id },
+        data: {
+          status: 'PENDING_INBOUND',
+          nextRetryAt: new Date(Date.now() + 2_000)
+        }
+      })
+
+      expect(await reconcileProxyPayments({ ids: [seeded.id] })).toMatchObject({
+        claimed: 1
+      })
     })
 
     it('recovers a payment left EXPIRED next to a PAID invoice', async () => {
@@ -317,6 +374,7 @@ describe.skipIf(!runDatabaseTests)(
 
     it('forwards it when a verify already under way comes back settled', async () => {
       const seeded = await expiredPayment()
+      paidSourceHashes.add(seeded.invoice.paymentHash)
       lookupInvoice.mockResolvedValue({
         settled: true,
         preimage: seeded.preimage,

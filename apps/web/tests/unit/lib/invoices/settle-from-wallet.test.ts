@@ -384,6 +384,10 @@ describe('settleInvoiceFromWallet', () => {
       })
       vi.mocked(prismaMock.$transaction).mockImplementation((async (fn: any) =>
         fn(prismaMock)) as never)
+      vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 1 })
+      vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
+        count: 0
+      })
     })
 
     it('marks the payment forwardable and kicks the reconciler', async () => {

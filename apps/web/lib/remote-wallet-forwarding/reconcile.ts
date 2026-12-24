@@ -54,6 +54,7 @@ import { emitForwardingUpdated } from './service'
 import { enqueueForwardedReceiptNotifications } from '@/lib/remote-wallet-notifications/service'
 import { reconcileRemoteWalletNotifications } from '@/lib/remote-wallet-notifications/reconcile'
 import {
+  CLOCK_SKEW_MS,
   PROXY_BATCH_SIZE as BATCH_SIZE,
   PROXY_LEASE_MS as LEASE_MS,
   PROXY_RETRY_INTERVAL_MS as RETRY_MS
@@ -180,7 +181,7 @@ async function claimReceipts(
                 'PARTIAL'::"RemoteWalletForwardReceiptStatus",
                 'BLOCKED'::"RemoteWalletForwardReceiptStatus"
               )
-              AND receipt."nextRetryAt" <= CURRENT_TIMESTAMP
+              AND receipt."nextRetryAt" <= CURRENT_TIMESTAMP + (${CLOCK_SKEW_MS} * INTERVAL '1 millisecond')
               AND (receipt."leaseExpiresAt" IS NULL OR receipt."leaseExpiresAt" < CURRENT_TIMESTAMP)
               AND (
                 cardinality(${normalizedIds}::text[]) = 0
@@ -211,7 +212,7 @@ async function claimReceipts(
                'PARTIAL'::"RemoteWalletForwardReceiptStatus",
                'BLOCKED'::"RemoteWalletForwardReceiptStatus"
              )
-             AND receipt."nextRetryAt" <= CURRENT_TIMESTAMP
+             AND receipt."nextRetryAt" <= CURRENT_TIMESTAMP + (${CLOCK_SKEW_MS} * INTERVAL '1 millisecond')
              AND (receipt."leaseExpiresAt" IS NULL OR receipt."leaseExpiresAt" < CURRENT_TIMESTAMP)
              AND (
                cardinality(${normalizedIds}::text[]) = 0
@@ -1093,14 +1094,16 @@ async function resolveUnknownAttempt(
   }
   if (lookup.outcome === 'NOT_PAID') {
     if (payable && lookup.state !== 'failed') return 'WAIT'
-    const { unproven } = await ruleOutPayment(
+    const { ruledOut, unproven } = await ruleOutPayment(
       prisma.remoteWalletForwardAttempt,
       bridge,
       attempt,
       lookup
     )
     // This attempt is resolved. The caller checks the others on its invoice.
-    if (!unproven.some(row => row.id === attempt.id)) return 'RETRY'
+    if (ruledOut || !unproven.some(row => row.id === attempt.id)) {
+      return 'RETRY'
+    }
   }
   // Neither expiry nor `not_started` permits a fresh invoice: the wallet has
   // to rule the payment out first. One that refuses the lookup has not.

@@ -17,9 +17,14 @@ This is separate from courtesy wallet provisioning through LNCurl, described in
    payer-facing invoice.
 3. A signed listener webhook marks that source invoice paid and wakes the web
    reconciler without waiting for forwarding. A source invoice the wallet does
-   not report as settled expires with its payment. A webhook that proves the
-   payment later puts it back in the queue, and an administrator can have the
-   wallet asked again with a retry.
+   not report as settled expires with its payment. If the wallet does not know
+   the invoice at all, it is asked for another day before the payment expires,
+   with a warning in the activity log. A webhook that proves the payment later,
+   or an administrator's retry, sends it back to the first stage: it is
+   forwarded only when the proxy wallet configured at that moment confirms that
+   it received the money. A payment proven paid that the wallet does not confirm
+   stays `BLOCKED` with that reason, and does not prevent changing the proxy
+   credential.
 4. The reconciler claims the row with `FOR UPDATE SKIP LOCKED`, moves it to
    `FORWARDING`, requests the exact net destination invoice, persists it, and
    submits it through the listener's idempotent payment journal.
