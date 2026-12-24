@@ -1,7 +1,8 @@
 import { lookup } from 'node:dns/promises'
+import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { BlockList, isIP, type LookupFunction } from 'node:net'
-import type { IncomingHttpHeaders } from 'node:http'
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http'
 import { z } from 'zod'
 import {
   extractPaymentHash,
@@ -325,27 +326,55 @@ async function safeHttpsGet(
   blockedHosts: string[]
 ): Promise<SafeResponse> {
   const pinned = await resolveSafeAddress(url, blockedHosts)
-  const hop = remoteHopHeaders()
+  return pinnedRequest(url, pinned, {
+    method: 'GET',
+    headers: {
+      accept: 'application/json',
+      'user-agent': 'LaWallet-LUD16-Proxy/1',
+      ...remoteHopHeaders()
+    },
+    timeoutMs: FETCH_TIMEOUT_MS,
+    maxBytes: MAX_RESPONSE_BYTES,
+    label: 'Destination LNURL'
+  })
+}
+
+/**
+ * The outbound client for a host that came from user input. The socket is
+ * pinned to `pinned`, the address the caller resolved and checked, so the
+ * hostname is never resolved a second time; redirects are not followed; the
+ * response is cut off at `maxBytes`. TLS still validates the original host.
+ */
+export function pinnedRequest(
+  url: URL,
+  pinned: SafeAddress,
+  options: {
+    method: 'GET' | 'POST'
+    headers: OutgoingHttpHeaders
+    body?: string
+    timeoutMs: number
+    maxBytes: number
+    /** Names the peer in "<label> response is too large". */
+    label: string
+  }
+): Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }> {
+  const send = url.protocol === 'http:' ? httpRequest : httpsRequest
   return new Promise((resolve, reject) => {
-    const request = httpsRequest(
+    const request = send(
       url,
       {
-        method: 'GET',
-        headers: {
-          accept: 'application/json',
-          'user-agent': 'LaWallet-LUD16-Proxy/1',
-          ...hop
-        },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        method: options.method,
+        headers: options.headers,
+        signal: AbortSignal.timeout(options.timeoutMs),
         lookup: createPinnedLookup(pinned)
       },
       response => {
-        const declaredLength = Number(response.headers['content-length'] ?? 0)
-        if (
-          Number.isFinite(declaredLength) &&
-          declaredLength > MAX_RESPONSE_BYTES
-        ) {
-          response.destroy(new Error('Destination LNURL response is too large'))
+        const tooLarge = new Error(`${options.label} response is too large`)
+        // A peer that declares a large body and then stalls would otherwise
+        // hold the request until it times out.
+        if (Number(response.headers['content-length']) > options.maxBytes) {
+          response.destroy()
+          reject(tooLarge)
           return
         }
         const chunks: Buffer[] = []
@@ -353,10 +382,8 @@ async function safeHttpsGet(
         response.on('data', (chunk: Buffer | Uint8Array | string) => {
           const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           size += bytes.length
-          if (size > MAX_RESPONSE_BYTES) {
-            response.destroy(
-              new Error('Destination LNURL response is too large')
-            )
+          if (size > options.maxBytes) {
+            response.destroy(tooLarge)
             return
           }
           chunks.push(bytes)
@@ -365,14 +392,14 @@ async function safeHttpsGet(
           resolve({
             status: response.statusCode ?? 0,
             headers: response.headers,
-            body: Uint8Array.from(Buffer.concat(chunks))
+            body: Buffer.concat(chunks)
           })
         })
         response.once('error', reject)
       }
     )
     request.once('error', reject)
-    request.end()
+    request.end(options.body)
   })
 }
 

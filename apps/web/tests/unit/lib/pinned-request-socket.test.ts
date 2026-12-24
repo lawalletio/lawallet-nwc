@@ -1,0 +1,51 @@
+// @vitest-environment node
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/config', () => ({
+  getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
+}))
+vi.mock('@/lib/proxy/local-destination', () => ({
+  resolveLocalDestination: vi.fn(async () => null),
+  resolveSelfOrigin: vi.fn(async () => 'https://lawallet.example')
+}))
+
+import { pinnedRequest } from '@/lib/proxy/lnurl'
+
+let server: Server | undefined
+
+afterEach(async () => {
+  await new Promise(resolve => (server ? server.close(resolve) : resolve(null)))
+  server = undefined
+})
+
+describe('pinnedRequest on a real socket', () => {
+  it('connects to the pinned address, whatever the hostname says', async () => {
+    const seen: Array<{ host?: string; remote?: string }> = []
+    server = createServer((req, res) => {
+      seen.push({ host: req.headers.host, remote: req.socket.remoteAddress })
+      res.end('from the pinned address')
+    })
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+
+    // `.invalid` never resolves (RFC 6761): only the pin can reach the server.
+    const response = await pinnedRequest(
+      new URL(`http://pinned.invalid:${port}/x`),
+      { address: '127.0.0.1', family: 4 },
+      {
+        method: 'GET',
+        headers: {},
+        timeoutMs: 5000,
+        maxBytes: 64,
+        label: 'Peer'
+      }
+    )
+
+    expect(response.body.toString()).toBe('from the pinned address')
+    expect(seen).toEqual([
+      { host: `pinned.invalid:${port}`, remote: '127.0.0.1' }
+    ])
+  })
+})

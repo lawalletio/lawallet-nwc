@@ -1,9 +1,8 @@
 import { lookup } from 'node:dns/promises'
-import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import {
-  createPinnedLookup,
   isPrivateNetworkAddress,
+  pinnedRequest,
   type SafeAddress
 } from '@/lib/proxy/lnurl'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
@@ -36,46 +35,22 @@ export async function postNotificationWebhook(input: {
     throw new Error('Webhook URL must not contain credentials')
   }
   const pinned = await resolveSafeAddress(url.hostname)
-  return new Promise((resolve, reject) => {
-    const request = httpsRequest(
-      url,
-      {
-        method: 'POST',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        lookup: createPinnedLookup(pinned),
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(input.body),
-          'idempotency-key': input.requestId,
-          'x-lawallet-event': input.eventKey,
-          'user-agent': 'LaWallet-RemoteWallet-Notifications/1'
-        }
-      },
-      response => {
-        const chunks: Buffer[] = []
-        let size = 0
-        response.on('data', (chunk: Buffer | Uint8Array | string) => {
-          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-          size += bytes.length
-          if (size > MAX_RESPONSE_BYTES) {
-            response.destroy(new Error('Webhook response is too large'))
-            return
-          }
-          chunks.push(bytes)
-        })
-        response.once('end', () => {
-          resolve({
-            status: response.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString('utf8')
-          })
-        })
-        response.once('error', reject)
-      }
-    )
-    request.once('error', reject)
-    request.end(input.body)
+  const response = await pinnedRequest(url, pinned, {
+    method: 'POST',
+    body: input.body,
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'content-length': Buffer.byteLength(input.body),
+      'idempotency-key': input.requestId,
+      'x-lawallet-event': input.eventKey,
+      'user-agent': 'LaWallet-RemoteWallet-Notifications/1'
+    },
+    timeoutMs: TIMEOUT_MS,
+    maxBytes: MAX_RESPONSE_BYTES,
+    label: 'Webhook'
   })
+  return { status: response.status, body: response.body.toString('utf8') }
 }
 
 async function resolveSafeAddress(hostname: string): Promise<SafeAddress> {
