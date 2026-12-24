@@ -46,6 +46,7 @@ vi.mock('@/lib/listener-config', () => ({
 
 import { POST } from '@/app/api/settings/listener-probe/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 
 const SECRET = 'probe-shared-secret-0123456789abcdef!!!!'
 
@@ -91,6 +92,10 @@ describe('POST /api/settings/listener-probe', () => {
       probeRequest({ url: 'http://listener.test:4100', secret: SECRET })
     )
     expect(res.status).toBe(403)
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
   })
 
   it('rejects a malformed URL', async () => {
