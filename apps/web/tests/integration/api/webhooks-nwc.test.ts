@@ -507,6 +507,59 @@ describe('POST /api/webhooks/nwc', () => {
     )
   })
 
+  it.each([
+    ['whose invoice had expired', 'EXPIRED', 1],
+    ['another delivery settled meanwhile', 'PENDING', 0]
+  ])(
+    'wakes the reconciler for a proxy payment %s',
+    async (_case, status, recorded) => {
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+        ...pendingInvoice,
+        paymentHash: PROXY_HASH,
+        status,
+        proxyPayment: {
+          id: 'proxy-payment-1',
+          grossAmountMsats: BigInt(21_000),
+          status: status === 'EXPIRED' ? 'EXPIRED' : 'PENDING_INBOUND'
+        }
+      } as never)
+      vi.mocked(prismaMock.proxyServiceConfig.findUnique).mockResolvedValue({
+        walletId: '__lawallet_proxy__'
+      } as never)
+      const matching = (({ where }: any) =>
+        Promise.resolve({
+          count: JSON.stringify(where.status).includes('EXPIRED') ? recorded : 0
+        })) as never
+      vi.mocked(prismaMock.invoice.updateMany).mockImplementation(matching)
+      vi.mocked(prismaMock.proxyPayment.updateMany).mockImplementation(matching)
+
+      const res = await POST(
+        signedRequest({
+          ...paymentReceived,
+          walletId: '__lawallet_proxy__',
+          payment: {
+            ...paymentReceived.payment,
+            paymentHash: PROXY_HASH,
+            preimage: PROXY_PREIMAGE
+          }
+        })
+      )
+      await assertResponse(res, 200)
+
+      await vi.waitFor(() =>
+        expect(reconcileProxyPaymentsMock).toHaveBeenCalledWith({
+          ids: ['proxy-payment-1']
+        })
+      )
+      // Only the delivery that settles the invoice announces it.
+      expect(
+        fireAndForgetMock.mock.calls.filter(
+          ([entry]) => entry.event === 'invoice.paid'
+        )
+      ).toHaveLength(recorded)
+    }
+  )
+
   it('accepts a payment for an unknown payment hash without touching invoices', async () => {
     vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(null)
 

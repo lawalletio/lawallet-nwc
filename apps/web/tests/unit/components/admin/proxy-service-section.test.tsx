@@ -60,6 +60,14 @@ describe('retrying a proxy payment', () => {
     )
   })
 
+  it('does nothing when the confirmation is cancelled', async () => {
+    await userEvent.click(await showPayment('EXPIRED'))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(apiClient.post).not.toHaveBeenCalled()
+  })
+
   it('retries an open one at once', async () => {
     await userEvent.click(await showPayment('BLOCKED'))
 
