@@ -869,7 +869,6 @@ describe('recoverAccountViaCard', () => {
       const metadata = {
         recoveryId: 'recovery-1',
         cardId: CARD,
-        tokenId: TOKEN,
         fromUserId: FROM,
         toUserId: CLAIMER,
         mergedIntoExisting: false,
