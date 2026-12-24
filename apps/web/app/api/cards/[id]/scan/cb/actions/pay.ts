@@ -1,5 +1,4 @@
 import { after, NextRequest, NextResponse } from 'next/server'
-import { NWC_REQUEST_RETENTION_DAYS } from '@lawallet-nwc/shared'
 import type {
   CardPaymentAttempt,
   CardPaymentTransport,
@@ -81,8 +80,9 @@ const LISTENER_WAIT_MS = 8000
 const LOOKUP_WAIT_MS = 4000
 // How long after the invoice ran out no submit of it can still be on its way.
 const LATE_SUBMIT_MS = 5 * 60_000
-// A day less than the journal's retention, for clocks that disagree.
-const JOURNAL_COMPLETE_MS = (NWC_REQUEST_RETENTION_DAYS - 1) * 24 * 60 * 60_000
+// 29 days: a day less than the listener keeps finished journal rows, for clocks
+// that disagree. Source: NWC_REQUEST_RETENTION_DAYS in apps/listener/src/store.ts.
+const JOURNAL_COMPLETE_MS = 29 * 24 * 60 * 60_000
 const backgroundReconciliations = new Map<string, Promise<void>>()
 
 /**
