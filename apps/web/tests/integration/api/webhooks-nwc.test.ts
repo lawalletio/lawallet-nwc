@@ -916,6 +916,44 @@ describe('POST /api/webhooks/nwc', () => {
       )
     })
 
+    it('proxy forward attempt: locks the payment before it settles the attempt', async () => {
+      vi.mocked(prismaMock.proxyForwardAttempt.findFirst).mockResolvedValue({
+        id: 'proxy-attempt-1',
+        paymentHash: SENT_HASH,
+        proxyPayment: { id: 'proxy-payment-1' }
+      } as never)
+      vi.mocked(prismaMock.proxyServiceConfig.findUnique).mockResolvedValue({
+        walletId: 'wallet-1'
+      } as never)
+      vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
+        count: 1
+      })
+
+      const res = await POST(
+        signedRequest({
+          ...sentWithWrongPreimage,
+          payment: { ...sentWithWrongPreimage.payment, preimage: SENT_PREIMAGE }
+        })
+      )
+      const body = (await assertResponse(res, 200)) as Record<string, unknown>
+
+      expect(body.settlementIds).toEqual(['proxy-payment-1'])
+      // The owner's destination change locks payment then attempt; the same
+      // order here is what keeps the two from deadlocking.
+      const [sql, id] = vi.mocked(prismaMock.$queryRaw).mock
+        .calls[0] as unknown as [TemplateStringsArray, string]
+      expect(sql.join('?')).toMatch(/FROM "ProxyPayment"[\s\S]*FOR UPDATE/)
+      expect(id).toBe('proxy-payment-1')
+      const order = (fn: unknown) =>
+        vi.mocked(fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
+      expect(order(prismaMock.$queryRaw)).toBeLessThan(
+        order(prismaMock.proxyForwardAttempt.updateMany)
+      )
+      expect(order(prismaMock.proxyForwardAttempt.updateMany)).toBeLessThan(
+        order(prismaMock.proxyPayment.updateMany)
+      )
+    })
+
     it('proxy forward attempt: does not mark it SUCCEEDED', async () => {
       vi.mocked(prismaMock.proxyForwardAttempt.findFirst).mockResolvedValue({
         id: 'proxy-attempt-1',

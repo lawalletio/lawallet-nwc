@@ -85,17 +85,23 @@ export const POST = withErrorHandling(
       const parsed = parseLightningAddress(command.destination)
       if (!parsed) throw new ValidationError('Must be a valid LN address')
 
-      const ambiguous = payment.attempts.find(attempt =>
-        ['PENDING', 'UNKNOWN'].includes(attempt.status)
-      )
-      if (ambiguous) {
-        throw new ConflictError(
-          'The previous outgoing payment must be resolved before changing destination'
-        )
+      // Run twice: on the first read, to refuse before any outbound request,
+      // and again under the row lock, where the answer is final.
+      const assertNoLiveAttempt = (attempts: Array<{ status: string }>) => {
+        if (
+          attempts.some(attempt =>
+            ['PENDING', 'UNKNOWN'].includes(attempt.status)
+          )
+        ) {
+          throw new ConflictError(
+            'The previous outgoing payment must be resolved before changing destination'
+          )
+        }
+        if (attempts.some(attempt => attempt.status === 'SUCCEEDED')) {
+          throw new ConflictError('This payment has already been forwarded')
+        }
       }
-      if (payment.attempts.some(attempt => attempt.status === 'SUCCEEDED')) {
-        throw new ConflictError('This payment has already been forwarded')
-      }
+      assertNoLiveAttempt(payment.attempts)
 
       // Redirecting a stuck payment at an address on this instance is allowed;
       // redirecting it into a ring that returns here is not.
@@ -118,10 +124,39 @@ export const POST = withErrorHandling(
       }
 
       const now = new Date()
-      const latestRejected = payment.attempts.find(
-        attempt => attempt.status === 'REJECTED'
-      )
       await prisma.$transaction(async tx => {
+        // Row lock: the reconciler claims payments with SKIP LOCKED, so it
+        // cannot start on this one between the checks below and our commit.
+        const [locked] = await tx.$queryRaw<
+          Array<{ status: string; leaseExpiresAt: Date | null }>
+        >`
+          SELECT "status"::text AS "status", "leaseExpiresAt"
+            FROM "ProxyPayment"
+           WHERE "id" = ${payment.id}
+             FOR UPDATE
+        `
+        // Everything read before the destination lookup may be stale by now.
+        if (!locked) throw new NotFoundError('Proxy payment not found')
+        if (locked.status !== 'BLOCKED') {
+          throw new ConflictError('Only blocked forwarding can be recovered')
+        }
+        // A worker holding the lease may be about to pay the rejected invoice
+        // again, or asking the wallet what became of it. Re-pointing now would
+        // not stop that money reaching the old destination, so wait.
+        if (locked.leaseExpiresAt !== null && locked.leaseExpiresAt > now) {
+          throw new ConflictError(
+            'Forwarding is being retried; change the destination once it stops'
+          )
+        }
+        const attempts = await tx.proxyForwardAttempt.findMany({
+          where: { proxyPaymentId: payment.id },
+          orderBy: { attemptNo: 'desc' },
+          select: { id: true, status: true, resolvedAt: true }
+        })
+        assertNoLiveAttempt(attempts)
+        const latestRejected = attempts.find(
+          attempt => attempt.status === 'REJECTED'
+        )
         if (latestRejected) {
           await tx.proxyForwardAttempt.update({
             where: { id: latestRejected.id },
@@ -132,15 +167,15 @@ export const POST = withErrorHandling(
             }
           })
         }
+        // The lease is left alone: it is free or expired here, and it is the
+        // claiming worker's to release.
         await tx.proxyPayment.update({
           where: { id: payment.id },
           data: {
             destination: command.destination,
             destinationMetadata: metadata as unknown as Prisma.InputJsonValue,
             lastError: 'Destination updated. Retry forwarding when ready.',
-            nextRetryAt: new Date(now.getTime() + PROXY_RETRY_INTERVAL_MS),
-            leaseOwner: null,
-            leaseExpiresAt: null
+            nextRetryAt: new Date(now.getTime() + PROXY_RETRY_INTERVAL_MS)
           }
         })
       })
