@@ -29,11 +29,10 @@ Client                              Server
 
 - **Server-side JWT library** (`lib/jwt.ts`) - Core JWT functions (unchanged)
 - **Unified auth middleware** (`lib/auth/unified-auth.ts`) - Accepts both Nostr and Bearer auth
-- **Authentication middleware** (`lib/jwt-auth.ts`) - JWT-only route protection (for `/api/jwt/protected`)
 - **Client-side utilities** (`lib/jwt-client.ts`) - NIP-98 login flow + token management
 - **Role resolution** (`lib/auth/resolve-role.ts`) - DB lookup + root pubkey fallback
 - **Permissions** (`lib/auth/permissions.ts`) - RBAC model: USER < VIEWER < OPERATOR < ADMIN
-- **API endpoints** (`/api/jwt`, `/api/jwt/protected`) - Token creation and validation
+- **API endpoint** (`/api/jwt`) - Token creation and validation
 
 ## Setup
 
@@ -115,24 +114,6 @@ export async function DELETE(request: Request) {
   const auth = await authenticateWithPermission(request, 'manage_cards')
   return NextResponse.json({ ok: true })
 }
-```
-
-### JWT-Only Routes
-
-For routes that only accept JWT (like the protected example endpoint):
-
-```typescript
-import { withJwtAuth, getUserIdFromRequest } from '@/lib/jwt-auth'
-import type { AuthenticatedRequest } from '@/lib/jwt-auth'
-
-async function protectedHandler(request: AuthenticatedRequest) {
-  const userId = getUserIdFromRequest(request)
-  return NextResponse.json({ message: `Hello ${userId}` })
-}
-
-export const GET = withJwtAuth(protectedHandler, {
-  requiredClaims: ['role', 'permissions']
-})
 ```
 
 ### Creating JWT Tokens (Server-Side)
@@ -399,9 +380,7 @@ The system provides detailed error messages:
 See the following files for complete examples:
 
 - `app/api/jwt/route.ts` - NIP-98 login endpoint
-- `app/api/jwt/protected/route.ts` - JWT-only protected endpoint
 - `lib/auth/unified-auth.ts` - Unified auth middleware
-- `lib/jwt-auth.ts` - JWT-specific authentication utilities
 - `lib/jwt-client.ts` - Client-side NIP-98 login + token management
 - `lib/auth/resolve-role.ts` - Role resolution logic
 - `lib/auth/permissions.ts` - RBAC permission definitions
