@@ -322,11 +322,25 @@ describe('POST proxy forwarding recovery: changing the destination', () => {
     expect(mocks.fetchDestinationMetadata).not.toHaveBeenCalled()
   })
 
-  it('keeps the old destination when the new one cannot be resolved over LNURL', async () => {
-    mocks.fetchDestinationMetadata.mockRejectedValue(
-      new Error('Destination returned HTTP 500')
-    )
+  describe('when the new destination cannot be resolved over LNURL', () => {
+    beforeEach(() => {
+      mocks.fetchDestinationMetadata.mockRejectedValue(
+        new Error('Destination LNURL returned HTTP 500')
+      )
+    })
 
-    await expectUntouched(await post(changeDestination), 500)
+    it('keeps the old destination', async () => {
+      const response = await post(changeDestination)
+
+      expect(response.ok).toBe(false)
+      await expectUntouched(response, response.status)
+    })
+
+    // The source lets the plain error through: a 500 that names no reason.
+    it.fails('answers 503, not an internal error', async () => {
+      const response = await post(changeDestination)
+
+      expect(response.status).toBe(503)
+    })
   })
 })
