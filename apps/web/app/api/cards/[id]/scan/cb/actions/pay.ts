@@ -663,7 +663,7 @@ async function handleDispatchError(
     transport
   )
   // Most of these are ordinary failures. Asking the wallet now, behind the
-  // answer, lets the terminal's first retry hear "rejected".
+  // answer, settles them as soon as the wallet says "failed".
   if (ambiguous && transitioned) {
     after(settleFromLookup({ ...attempt, transport }))
   }

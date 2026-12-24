@@ -264,42 +264,54 @@ describe('card payment callback action', () => {
     expect(mocks.succeed).toHaveBeenCalledTimes(1)
   })
 
-  it('raises a payment that lands on an attempt already rejected, and answers OK', async () => {
-    // A lookup rejected the attempt while this payment was still in flight.
-    const existing = attempt()
-    mocks.claim.mockResolvedValue({ outcome: 'EXISTING', attempt: existing })
-    // Read again when it is raised: `existing` predates the rejection.
-    mocks.findAttempt.mockResolvedValue({ errorCode: 'LOOKUP_REJECTED' })
-    mocks.getInFlight.mockReturnValue(
-      Promise.resolve({
-        preimage: '01'.repeat(32),
-        feesPaidSats: 0,
-        feesPaidMsats: 0,
-        transport: 'DIRECT' as const
-      })
-    )
-    mocks.succeed.mockResolvedValue('after_rejection')
-
-    const response = await pay(request(), card, 7)
-
-    expect(await responseBody(response)).toEqual({ status: 'OK' })
-    expect(mocks.reportError).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: 'Card payment settled after it was reported rejected'
-      }),
-      'card-pay'
-    )
-    expect(mocks.activity).toHaveBeenCalledWith(
-      expect.objectContaining({
-        level: 'ERROR',
-        metadata: expect.objectContaining({
-          requestId: existing.requestId,
-          rejectedAs: 'LOOKUP_REJECTED',
-          source: 'card_tap'
+  it.each([
+    ['', async () => ({ errorCode: 'LOOKUP_REJECTED' }), 'LOOKUP_REJECTED'],
+    [
+      ' even when its error code cannot be read',
+      async () => {
+        throw new Error('connection lost')
+      },
+      null
+    ]
+  ])(
+    'raises a payment that lands on an attempt already rejected%s, and answers OK',
+    async (_, read, rejectedAs) => {
+      // A lookup rejected the attempt while this payment was still in flight.
+      const existing = attempt()
+      mocks.claim.mockResolvedValue({ outcome: 'EXISTING', attempt: existing })
+      // Read again when it is raised: `existing` predates the rejection.
+      mocks.findAttempt.mockImplementation(read)
+      mocks.getInFlight.mockReturnValue(
+        Promise.resolve({
+          preimage: '01'.repeat(32),
+          feesPaidSats: 0,
+          feesPaidMsats: 0,
+          transport: 'DIRECT' as const
         })
-      })
-    )
-  })
+      )
+      mocks.succeed.mockResolvedValue('after_rejection')
+
+      const response = await pay(request(), card, 7)
+
+      expect(await responseBody(response)).toEqual({ status: 'OK' })
+      expect(mocks.reportError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Card payment settled after it was reported rejected'
+        }),
+        'card-pay'
+      )
+      expect(mocks.activity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          level: 'ERROR',
+          metadata: expect.objectContaining({
+            requestId: existing.requestId,
+            rejectedAs,
+            source: 'card_tap'
+          })
+        })
+      )
+    }
+  )
 
   it('answers a busy tap at once and keeps its reconciliation alive with after()', async () => {
     const busy = attempt({ requestId: 'request-busy' })
