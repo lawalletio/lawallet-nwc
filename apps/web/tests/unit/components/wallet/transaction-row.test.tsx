@@ -4,12 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { TransactionRow } from '@/components/wallet/shared/transaction-row'
 import {
   recallActivityTx,
-  __resetActivityDetailStoreForTests
+  clearActivityDetailStore
 } from '@/lib/client/activity-detail-store'
 import type { NwcTransaction } from '@/lib/client/nwc/transactions'
 import {
   rememberPaymentDestination,
-  __resetPaymentDestinationsForTests
+  clearPaymentDestinations
 } from '@/lib/client/payment-destinations'
 
 const HASH = 'a591a6d40bf420404a011733cfb7b190d62c65bf0bcda32b57b277d9ad9f146e'
@@ -27,9 +27,9 @@ const TX: NwcTransaction = {
 
 describe('TransactionRow', () => {
   beforeEach(() => {
-    __resetActivityDetailStoreForTests()
+    clearActivityDetailStore()
     window.localStorage.clear()
-    __resetPaymentDestinationsForTests()
+    clearPaymentDestinations()
   })
   it('renders a link to the transaction detail when href is set', () => {
     render(
