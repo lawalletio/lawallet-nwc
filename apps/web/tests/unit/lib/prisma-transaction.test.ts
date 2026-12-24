@@ -69,6 +69,16 @@ describe('wrapTransactionError', () => {
 
     expect(wrapped).toBeInstanceOf(TransactionTimeoutError)
     expect(wrapped.cause).toBe(original)
+    // The statement may still complete on the server.
+    expect((wrapped as TransactionTimeoutError).clientSide).toBe(true)
+    // An expired transaction was rolled back: nothing is left running.
+    expect(
+      (
+        wrapTransactionError(
+          new Error('Transaction already closed')
+        ) as TransactionTimeoutError
+      ).clientSide
+    ).toBe(false)
   })
 
   it('wraps commit on expired transaction error', () => {

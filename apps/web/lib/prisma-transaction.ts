@@ -40,15 +40,27 @@ export class TransactionTimeoutError extends Error {
   public readonly code = 'TRANSACTION_TIMEOUT'
   public readonly elapsedMs?: number
   public readonly timeoutMs?: number
+  /**
+   * The client stopped waiting for a statement (pg's `query_timeout`) that may
+   * still complete on the server. When that statement is the COMMIT, whether
+   * the transaction committed is unknown.
+   */
+  public readonly clientSide: boolean
 
   constructor(
     message: string,
-    options?: { elapsedMs?: number; timeoutMs?: number; cause?: unknown }
+    options?: {
+      elapsedMs?: number
+      timeoutMs?: number
+      clientSide?: boolean
+      cause?: unknown
+    }
   ) {
     super(message)
     this.name = 'TransactionTimeoutError'
     this.elapsedMs = options?.elapsedMs
     this.timeoutMs = options?.timeoutMs
+    this.clientSide = options?.clientSide ?? false
     this.cause = options?.cause
     Object.setPrototypeOf(this, TransactionTimeoutError.prototype)
   }
@@ -65,14 +77,16 @@ export class TransactionConnectionError extends Error {
   }
 }
 
+// pg's client-side `query_timeout` (lib/prisma.ts)
+const QUERY_TIMEOUT_PATTERN = /Query read timeout/i
+
 const TIMEOUT_PATTERNS = [
   /Transaction already closed/i,
   /expired transaction/i,
   /timeout.*transaction/i,
   /transaction.*timeout/i,
   /idle.*transaction.*timeout/i,
-  // pg's client-side `query_timeout` (lib/prisma.ts)
-  /Query read timeout/i
+  QUERY_TIMEOUT_PATTERN
 ]
 
 const CONNECTION_PATTERNS = [
@@ -117,6 +131,7 @@ export function wrapTransactionError(error: unknown): Error {
     return new TransactionTimeoutError('Database transaction timed out', {
       elapsedMs,
       timeoutMs,
+      clientSide: QUERY_TIMEOUT_PATTERN.test(message),
       cause: error
     })
   }
