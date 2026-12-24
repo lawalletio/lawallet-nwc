@@ -121,11 +121,12 @@ export const POST = withErrorHandling(
 
 /**
  * `GET /api/cards/[id]/activation-tokens` — list the card's currently-active
- * (PENDING, unexpired) tokens so the manager UI can show which QRs are live.
+ * (PENDING, unexpired) activation tokens so the manager UI can show which QRs
+ * are live. Operator-scoped (`CARDS_WRITE`), like minting one.
  */
 export const GET = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    await authenticateWithPermission(request, Permission.CARDS_READ)
+    await authenticateWithPermission(request, Permission.CARDS_WRITE)
     const { id } = validateParams(await params, idParam)
 
     const card = await prisma.card.findUnique({
@@ -136,7 +137,7 @@ export const GET = withErrorHandling(
 
     const now = Date.now()
     const tokens = await prisma.cardActivationToken.findMany({
-      where: { cardId: id, status: 'PENDING' },
+      where: { cardId: id, status: 'PENDING', purpose: 'ACTIVATE' },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
