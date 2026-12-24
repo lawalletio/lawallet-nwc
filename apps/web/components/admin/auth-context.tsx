@@ -424,6 +424,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       signerRef.current = signer
       confirmedJwtRef.current = token
+      // The first signed-in render already reads them.
+      claimPaymentDestinations(validation.pubkey)
       setState({
         status: 'authenticated',
         jwt: token,

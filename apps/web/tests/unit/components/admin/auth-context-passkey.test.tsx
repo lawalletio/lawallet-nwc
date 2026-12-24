@@ -218,6 +218,40 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
       await signIn()
       expect(localStorage.getItem(DESTINATIONS)).toContain('a@b.co')
     })
+
+    it('has dropped them by the first signed-in render', async () => {
+      const DESTINATIONS = 'lawallet-payment-destinations'
+      localStorage.setItem(DESTINATIONS, '{"hash":{"address":"a@b.co"}}')
+      localStorage.setItem(
+        'lawallet-payment-destinations-owner',
+        'e'.repeat(64)
+      )
+      const seen: (string | null)[] = []
+      function Reader() {
+        if (useAuth().status === 'authenticated') {
+          seen.push(localStorage.getItem(DESTINATIONS))
+        }
+        return null
+      }
+      render(
+        <AuthProvider>
+          <Capture />
+          <Reader />
+        </AuthProvider>
+      )
+      await waitFor(() =>
+        expect(screen.getByTestId('status')).toHaveTextContent(
+          'unauthenticated'
+        )
+      )
+
+      await act(async () => {
+        await held.ctx!.login(STUB_SIGNER, 'nsec')
+      })
+
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen.every(value => value === null)).toBe(true)
+    })
   })
 
   describe('reload restore', () => {
