@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   access,
   chmod,
@@ -8,6 +9,7 @@ import {
   mkdir,
   readFile,
   rm,
+  stat,
   writeFile
 } from 'node:fs/promises'
 import os from 'node:os'
@@ -18,6 +20,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '../../..')
 const cliEntry = path.join(repoRoot, 'apps/cli/src/index.js')
 const bootstrapScript = path.join(repoRoot, 'install.sh')
+const cliVersion = JSON.parse(
+  await readFile(path.join(repoRoot, 'apps/cli/package.json'), 'utf8')
+).version
 
 async function pathExists(targetPath) {
   try {
@@ -176,8 +181,9 @@ async function createFakeTools(parentDir, options = {}) {
 set -euo pipefail
 
 if [[ "\${1:-}" == "clone" ]]; then
-  src="\${2:?}"
-  dest="\${3:?}"
+  echo "$*" >> "${toolStateDir}/git.log"
+  src="\${@: -2:1}"
+  dest="\${@: -1}"
   mkdir -p "$(dirname "$dest")"
   cp -R "$src" "$dest"
   exit 0
@@ -319,6 +325,10 @@ case "\${1:-}" in
     exit 0
     ;;
   compose)
+    echo "$*" >> "${toolStateDir}/docker.log"
+    if [[ "\${2:-}" == "-f" ]]; then
+      set -- compose "\${@:4}"
+    fi
     case "\${2:-}" in
       version)
         printf 'Docker Compose version v2\\n'
@@ -352,49 +362,6 @@ case "\${1:-}" in
 esac
 
 echo "unsupported fake docker invocation: $*" >&2
-exit 1
-`
-    )
-  }
-
-  if (options.includeNpm) {
-    await createExecutable(
-      path.join(fakeBinDir, 'npm'),
-      `#!/usr/bin/env bash
-set -euo pipefail
-
-if [[ "\${1:-}" == "install" && "\${2:-}" == "--global" ]]; then
-  prefix_dir=''
-  shift 2
-
-  while [[ "$#" -gt 0 ]]; do
-    case "\${1:-}" in
-      --prefix)
-        prefix_dir="\${2:?}"
-        shift 2
-        ;;
-      *)
-        shift
-        ;;
-    esac
-  done
-
-  if [[ -z "$prefix_dir" ]]; then
-    echo "fake npm expected --prefix" >&2
-    exit 1
-  fi
-
-  mkdir -p "$prefix_dir/bin"
-
-  cat > "$prefix_dir/bin/lawallet" <<'EOF'
-#!/usr/bin/env bash
-exec "$LAWALLET_TEST_NODE_BIN" "$LAWALLET_TEST_CLI_SRC" "$@"
-EOF
-  chmod +x "$prefix_dir/bin/lawallet"
-  exit 0
-fi
-
-echo "unsupported fake npm invocation: $*" >&2
 exit 1
 `
     )
@@ -474,13 +441,24 @@ test(
       install.stdout,
       new RegExp(`web: http://127\\.0\\.0\\.1:${appPort}`)
     )
-    assert.match(
-      install.stdout,
-      new RegExp(`docs: http://127\\.0\\.0\\.1:${docsPort}`)
+    // Docker mode runs the published images: web and Postgres only.
+    assert.doesNotMatch(install.stdout, /docs: http|openapi: http/)
+    assert.match(install.stdout, new RegExp(`Release: ${cliVersion}`))
+
+    const gitLog = await readFile(
+      path.join(fakeTools.toolStateDir, 'git.log'),
+      'utf8'
     )
+    // The release the CLI belongs to, not whatever main holds.
     assert.match(
-      install.stdout,
-      new RegExp(`openapi: http://127\\.0\\.0\\.1:${openapiPort}`)
+      gitLog,
+      new RegExp(`^clone --depth 1 --branch v${cliVersion} `, 'm')
+    )
+
+    const dockerLogPath = path.join(fakeTools.toolStateDir, 'docker.log')
+    assert.match(
+      await readFile(dockerLogPath, 'utf8'),
+      /^compose -f docker-compose\.hub\.yml up -d$/m
     )
 
     const installedRepo = path.join(tempRoot, 'installs', 'lawallet-nwc')
@@ -495,12 +473,21 @@ test(
 
     assert.equal(state.mode, 'docker')
     assert.equal(state.app.port, appPort)
-    assert.equal(state.services.docs.port, docsPort)
-    assert.equal(state.services.openapi.port, openapiPort)
+    assert.deepEqual(Object.keys(state.services), ['web'])
+    assert.equal(state.composeFile, 'docker-compose.hub.yml')
+    assert.equal(state.imageTag, cliVersion)
     assert.equal(state.postgres.port, postgresPort)
     assert.match(rootEnv, new RegExp(`^PORT=${appPort}$`, 'm'))
-    assert.match(rootEnv, new RegExp(`^DOCS_PORT=${docsPort}$`, 'm'))
-    assert.match(rootEnv, new RegExp(`^OPENAPI_PORT=${openapiPort}$`, 'm'))
+    assert.match(rootEnv, new RegExp(`^LAWALLET_TAG=${cliVersion}$`, 'm'))
+    // Every file holding the database password and the keys is owner-only.
+    for (const secretFile of [
+      '.lawallet/install-state.json',
+      '.env',
+      'apps/web/.env'
+    ]) {
+      const { mode } = await stat(path.join(installedRepo, secretFile))
+      assert.equal(mode & 0o777, 0o600, secretFile)
+    }
     assert.match(rootEnv, new RegExp(`^POSTGRES_PORT=${postgresPort}$`, 'm'))
     assert.match(rootEnv, /^NWC_VAULT_SECRET=.{32,}$/m)
     assert.match(webEnv, new RegExp(`^PORT="${appPort}"$`, 'm'))
@@ -522,8 +509,7 @@ test(
     )
     assert.match(serviceStatus.stdout, /Mode: docker/)
     assert.match(serviceStatus.stdout, /Containers:/)
-    assert.match(serviceStatus.stdout, /docs:/)
-    assert.match(serviceStatus.stdout, /openapi:/)
+    assert.match(serviceStatus.stdout, /not published/)
 
     const stop = await runProcess(
       process.execPath,
@@ -547,7 +533,7 @@ test(
         env
       }
     )
-    assert.match(restart.stdout, /lawallet-openapi/)
+    assert.match(restart.stdout, /lawallet-web/)
 
     await runProcess(
       process.execPath,
@@ -555,6 +541,38 @@ test(
       {
         env
       }
+    )
+
+    // An install made before images were pinned has no `composeFile` in its
+    // state. It must keep docker-compose.yml: switching it to the published
+    // file would start it on a new, empty Postgres volume.
+    const statePath = path.join(
+      installedRepo,
+      '.lawallet',
+      'install-state.json'
+    )
+    const {
+      composeFile: _composeFile,
+      imageTag: _imageTag,
+      ...legacyState
+    } = await readJson(statePath)
+    await writeFile(statePath, JSON.stringify(legacyState), 'utf8')
+    await writeFile(dockerLogPath, '', 'utf8')
+
+    const legacyStart = await runProcess(
+      process.execPath,
+      [cliEntry, 'service', 'start', '--cwd', installedRepo],
+      { env }
+    )
+    assert.match(legacyStart.stdout, /docs: http/)
+    const legacyLog = await readFile(dockerLogPath, 'utf8')
+    assert.match(legacyLog, /^compose up -d --build$/m)
+    assert.doesNotMatch(legacyLog, /docker-compose\.hub\.yml/)
+
+    await runProcess(
+      process.execPath,
+      [cliEntry, 'service', 'stop', '--cwd', installedRepo],
+      { env }
     )
   }
 )
@@ -701,13 +719,10 @@ test(
     const fixtureRoot = path.join(tempRoot, 'fixture')
     await mkdir(fixtureRoot, { recursive: true })
     const fixtureRepo = await createFixtureRepo(fixtureRoot)
-    const fakeTools = await createFakeTools(tempRoot, {
-      includeDocker: true,
-      includeNpm: true
-    })
+    const fakeTools = await createFakeTools(tempRoot, { includeDocker: true })
     const env = {
       ...buildTestEnv(fakeTools),
-      LAWALLET_CLI_NPM_SPEC: path.join(repoRoot, 'apps/cli'),
+      LAWALLET_CLI_DIR: path.join(repoRoot, 'apps/cli'),
       LAWALLET_REPO_URL: fixtureRepo,
       LAWALLET_INSTALL_SKIP_PROFILE: 'true'
     }
@@ -749,14 +764,13 @@ test(
       path.join(installedRepo, '.lawallet', 'install-state.json')
     )
 
-    assert.match(bootstrap.stdout, /Installing LaWallet CLI package/)
+    assert.match(bootstrap.stdout, /Using the LaWallet CLI at/)
     assert.match(bootstrap.stdout, /Running `lawallet install`\./)
     assert.match(bootstrap.stdout, /Mode: docker/)
     assert.equal(await pathExists(installedCliPath), true)
     assert.equal(state.mode, 'docker')
     assert.equal(state.app.port, appPort)
-    assert.equal(state.services.docs.port, docsPort)
-    assert.equal(state.services.openapi.port, openapiPort)
+    assert.equal(state.imageTag, cliVersion)
 
     await runProcess(
       process.execPath,
@@ -767,3 +781,124 @@ test(
     )
   }
 )
+
+test('install.sh pins the release the CLI package belongs to', async () => {
+  const script = await readFile(bootstrapScript, 'utf8')
+  assert.match(
+    script,
+    new RegExp(
+      `^LAWALLET_VERSION="\\$\\{LAWALLET_VERSION:-${cliVersion.replaceAll('.', '\\.')}\\}"$`,
+      'm'
+    )
+  )
+})
+
+test(
+  'install.sh unpacks the CLI from the release archive, without a package registry',
+  { timeout: 30_000 },
+  async t => {
+    const tempRoot = await mkdtemp(
+      path.join(os.tmpdir(), 'lawallet-cli-archive-')
+    )
+    t.after(async () => {
+      await rm(tempRoot, { recursive: true, force: true })
+    })
+
+    // Shaped like GitHub's tag archive: lawallet-nwc-<version>/apps/cli/...
+    const archiveRoot = path.join(tempRoot, 'archive', 'lawallet-nwc-9.9.9')
+    await mkdir(path.join(archiveRoot, 'apps/cli/src'), { recursive: true })
+    await mkdir(path.join(archiveRoot, 'apps/web'), { recursive: true })
+    await writeFile(
+      path.join(archiveRoot, 'apps/cli/src/index.js'),
+      "console.log('cli from archive ' + process.argv.slice(2).join(' '))\n",
+      'utf8'
+    )
+    await writeFile(path.join(archiveRoot, 'apps/web/unrelated.txt'), 'x')
+    const archivePath = path.join(tempRoot, 'source.tar.gz')
+    await runProcess('tar', [
+      '-czf',
+      archivePath,
+      '-C',
+      path.join(tempRoot, 'archive'),
+      'lawallet-nwc-9.9.9'
+    ])
+
+    const fakeTools = await createFakeTools(tempRoot)
+    const bootstrap = await runProcess('bash', [bootstrapScript, 'ping'], {
+      cwd: tempRoot,
+      env: {
+        ...buildTestEnv(fakeTools),
+        LAWALLET_VERSION: '9.9.9',
+        LAWALLET_CLI_ARCHIVE_URL: `file://${archivePath}`,
+        LAWALLET_INSTALL_SKIP_PROFILE: 'true'
+      }
+    })
+
+    assert.match(bootstrap.stdout, /Installing LaWallet CLI v9\.9\.9/)
+    // install.sh ends by exec-ing `lawallet install "$@"` through the wrapper.
+    assert.match(bootstrap.stdout, /cli from archive install ping/)
+    const cliDir = path.join(fakeTools.homeDir, '.lawallet/cli/v9.9.9')
+    assert.equal(await pathExists(path.join(cliDir, 'src/index.js')), true)
+    assert.equal(await pathExists(path.join(cliDir, 'unrelated.txt')), false)
+  }
+)
+
+test('install.sh refuses a Node.js archive whose checksum does not match', async t => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'lawallet-cli-sum-'))
+  t.after(async () => {
+    await rm(tempRoot, { recursive: true, force: true })
+  })
+
+  const archivePath = path.join(tempRoot, 'node.tar.xz')
+  await writeFile(archivePath, 'not the real tarball')
+  const sha256 = createHash('sha256')
+    .update('not the real tarball')
+    .digest('hex')
+  const sums = path.join(tempRoot, 'SHASUMS256.txt')
+
+  // Source the script without running it, then call the one function. The
+  // download is replaced so the test never leaves the machine.
+  const verify = (runtimeName, listed) =>
+    runProcess(
+      'bash',
+      [
+        '-c',
+        `source "${bootstrapScript}"
+download_to_file() { cp "${sums}" "$2"; }
+verify_node_archive "${archivePath}" "${runtimeName}"`
+      ],
+      {
+        allowFailure: true,
+        env: {
+          LAWALLET_INSTALL_SOURCE_ONLY: 'true',
+          LAWALLET_INSTALL_NODE_VERSION: listed.version
+        }
+      }
+    )
+
+  // The pinned version is checked against the hashes inside the script.
+  const pinned = await verify('node-v24.22.1-linux-x64', {
+    version: '24.22.1'
+  })
+  assert.equal(pinned.code, 1)
+  assert.match(pinned.stderr, /Checksum mismatch for node-v24\.22\.1-linux-x64/)
+
+  // Any other version is checked against the list published next to it.
+  await writeFile(sums, `${sha256}  node-v99.0.0-linux-x64.tar.xz\n`)
+  const listed = await verify('node-v99.0.0-linux-x64', { version: '99.0.0' })
+  assert.equal(listed.code, 0, listed.stderr)
+
+  await writeFile(sums, `${'0'.repeat(64)}  node-v99.0.0-linux-x64.tar.xz\n`)
+  const tampered = await verify('node-v99.0.0-linux-x64', {
+    version: '99.0.0'
+  })
+  assert.equal(tampered.code, 1)
+  assert.match(tampered.stderr, /Checksum mismatch/)
+
+  await writeFile(sums, 'unrelated  other-file.tar.xz\n')
+  const unlisted = await verify('node-v99.0.0-linux-x64', {
+    version: '99.0.0'
+  })
+  assert.equal(unlisted.code, 1)
+  assert.match(unlisted.stderr, /expected none/)
+})

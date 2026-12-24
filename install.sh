@@ -4,14 +4,18 @@ set -euo pipefail
 
 LAWALLET_HOME="${LAWALLET_HOME:-${HOME:+${HOME}/.lawallet}}"
 LAWALLET_HOME="${LAWALLET_HOME:-$PWD/.lawallet}"
-LAWALLET_CLI_NPM_SPEC="${LAWALLET_CLI_NPM_SPEC:-@lawallet-nwc/cli@latest}"
+# The release this script installs. scripts/release.mjs rewrites this line with
+# every version bump, so the copy on main always names the latest release.
+LAWALLET_VERSION="${LAWALLET_VERSION:-2.12.0}"
+# Run the CLI from a local checkout instead of downloading it (CLI development).
+LAWALLET_CLI_DIR="${LAWALLET_CLI_DIR:-}"
+LAWALLET_CLI_ARCHIVE_URL="${LAWALLET_CLI_ARCHIVE_URL:-https://github.com/lawalletio/lawallet-nwc/archive/refs/tags/v${LAWALLET_VERSION}.tar.gz}"
 LAWALLET_INSTALL_NODE_VERSION="${LAWALLET_INSTALL_NODE_VERSION:-24.22.1}"
 LAWALLET_MIN_NODE_VERSION="${LAWALLET_MIN_NODE_VERSION:-20.13.0}"
 LAWALLET_INSTALL_SKIP_PROFILE="${LAWALLET_INSTALL_SKIP_PROFILE:-false}"
 LAWALLET_INSTALL_SKIP_RUN="${LAWALLET_INSTALL_SKIP_RUN:-false}"
 LAWALLET_INSTALL_FORCE_NODE_DOWNLOAD="${LAWALLET_INSTALL_FORCE_NODE_DOWNLOAD:-false}"
 
-CLI_PREFIX="${LAWALLET_HOME}/npm"
 BIN_DIR="${LAWALLET_HOME}/bin"
 ENV_FILE="${LAWALLET_HOME}/env"
 RUNTIME_ROOT="${LAWALLET_HOME}/runtime"
@@ -122,6 +126,60 @@ download_to_file() {
   fail "curl or wget is required to download the bundled Node.js runtime."
 }
 
+sha256_of() {
+  if command_exists sha256sum; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command_exists shasum; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    fail "sha256sum or shasum is required to verify the Node.js download."
+  fi
+}
+
+# Checksums of the official tarballs for the pinned Node.js version, copied
+# from https://nodejs.org/dist/v24.22.1/SHASUMS256.txt. Change them together
+# with LAWALLET_INSTALL_NODE_VERSION.
+pinned_node_sha256() {
+  case "$1" in
+    node-v24.22.1-darwin-arm64)
+      printf '654ba79de6155647e22321932b45f2a1ccb705976cc337c9b8e278beb085a628'
+      ;;
+    node-v24.22.1-darwin-x64)
+      printf '65e450f90a6eaacd5000f611861c4ce65fadc87f813795dc4ed0c0e5f2fca2d4'
+      ;;
+    node-v24.22.1-linux-arm64)
+      printf 'dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e'
+      ;;
+    node-v24.22.1-linux-x64)
+      printf '6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6'
+      ;;
+  esac
+}
+
+verify_node_archive() {
+  local archive_path="$1"
+  local runtime_name="$2"
+  local expected actual
+
+  expected="$(pinned_node_sha256 "${runtime_name}")"
+
+  if [ -z "${expected}" ]; then
+    # Another version was asked for: the list published next to the tarball is
+    # the best reference left. It catches a corrupt or truncated download, not
+    # a tampered origin.
+    download_to_file \
+      "https://nodejs.org/dist/v${LAWALLET_INSTALL_NODE_VERSION}/SHASUMS256.txt" \
+      "${archive_path}.sums"
+    expected="$(awk -v name="${runtime_name}.tar.xz" '$2 == name { print $1 }' "${archive_path}.sums")"
+  fi
+
+  actual="$(sha256_of "${archive_path}")"
+
+  if [ -z "${expected}" ] || [ "${expected}" != "${actual}" ]; then
+    fail "Checksum mismatch for ${runtime_name}.tar.xz (expected ${expected:-none}, got ${actual}). Nothing was installed."
+  fi
+}
+
 install_bundled_node() {
   local platform arch runtime_name node_dir archive_url archive_path temp_dir
 
@@ -132,9 +190,8 @@ install_bundled_node() {
   runtime_name="node-v${LAWALLET_INSTALL_NODE_VERSION}-${platform}-${arch}"
   node_dir="${RUNTIME_ROOT}/${runtime_name}"
 
-  if [ -x "${node_dir}/bin/node" ] && [ -x "${node_dir}/bin/npm" ]; then
+  if [ -x "${node_dir}/bin/node" ]; then
     NODE_BIN="${node_dir}/bin/node"
-    NPM_BIN="${node_dir}/bin/npm"
     NODE_BIN_DIR="${node_dir}/bin"
     return
   fi
@@ -147,6 +204,7 @@ install_bundled_node() {
 
   log "Installing bundled Node.js v${LAWALLET_INSTALL_NODE_VERSION}"
   download_to_file "${archive_url}" "${archive_path}"
+  verify_node_archive "${archive_path}" "${runtime_name}"
   rm -rf "${node_dir}.tmp"
   mkdir -p "${node_dir}.tmp"
   tar -xf "${archive_path}" -C "${node_dir}.tmp" --strip-components=1
@@ -155,17 +213,14 @@ install_bundled_node() {
   rm -rf "${temp_dir}"
 
   NODE_BIN="${node_dir}/bin/node"
-  NPM_BIN="${node_dir}/bin/npm"
   NODE_BIN_DIR="${node_dir}/bin"
 }
 
 select_node_runtime() {
   if ! is_true "${LAWALLET_INSTALL_FORCE_NODE_DOWNLOAD}" &&
     command_exists node &&
-    command_exists npm &&
     check_node_version "$(command -v node)"; then
     NODE_BIN="$(command -v node)"
-    NPM_BIN="$(command -v npm)"
     NODE_BIN_DIR="$(dirname "${NODE_BIN}")"
     return
   fi
@@ -238,21 +293,43 @@ EOF
   log "Updated ${profile_file} so 'lawallet' is available in new shells"
 }
 
-install_cli_package() {
-  mkdir -p "${CLI_PREFIX}" "${BIN_DIR}"
+install_cli() {
+  local cli_dir temp_dir
 
-  log "Installing LaWallet CLI package (${LAWALLET_CLI_NPM_SPEC})"
-  "${NPM_BIN}" install --global --prefix "${CLI_PREFIX}" "${LAWALLET_CLI_NPM_SPEC}"
+  mkdir -p "${BIN_DIR}"
 
-  if [ ! -x "${CLI_PREFIX}/bin/lawallet" ]; then
-    fail "Expected the CLI binary at ${CLI_PREFIX}/bin/lawallet after npm install."
+  if [ -n "${LAWALLET_CLI_DIR}" ]; then
+    cli_dir="${LAWALLET_CLI_DIR}"
+    log "Using the LaWallet CLI at ${cli_dir}"
+  else
+    require_command tar
+
+    cli_dir="${LAWALLET_HOME}/cli/v${LAWALLET_VERSION}"
+    temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lawallet-install.XXXXXX")"
+
+    # The CLI has no dependencies, so it runs straight from the release's
+    # source archive: no package registry involved. GitHub names the archive
+    # root lawallet-nwc-<version>; only apps/cli is unpacked.
+    log "Installing LaWallet CLI v${LAWALLET_VERSION}"
+    download_to_file "${LAWALLET_CLI_ARCHIVE_URL}" "${temp_dir}/source.tar.gz"
+    rm -rf "${cli_dir}.tmp"
+    mkdir -p "${cli_dir}.tmp"
+    tar -xzf "${temp_dir}/source.tar.gz" -C "${cli_dir}.tmp" \
+      --strip-components=3 "lawallet-nwc-${LAWALLET_VERSION}/apps/cli"
+    rm -rf "${cli_dir}"
+    mv "${cli_dir}.tmp" "${cli_dir}"
+    rm -rf "${temp_dir}"
+  fi
+
+  if [ ! -f "${cli_dir}/src/index.js" ]; then
+    fail "Expected the CLI entrypoint at ${cli_dir}/src/index.js."
   fi
 
   cat > "${BIN_DIR}/lawallet" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-export PATH="${NODE_BIN_DIR}:${CLI_PREFIX}/bin:\$PATH"
-exec "${CLI_PREFIX}/bin/lawallet" "\$@"
+export PATH="${NODE_BIN_DIR}:\$PATH"
+exec "${NODE_BIN}" "${cli_dir}/src/index.js" "\$@"
 EOF
   chmod +x "${BIN_DIR}/lawallet"
 }
@@ -260,7 +337,7 @@ EOF
 print_success_summary() {
   printf '\nLaWallet CLI is installed.\n'
   printf 'CLI path: %s\n' "${BIN_DIR}/lawallet"
-  printf 'CLI package: %s\n' "${LAWALLET_CLI_NPM_SPEC}"
+  printf 'CLI version: %s\n' "${LAWALLET_CLI_DIR:-v${LAWALLET_VERSION}}"
 
   if is_true "${LAWALLET_INSTALL_SKIP_PROFILE}"; then
     printf 'Add this to your shell before using the CLI manually:\n'
@@ -274,7 +351,7 @@ print_success_summary() {
 main() {
   select_node_runtime
   write_env_file
-  install_cli_package
+  install_cli
   persist_path_update
   export PATH="${BIN_DIR}:${PATH}"
 
@@ -289,4 +366,7 @@ main() {
   exec "${BIN_DIR}/lawallet" install "$@"
 }
 
-main "$@"
+# Tests source this file to call single functions.
+if ! is_true "${LAWALLET_INSTALL_SOURCE_ONLY:-false}"; then
+  main "$@"
+fi

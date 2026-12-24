@@ -1,5 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
+
+/**
+ * The release this CLI belongs to. The CLI, the `v<version>` git tag and the
+ * published images are bumped together, so this one number pins all three.
+ */
+export const CLI_VERSION = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
+).version
+/** Compose file that pulls the published images instead of building. */
+export const PUBLISHED_COMPOSE_FILE = 'docker-compose.hub.yml'
 
 export const DEFAULT_REPO_URL = 'https://github.com/lawalletio/lawallet-nwc.git'
 export const DEFAULT_MODE = 'auto'

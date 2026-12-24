@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   getDocsDir,
@@ -11,6 +11,7 @@ import {
   DEFAULT_DOCS_PORT,
   DEFAULT_OPENAPI_PORT,
   DEFAULT_WEB_PORT,
+  PUBLISHED_COMPOSE_FILE,
   buildAppHealthUrl,
   buildAppUrl,
   buildDatabaseUrl,
@@ -26,7 +27,21 @@ function buildServiceRecord(port, buildHealthUrl) {
   }
 }
 
-function buildServiceMap({ webPort, docsPort, openapiPort }) {
+/**
+ * These files hold the database password and the signing and vault keys.
+ * `mode` only applies when the file is created, hence the chmod.
+ */
+async function writeSecretFile(filePath, contents) {
+  await writeFile(filePath, contents, { encoding: 'utf8', mode: 0o600 })
+  await chmod(filePath, 0o600)
+}
+
+function buildServiceMap({ webPort, docsPort, openapiPort, composeFile }) {
+  // The published images are web (and Postgres) only.
+  if (composeFile) {
+    return { web: buildServiceRecord(webPort, buildAppHealthUrl) }
+  }
+
   return {
     web: buildServiceRecord(webPort, buildAppHealthUrl),
     docs: buildServiceRecord(docsPort, buildDocsHealthUrl),
@@ -42,7 +57,8 @@ function normalizeInstallState(repoRoot, rawState) {
   const services = buildServiceMap({
     webPort,
     docsPort,
-    openapiPort
+    openapiPort,
+    composeFile: rawState?.composeFile
   })
 
   return {
@@ -71,12 +87,19 @@ export function buildInstallState({
   jwtSecret,
   keyVaultSecret,
   nwcVaultSecret,
+  imageTag,
   composeProjectName
 }) {
+  // Docker installs run the published images at this release's tag. A state
+  // file without `composeFile` is an older install that built from source: it
+  // keeps docker-compose.yml, and with it its existing Postgres volume.
+  const published =
+    mode === 'docker' ? { composeFile: PUBLISHED_COMPOSE_FILE, imageTag } : {}
   const services = buildServiceMap({
     webPort: appPort,
     docsPort,
-    openapiPort
+    openapiPort,
+    ...published
   })
 
   return {
@@ -85,6 +108,7 @@ export function buildInstallState({
     repoRoot,
     mode,
     composeProjectName,
+    ...published,
     app: services.web,
     services,
     postgres: {
@@ -117,10 +141,9 @@ export async function readInstallState(repoRoot) {
 
 export async function writeInstallState(repoRoot, state) {
   await mkdir(getLawalletStateDir(repoRoot), { recursive: true })
-  await writeFile(
+  await writeSecretFile(
     getInstallStatePath(repoRoot),
-    `${JSON.stringify(state, null, 2)}\n`,
-    'utf8'
+    `${JSON.stringify(state, null, 2)}\n`
   )
 }
 
@@ -132,8 +155,13 @@ export async function writeRootEnvFile(repoRoot, state) {
     `POSTGRES_PASSWORD=${state.postgres.password}`,
     `POSTGRES_PORT=${state.postgres.port}`,
     `PORT=${state.app.port}`,
-    `DOCS_PORT=${state.services.docs.port}`,
-    `OPENAPI_PORT=${state.services.openapi.port}`,
+    ...(state.imageTag ? [`LAWALLET_TAG=${state.imageTag}`] : []),
+    ...(state.services.docs
+      ? [
+          `DOCS_PORT=${state.services.docs.port}`,
+          `OPENAPI_PORT=${state.services.openapi.port}`
+        ]
+      : []),
     `OPENAPI_SERVER_URL=${state.app.url}`,
     `NODE_ENV=production`,
     `JWT_SECRET=${state.jwtSecret}`,
@@ -147,7 +175,7 @@ export async function writeRootEnvFile(repoRoot, state) {
       : [])
   ].join('\n')
 
-  await writeFile(path.join(repoRoot, '.env'), `${contents}\n`, 'utf8')
+  await writeSecretFile(path.join(repoRoot, '.env'), `${contents}\n`)
 }
 
 export async function writeNativeEnvFile(repoRoot, state) {
@@ -165,9 +193,5 @@ export async function writeNativeEnvFile(repoRoot, state) {
     `PORT="${state.app.port}"`
   ].join('\n')
 
-  await writeFile(
-    path.join(getWebDir(repoRoot), '.env'),
-    `${contents}\n`,
-    'utf8'
-  )
+  await writeSecretFile(path.join(getWebDir(repoRoot), '.env'), `${contents}\n`)
 }

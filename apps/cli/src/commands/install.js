@@ -14,6 +14,7 @@ import {
   DEFAULT_OPENAPI_PORT,
   DEFAULT_REPO_URL,
   DEFAULT_WEB_PORT,
+  CLI_VERSION,
   createComposeProjectName,
   createDatabaseName,
   createDatabasePassword,
@@ -111,6 +112,7 @@ function parseInstallArguments(args) {
       dir: { type: 'string', short: 'd' },
       mode: { type: 'string' },
       repo: { type: 'string' },
+      ref: { type: 'string' },
       yes: { type: 'boolean', short: 'y' },
       'app-port': { type: 'string' },
       'docs-port': { type: 'string' },
@@ -141,6 +143,9 @@ function parseInstallArguments(args) {
     dir: values.dir || positionals[0],
     mode,
     repo: values.repo || process.env.LAWALLET_REPO_URL || DEFAULT_REPO_URL,
+    // The release this CLI was cut from, never whatever `main` holds today.
+    // An empty LAWALLET_REPO_REF clones the default branch (CLI development).
+    ref: values.ref ?? process.env.LAWALLET_REPO_REF ?? `v${CLI_VERSION}`,
     yes: values.yes ?? false,
     appPort: values['app-port']
       ? parsePort(values['app-port'], 'The app port')
@@ -161,8 +166,11 @@ function printInstallHelp() {
   console.log(`lawallet install
 
 Usage:
-  lawallet install [--dir <path>] [--mode auto|docker|native] [--repo <url>] [--yes]
+  lawallet install [--dir <path>] [--mode auto|docker|native] [--repo <url>] [--ref <tag|branch>] [--yes]
     [--app-port <port>] [--docs-port <port>] [--openapi-port <port>] [--postgres-port <port>]
+
+Installs release v${CLI_VERSION}. Docker mode runs the published images (web and
+PostgreSQL); native mode also builds and runs the docs and OpenAPI servers.
 `)
 }
 
@@ -193,7 +201,7 @@ export async function runInstallCommand(args) {
   await ensureGitInstalled({ packageManager, autoApprove: options.yes })
   await ensureCloneTargetAvailable(target.targetDir)
   await mkdir(target.baseDir, { recursive: true })
-  await cloneRepository(options.repo, target.targetDir)
+  await cloneRepository(options.repo, target.targetDir, options.ref)
 
   const dockerEnvironment =
     options.mode === 'native' ? null : await detectDockerEnvironment()
@@ -261,6 +269,7 @@ export async function runInstallCommand(args) {
     jwtSecret: createJwtSecret(),
     keyVaultSecret: createJwtSecret(),
     nwcVaultSecret: createJwtSecret(),
+    imageTag: CLI_VERSION,
     composeProjectName: createComposeProjectName(instanceId)
   })
 

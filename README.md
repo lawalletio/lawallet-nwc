@@ -193,10 +193,10 @@ curl -fsSL https://raw.githubusercontent.com/lawalletio/lawallet-nwc/main/instal
 
 That installer:
 
-- installs a user-owned `lawallet` CLI under `~/.lawallet/bin`
-- downloads a bundled Node.js runtime when the machine does not already have a compatible one
+- installs a user-owned `lawallet` CLI under `~/.lawallet/bin`, taken from the source archive of the release the script pins
+- downloads a bundled Node.js runtime when the machine does not already have a compatible one, verified against a pinned SHA-256
 - persists the CLI on your shell `PATH`
-- runs `lawallet install`, which clones `lawallet-nwc` and brings up `web`, `docs`, `openapi`, and PostgreSQL
+- runs `lawallet install`, which clones `lawallet-nwc` at that release and brings up `web` and PostgreSQL from the published images (native mode also builds `docs` and `openapi`)
 
 For local development of the CLI from this repo, use the wrapper script instead:
 
@@ -204,7 +204,7 @@ For local development of the CLI from this repo, use the wrapper script instead:
 bash ./scripts/install-lawallet-cli.sh
 ```
 
-That wrapper reuses the same root [`install.sh`](./install.sh) flow, but installs the CLI package directly from [`apps/cli`](./apps/cli) instead of npm.
+That wrapper reuses the same root [`install.sh`](./install.sh) flow, but runs the CLI straight from [`apps/cli`](./apps/cli) instead of downloading a release.
 
 Once an instance is installed, the generated app-management commands are available from `apps/web` through `pnpm service <status|start|stop|restart>`.
 

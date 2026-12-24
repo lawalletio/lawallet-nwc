@@ -71,7 +71,11 @@ export async function detectDockerEnvironment() {
 async function runCompose(state, dockerEnvironment, args, options = {}) {
   return runCommand(
     dockerEnvironment.command,
-    [...dockerEnvironment.args, ...args],
+    [
+      ...dockerEnvironment.args,
+      ...(state.composeFile ? ['-f', state.composeFile] : []),
+      ...args
+    ],
     {
       cwd: state.repoRoot,
       ...options
@@ -97,7 +101,13 @@ function parseComposeStatus(raw) {
 }
 
 export async function startDockerStack(state, dockerEnvironment) {
-  await runCompose(state, dockerEnvironment, ['up', '-d', '--build'])
+  // Published images are pulled at the pinned tag; only an install made from
+  // source (no `composeFile` in its state) still builds.
+  await runCompose(state, dockerEnvironment, [
+    'up',
+    '-d',
+    ...(state.composeFile ? [] : ['--build'])
+  ])
 
   for (const [, service] of getManagedServices(state)) {
     await waitForHttp(service.healthUrl)
@@ -123,7 +133,11 @@ export async function printDockerStatus(state, dockerEnvironment) {
 Mode: docker
 Install path: ${state.repoRoot}
 Database: ${state.postgres.database}
-Database host/port: ${state.postgres.host}:${state.postgres.port}`)
+${
+  state.composeFile
+    ? `Release: ${state.imageTag}\nDatabase host/port: inside the Compose network (not published)`
+    : `Database host/port: ${state.postgres.host}:${state.postgres.port}`
+}`)
 
   console.log('\nServices:')
 
