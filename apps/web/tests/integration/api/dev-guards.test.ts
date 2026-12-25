@@ -92,6 +92,21 @@ const calls = {
     )
 }
 
+/** The nonce of a coupon the dev service really issued. */
+async function mintedNonce() {
+  vi.mocked(resolveAccountByPubkey).mockResolvedValue({
+    id: 'user-1'
+  } as never)
+  vi.mocked(requireUserId).mockResolvedValue('user-1')
+  vi.mocked(prismaMock.voucher.create).mockResolvedValue({
+    id: 'v',
+    name: 'n'
+  } as never)
+  await calls.mintVoucher()
+  const { data } = vi.mocked(prismaMock.voucher.create).mock.calls[0][0] as any
+  return data.nonce as string
+}
+
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
@@ -128,11 +143,26 @@ describe('dev routes without the opt-in', () => {
 
       expect(res.status).toBe(404)
       expect(authenticate).not.toHaveBeenCalled()
+      expect(requireUserId).not.toHaveBeenCalled()
       expect(authenticateWithRole).not.toHaveBeenCalled()
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
       expect(prismaMock.user.deleteMany).not.toHaveBeenCalled()
       expect(prismaMock.settings.deleteMany).not.toHaveBeenCalled()
       expect(prismaMock.voucher.create).not.toHaveBeenCalled()
+    })
+
+    // With a nonce the service never issued, the coupon routes answer 404 on
+    // their own, guard or no guard.
+    it.each([
+      ['couponClaim', (nonce: string) => calls.couponClaim(nonce)],
+      ['couponRefresh', (nonce: string) => calls.couponRefresh(nonce)]
+    ])('%s refuses a coupon that exists', async (_name, call) => {
+      enableDevRoutes()
+      const nonce = await mintedNonce()
+      vi.stubEnv('NODE_ENV', nodeEnv)
+      vi.stubEnv('ENABLE_DEV_ROUTES', flag)
+
+      expect((await call(nonce)).status).toBe(404)
     })
   })
 })
@@ -259,21 +289,6 @@ describe('POST /api/dev/vouchers', () => {
 })
 
 describe('dev coupon service', () => {
-  async function mintedNonce() {
-    vi.mocked(resolveAccountByPubkey).mockResolvedValue({
-      id: 'user-1'
-    } as never)
-    vi.mocked(requireUserId).mockResolvedValue('user-1')
-    vi.mocked(prismaMock.voucher.create).mockResolvedValue({
-      id: 'v',
-      name: 'n'
-    } as never)
-    await calls.mintVoucher()
-    const { data } = vi.mocked(prismaMock.voucher.create).mock
-      .calls[0][0] as any
-    return data.nonce as string
-  }
-
   it('previews a minted coupon by nonce', async () => {
     enableDevRoutes()
     const nonce = await mintedNonce()
