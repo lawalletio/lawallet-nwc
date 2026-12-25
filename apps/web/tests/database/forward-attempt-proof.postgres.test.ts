@@ -978,6 +978,25 @@ describe.skipIf(!runDatabaseTests)(
       }
     })
 
+    it('has an invoice of its own: one already used by another wallet is refused', async () => {
+      const one = await walletForward()
+      const other = await walletForward()
+      const getInvoice = requestDestinationInvoice.getMockImplementation()!
+      const invoice = getInvoice({ amountMsats: BigInt(100_000) })
+      requestDestinationInvoice.mockImplementation(() => invoice)
+      answers = [rejected('PAYMENT_FAILED')]
+      walletSays(expired)
+      await one.pass()
+      const before = await one.attempts()
+      expect(before[0]).toMatchObject({ status: 'UNKNOWN', inDoubt: true })
+
+      walletSays(failed())
+      await other.pass()
+      expect(await other.attempts()).toEqual([])
+      expect(await one.attempts()).toEqual(before)
+      expect(payments).toHaveLength(1)
+    })
+
     describe('the owner of a wallet and a held payment', () => {
       let forward: WalletForward
       beforeEach(async () => {

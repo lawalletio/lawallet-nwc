@@ -161,10 +161,13 @@ interface AttemptData {
 
 interface AttemptFilter {
   id?: { notIn: string[] }
-  paymentHash?: { in: string[] }
+  paymentHash?: string
   proxyPaymentId?: string
   legId?: { in: string[] }
 }
+
+/** Which attempts belong to one forward. */
+type Forward = Pick<AttemptFilter, 'proxyPaymentId' | 'legId'>
 
 /** `prisma.proxyForwardAttempt` or `prisma.remoteWalletForwardAttempt`. */
 export interface AttemptTable<A extends PaymentAttempt> {
@@ -365,7 +368,9 @@ async function readJournal(
 }
 
 /**
- * Stores what one lookup says about every attempt with its payment hash.
+ * Stores what one lookup says about every attempt with its payment hash. They
+ * are all of one forward, and so of the wallet that was asked: the database
+ * refuses an invoice that another forward has used.
  * `asked` is an attempt whose outcome is still unknown, when the lookup is made
  * for one: "no such payment" is about it too.
  */
@@ -431,6 +436,7 @@ export async function reviewUnknownAttempt(
   table: AttemptTable<PaymentAttempt>,
   bridge: ResolvedListenerConfig,
   connectionString: string,
+  forward: Forward,
   attempt: PaymentAttempt,
   payable: boolean
 ): Promise<{ lookup: OutgoingPaymentLookup; ruledOut: boolean }> {
@@ -449,7 +455,8 @@ export async function reviewUnknownAttempt(
   const asked = { ...attempt }
   const others = await table.findMany({
     where: {
-      paymentHash: { in: [attempt.paymentHash] },
+      ...forward,
+      paymentHash: attempt.paymentHash,
       id: { notIn: [attempt.id] }
     }
   })
@@ -461,9 +468,6 @@ export async function reviewUnknownAttempt(
   )
   return { lookup, ruledOut: isRuledOut(asked) }
 }
-
-/** Which attempts belong to one forward. */
-type Forward = Pick<AttemptFilter, 'proxyPaymentId' | 'legId'>
 
 /**
  * The last check before an attempt is submitted, for the first time or again.
@@ -515,9 +519,8 @@ export type ForwardReview<A> =
  * and always about its latest attempt's, stores the answers and applies the
  * rule. Nothing may be paid unless it returns `RULED_OUT`.
  *
- * It reads the attempts of the forward and any other in the same table with one
- * of its payment hashes. A payment of the same invoice made elsewhere, by hand
- * or by a card, is seen only through the wallet's answer.
+ * A payment of the same invoice made elsewhere, by hand or by a card, is seen
+ * only through the wallet's answer.
  *
  * `resending`: the latest attempt may never have reached the listener and is
  * about to be submitted again. It is the others that have to be ruled out, and
@@ -532,20 +535,13 @@ export async function reviewForward<A extends PaymentAttempt>(
   resending = false
 ): Promise<ForwardReview<A>> {
   const latest = { ...latestAttempt }
-  const own = [
+  const rows = [
     latest,
     ...(await table.findMany({
       where: { ...forward, id: { notIn: [latest.id] } }
     }))
   ].map(row => (row === latest ? latest : { ...row }))
-  const hashes = [...new Set(own.map(row => row.paymentHash))]
-  const others = await table.findMany({
-    where: {
-      paymentHash: { in: hashes },
-      id: { notIn: own.map(row => row.id) }
-    }
-  })
-  const rows = [...own, ...others.map(row => ({ ...row }))]
+  const hashes = [...new Set(rows.map(row => row.paymentHash))]
   await Promise.all(rows.map(row => readJournal(table, bridge, row)))
   for (const row of rows) {
     const proof = unpaidProof(row)
@@ -582,7 +578,7 @@ export async function reviewForward<A extends PaymentAttempt>(
     if (lookup.outcome === 'SETTLED') {
       return {
         outcome: 'SETTLED',
-        attempt: own.find(row => row.paymentHash === paymentHash)!,
+        attempt: rows.find(row => row.paymentHash === paymentHash)!,
         preimage: lookup.preimage,
         feesPaidMsats: lookup.feesPaidMsats
       }
