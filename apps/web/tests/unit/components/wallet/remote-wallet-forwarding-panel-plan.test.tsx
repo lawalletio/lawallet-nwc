@@ -544,7 +544,7 @@ describe('RemoteWalletForwardingPanel · editing the plan', () => {
     const editor = await openEditor(user, 'Edit plan')
 
     expect(editor.getByLabelText('Percentage fee')).toHaveValue(0.5)
-    expect(editor.getByLabelText('Base fee')).toHaveValue(1)
+    expect(editor.getByLabelText('Base fee')).toHaveValue('1')
     expect(editor.getByLabelText('Destination 1')).toHaveValue(
       'alice@example.com'
     )

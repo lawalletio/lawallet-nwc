@@ -10,6 +10,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
+import { AmountHint } from '@/components/shared/amount-hint'
+import { formatArs } from '@/components/admin/swaps/swap-shared'
+import { parseArs } from '@/lib/client/parse-amount'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { deadlineOnArrival, useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
@@ -131,13 +134,11 @@ export function CashOutScreen() {
   const expired = useExpired(deadline)
   const { account, payments, to, check, dismiss } = useUnresolvedPayments()
 
-  const amountArs = Number(amount)
+  const understood = parseArs(amount)
+  const amountArs = understood ?? 0
   const dest = destination.trim()
   const destValid = DEST_RE.test(dest)
-  const debouncedAmount = useDebounced(
-    Number.isFinite(amountArs) && amountArs > 0 ? amountArs : 0,
-    600
-  )
+  const debouncedAmount = useDebounced(amountArs, 600)
   const debouncedDest = useDebounced(destValid ? dest : '', 500)
 
   // Quotes per provider for the typed amount. Results are keyed by the
@@ -254,7 +255,7 @@ export function CashOutScreen() {
     if (usdt && usdtQuote?.usdt === null) return t.cashOut.unavailable
     if (q.error || q.sats == null) return t.cashOut.unavailable
     if (q.minArs && amountArs < q.minArs) {
-      return t.cashOut.minimum(q.minArs.toLocaleString())
+      return t.cashOut.minimum(formatArs(q.minArs))
     }
     // Bull Bitcoin pays to CBU/CVU only; an alias works once resolved.
     if (
@@ -422,7 +423,9 @@ export function CashOutScreen() {
             <span className="text-xl font-medium text-muted-foreground">
               ARS
             </span>{' '}
-            {swap.amountArs.toLocaleString()}
+            {swap.amountArs.toLocaleString('es-AR', {
+              maximumFractionDigits: 2
+            })}
           </p>
           {swap.status === 'PENDING' && (
             <Spinner size={16} className="text-tone-light" />
@@ -450,7 +453,7 @@ export function CashOutScreen() {
 
   if (step === 'confirm' && swap) {
     const rows: [string, string][] = [
-      [t.cashOut.theyReceive, `ARS ${swap.amountArs.toLocaleString()}`],
+      [t.cashOut.theyReceive, formatArs(swap.amountArs)],
       [
         t.cashOut.to,
         swap.holderName
@@ -593,7 +596,9 @@ export function CashOutScreen() {
               inputMode="decimal"
               placeholder={t.cashOut.amountPlaceholder}
               value={amount}
-              onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
+              onChange={e => setAmount(e.target.value)}
+              aria-invalid={amount.trim() !== '' && understood === null}
+              aria-describedby="cash-out-amount-hint"
               className="pr-14 tabular-nums"
             />
             <span
@@ -603,6 +608,12 @@ export function CashOutScreen() {
               ARS
             </span>
           </div>
+          <AmountHint
+            id="cash-out-amount-hint"
+            text={amount}
+            understood={understood === null ? null : formatArs(understood)}
+            error={t.cashOut.amountUnclear}
+          />
         </div>
 
         <div className="space-y-2">

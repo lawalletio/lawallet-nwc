@@ -49,12 +49,14 @@ describe('NpubIdentity', () => {
     expect(screen.getByText('cafe')).toBeInTheDocument()
   })
 
-  // The name comes from the published profile; the label should say only that.
-  it.fails('shows a NIP-05 name as published, not as checked', () => {
+  it('shows a NIP-05 name as published, not as checked', () => {
     profile.current = { name: 'cafe', nip05: 'cafe@satoshi.example' }
     render(<NpubIdentity pubkey={PUBKEY} role="Merchant" />)
 
     expect(screen.queryByLabelText(/Verified/)).toBeNull()
+    expect(
+      screen.getByText('cafe@satoshi.example (not verified)')
+    ).toBeInTheDocument()
   })
 
   it('copies the full key, not the shortened one on screen', async () => {

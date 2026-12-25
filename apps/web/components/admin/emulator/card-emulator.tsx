@@ -46,6 +46,8 @@ import {
 import { parseDestination } from '@/lib/client/nwc/parse-destination'
 import { requestLnurlInvoice } from '@/lib/client/lnurl-invoice'
 import { truncateNpub } from '@/lib/client/format'
+import { parseSats } from '@/lib/client/parse-amount'
+import { AmountHint, SATS_UNCLEAR } from '@/components/shared/amount-hint'
 import { cn } from '@/lib/utils'
 import { copyText } from '@/components/ui/copy-text'
 
@@ -92,6 +94,7 @@ export function CardEmulator() {
   const [destKind, setDestKind] = useState<DestKind>('address')
   const [address, setAddress] = useState('')
   const [amount, setAmount] = useState('21')
+  const amountSats = parseSats(amount)
   const [invoice, setInvoice] = useState('')
 
   const [emulatedCtr, setEmulatedCtr] = useState(0)
@@ -182,13 +185,12 @@ export function CardEmulator() {
     if (parsed.kind !== 'lnurl-pay') {
       throw new Error('Enter a Lightning address (name@host)')
     }
-    const sats = Number(amount)
-    if (!Number.isFinite(sats) || sats <= 0) {
+    if (!amountSats) {
       throw new Error('Enter an amount in sats')
     }
     const minted = await requestLnurlInvoice(
       parsed.lnurlpUrl,
-      sats,
+      amountSats,
       'Card emulator tap'
     )
     return minted.paymentRequest
@@ -422,9 +424,7 @@ export function CardEmulator() {
   const payDisabled =
     busy ||
     !usableSelected ||
-    (destKind === 'invoice'
-      ? !invoice.trim()
-      : !address.trim() || !(Number(amount) > 0))
+    (destKind === 'invoice' ? !invoice.trim() : !address.trim() || !amountSats)
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
@@ -618,13 +618,22 @@ export function CardEmulator() {
                     <Label htmlFor="emu-amount">Amount (sats)</Label>
                     <Input
                       id="emu-amount"
-                      type="number"
+                      aria-describedby="emu-amount-hint"
                       inputMode="numeric"
-                      min={1}
                       value={amount}
                       onChange={e => setAmount(e.target.value)}
                       placeholder="21"
                       className="tabular-nums"
+                    />
+                    <AmountHint
+                      id="emu-amount-hint"
+                      text={amount}
+                      understood={
+                        amountSats === null
+                          ? null
+                          : `${amountSats.toLocaleString()} sats`
+                      }
+                      error={SATS_UNCLEAR}
                     />
                   </div>
                 </TabsContent>
