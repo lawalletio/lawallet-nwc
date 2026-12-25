@@ -35,7 +35,6 @@ import {
   assertNoForwardingCycle,
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
-import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import {
   isBolt12OffersActive,
   isSilentPaymentsActive,
@@ -177,7 +176,7 @@ export const GET = withErrorHandling(
       const wallets = sortWalletsWithPrimary(selectable, primaryWallet)
 
       return NextResponse.json({
-        address: toWalletAddressDto(address, primaryWallet),
+        address: toWalletAddressDto(address),
         wallets: wallets.map(w => toWalletSummaryWithPrimary(w, primaryWallet)),
         // The connection URI is the owner's wallet secret — never surfaced to
         // an admin viewing someone else's address.
@@ -227,7 +226,7 @@ export const GET = withErrorHandling(
         : null
 
     return NextResponse.json({
-      address: toWalletAddressDto(address, primaryWallet),
+      address: toWalletAddressDto(address),
       wallets: wallets.map(w => toWalletSummaryWithPrimary(w, primaryWallet)),
       effectiveConnectionString,
       deferredProxyEnabled,
@@ -373,8 +372,6 @@ export const PUT = withErrorHandling(
       return address
     })
 
-    const defaultWallet = await getPrimaryRemoteWalletForUser(user.id)
-
     eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
     if (existing.isPrimary) {
       eventBus.emit({ type: 'users:updated', timestamp: Date.now() })
@@ -413,7 +410,7 @@ export const PUT = withErrorHandling(
       })
     }
 
-    return NextResponse.json(toWalletAddressDto(updated, defaultWallet))
+    return NextResponse.json(toWalletAddressDto(updated))
   }
 )
 
@@ -459,10 +456,6 @@ export const DELETE = withErrorHandling(
       : null
 
     await prisma.$transaction(async tx => {
-      const fallbackWallet = existing.isPrimary
-        ? await getPrimaryRemoteWalletForUser(user.id, tx)
-        : null
-
       await tx.lightningAddress.delete({ where: { username } })
 
       if (nextPrimary) {

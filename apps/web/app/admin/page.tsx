@@ -3,7 +3,6 @@
 import { useRouter } from 'next/navigation'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { StatCard } from '@/components/admin/stat-card'
-import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAddressCounts } from '@/lib/client/hooks/use-addresses'
 import { useAuth } from '@/components/admin/auth-context'
@@ -21,7 +20,7 @@ import {
 import { useApi } from '@/lib/client/hooks/use-api'
 
 export default function AdminDashboardPage() {
-  const { isAuthorized, role, status } = useAuth()
+  const { isAuthorized, status } = useAuth()
   const router = useRouter()
 
   // Track loading + error too. If `/api/users/me` (our core identity call)

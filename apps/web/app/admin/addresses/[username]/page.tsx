@@ -30,7 +30,6 @@ import { LightningAddressHero } from '@/components/admin/lightning-address-hero'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -694,7 +693,6 @@ export default function AdminAddressEditPage({ params }: PageProps) {
           // accounts) without duplicating the logic here. Null for IDLE / ALIAS / PROXY_ALIAS / unconfigured — the widgets
           // below render an empty state in those cases.
           const persistedMode = data.address.mode
-          const defaultWallet = data.wallets.find(w => w.isDefault) ?? null
           // `isOwner` is only `false` when an admin is viewing someone else's
           // address (older responses omit the field → treat as owned). In that
           // mode the page is read-only and the wallet secret is withheld.

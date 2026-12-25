@@ -105,15 +105,7 @@ export default function HomePage() {
         />
       )}
       {loginMounted && (
-        <LoginModal
-          open={loginOpen}
-          onOpenChange={setLoginOpen}
-          onSuccess={() => {
-            setRedirecting(true)
-            setLoginOpen(false)
-            router.push(homePath)
-          }}
-        />
+        <LoginModal open={loginOpen} onOpenChange={setLoginOpen} />
       )}
 
       {redirecting && (

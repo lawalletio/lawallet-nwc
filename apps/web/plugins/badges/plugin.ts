@@ -33,8 +33,6 @@ const awardSchema = z.object({
   awardedAt: z.string().datetime()
 })
 
-export type BadgeAward = z.infer<typeof awardSchema>
-
 const PLUGIN_ID = 'badges'
 const KIND_AWARD = 'award'
 

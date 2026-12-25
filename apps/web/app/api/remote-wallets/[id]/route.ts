@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import type { RemoteWalletStatus } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
-import { authenticate } from '@/lib/auth/unified-auth'
 import { requireUserId } from '@/lib/auth/account'
 import {
   loadOwnedRemoteWallet,
@@ -16,11 +15,7 @@ import {
   type WalletMove
 } from '@/lib/remote-wallets/remove'
 import { withErrorHandling } from '@/types/server/error-handler'
-import {
-  ConflictError,
-  NotFoundError,
-  ValidationError
-} from '@/types/server/errors'
+import { ConflictError, ValidationError } from '@/types/server/errors'
 import { idParam, updateRemoteWalletSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
