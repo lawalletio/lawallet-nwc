@@ -45,11 +45,16 @@ This is separate from courtesy wallet provisioning through LNCurl, described in
    Because a wallet may stop reporting `failed` once the invoice expires, it is
    asked early: right after a rejection that proves nothing by itself, and on
    every pass over an unknown attempt whose invoice can still be paid. On such an
-   attempt "no such payment" proves nothing, since the request may not have
-   reached the wallet yet. When several attempts used the same invoice, `failed`
+   attempt "no such payment" proves nothing until its invoice expires, since the
+   request may not have reached the wallet yet. When several attempts used the same invoice, `failed`
    counts only for the one the wallet's date can be matched to, and for none when
    it cannot. An attempt the listener is still waiting on (`pending`) is not
    looked up until its invoice expires.
+
+   An attempt is created and submitted only while the worker holds its lease. Each
+   submission marks the attempt (`updatedAt`) before it leaves, and
+   `NOT_DISPATCHED` is stored only if nobody has touched the row since: a slow
+   worker cannot rule out what another one has sent.
 
    While it waits the payment stays in `FORWARDING` and is checked again on the
    next pass. A wait that follows a lookup is logged as a warning, unless the

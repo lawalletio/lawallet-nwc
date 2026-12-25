@@ -1362,8 +1362,13 @@ describe('remote wallet forwarding safety', () => {
       expect(requestDestinationInvoice).not.toHaveBeenCalled()
     })
 
-    it('retries once the wallet does not know the payment', async () => {
+    // Until then an earlier submission may still be on its way.
+    it.each([
+      ['waits while its invoice is live', 60_000, false],
+      ['retries once its invoice has expired', -60_000, true]
+    ])('%s and the wallet does not know it', async (_label, ms, retries) => {
       const [row] = resubmitted()
+      row.expiresAt = new Date(Date.now() + ms)
       listenerNwcRequest.mockImplementation(async () => {
         throw new DriverRemoteError(
           'NWC wallet error (NOT_FOUND): no such invoice',
@@ -1373,11 +1378,12 @@ describe('remote wallet forwarding safety', () => {
 
       await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
 
-      expect(row).toMatchObject({
-        status: 'REJECTED',
-        unpaidProof: 'NO_RECORD'
-      })
-      expect(requestDestinationInvoice).toHaveBeenCalled()
+      expect(row).toMatchObject(
+        retries
+          ? { status: 'EXPIRED', unpaidProof: 'NO_RECORD' }
+          : { status: 'UNKNOWN', unpaidProof: null }
+      )
+      expect(requestDestinationInvoice).toHaveBeenCalledTimes(retries ? 1 : 0)
     })
 
     // A `not_started` row read from the journal is the listener's record for

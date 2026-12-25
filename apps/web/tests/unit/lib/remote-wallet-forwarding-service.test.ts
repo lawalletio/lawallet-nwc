@@ -268,7 +268,15 @@ describe('putReceiveAction', () => {
       vi.mocked(
         prismaMock.remoteWalletForwardAttempt.findMany
       ).mockResolvedValue([
-        { unpaidProof: null, inDoubt: false, ...attempt }
+        {
+          unpaidProof: null,
+          inDoubt: false,
+          coveredLegIds: ['leg-1'],
+          ...attempt
+        }
+      ] as never)
+      vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([
+        { id: 'leg-1', createdAt: new Date() }
       ] as never)
 
       const error = await putReceiveAction('wallet-1', 'user-1', input).then(
