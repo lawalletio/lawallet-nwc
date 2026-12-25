@@ -1,4 +1,5 @@
 import { commandExists, runCommand, waitForHttp } from './process.js'
+import { describeLeftoverDatabase, PUBLISHED_IMAGE } from './shared.js'
 
 function getManagedServices(state) {
   return [
@@ -66,6 +67,54 @@ export async function detectDockerEnvironment() {
   } catch {
     return null
   }
+}
+
+/**
+ * A release is tagged some minutes before its images are built. Only a tag the
+ * registry says it does not have stops the install; `up` reports the rest.
+ */
+export async function assertImagePublished(tag) {
+  const result = await runDocker([
+    'manifest',
+    'inspect',
+    `${PUBLISHED_IMAGE}:${tag}`
+  ])
+
+  if (/no such manifest|manifest unknown/i.test(result?.stderr ?? '')) {
+    throw new Error(
+      `The images for v${tag} are still being published. Retry in a few minutes, or use --mode native.`
+    )
+  }
+}
+
+export async function assertNoDatabaseVolume(projectName, targetDir) {
+  // Compose names it after the volume in docker-compose.hub.yml.
+  const volume = `${projectName}_lawallet_hub_pgdata`
+  const result = await runDocker(['volume', 'ls', '-q'])
+
+  if (result && result.code !== 0) {
+    throw new Error(`Could not list the Docker volumes: ${result.stderr}`)
+  }
+
+  if (result?.stdout.split('\n').includes(volume)) {
+    throw new Error(
+      describeLeftoverDatabase({
+        found: `the Docker volume ${volume}`,
+        targetDir,
+        remove: [
+          `docker compose -p ${projectName} down`,
+          `docker volume rm ${volume}`
+        ]
+      })
+    )
+  }
+}
+
+/** Null with a standalone docker-compose, which has neither command. */
+async function runDocker(args) {
+  return commandExists('docker')
+    ? runCommand('docker', args, { capture: true, allowFailure: true })
+    : null
 }
 
 async function runCompose(state, dockerEnvironment, args, options = {}) {

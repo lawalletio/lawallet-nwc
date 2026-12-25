@@ -49,6 +49,8 @@ lawallet service restart
 ## What `install` does
 
 - prompts for a base install directory
+- stops before changing anything if an earlier install in that directory left its
+  database behind, or if the images of this release are not published yet
 - clones `lawallet-nwc` at the tag of the CLI's own release (`--ref` to override)
 - prefers Docker when it is available: runs the published images at that same
   version from `docker-compose.hub.yml` (web and PostgreSQL; Postgres is not
@@ -82,14 +84,10 @@ environment:
 bash ./scripts/test-install-cli-docker.sh
 ```
 
-That builds a disposable Linux runner image, installs the CLI globally inside
-it, runs the root `install.sh` bootstrap, clones the repo, starts the bundled
-`web + docs + openapi + postgres` compose stack, and checks:
-
-- `http://127.0.0.1:2288/api/health`
-- `http://127.0.0.1:3000/api/health`
-- `http://127.0.0.1:4500/health`
-- `http://127.0.0.1:4500/openapi.json`
+That builds a disposable Linux runner image, runs the root `install.sh`
+bootstrap with the CLI from this checkout, clones the repo, starts the published
+web image (at the CLI's version) with Postgres, and checks
+`http://127.0.0.1:2288/api/health`.
 
 To debug the runner interactively instead of launching the smoke test:
 

@@ -160,8 +160,9 @@ bash ./scripts/test-install-cli-docker.sh
 ```
 
 That runner executes the same root `install.sh` bootstrap, clones the repo into
-a fresh directory, starts the bundled `web + docs + openapi + postgres` Docker
-Compose stack, and verifies each health endpoint before exiting.
+a fresh directory, starts the published web image with Postgres, and verifies the
+health endpoint before exiting. It needs the images of the version in
+`apps/cli/package.json` on Docker Hub.
 
 ---
 

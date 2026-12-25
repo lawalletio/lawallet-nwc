@@ -119,7 +119,25 @@ docker compose up -d
 
 This file requires `POSTGRES_PASSWORD` (the generator writes one) and publishes
 Postgres on `127.0.0.1` only. A database created before the password was
-required uses `lawallet_password`: set that in `.env` to keep using it.
+required uses `lawallet_password`: set that in `.env` to keep using it, then
+change it.
+
+### Change the Postgres password
+
+`POSTGRES_PASSWORD` only applies when the database volume is created. Editing it
+in `.env` alone locks the app out of its own database. Change it in Postgres
+first, then in `.env`:
+
+```bash
+openssl rand -hex 24   # the new password: letters and digits only, it goes in a URL
+docker compose exec postgres psql -U lawallet -d lawallet \
+  -c "ALTER ROLE lawallet PASSWORD '<new password>'"
+# now set POSTGRES_PASSWORD=<new password> in .env
+docker compose up -d
+```
+
+Use your `POSTGRES_USER` and `POSTGRES_DB` if you changed them, and add
+`-f docker-compose.hub.yml` when you run the published image.
 
 ## Publishing the image
 

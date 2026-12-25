@@ -20,6 +20,14 @@ BIN_DIR="${LAWALLET_HOME}/bin"
 ENV_FILE="${LAWALLET_HOME}/env"
 RUNTIME_ROOT="${LAWALLET_HOME}/runtime"
 
+TEMP_DIR=""
+
+cleanup() {
+  if [ -n "${TEMP_DIR}" ]; then
+    rm -rf "${TEMP_DIR}"
+  fi
+}
+
 log() {
   printf '==> %s\n' "$1"
 }
@@ -114,7 +122,9 @@ download_to_file() {
   local destination="$2"
 
   if command_exists curl; then
-    curl -fsSL "${url}" -o "${destination}"
+    # `file` is for a local archive (tests); a redirect may only go to https.
+    curl -fsSL --proto '=https,file' --proto-redir '=https' --tlsv1.2 \
+      "${url}" -o "${destination}"
     return
   fi
 
@@ -181,7 +191,7 @@ verify_node_archive() {
 }
 
 install_bundled_node() {
-  local platform arch runtime_name node_dir archive_url archive_path temp_dir
+  local platform arch runtime_name node_dir archive_url archive_path
 
   require_command tar
 
@@ -197,8 +207,8 @@ install_bundled_node() {
   fi
 
   archive_url="https://nodejs.org/dist/v${LAWALLET_INSTALL_NODE_VERSION}/${runtime_name}.tar.xz"
-  temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lawallet-install.XXXXXX")"
-  archive_path="${temp_dir}/${runtime_name}.tar.xz"
+  TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lawallet-install.XXXXXX")"
+  archive_path="${TEMP_DIR}/${runtime_name}.tar.xz"
 
   mkdir -p "${RUNTIME_ROOT}"
 
@@ -207,10 +217,10 @@ install_bundled_node() {
   verify_node_archive "${archive_path}" "${runtime_name}"
   rm -rf "${node_dir}.tmp"
   mkdir -p "${node_dir}.tmp"
-  tar -xf "${archive_path}" -C "${node_dir}.tmp" --strip-components=1
+  tar --no-same-owner -xf "${archive_path}" -C "${node_dir}.tmp" --strip-components=1
   rm -rf "${node_dir}"
   mv "${node_dir}.tmp" "${node_dir}"
-  rm -rf "${temp_dir}"
+  rm -rf "${TEMP_DIR}"
 
   NODE_BIN="${node_dir}/bin/node"
   NODE_BIN_DIR="${node_dir}/bin"
@@ -294,7 +304,7 @@ EOF
 }
 
 install_cli() {
-  local cli_dir temp_dir
+  local cli_dir
 
   mkdir -p "${BIN_DIR}"
 
@@ -305,20 +315,20 @@ install_cli() {
     require_command tar
 
     cli_dir="${LAWALLET_HOME}/cli/v${LAWALLET_VERSION}"
-    temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/lawallet-install.XXXXXX")"
+    TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lawallet-install.XXXXXX")"
 
     # The CLI has no dependencies, so it runs straight from the release's
     # source archive: no package registry involved. GitHub names the archive
     # root lawallet-nwc-<version>; only apps/cli is unpacked.
     log "Installing LaWallet CLI v${LAWALLET_VERSION}"
-    download_to_file "${LAWALLET_CLI_ARCHIVE_URL}" "${temp_dir}/source.tar.gz"
+    download_to_file "${LAWALLET_CLI_ARCHIVE_URL}" "${TEMP_DIR}/source.tar.gz"
     rm -rf "${cli_dir}.tmp"
     mkdir -p "${cli_dir}.tmp"
-    tar -xzf "${temp_dir}/source.tar.gz" -C "${cli_dir}.tmp" \
+    tar --no-same-owner -xzf "${TEMP_DIR}/source.tar.gz" -C "${cli_dir}.tmp" \
       --strip-components=3 "lawallet-nwc-${LAWALLET_VERSION}/apps/cli"
     rm -rf "${cli_dir}"
     mv "${cli_dir}.tmp" "${cli_dir}"
-    rm -rf "${temp_dir}"
+    rm -rf "${TEMP_DIR}"
   fi
 
   if [ ! -f "${cli_dir}/src/index.js" ]; then
@@ -349,6 +359,7 @@ print_success_summary() {
 }
 
 main() {
+  trap cleanup EXIT
   select_node_runtime
   write_env_file
   install_cli

@@ -240,6 +240,7 @@ set -euo pipefail
 
 sql="\${*: -1}"
 flag="${toolStateDir}/native-db-created"
+echo "$sql" >> "${toolStateDir}/psql.log"
 
 if [[ "$sql" == *"SELECT 1 FROM pg_database"* ]]; then
   if [[ -f "$flag" ]]; then
@@ -325,6 +326,17 @@ case "\${1:-}" in
   info)
     exit 0
     ;;
+  manifest)
+    if [[ -f "${toolStateDir}/unpublished" ]]; then
+      echo "no such manifest: docker.io/\${3}" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
+  volume)
+    cat "${toolStateDir}/volumes" 2>/dev/null || true
+    exit 0
+    ;;
   compose)
     echo "$*" >> "${toolStateDir}/docker.log"
     if [[ "\${2:-}" == "-f" ]]; then
@@ -339,6 +351,8 @@ case "\${1:-}" in
         if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
           exit 0
         fi
+        project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$PWD/.env")"
+        echo "\${project}_lawallet_hub_pgdata" >> "${toolStateDir}/volumes"
         /bin/sleep 300 >/dev/null 2>&1 &
         echo $! > "$pid_file"
         exit 0
@@ -480,6 +494,8 @@ test(
     assert.equal(state.postgres.port, postgresPort)
     assert.match(rootEnv, new RegExp(`^PORT=${appPort}$`, 'm'))
     assert.match(rootEnv, new RegExp(`^LAWALLET_TAG=${cliVersion}$`, 'm'))
+    // A plain `docker compose up` in there must not pick docker-compose.yml.
+    assert.match(rootEnv, /^COMPOSE_FILE=docker-compose\.hub\.yml$/m)
     // Every file holding the database password and the keys is owner-only.
     for (const secretFile of [
       '.lawallet/install-state.json',
@@ -588,6 +604,178 @@ test(
     )
   }
 )
+
+/** A throwaway install root with fake tools and no pnpm to find. */
+async function createInstallFixture(t, name, { mode }) {
+  const tempRoot = await mkdtemp(
+    path.join(os.tmpdir(), `lawallet-cli-${name}-`)
+  )
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+
+  const fixtureRoot = path.join(tempRoot, 'fixture')
+  await mkdir(fixtureRoot)
+  const fixtureRepo = await createFixtureRepo(fixtureRoot)
+  const fakeTools = await createFakeTools(tempRoot, {
+    includeDocker: mode === 'docker'
+  })
+  const env = buildTestEnv(fakeTools)
+  const installedRepo = path.join(tempRoot, 'installs', 'lawallet-nwc')
+
+  return {
+    env,
+    fakeTools,
+    installedRepo,
+    install: () =>
+      runProcess(
+        process.execPath,
+        [
+          cliEntry,
+          'install',
+          '--mode',
+          mode,
+          '--yes',
+          '--dir',
+          './installs',
+          '--repo',
+          fixtureRepo
+        ],
+        { cwd: tempRoot, env, allowFailure: true }
+      ),
+    stop: () =>
+      runProcess(
+        process.execPath,
+        [cliEntry, 'service', 'stop', '--cwd', installedRepo],
+        { env }
+      )
+  }
+}
+
+test(
+  'CLI install in Docker mode stops when an earlier database volume is still there',
+  { timeout: 30_000 },
+  async t => {
+    const { env, fakeTools, installedRepo, install, stop } =
+      await createInstallFixture(t, 'revolume', { mode: 'docker' })
+    // Docker mode runs images: it must not need pnpm, nor install it globally.
+    await rm(path.join(fakeTools.fakeBinDir, 'pnpm'))
+    for (const command of ['corepack', 'npm']) {
+      await createExecutable(
+        path.join(fakeTools.fakeBinDir, command),
+        '#!/usr/bin/env bash\nexit 1\n'
+      )
+    }
+    env.PATH = `${fakeTools.fakeBinDir}:/usr/bin:/bin:/usr/sbin:/sbin`
+
+    const first = await install()
+    assert.equal(first.code, 0, first.stderr)
+    const { composeProjectName } = await readJson(
+      path.join(installedRepo, '.lawallet', 'install-state.json')
+    )
+    const volume = `${composeProjectName}_lawallet_hub_pgdata`
+    await stop()
+
+    // The directory is still there: say what it holds, do not suggest deleting.
+    const again = await install()
+    assert.equal(again.code, 1)
+    assert.match(again.stderr, /Do not delete it/)
+
+    await rm(installedRepo, { recursive: true })
+    const refused = await install()
+    assert.equal(refused.code, 1)
+    assert.match(refused.stderr, new RegExp(`the Docker volume ${volume}`))
+    assert.match(refused.stderr, new RegExp(`docker volume rm ${volume}`))
+    // Nothing was cloned, so nothing blocks the next try.
+    assert.equal(await pathExists(installedRepo), false)
+
+    // Another project's volume whose name contains this one is not a match.
+    await writeFile(
+      path.join(fakeTools.toolStateDir, 'volumes'),
+      `other_${volume}\n`
+    )
+    const fresh = await install()
+    assert.equal(fresh.code, 0, fresh.stderr)
+    await stop()
+  }
+)
+
+test(
+  'CLI install in native mode stops when an earlier database is still there',
+  { timeout: 30_000 },
+  async t => {
+    const { fakeTools, installedRepo, install, stop } =
+      await createInstallFixture(t, 'redatabase', { mode: 'native' })
+    const first = await install()
+    assert.equal(first.code, 0, first.stderr)
+    await stop()
+    await rm(installedRepo, { recursive: true })
+
+    const psqlLog = path.join(fakeTools.toolStateDir, 'psql.log')
+    await writeFile(psqlLog, '')
+    const refused = await install()
+    assert.equal(refused.code, 1)
+    assert.match(refused.stderr, /the PostgreSQL database lawallet_/)
+    assert.match(refused.stderr, /dropdb lawallet_/)
+    assert.equal(await pathExists(installedRepo), false)
+    // The role keeps the password the old install knows.
+    assert.doesNotMatch(await readFile(psqlLog, 'utf8'), /ALTER ROLE/)
+  }
+)
+
+test('CLI install in Docker mode stops while the release images are missing', async t => {
+  const { fakeTools, installedRepo, install } = await createInstallFixture(
+    t,
+    'unpublished',
+    { mode: 'docker' }
+  )
+  await writeFile(path.join(fakeTools.toolStateDir, 'unpublished'), '')
+
+  const refused = await install()
+  assert.equal(refused.code, 1)
+  assert.match(
+    refused.stderr,
+    new RegExp(
+      `images for v${cliVersion} are still being published.*--mode native`
+    )
+  )
+  assert.equal(await pathExists(installedRepo), false)
+})
+
+test('release-local.sh commits every package.json that release.mjs bumps', async () => {
+  const read = file => readFile(path.join(repoRoot, 'scripts', file), 'utf8')
+  const [, list] = (await read('release.mjs')).match(
+    /LOCKSTEP_PACKAGES = \[(.*?)\]/s
+  )
+  const packages = [...list.matchAll(/'([^']+package\.json)'/g)].map(m => m[1])
+  const [staged] = (await read('release-local.sh')).match(/^git add .*$/m)
+
+  assert.equal(packages.length > 1, true)
+  assert.deepEqual(
+    packages.filter(file => !staged.split(' ').includes(file)),
+    []
+  )
+})
+
+test('install.sh leaves no temporary files behind when a download fails', async t => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'lawallet-cli-tmp-'))
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+  const fakeTools = await createFakeTools(tempRoot)
+  const scratch = path.join(tempRoot, 'scratch')
+  await mkdir(scratch)
+
+  const bootstrap = await runProcess('bash', [bootstrapScript], {
+    cwd: tempRoot,
+    allowFailure: true,
+    env: {
+      ...buildTestEnv(fakeTools),
+      TMPDIR: scratch,
+      LAWALLET_CLI_ARCHIVE_URL: `file://${tempRoot}/missing.tar.gz`,
+      LAWALLET_INSTALL_SKIP_PROFILE: 'true',
+      LAWALLET_INSTALL_SKIP_RUN: 'true'
+    }
+  })
+  assert.notEqual(bootstrap.code, 0)
+  assert.deepEqual(await readdir(scratch), [])
+})
 
 test('CLI install refuses a public URL it could not write to .env as it is', async t => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'lawallet-cli-url-'))

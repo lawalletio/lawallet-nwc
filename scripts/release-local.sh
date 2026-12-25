@@ -119,12 +119,12 @@ notes="docs/changelogs/v${VERSION}.md"
 
 # ── Commit, tag, push ───────────────────────────────────────────────────────
 step "Commit, tag and push v${VERSION}"
-git add package.json apps/web/package.json apps/cli/package.json install.sh docs/changelogs/
+git add package.json apps/web/package.json apps/listener/package.json apps/cli/package.json install.sh docs/changelogs/
 git commit -m "chore(release): v${VERSION}"
 # Annotated, and pushed explicitly: --follow-tags skips lightweight tags, which
 # silently dropped the tag in v0.11.0.
 git tag -a "v${VERSION}" -m "v${VERSION}"
-git push origin main "refs/tags/v${VERSION}"
+git push --atomic origin main "refs/tags/v${VERSION}"
 RELEASE_SHA="$(git rev-parse HEAD)"
 
 step "Create GitHub Release v${VERSION}"

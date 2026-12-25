@@ -157,6 +157,9 @@ export async function writeRootEnvFile(repoRoot, state) {
     `POSTGRES_PASSWORD=${state.postgres.password}`,
     `POSTGRES_PORT=${state.postgres.port}`,
     `PORT=${state.app.port}`,
+    // So a plain `docker compose` here acts on this install. Without it Compose
+    // picks docker-compose.yml: same services, another database volume.
+    ...(state.composeFile ? [`COMPOSE_FILE=${state.composeFile}`] : []),
     ...(state.imageTag ? [`LAWALLET_TAG=${state.imageTag}`] : []),
     ...(state.services.docs
       ? [

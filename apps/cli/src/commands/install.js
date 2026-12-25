@@ -23,7 +23,6 @@ import {
   createJwtSecret
 } from '../lib/shared.js'
 import {
-  commandExists,
   findAvailablePort,
   isPortAvailable,
   runCommand
@@ -44,12 +43,16 @@ import {
   ensureWorkspaceInstalled
 } from '../lib/system.js'
 import {
+  assertImagePublished,
+  assertNoDatabaseVolume,
   detectDockerEnvironment,
   printDockerStatus,
   startDockerStack
 } from '../lib/docker.js'
 import {
-  ensureNativePostgresReady,
+  assertNoNativeDatabase,
+  createNativeDatabase,
+  prepareNativePostgres,
   printStatusSummary,
   startNativeRuntime
 } from '../lib/native-service.js'
@@ -258,14 +261,6 @@ export async function runInstallCommand(args) {
 
   await ensureGitInstalled({ packageManager, autoApprove: options.yes })
   await ensureCloneTargetAvailable(target.targetDir)
-  await mkdir(target.baseDir, { recursive: true })
-  await cloneRepository(options.repo, target.targetDir, options.ref)
-
-  await ensurePnpmInstalled()
-
-  if (installMode === 'native') {
-    await ensureWorkspaceInstalled(target.targetDir)
-  }
 
   if (installMode === 'native' && options.mode === 'auto' && !options.yes) {
     const confirmed = await promptConfirm({
@@ -279,7 +274,31 @@ export async function runInstallCommand(args) {
     }
   }
 
+  // The names come from the path, the password and keys are new each time. So a
+  // database that survived an earlier install here must stop this one before
+  // anything is cloned or generated.
   const instanceId = createInstanceId(target.targetDir)
+  const composeProjectName = createComposeProjectName(instanceId)
+
+  if (installMode === 'docker') {
+    await assertImagePublished(CLI_VERSION)
+    await assertNoDatabaseVolume(composeProjectName, target.targetDir)
+  } else {
+    await prepareNativePostgres({ packageManager, autoApprove: options.yes })
+    await assertNoNativeDatabase(
+      createDatabaseName(instanceId),
+      target.targetDir
+    )
+  }
+
+  await mkdir(target.baseDir, { recursive: true })
+  await cloneRepository(options.repo, target.targetDir, options.ref)
+
+  if (installMode === 'native') {
+    await ensurePnpmInstalled()
+    await ensureWorkspaceInstalled(target.targetDir)
+  }
+
   const reservedPorts = new Set([appPort])
   const docsPort =
     options.docsPort ||
@@ -320,7 +339,7 @@ export async function runInstallCommand(args) {
     nwcVaultSecret: createJwtSecret(),
     imageTag: CLI_VERSION,
     publicUrl,
-    composeProjectName: createComposeProjectName(instanceId)
+    composeProjectName
   })
 
   await writeInstallState(target.targetDir, state)
@@ -330,11 +349,7 @@ export async function runInstallCommand(args) {
     await writeRootEnvFile(target.targetDir, state)
     await startDockerStack(state, dockerEnvironment)
   } else {
-    await ensureNativePostgresReady({
-      state,
-      packageManager,
-      autoApprove: options.yes
-    })
+    await createNativeDatabase(state)
 
     await runCommand('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
       cwd: getWebDir(target.targetDir)
@@ -350,9 +365,7 @@ export async function runInstallCommand(args) {
     await printStatusSummary(state)
   }
 
-  if (commandExists('pnpm')) {
-    console.log(`\nNext steps:
+  console.log(`\nNext steps:
   cd ${target.targetDir}
-  cd apps/web && pnpm service status`)
-  }
+  lawallet service status`)
 }

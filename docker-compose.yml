@@ -4,10 +4,10 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-lawallet}
       POSTGRES_USER: ${POSTGRES_USER:-lawallet}
-      # No default on purpose: a shipped password is public knowledge. An
-      # install that never set one was created with `lawallet_password`; set
-      # that value to keep its existing database.
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD (pnpm deploy:env generates one)}
+      # No default on purpose: a shipped password is public knowledge. It only
+      # applies when the database is created; to change it later see "Change
+      # the Postgres password" in the Docker guide.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env. Existing database that never had one set - use lawallet_password, the old default. New install - pnpm deploy:env writes a random one}
     ports:
       # Loopback only: the app reaches Postgres over the Compose network, and
       # this port exists for tools on the host (psql, Prisma Studio).
@@ -28,7 +28,7 @@ services:
     ports:
       - '${PORT:-2288}:${PORT:-2288}'
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lawallet}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env. Existing database that never had one set - use lawallet_password, the old default. New install - pnpm deploy:env writes a random one}@postgres:5432/${POSTGRES_DB:-lawallet}
       NODE_ENV: ${NODE_ENV:-production}
       PORT: ${PORT:-2288}
       # No default on purpose: a shipped fallback is public knowledge and lets
@@ -87,7 +87,7 @@ services:
     expose:
       - '${LISTENER_PORT:-4100}'
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lawallet}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env. Existing database that never had one set - use lawallet_password, the old default. New install - pnpm deploy:env writes a random one}@postgres:5432/${POSTGRES_DB:-lawallet}
       LISTENER_PORT: ${LISTENER_PORT:-4100}
       LISTENER_AUTH_SECRET: ${LISTENER_AUTH_SECRET:-}
       LISTENER_REQUEST_AUTH_SECRET: ${LISTENER_REQUEST_AUTH_SECRET:-${LISTENER_AUTH_SECRET:-}}

@@ -11,6 +11,7 @@ export const CLI_VERSION = JSON.parse(
 ).version
 /** Compose file that pulls the published images instead of building. */
 export const PUBLISHED_COMPOSE_FILE = 'docker-compose.hub.yml'
+export const PUBLISHED_IMAGE = 'masize/lawallet-nwc'
 
 export const DEFAULT_REPO_URL = 'https://github.com/lawalletio/lawallet-nwc.git'
 export const DEFAULT_MODE = 'auto'
@@ -75,6 +76,19 @@ export function createJwtSecret() {
 
 export function createComposeProjectName(instanceId) {
   return `lawallet_${instanceId}`.slice(0, 63)
+}
+
+/** Why an install stops when the data of an earlier one is still there. */
+export function describeLeftoverDatabase({ found, targetDir, remove }) {
+  return `An earlier install at ${targetDir} left its data behind: ${found}.
+It only opens with the password and keys of that install, so nothing was changed.
+
+  - To keep the data, put that install's directory back at ${targetDir}
+    (its .env and .lawallet hold the keys) and run:
+      lawallet service start --cwd ${targetDir}
+  - To delete the data for good and start over, run:
+${remove.map(line => `      ${line}`).join('\n')}
+  - Or install somewhere else with --dir.`
 }
 
 export function buildDatabaseUrl(state) {
