@@ -252,6 +252,18 @@ describe('RecipientInput · a lightning address', () => {
 
     expect(flow().recipient.raw).toBe('bob@other.example')
     expect(push).not.toHaveBeenCalled()
+    expect(savedContacts()).toEqual([])
+  })
+
+  it('still goes on when React mounts the screen twice', async () => {
+    render(<RecipientInput />, { reactStrictMode: true })
+    await userEvent.click(screen.getByRole('combobox'))
+    await userEvent.paste(ADDRESS)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith('/wallet/send/amount')
+    )
   })
 
   it('uses the plain-text name when the recipient publishes no identifier, and no picture when there is none', async () => {
