@@ -65,8 +65,8 @@ type LoggerSpies = Record<
 /**
  * `@/lib/logger` that logs nowhere. Every level is a spy shared by `logger`,
  * `createLogger()` and `child()`, so a test asserts on `logger.warn` whichever
- * of them the code under test used. `withRequestLogging` returns the handler
- * untouched.
+ * of them the code under test used, also after `vi.resetAllMocks()`.
+ * `withRequestLogging` returns the handler untouched.
  */
 export function loggerMock(): {
   logger: LoggerSpies
@@ -84,9 +84,9 @@ export function loggerMock(): {
     debug: vi.fn(),
     trace: vi.fn(),
     isLevelEnabled: vi.fn(() => false),
-    child: vi.fn()
+    // An implementation, not `mockReturnValue`: it survives `mockReset`.
+    child: vi.fn((): LoggerSpies => logger)
   }
-  logger.child.mockReturnValue(logger)
   return {
     logger,
     createLogger: vi.fn(() => logger),

@@ -26,6 +26,14 @@ import {
 
 const ADDRESS = 'alice@wallet.test'
 
+/** Storage that refuses everything, as in a browser that blocks site data. */
+function breakStorage() {
+  const refuse = () => {
+    throw new DOMException('denied', 'SecurityError')
+  }
+  vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse })
+}
+
 beforeEach(() => {
   localStorage.clear()
   clearApiCache()
@@ -36,6 +44,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -64,17 +73,14 @@ describe('claim status storage', () => {
   })
 
   it('reads as unknown when storage is unavailable', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new DOMException('denied', 'SecurityError')
-    })
+    writeClaimStatus('pk-alice', ADDRESS, 'claimed')
+    breakStorage()
 
     expect(readClaimStatus('pk-alice', ADDRESS)).toBeNull()
   })
 
   it('still notifies listeners when storage refuses the write', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('full', 'QuotaExceededError')
-    })
+    breakStorage()
     const onChange = vi.fn()
     window.addEventListener('lawallet-nip05-claim', onChange)
 
@@ -99,6 +105,7 @@ describe('usePrimaryAddress', () => {
     const { result } = renderHook(() => usePrimaryAddress())
 
     await waitFor(() => expect(auth.get).toHaveBeenCalled())
+    await act(async () => {})
     expect(result.current).toBeNull()
   })
 
@@ -171,14 +178,18 @@ describe('useVerifiedNip05', () => {
   })
 
   it('stops listening once unmounted', async () => {
+    const add = vi.spyOn(window, 'addEventListener')
     const remove = vi.spyOn(window, 'removeEventListener')
     const { unmount } = renderHook(() => useVerifiedNip05())
     await act(async () => {})
 
     unmount()
 
-    const removed = remove.mock.calls.map(c => c[0])
-    expect(removed).toContain('lawallet-nip05-claim')
-    expect(removed).toContain('storage')
+    for (const type of ['lawallet-nip05-claim', 'storage']) {
+      const listeners = (spy: typeof add | typeof remove) =>
+        spy.mock.calls.filter(c => c[0] === type).map(c => c[1])
+      expect(listeners(add)).not.toEqual([])
+      expect(listeners(remove)).toEqual(listeners(add))
+    }
   })
 })

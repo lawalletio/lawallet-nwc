@@ -47,6 +47,7 @@ import { parseDestination } from '@/lib/client/nwc/parse-destination'
 import { requestLnurlInvoice } from '@/lib/client/lnurl-invoice'
 import { truncateNpub } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 interface ApiNtag {
   cid: string
@@ -904,11 +905,10 @@ function CopyBtn({ value }: { value: string }) {
       title="Copy"
       aria-label="Copy"
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value)
+        if (await copyText(value)) {
           setCopied(true)
           setTimeout(() => setCopied(false), 1500)
-        } catch {
+        } else {
           toast.error('Copy failed')
         }
       }}

@@ -160,8 +160,7 @@ describe('startImpersonation', () => {
     })
   })
 
-  // Correct: outside development nothing is sent at all (the module says it
-  // is a no-op there). Today the admin JWT is still POSTed to the dev route.
+  // Wrong in the source: the request is sent in every environment.
   it.fails('sends nothing outside development', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     seedAdminSession()

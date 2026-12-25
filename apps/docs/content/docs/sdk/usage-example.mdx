@@ -209,7 +209,9 @@ export function Wallet() {
 ```
 
 The invoice list needs no polling code: the provider's SSE stream emits
-`invoices:updated` and the hook refetches itself.
+`invoices:updated` and the hook refetches itself. On an instance that runs on
+several server instances an event can be missed; see
+[Real-time updates](/docs/architecture#real-time-updates).
 
 ## Without React
 

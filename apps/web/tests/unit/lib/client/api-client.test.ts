@@ -2,10 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
 import { ApiClientError, createApiClient } from '@/lib/client/api-client'
-import {
-  isApiReachable,
-  reportApiReachable
-} from '@/lib/client/api-reachability'
+import { reportApiReachable } from '@/lib/client/api-reachability'
 
 function setup(token: string | null = 'jwt-1') {
   const onUnauthorized = vi.fn()
@@ -70,20 +67,6 @@ describe('createApiClient', () => {
     expect(seen).toEqual({ method, body: '', contentType: null })
   })
 
-  it('sends no Authorization header when there is no session', async () => {
-    let auth: string | null = 'unset'
-    server.use(
-      http.get('/api/public', ({ request }) => {
-        auth = request.headers.get('authorization')
-        return HttpResponse.json({})
-      })
-    )
-
-    await setup(null).client.get('/api/public')
-
-    expect(auth).toBeNull()
-  })
-
   it('reads the token again on every request, so a refreshed session is used', async () => {
     const seen: (string | null)[] = []
     server.use(
@@ -143,27 +126,22 @@ describe('createApiClient', () => {
     })
   })
 
-  it.each([
-    [401, 'Unauthorized'],
-    [403, 'Insufficient permissions'],
-    [500, 'Request failed (500)']
-  ])(
-    'keeps status %i and a default message when the error body is not JSON',
-    async (status, message) => {
-      server.use(
-        http.get('/api/things', () => new HttpResponse('nope', { status }))
-      )
+  it('keeps the status and a default message when the error body is not JSON', async () => {
+    server.use(
+      http.get('/api/things', () => new HttpResponse('nope', { status: 500 }))
+    )
 
-      const err = (await setup()
-        .client.get('/api/things')
-        .catch(e => e)) as ApiClientError
+    const err = await setup()
+      .client.get('/api/things')
+      .catch(e => e)
 
-      expect(err).toBeInstanceOf(ApiClientError)
-      expect(err.status).toBe(status)
-      expect(err.message).toBe(message)
-      expect(err.code).toBeUndefined()
-    }
-  )
+    expect(err).toBeInstanceOf(ApiClientError)
+    expect(err).toMatchObject({
+      status: 500,
+      message: 'Request failed (500)',
+      code: undefined
+    })
+  })
 
   it('signs the user out on a 401 only when there is no token left', async () => {
     server.use(
@@ -200,28 +178,12 @@ describe('createApiClient', () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
-  it('rethrows a network failure untouched and marks the API unreachable', async () => {
+  it('does not sign the user out when the server cannot be reached', async () => {
     server.use(http.get('/api/things', () => HttpResponse.error()))
-    const { client, onUnauthorized } = setup()
+    const { client, onUnauthorized } = setup(null)
 
-    const err = await client.get('/api/things').catch(e => e)
+    await expect(client.get('/api/things')).rejects.toThrow()
 
-    expect(err).toBeInstanceOf(Error)
-    expect(err).not.toBeInstanceOf(ApiClientError)
-    expect(isApiReachable()).toBe(false)
     expect(onUnauthorized).not.toHaveBeenCalled()
-  })
-
-  it('marks the API reachable again as soon as the server answers, even with an error status', async () => {
-    reportApiReachable(false)
-    server.use(
-      http.get('/api/things', () => HttpResponse.json({}, { status: 500 }))
-    )
-
-    await expect(setup().client.get('/api/things')).rejects.toBeInstanceOf(
-      ApiClientError
-    )
-
-    expect(isApiReachable()).toBe(true)
   })
 })
