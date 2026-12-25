@@ -135,6 +135,75 @@ describe('ConnectionMapMobile', () => {
     expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
+  it('does not let a wallet be unbound while the wallets could not be read', async () => {
+    const account = {
+      ...ACCOUNT,
+      addresses: [{ ...ACCOUNT.addresses[0], remoteWalletName: 'Savings' }]
+    }
+    serveConnectionMap(account)
+    respondError('get', '/api/remote-wallets', 500, 'Something broke')
+    render(<ConnectionMapMobile />)
+
+    expect(
+      await screen.findByRole('button', { name: 'Savings' })
+    ).toBeDisabled()
+    expect(screen.getByText('Could not read your wallets')).toBeInTheDocument()
+
+    await userEvent.click(await tab(/Cards/))
+    expect(
+      await screen.findByRole('button', { name: 'Unknown wallet' })
+    ).toBeDisabled()
+    for (const chip of screen.getAllByRole('button', {
+      name: 'Primary wallet'
+    }))
+      expect(chip).toBeDisabled()
+
+    // The detail does not say it has none, either.
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open Everyday card details' })
+    )
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Unknown wallet')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+
+    serveConnectionMap(account)
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'Savings' })).toBeEnabled()
+    expect(screen.queryByText('Could not read your wallets')).toBeNull()
+  })
+
+  it('says when the forwarding destinations could not be read, and reads them again', async () => {
+    const account = {
+      ...ACCOUNT,
+      actions: [
+        {
+          walletId: 'w1',
+          enabled: true,
+          destinations: [{ address: 'x@y.example', allocationBps: 10000 }]
+        }
+      ]
+    }
+    serveConnectionMap(account)
+    respondError(
+      'get',
+      '/api/remote-wallets/forwarding-map',
+      500,
+      'Something broke'
+    )
+    render(<ConnectionMapMobile />)
+
+    expect(
+      await screen.findByText('Could not read your forwarding destinations')
+    ).toBeInTheDocument()
+
+    serveConnectionMap(account)
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await tab(/Destinations/)).toBeInTheDocument()
+    expect(
+      screen.queryByText('Could not read your forwarding destinations')
+    ).toBeNull()
+  })
+
   it('opens the address that is tapped, marked primary through its wallet', async () => {
     serveConnectionMap(ACCOUNT)
     render(<ConnectionMapMobile />)
