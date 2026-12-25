@@ -31,7 +31,7 @@ function read(): DestinationMap {
   if (cache) return cache
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    cache = raw ? (JSON.parse(raw) as DestinationMap) : {}
+    cache = (JSON.parse(raw ?? 'null') as DestinationMap | null) ?? {}
   } catch {
     cache = {}
   }
