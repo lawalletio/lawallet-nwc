@@ -118,10 +118,10 @@ describe('CreateCardDialog', () => {
   describe('creating', () => {
     it('creates the card under its canonical UID and opens its detail page', async () => {
       const created = respond('post', CARDS, { id: 'new-card' })
-      const { user, onSuccess, cardId, create } = await openDialog()
+      const { user, onSuccess, cardId } = await openDialog()
 
-      await user.type(cardId, ' 04abcdef ')
-      await user.click(create)
+      // Enter, not a click: leaving the field would rewrite the UID by itself.
+      await user.type(cardId, ' 04abcdef {Enter}')
 
       await waitFor(() =>
         expect(push).toHaveBeenCalledWith('/admin/cards/new-card')
