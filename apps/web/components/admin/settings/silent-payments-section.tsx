@@ -46,6 +46,10 @@ export function SilentPaymentsSection({ settings, saveSetting }: Props) {
   const available = (id: string) =>
     flags[availableFlag(id as (typeof DNS_INTEGRATION_IDS)[number])] === 'true'
 
+  // Without its provider a feature cannot be turned on, but it can always be
+  // turned off.
+  const canPublish = !!provider && available(provider)
+
   async function changeProvider(next: string) {
     const prev = provider
     setProvider(next)
@@ -110,7 +114,7 @@ export function SilentPaymentsSection({ settings, saveSetting }: Props) {
           id="sp-enabled"
           checked={enabled}
           onCheckedChange={setEnabled}
-          disabled={!provider || !available(provider)}
+          disabled={!enabled && !canPublish}
           save={next =>
             saveSetting({ [SP_ENABLED_KEY]: next ? 'true' : 'false' })
           }
@@ -125,7 +129,7 @@ export function SilentPaymentsSection({ settings, saveSetting }: Props) {
           id="bolt12-enabled"
           checked={bolt12}
           onCheckedChange={setBolt12}
-          disabled={!provider || !available(provider)}
+          disabled={!bolt12 && !canPublish}
           save={next =>
             saveSetting({ [BOLT12_ENABLED_KEY]: next ? 'true' : 'false' })
           }
