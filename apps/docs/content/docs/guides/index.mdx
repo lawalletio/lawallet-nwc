@@ -3,11 +3,21 @@ title: Guides
 description: SDK, authentication, and testing guides for LaWallet NWC.
 ---
 
-## Guides
+## For operators
+
+Running an instance: what each feature needs, where it lives in the admin and wallet UI, and what the server refuses.
+
+- [Backup and restore](/docs/guides/backup-and-restore) — Export an instance to one archive and restore it, merging or replacing
+- [Email login](/docs/guides/email-login) — Magic-link sign-in through SMTP, AWS SES or Resend
+- [Passkeys](/docs/guides/passkeys) — Sign-in with a device passkey that derives the member's Nostr key
+- [Multi-pubkey accounts](/docs/guides/multi-pubkey-accounts) — Link several Nostr keys to one account, or merge two accounts
+- [Card activation](/docs/guides/card-activation) — Hand a card to a member with a one-time activation QR
+
+## For developers
 
 Practical guides covering development, authentication, and quality assurance.
 
-- [Client SDK & React Hooks](/docs/guides/sdk) — Roadmap notes for the planned SDK and hooks packages
+- [Client SDK & React Hooks](/docs/guides/sdk) — `@lawallet/sdk` and its React hooks, with links to the SDK section
 - [JWT Authentication](/docs/guides/jwt-authentication) — Current NIP-98 to JWT flow and server-side helpers
 - [MCP Server](/docs/guides/mcp) — Connect Claude, ChatGPT, Cursor or Claude Code to an instance
 - [Testing Strategy](/docs/guides/testing) — Current Vitest/MSW/RTL setup, plus planned E2E work

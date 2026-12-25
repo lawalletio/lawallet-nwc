@@ -21,8 +21,10 @@ import { getConfig } from '@/lib/config'
  * Master secret: `KEY_VAULT_SECRET`, or — when that is unset — `JWT_SECRET`
  * under its own HKDF info (domain-separated from JWT signing). New envelopes
  * use the first available; decryption tries both, so adding
- * `KEY_VAULT_SECRET` later never strands existing keys. Losing (or, without
- * `KEY_VAULT_SECRET`, rotating `JWT_SECRET`) makes custodied keys
+ * `KEY_VAULT_SECRET` later never strands existing keys. A key sealed under
+ * `JWT_SECRET` stays that way until it is next opened through
+ * `openManagedKey` (`managed-key.ts`), which re-seals it; until then rotating
+ * `JWT_SECRET` loses it. Losing the secret a key is sealed under makes it
  * unrecoverable — never delete ciphertext on a decrypt failure.
  *
  * Not `NWC_VAULT_SECRET`: the listener holds that one and must never be able
@@ -106,6 +108,17 @@ export function encryptNsec(privkeyHex: string, userId: string): Buffer {
  *   does not authenticate it (wrong secret, tampering, or userId mismatch).
  */
 export function decryptNsec(envelope: Uint8Array, userId: string): string {
+  return openNsec(envelope, userId).secretHex
+}
+
+/**
+ * {@link decryptNsec}, also saying whether only the `JWT_SECRET` fallback
+ * opened the envelope although `KEY_VAULT_SECRET` is set.
+ */
+export function openNsec(
+  envelope: Uint8Array,
+  userId: string
+): { secretHex: string; viaFallback: boolean } {
   const secrets = vaultSecrets()
   if (secrets.length === 0) {
     throw new Error('KEY_VAULT_SECRET (or JWT_SECRET) is not configured')
@@ -134,10 +147,15 @@ export function decryptNsec(envelope: Uint8Array, userId: string): string {
       )
       decipher.setAAD(Buffer.from(userId, 'utf8'))
       decipher.setAuthTag(tag)
-      return Buffer.concat([
+      const secretHex = Buffer.concat([
         decipher.update(ciphertext),
         decipher.final()
       ]).toString('hex')
+      return {
+        secretHex,
+        viaFallback:
+          secret.info === HKDF_INFO_JWT_FALLBACK && secrets.length > 1
+      }
     } catch {
       // next secret
     }

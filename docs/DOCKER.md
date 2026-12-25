@@ -15,50 +15,18 @@ etc.) from the same tag.
 
 ## Run a published image
 
-The fastest path — no build, no clone. `docker-compose.hub.yml` is
-self-contained (published image + Postgres only), so grab that one file and
-start:
+Running the image (Compose file, generated environment, single container,
+reverse proxy, verification) is documented for operators in one place:
 
-```bash
-curl -O https://raw.githubusercontent.com/lawalletio/lawallet-nwc/main/docker-compose.hub.yml
-curl -O https://raw.githubusercontent.com/lawalletio/lawallet-nwc/main/scripts/generate-deployment-env.sh
-chmod +x generate-deployment-env.sh
-./generate-deployment-env.sh --mode compose --output .env
-docker compose -f docker-compose.hub.yml up -d
-```
+- Published: <https://docs.lawallet.io/docs/deploy/docker>
+- Source: [`apps/docs/content/docs/deploy/docker.mdx`](../apps/docs/content/docs/deploy/docker.mdx)
 
-The generator creates independent secrets for Postgres, JWT, both vaults, and
-both listener authentication directions; enables the listener profile; sets
-mode `600`; and refuses to overwrite existing output. Persist the file in an
-encrypted backup. The full reference is in
-[`apps/docs/content/docs/deploy/environment.mdx`](../apps/docs/content/docs/deploy/environment.mdx).
-
-Override `LAWALLET_TAG`, `PORT`, or the generated values through `.env`. Note:
-the repo's default
-`docker-compose.yml` _builds from source_ instead — use `docker-compose.hub.yml`
-to run the prebuilt image.
-
-Or run the container directly against your own Postgres:
-
-```bash
-docker run -d --name lawallet-web -p 2288:2288 \
-  -e DATABASE_URL="postgresql://user:pass@host:5432/lawallet" \
-  -e JWT_SECRET="$(openssl rand -hex 32)" \
-  -e NWC_VAULT_SECRET="$(openssl rand -hex 32)" \
-  masize/lawallet-nwc:latest
-```
-
-RemoteWallet NWC URIs and proxy credentials are encrypted with
-`NWC_VAULT_SECRET`. The NIP-57 receipt signer is an `nsec` entered through
-Admin Settings and is never configured directly in the container environment.
-
-The container runs `prisma migrate deploy` on startup, then `node server.js`,
-listening on `0.0.0.0:2288`.
+The rest of this document is for maintainers who publish the image.
 
 ## Publish a new multi-arch image
 
 This is the release process for pushing `linux/amd64` + `linux/arm64` to Docker
-Hub. It's also automated in CI — see [Automated publishing](#automated-publishing).
+Hub by hand. Releases do this in CI — see [Automated publishing](#automated-publishing).
 
 ### Prerequisites
 
@@ -135,8 +103,8 @@ the default ~8 GB Docker Desktop VM gets OOM-killed
 (`ResourceExhausted: cannot allocate memory`) during `pnpm install`.
 
 Either raise the Docker VM memory (Docker Desktop → Settings → Resources, ≥ 12 GB),
-or build each architecture **sequentially** and assemble the manifest afterward —
-this is also exactly how the CI matrix does it:
+or build each architecture **sequentially** and assemble the manifest afterward.
+CI does the same, with one native runner per architecture:
 
 ```bash
 VERSION=$(node -p "require('./package.json').version")
@@ -172,20 +140,34 @@ You should see two entries under `Manifests:` —
 
 ## Automated publishing
 
-`.github/workflows/docker-publish.yml` runs the exact build above on GitHub
-Actions (native multi-arch via `docker/setup-qemu-action` +
-`docker/setup-buildx-action`). It triggers on:
+`.github/workflows/docker-publish.yml` builds and pushes two images,
+`masize/lawallet-nwc` (web) and `masize/lawallet-nwc-listener`, for
+`linux/amd64` and `linux/arm64`. Each image and architecture builds on its own
+native runner and pushes by digest; a `merge` job then combines the digests
+into one multi-arch manifest per image. No QEMU emulation is involved.
 
-- **a published GitHub Release** — tags the image with the release version and
-  `latest`; and
-- **manual dispatch** (`workflow_dispatch`) — for ad-hoc rebuilds.
+It runs when:
 
-It requires two repository secrets:
+- **the Release workflow calls it** (`workflow_call` from
+  `.github/workflows/release.yml`), right after the GitHub Release is cut. This
+  is the normal path: a release created by a workflow with the default
+  `GITHUB_TOKEN` does not fire the `release: published` event;
+- **a GitHub Release is published by hand** in the UI;
+- **it is dispatched manually** (`workflow_dispatch`), for ad-hoc rebuilds.
 
-| Secret               | Value                                                                                     |
-| -------------------- | ----------------------------------------------------------------------------------------- |
-| `DOCKERHUB_USERNAME` | Docker Hub account (`masize`)                                                             |
-| `DOCKERHUB_TOKEN`    | A Docker Hub **access token** (Account → Security → New Access Token), _not_ the password |
+It never runs on a pull request or a push.
 
-Without those secrets the login step fails fast; normal PR/push CI is
+After the images are published, two further jobs ask the Umbrel and Start9
+package repositories to update.
+
+Repository secrets it reads:
+
+| Secret                            | Value                                                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `DOCKERHUB_USERNAME`              | Docker Hub account (`masize`)                                                             |
+| `DOCKERHUB_TOKEN`                 | A Docker Hub **access token** (Account → Security → New Access Token), _not_ the password |
+| `UMBREL_APP_STORE_DISPATCH_TOKEN` | Token allowed to send a `repository_dispatch` to the Umbrel package repository            |
+| `START9_APP_STORE_DISPATCH_TOKEN` | Token allowed to send a `repository_dispatch` to the Start9 package repository            |
+
+Without the Docker Hub secrets the login step fails; normal PR and push CI is
 unaffected because this workflow never runs on those events.

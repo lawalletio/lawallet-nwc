@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError, ValidationError } from '@/types/server/errors'
 import { idParam } from '@/lib/validation/schemas'
@@ -42,14 +41,12 @@ export const revalidate = 0
  */
 export const GET = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    const auth = await authenticate(request)
-    const user = await resolveAccountByPubkey(auth.pubkey)
-    if (!user) throw new NotFoundError('User not found')
+    const userId = await requireUserId(request)
 
     const { id } = validateParams(await params, idParam)
 
     const wallet = await prisma.remoteWallet.findUnique({ where: { id } })
-    if (!wallet || wallet.userId !== user.id || wallet.status === 'REVOKED') {
+    if (!wallet || wallet.userId !== userId || wallet.status === 'REVOKED') {
       throw new NotFoundError('Wallet not found')
     }
 

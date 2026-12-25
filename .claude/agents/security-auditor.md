@@ -12,7 +12,7 @@ Audit surface and the invariants to check:
 
 - `lib/auth/unified-auth.ts` — both auth methods resolve to the same role
   semantics; no route accepts unauthenticated input it shouldn't.
-- `lib/jwt.ts` + `lib/jwt-auth.ts` — issuer `lawallet-nwc`, audience
+- `lib/jwt.ts` — issuer `lawallet-nwc`, audience
   `lawallet-users`, expiry enforced, role/permissions claims required.
 - `lib/nip98.ts` — event kind/created_at/url/method validation, payload hash.
 - `lib/auth/permissions.ts` + role hierarchy USER < VIEWER < OPERATOR < ADMIN

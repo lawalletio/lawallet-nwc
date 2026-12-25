@@ -70,7 +70,7 @@ export const POST = withErrorHandling(async (request: Request) => {
   }
 
   logger.info('Fetching full card catalog from veintiuno.lat')
-  const res = await fetch(CARDS_URL)
+  const res = await fetch(CARDS_URL, { signal: AbortSignal.timeout(10_000) })
   if (!res.ok) {
     logger.error(
       { status: res.status },

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiClientError } from '@/lib/client/api-client'
+import { toast } from 'sonner'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
@@ -49,10 +50,16 @@ beforeEach(() => {
   // Username availability check.
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockResolvedValue({ ok: true, json: async () => ({ available: true }) })
+    vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ available: true }) })
   )
   createAddressMock.mockRejectedValue(
-    new ApiClientError(402, 'Registration requires payment.', 'PAYMENT_REQUIRED')
+    new ApiClientError(
+      402,
+      'Registration requires payment.',
+      'PAYMENT_REQUIRED'
+    )
   )
 })
 
@@ -98,7 +105,7 @@ describe('ClaimAddressScreen — paid registration', () => {
     postMock.mockRejectedValueOnce(
       new ApiClientError(
         503,
-        'Lightning address callback failed (This operation was aborted)',
+        'Lightning address callback is not reachable',
         'SERVICE_UNAVAILABLE'
       )
     )
@@ -107,9 +114,11 @@ describe('ClaimAddressScreen — paid registration', () => {
     await submitUsername()
 
     expect(
-      await screen.findByRole('heading', { name: /payment couldn’t be started/i })
+      await screen.findByRole('heading', {
+        name: /payment couldn’t be started/i
+      })
     ).toBeTruthy()
-    expect(screen.getByText(/This operation was aborted/)).toBeTruthy()
+    expect(screen.getByText(/callback is not reachable/)).toBeTruthy()
 
     // Retrying re-mints without making the user re-pick a username.
     postMock.mockResolvedValueOnce(INVOICE)
@@ -120,5 +129,25 @@ describe('ClaimAddressScreen — paid registration', () => {
     ).toBeTruthy()
 
     unmount() // see above — stop the poller before globals are restored
+  })
+
+  it('says so when the invoice could not be copied', async () => {
+    postMock.mockResolvedValue(INVOICE)
+    const toastError = vi.spyOn(toast, 'error')
+    const { unmount } = render(<ClaimAddressScreen />)
+    await submitUsername()
+    const copy = await screen.findByRole('button', { name: 'Copy invoice' })
+
+    // After the typing above: `userEvent` installs its own clipboard.
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      configurable: true
+    })
+    fireEvent.click(copy)
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('Copy failed'))
+    expect(screen.getByRole('button', { name: 'Copy invoice' })).toBeTruthy()
+
+    unmount()
   })
 })

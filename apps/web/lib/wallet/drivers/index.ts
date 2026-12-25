@@ -36,6 +36,7 @@ export {
 } from './registry'
 export {
   getInFlightDirectPayment,
+  lookupDirectNwcPayment,
   nwcDriver,
   reconcileDirectNwcPayment
 } from './nwc-driver'

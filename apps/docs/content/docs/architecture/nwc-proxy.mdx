@@ -1,68 +1,64 @@
 ---
-title: 'Courtesy NWC via lncurl'
-description: 'Courtesy-wallet provisioning via lncurl.'
+title: 'Courtesy wallets via LNCurl'
+description: 'How an instance gives a member a ready-made NWC wallet, and what happens when that wallet dies.'
 ---
 
-## Overview
+A member needs an NWC wallet before their Lightning address can receive. An
+instance can mint one for them from an [LNCurl](https://github.com/rolznz/lncurl)
+server: one HTTP `POST` returns a Nostr Wallet Connect connection string, which
+the instance stores as a `RemoteWallet` like any wallet the member connects
+themselves.
 
-Courtesy NWC wallets are provisioned via [lncurl](https://github.com/rolznz/lncurl) ([lncurl.lol](https://lncurl.lol)). Today, the repo stores NWC URIs on `RemoteWallet` records and can optionally mint a courtesy wallet during user creation.
+<Callout type="warn">
+  LNCurl wallets are custodial and disposable. The provider destroys a wallet
+  whose balance runs out. They are for getting started and for small amounts,
+  not for storing funds.
+</Callout>
 
-## Planned Goal
+There is no separate proxy service. The code is part of the web app:
+`apps/web/lib/lncurl.ts` (the HTTP call) and
+`apps/web/lib/wallet/lncurl-wallet.ts` (creation, replacement).
 
-Courtesy NWC connections would be provisioned via [**lncurl**](https://github.com/rolznz/lncurl) ([lncurl.lol](https://lncurl.lol)). A single HTTP call would create a wallet and return a Nostr Wallet Connect connection string.
+## Settings
 
----
+**Admin → Settings → Wallet → LNCurl wallets.** The three switches are off by default.
 
-## Why This Page Exists
+| Setting                          | Key                    | Effect                                                                                                    |
+| -------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| Enable LNCurl                    | `lncurl_enabled`       | Shows "Create an LNCurl wallet" when a member connects a wallet. Turning it off also clears the two below |
+| Server                           | `lncurl_server_url`    | The LNCurl server to mint from. Default `https://lncurl.lol/`                                             |
+| Autocreate wallet on new account | `lncurl_auto_create`   | Every new account gets an LNCurl wallet at signup. If the mint fails, the signup fails                    |
+| Recreate when a wallet dies      | `lncurl_auto_recreate` | A destroyed LNCurl wallet is replaced on the next incoming payment, or when its member next opens the app |
 
-The roadmap uses this page to document the intended courtesy-wallet architecture so it can be implemented later without losing the target design.
+## When a wallet is created
 
----
+- **On request**: `POST /api/remote-wallets/lncurl`, behind `lncurl_enabled`.
+- **At signup**, when `lncurl_auto_create` is on.
+- **On an incoming payment**, when LNCurl is enabled and at least one of the
+  two automatic settings is on: if a Lightning address is set to receive on a
+  wallet and has none, the LNURL-pay callback mints one first. If its LNCurl
+  wallet is dead, the callback replaces it only when "Recreate when a wallet
+  dies" is on. The metadata request alone never mints a wallet. Addresses that
+  redirect to another address are left alone, and so is a wallet from any
+  other provider. A disabled address is left alone too, unless it is disabled
+  only because its courtesy wallet died (see below).
+- **When the member opens the app**: a dead LNCurl wallet is replaced then as
+  well, under the same "Recreate when a wallet dies" setting.
 
-## Planned Flow
+## When a wallet dies
 
-1. User requests a courtesy NWC wallet from the platform
-2. Platform calls `POST https://lncurl.lol` to provision a new wallet
-3. lncurl returns an NWC connection string
-4. Connection string is linked to the user's lightning address
-5. User can later replace the courtesy NWC with their own wallet
+The [NWC listener](/docs/architecture/nwc-listener) notices an LNCurl wallet
+that stops answering while its relays are up and reports it. The web app marks
+the wallet `DEAD` and unlinks the primary address it served, which leaves
+that address disabled. With `lncurl_auto_recreate` on, and no other active
+wallet on the account, a replacement is minted and the address linked to it
+on the next incoming payment or the next time the member opens the app,
+whichever comes first.
 
----
+A wallet whose last known balance, plus what it received since, is above 5
+sats is never archived or replaced automatically.
 
-## Current Alternative
+## Moving on
 
-Courtesy wallets are provisioned via LNCurl during `GET /api/users/me` when `lncurl_auto_create` is enabled in settings. There is no Alby Hub sub-account client.
-
----
-
-## Planned Integration Sketch
-
-```bash
-curl -X POST https://lncurl.lol
-```
-
-```json
-{
-  "connectionString": "nostr+walletconnect://...",
-  "balance": 0
-}
-```
-
-The future `lawallet-web` integration would look roughly like this:
-
-```typescript
-const response = await fetch('https://lncurl.lol', { method: 'POST' })
-const { connectionString } = await response.json()
-
-// Planned future step
-await linkNWCConnection(userId, connectionString)
-```
-
----
-
-## Planned Configuration
-
-| Variable               | Description                 | Default              |
-| ---------------------- | --------------------------- | -------------------- |
-| `LNCURL_URL`           | Planned lncurl instance URL | `https://lncurl.lol` |
-| `COURTESY_NWC_ENABLED` | Planned feature flag        | `true`               |
+A member can connect their own NWC wallet at any time and point their
+Lightning address at it. See [User onboarding](/docs/deploy/onboarding).

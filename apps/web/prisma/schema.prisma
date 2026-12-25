@@ -676,8 +676,12 @@ model RemoteWalletReceiveAction {
   enabled           Boolean                             @default(false)
   enabledAt         DateTime?
   pausedAt          DateTime?
-  /// Cursor for the missed-payment capture sweep. Null until the first sweep.
+  /// When a missed-payment capture sweep last took this wallet: its throttle,
+  /// its lease and its place in the queue. Null until the first sweep.
   lastSweepAt       DateTime?
+  /// Where the next sweep reads from: every payment before it was looked at.
+  /// Null on rows last swept before this column existed; use lastSweepAt then.
+  sweptThroughAt    DateTime?
   leaseOwner        String?
   leaseExpiresAt    DateTime?
   currentRevisionId String?                             @unique
@@ -995,6 +999,8 @@ model CardPaymentAttempt {
   @@unique([walletId, paymentHash])
   @@index([cardId, createdAt])
   @@index([status, updatedAt])
+  /// Invoice lookup by hash alone (the unique above leads with walletId).
+  @@index([paymentHash])
 }
 
 model Settings {
@@ -1061,6 +1067,8 @@ model Invoice {
   @@index([remoteWalletId])
   @@index([status, zapReceiptNextRetryAt])
   @@index([status, settlementNextPollAt])
+  /// The hourly sweeps: expire stale PENDING rows, delete old EXPIRED ones.
+  @@index([status, expiresAt])
 }
 
 /// Singleton operator configuration for the deferred LUD-16 proxy. Secrets
@@ -1385,6 +1393,8 @@ model VoucherTransfer {
   idempotencyKey String
   /// The voucher row created once the swap completed.
   voucherId      String?
+  /// When the latest swap attempt started. Another recipient may take over an
+  /// incomplete row only once that attempt can no longer land.
   createdAt      DateTime  @default(now())
   completedAt    DateTime?
 
@@ -1656,7 +1666,6 @@ model WithdrawLink {
   attempts        WithdrawLinkAttempt[]
 
   @@index([userId, createdAt])
-  @@index([walletId, paymentHash])
 }
 
 /// Every payment hash a withdraw-link claim ever dispatched, kept forever. A

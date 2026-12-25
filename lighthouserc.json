@@ -18,7 +18,10 @@
             "largest-contentful-paint": ["warn", { "maxNumericValue": 2500 }],
             "cumulative-layout-shift": ["warn", { "maxNumericValue": 0.1 }],
             "total-blocking-time": ["warn", { "maxNumericValue": 200 }],
-            "resource-summary:script:size": ["warn", { "maxNumericValue": 480000 }]
+            "resource-summary:script:size": [
+              "warn",
+              { "maxNumericValue": 480000 }
+            ]
           }
         },
         {
@@ -31,7 +34,10 @@
             "largest-contentful-paint": ["warn", { "maxNumericValue": 6500 }],
             "cumulative-layout-shift": ["warn", { "maxNumericValue": 0.1 }],
             "total-blocking-time": ["warn", { "maxNumericValue": 300 }],
-            "resource-summary:script:size": ["warn", { "maxNumericValue": 650000 }]
+            "resource-summary:script:size": [
+              "warn",
+              { "maxNumericValue": 650000 }
+            ]
           }
         },
         {
@@ -43,7 +49,10 @@
             "categories:seo": ["warn", { "minScore": 0.9 }],
             "cumulative-layout-shift": ["warn", { "maxNumericValue": 0.2 }],
             "total-blocking-time": ["warn", { "maxNumericValue": 2000 }],
-            "resource-summary:script:size": ["warn", { "maxNumericValue": 1800000 }]
+            "resource-summary:script:size": [
+              "warn",
+              { "maxNumericValue": 1800000 }
+            ]
           }
         }
       ]

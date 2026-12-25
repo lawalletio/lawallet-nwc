@@ -481,10 +481,7 @@ export async function refreshAccessToken(params: {
   const refreshTokenHash = hashCredential(params.refresh_token)
   const grant = await prisma.oAuthGrant.findFirst({
     where: {
-      OR: [
-        { refreshTokenHash },
-        { previousRefreshTokenHash: refreshTokenHash }
-      ]
+      OR: [{ refreshTokenHash }, { previousRefreshTokenHash: refreshTokenHash }]
     },
     select: REFRESH_SELECT
   })

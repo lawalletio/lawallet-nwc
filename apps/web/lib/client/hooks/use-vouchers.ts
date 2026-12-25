@@ -144,13 +144,14 @@ export function useVoucherMutations() {
       id: string,
       input: { address: string; comment?: string }
     ) => {
-      const result = await send.mutate(
-        'post',
-        `${LIST_PATH}/${encodeURIComponent(id)}/send`,
-        input
-      )
-      invalidateApiPath(LIST_PATH)
-      return result
+      const path = `${LIST_PATH}/${encodeURIComponent(id)}`
+      try {
+        return await send.mutate('post', `${path}/send`, input)
+      } finally {
+        // On failure too: the voucher may be on hold, or already gone.
+        invalidateApiPath(LIST_PATH)
+        invalidateApiPath(path)
+      }
     },
 
     deleteVoucher: async (id: string) => {

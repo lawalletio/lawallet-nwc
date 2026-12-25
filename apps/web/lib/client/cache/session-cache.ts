@@ -10,6 +10,9 @@ import { clearSwapRecipients } from '@/lib/client/swap-recipients-store'
 import { clearCurrencyPreferences } from '@/lib/client/currencies-store'
 import { clearNostrProfileCache } from '@/lib/client/cache/nostr-profile-cache'
 import { clearAllAvatars } from '@/lib/client/cache/avatar-cache'
+import { clearPaymentDestinations } from '@/lib/client/payment-destinations'
+import { clearActivityDetailStore } from '@/lib/client/activity-detail-store'
+import { resetAllFlows } from '@/lib/client/wallet-flow-store'
 
 // API reads only. The page cache holds the precached app shell, which is not
 // account data; the service worker prunes its other entries on logout.
@@ -81,8 +84,15 @@ function notifyServiceWorker(): void {
  * Clears every account-scoped browser cache. Synchronous stores are wiped
  * before this returns; asynchronous IndexedDB/CacheStorage cleanup continues
  * through the returned promise.
+ *
+ * `keepPaymentDestinations` is for a session that expired with its credentials
+ * kept: who the account paid is stored nowhere else, and the same account is
+ * expected back. A different account signing in drops them (see
+ * `claimPaymentDestinations`).
  */
-export function clearSessionCaches(): Promise<void> {
+export function clearSessionCaches(
+  options: { keepPaymentDestinations?: boolean } = {}
+): Promise<void> {
   clearApiCache()
   clearAllBalances()
   clearAllSeenNotifications()
@@ -92,6 +102,9 @@ export function clearSessionCaches(): Promise<void> {
   clearCurrencyPreferences()
   clearNostrProfileCache()
   clearAllAvatars()
+  if (!options.keepPaymentDestinations) clearPaymentDestinations()
+  clearActivityDetailStore()
+  resetAllFlows()
   removeSessionStorageData()
   notifyServiceWorker()
 
