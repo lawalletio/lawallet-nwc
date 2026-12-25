@@ -31,6 +31,10 @@ import {
 const NWC = 'nostr+walletconnect://payer'
 const timeout = () => new Nip47ReplyTimeoutError('reply timeout: x', 'INTERNAL')
 const refusal = (code: string) => new Nip47WalletError(`wallet: ${code}`, code)
+const failedRecently = (
+  message = 'this payment failed recently, please try again in a few seconds',
+  code = 'INTERNAL'
+) => new Nip47WalletError(message, code)
 const UNCONFIRMED = { name: 'PaymentUnconfirmedError' }
 const ALREADY_PAID = { name: 'InvoicePaidError' }
 
@@ -282,26 +286,46 @@ describe('payInvoice', () => {
     wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
     await expect(pay()).rejects.toBe(error)
 
-    const tooSoon = new Nip47WalletError(
-      'this payment failed recently, please try again in a few seconds',
-      'INTERNAL'
-    )
+    const tooSoon = failedRecently()
     wallet.payInvoice.mockRejectedValueOnce(tooSoon)
     await expect(pay()).rejects.toBe(tooSoon)
     expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
     expect(wallet.lookupInvoice).toHaveBeenCalledOnce()
     expect(unresolvedPayments('')).toEqual([])
-
-    // It speaks of the repeat only: what was open before stays open.
-    stored()
-    wallet.payInvoice.mockRejectedValueOnce(tooSoon)
-    await expect(send(true, invoice)).rejects.toBe(tooSoon)
-    expect(unresolvedPayments('ana')).toMatchObject([{ attempts: ['1'] }])
-
-    // Any other error leaves room for a payment that was made.
-    wallet.payInvoice.mockRejectedValueOnce(error)
-    await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
   })
+
+  it.each([
+    ['other words', failedRecently('this payment failed recently')],
+    ['another code', failedRecently(undefined, 'OTHER')]
+  ])('leaves a repeat open that was refused with %s', async (_, refused) => {
+    stored({ account: '', walletId: null, attempts: [], failures: [1] })
+    wallet.payInvoice.mockRejectedValue(refused)
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
+    await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
+    expect(unresolvedPayments('')).toHaveLength(1)
+  })
+
+  it.each([
+    ['the same wallet', 'w1'],
+    ['another wallet', 'w2']
+  ])(
+    'ends only the attempt refused as too soon, not one that %s has in flight',
+    async (_, walletId) => {
+      stored({ walletId, to: destinationDigest('bob@example.com') })
+      // One more goes out from another tab while the wallet answers this one.
+      wallet.payInvoice.mockImplementationOnce(async () => {
+        const open = unresolvedPayments('ana').find(p =>
+          p.attempts.includes('1')
+        )!
+        saveUnresolvedPayment({ ...open, attempts: [...open.attempts, 'tab'] })
+        throw failedRecently()
+      })
+      await expect(send(true, invoice)).rejects.toMatchObject(UNCONFIRMED)
+      expect(unresolvedPayments('ana')).toMatchObject([
+        { walletId, attempts: ['1', 'tab'] }
+      ])
+    }
+  )
 
   it('does not take the failure of a refused repeat for an attempt in flight', async () => {
     // The wallet called the first one failed, and still has it in flight.

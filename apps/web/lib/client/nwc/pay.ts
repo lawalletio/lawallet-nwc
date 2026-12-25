@@ -32,9 +32,13 @@ export interface PayResult {
 
 /**
  * Alby Hub refuses an invoice for ten seconds after a failure of it, before it
- * makes a payment, and has no code for it.
+ * makes a payment, and only says so in words: `SendPaymentSync` in its
+ * transactions/transactions_service.go, since v1.24.11. With any other words
+ * the attempt stays open until a lookup settles it.
  */
-const TOO_SOON = /^this payment failed recently\b/i
+const isTooSoon = ({ code, message }: { code: string; message: string }) =>
+  code === 'INTERNAL' &&
+  message === 'this payment failed recently, please try again in a few seconds'
 
 /** An invoice that was paid by a payment whose receipt is not at hand. */
 const PAID_BEFORE: PayResult = { preimage: '', feesPaidSats: 0 }
@@ -486,6 +490,7 @@ async function sendPayment(
     }
   } catch (error) {
     const rejected = error instanceof Nip47WalletError
+    const tooSoon = rejected && isTooSoon(error)
     if (
       // Raised before the request left: no relay, no common encryption, or not
       // about the request at all.
@@ -493,10 +498,13 @@ async function sendPayment(
       error instanceof Nip47NetworkError ||
       error instanceof Nip47UnsupportedEncryptionError ||
       // Refused by the wallet before it sent anything.
-      (rejected &&
-        (isPreFlightCode(error.code) || TOO_SOON.test(error.message)))
+      (rejected && isPreFlightCode(error.code)) ||
+      tooSoon
     ) {
       withdrawAttempt(payment, attempt)
+      // It calls the invoice failed, and another attempt may still pay it.
+      if (tooSoon && unresolvedPayments(payment.account).some(p => p.id === id))
+        throw new PaymentUnconfirmedError(id, { cause: error })
       throw error
     }
     const current = rejected && readPayment(payment)
