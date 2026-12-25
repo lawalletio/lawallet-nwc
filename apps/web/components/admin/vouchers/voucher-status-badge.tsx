@@ -33,6 +33,23 @@ export function isSpent(status: VoucherStatus): boolean {
 }
 
 /**
+ * Whether asking the coupon service can still change this voucher.
+ *
+ * Includes a send in flight: the refresh is what settles it when the
+ * recipient's answer never came.
+ */
+export function canRefresh(status: VoucherStatus): boolean {
+  return status === 'MINTED' || status === 'TRANSFER_PENDING'
+}
+
+/** What to say when the server skipped the check. */
+export function uncheckedMessage(status: VoucherStatus): string {
+  return status === 'TRANSFER_PENDING'
+    ? 'Still being sent. Check again in a minute.'
+    : 'Already up to date'
+}
+
+/**
  * Whether this voucher can still be handed to someone.
  *
  * Stricter than `!isSpent`: a send already in flight must not start a second

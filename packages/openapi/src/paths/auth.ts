@@ -100,39 +100,3 @@ registry.registerPath({
     500: responses.internalError
   }
 })
-
-registry.registerPath({
-  ...withRole('USER'),
-  method: 'get',
-  path: '/api/jwt/protected',
-  tags: [TAG],
-  summary: 'Demo route guarded by the unified auth chain.',
-  operationId: 'auth.protected.get',
-  security: protectedSecurity,
-  responses: {
-    200: inlineJsonResponse(
-      'Caller is authenticated.',
-      z.object({ ok: z.literal(true), pubkey: z.string().optional() })
-    ),
-    401: responses.unauthenticated,
-    500: responses.internalError
-  }
-})
-
-registry.registerPath({
-  ...withRole('USER'),
-  method: 'post',
-  path: '/api/jwt/protected',
-  tags: [TAG],
-  summary: 'Demo POST guarded by the unified auth chain.',
-  operationId: 'auth.protected.post',
-  security: protectedSecurity,
-  responses: {
-    200: inlineJsonResponse(
-      'Caller is authenticated.',
-      z.object({ ok: z.literal(true) })
-    ),
-    401: responses.unauthenticated,
-    500: responses.internalError
-  }
-})

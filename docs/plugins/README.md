@@ -1,15 +1,13 @@
 # LaWallet Plugins
 
-> ⚠️ **PROPOSAL - NOT IMPLEMENTED**
+> **Proposals: not implemented.** The documents in this directory specify
+> features (Events, Badges, Commerce) built as _external_ services that
+> interoperate over Nostr events and Lightning payments. None of them exists in
+> LaWallet NWC.
 >
-> This documentation describes a **proposed plugin architecture** for LaWallet. These features are **not yet implemented** and are **not included in the current roadmap**. This is a community suggestion that may be developed as a contribution in the future.
->
-> **Looking to extend LaWallet today?** The implemented in-codebase extension
-> seam is the wallet driver registry — see
-> [docs/FORKING.md](../FORKING.md) and the
-> [add-a-driver guide](../../apps/docs/content/docs/guides/add-a-driver.mdx).
-> The documents below describe a longer-term model of _external_ services
-> interoperating via Nostr events and Lightning payments.
+> The plugin system that is implemented is the in-codebase one under
+> `apps/web/plugins/`: see [PLUGINS.md](../PLUGINS.md). To add a wallet
+> backend instead, see [FORKING.md](../FORKING.md).
 
 ---
 
@@ -83,9 +81,9 @@ Payment via Lightning with discount applied
 These plugins are proposed as community contributions. If you're interested in implementing any of these features:
 
 1. Review the individual plugin documentation
-2. Open a discussion on the LaWallet repository
-3. Submit a proposal with technical specifications
-4. Implement and submit a pull request
+2. Cut a branch from `main` and open a draft pull request that describes the
+   approach (see [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-request-process))
+3. Implement it in that pull request
 
 ---
 

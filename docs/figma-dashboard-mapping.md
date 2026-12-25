@@ -16,27 +16,27 @@
 
 ### Desktop Screens (1440x1024)
 
-| #   | Screen                      | Figma Node   | Route                                  | Components Used                                                                                                                            | Data Hooks                                                                            |
-| --- | --------------------------- | ------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| 1   | Home                        | `3233:18549` | `/admin`                               | Sidebar, Topbar, StatCard x3, Table x2, Badge                                                                                              | `useAddressCounts`, `useRecentOnboarding`, `useRecentTransactions`, `useSystemStatus` |
-| 2   | Users                       | `3233:18708` | `/admin/users`                         | Sidebar, Topbar, StatCard x4, Input (search), Table, Pagination, Badge, DropdownMenu                                                       | `useUsers`, `useUserCounts`                                                           |
-| 3   | Users / Invite Modal        | `3233:18798` | Dialog on `/admin/users`               | Dialog, Input, Button                                                                                                                      | `useInviteUser` (placeholder)                                                         |
-| 4   | Users / Invite Success      | `3233:18912` | Dialog on `/admin/users`               | Dialog, Button                                                                                                                             | —                                                                                     |
-| 5   | Cards                       | `3233:19024` | `/admin/cards`                         | Sidebar, Topbar (alert), StatCard x3, Input (search), Select (filter), Table, Pagination, Tabs, Badge, DropdownMenu, Card (design gallery) | `useCards`, `useCardCounts`, `useDesigns`, `useSettings`                              |
-| 6   | Cards / Archived            | `3233:19131` | `/admin/cards` (Archived tab)          | Same as Cards + Restore/Delete buttons on designs                                                                                          | `useDesigns` (archived filter)                                                        |
-| 7   | Cards / Create Step 1       | `3233:19239` | Dialog on `/admin/cards`               | Dialog, Accordion/Collapsible, Button                                                                                                      | —                                                                                     |
-| 8   | Cards / Create Step 1 Open  | `3233:19419` | Dialog on `/admin/cards`               | Dialog, Accordion (open), Button                                                                                                           | —                                                                                     |
-| 9   | Cards / Create Step 2       | `3233:19599` | Dialog on `/admin/cards`               | Dialog, QR code, Button                                                                                                                    | —                                                                                     |
-| 10  | Cards / Upload Design       | `3233:19761` | Dialog on `/admin/cards`               | Dialog, Input, drag-drop area, Button                                                                                                      | `useDesignMutations`                                                                  |
-| 11  | Cards / Upload with Image   | `3233:19919` | Dialog on `/admin/cards`               | Dialog, Input, image preview, Button                                                                                                       | `useDesignMutations`                                                                  |
-| 12  | Activity                    | `3233:20073` | `/admin/activity`                      | Sidebar, Topbar, Input (search), Select x2 (filters), Table, Pagination, Badge (colored)                                                   | `useActivity` (placeholder)                                                           |
-| 13  | Settings / Branding         | `3233:20241` | `/admin/settings` (Branding tab)       | Sidebar (sub-items), Topbar (tabs), InputGroup, Input, ButtonGroup (Rounded), RadioGroup (Theme), Button                                   | `useSettings`, `useUpdateSettings`                                                    |
-| 14  | Settings / Wallet           | `3233:20145` | `/admin/settings` (Wallet tab)         | Sidebar (sub-items), Topbar (tabs), Switch x6, InputGroup, Button                                                                          | `useSettings`, `useUpdateSettings`                                                    |
-| 15  | Settings / Infrastructure   | `3233:20201` | `/admin/settings` (Infrastructure tab) | Sidebar (sub-items), Topbar (tabs), InputGroup (dynamic list), Input, Button                                                               | `useSettings`, `useUpdateSettings`                                                    |
-| 16  | Login                       | `3233:20338` | `/admin` (unauthenticated)             | Tabs, Input, Button, Separator                                                                                                             | `useAuth`                                                                             |
-| 17  | Login / Domain (Onboarding) | `3233:20366` | Post-login onboarding                  | InputGroup, Button                                                                                                                         | `useUpdateSettings`                                                                   |
-| 18  | Login / Domain Advance      | `3233:20395` | Post-login onboarding                  | InputGroup, Collapsible, Button                                                                                                            | `useUpdateSettings`                                                                   |
-| 19  | Login / Confirm             | `3233:20424` | Post-login onboarding                  | Button                                                                                                                                     | —                                                                                     |
+| #   | Screen                      | Figma Node   | Route                                  | Components Used                                                                                                                            | Data Hooks                                               |
+| --- | --------------------------- | ------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| 1   | Home                        | `3233:18549` | `/admin`                               | Sidebar, Topbar, StatCard                                                                                                                  | `useAddressCounts`                                       |
+| 2   | Users                       | `3233:18708` | `/admin/users`                         | Sidebar, Topbar, StatCard x4, Input (search), Table, Pagination, Badge, DropdownMenu                                                       | `useUsers`, `useUserCounts`                              |
+| 3   | Users / Invite Modal        | `3233:18798` | Dialog on `/admin/users`               | Dialog, Input, Button                                                                                                                      | `useInviteUser` (placeholder)                            |
+| 4   | Users / Invite Success      | `3233:18912` | Dialog on `/admin/users`               | Dialog, Button                                                                                                                             | —                                                        |
+| 5   | Cards                       | `3233:19024` | `/admin/cards`                         | Sidebar, Topbar (alert), StatCard x3, Input (search), Select (filter), Table, Pagination, Tabs, Badge, DropdownMenu, Card (design gallery) | `useCards`, `useCardCounts`, `useDesigns`, `useSettings` |
+| 6   | Cards / Archived            | `3233:19131` | `/admin/cards` (Archived tab)          | Same as Cards + Restore/Delete buttons on designs                                                                                          | `useDesigns` (archived filter)                           |
+| 7   | Cards / Create Step 1       | `3233:19239` | Dialog on `/admin/cards`               | Dialog, Accordion/Collapsible, Button                                                                                                      | —                                                        |
+| 8   | Cards / Create Step 1 Open  | `3233:19419` | Dialog on `/admin/cards`               | Dialog, Accordion (open), Button                                                                                                           | —                                                        |
+| 9   | Cards / Create Step 2       | `3233:19599` | Dialog on `/admin/cards`               | Dialog, QR code, Button                                                                                                                    | —                                                        |
+| 10  | Cards / Upload Design       | `3233:19761` | Dialog on `/admin/cards`               | Dialog, Input, drag-drop area, Button                                                                                                      | `useDesignMutations`                                     |
+| 11  | Cards / Upload with Image   | `3233:19919` | Dialog on `/admin/cards`               | Dialog, Input, image preview, Button                                                                                                       | `useDesignMutations`                                     |
+| 12  | Activity                    | `3233:20073` | `/admin/activity`                      | Sidebar, Topbar, Input (search), Select x2 (filters), Table, Pagination, Badge (colored)                                                   | `useActivity` (placeholder)                              |
+| 13  | Settings / Branding         | `3233:20241` | `/admin/settings` (Branding tab)       | Sidebar (sub-items), Topbar (tabs), InputGroup, Input, ButtonGroup (Rounded), RadioGroup (Theme), Button                                   | `useSettings`, `useUpdateSettings`                       |
+| 14  | Settings / Wallet           | `3233:20145` | `/admin/settings` (Wallet tab)         | Sidebar (sub-items), Topbar (tabs), Switch x6, InputGroup, Button                                                                          | `useSettings`, `useUpdateSettings`                       |
+| 15  | Settings / Infrastructure   | `3233:20201` | `/admin/settings` (Infrastructure tab) | Sidebar (sub-items), Topbar (tabs), InputGroup (dynamic list), Input, Button                                                               | `useSettings`, `useUpdateSettings`                       |
+| 16  | Login                       | `3233:20338` | `/admin` (unauthenticated)             | Tabs, Input, Button, Separator                                                                                                             | `useAuth`                                                |
+| 17  | Login / Domain (Onboarding) | `3233:20366` | Post-login onboarding                  | InputGroup, Button                                                                                                                         | `useUpdateSettings`                                      |
+| 18  | Login / Domain Advance      | `3233:20395` | Post-login onboarding                  | InputGroup, Collapsible, Button                                                                                                            | `useUpdateSettings`                                      |
+| 19  | Login / Confirm             | `3233:20424` | Post-login onboarding                  | Button                                                                                                                                     | —                                                        |
 
 ### Mobile Screens (390x844)
 
@@ -111,32 +111,18 @@
 │  Lorem dolor sit amet.                             │
 └────────────────────────────────────────────────────┘
 
-┌─ Stat Cards (grid-cols-3) ─────────────────────────┐
-│ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ │
-│ │ Total users  │ │ Volume  [Est]│ │ System [Stab]│ │
-│ │ 5,000        │ │ 100,000 SATs │ │ No critical  │ │
-│ │ Lorem...     │ │ Economic...  │ │ Last inc...  │ │
-│ └──────────────┘ └──────────────┘ └──────────────┘ │
-└────────────────────────────────────────────────────┘
-
-┌─ Tables (grid-cols-2) ────────────────────────────┐
-│ ┌─ Recent Onboarding ──┐ ┌─ Recent Transactions ─┐│
-│ │ Identity    Method   │ │ Source Identity Method $││
-│ │ npub..k29s  [Web]    │ │ 🖥 App npub..  [Out] 21k││
-│ │ alice@..    [Card]   │ │ 💳 Card alice  [In] 2.1k││
-│ │ bob@..      [Card]   │ │ @ Addr bob@..  [In]  21 ││
-│ │ npub..t00a  [Web]    │ │ 🖥 App npub..  [Out] 21k││
-│ └──────────────────────┘ └────────────────────────┘│
+┌─ Stat Card (full width) ───────────────────────────┐
+│ Total users                                        │
+│ 5,000                                              │
+│ The number of registered users.                    │
 └────────────────────────────────────────────────────┘
 ```
 
-**Components:** `Topbar`, `StatCard` x3 (with `Badge`, `unit`), `Table` x2, `Badge` (Web/Card/Inbound/Outbound)
+**Components:** `Topbar`, `StatCard`
 
-**Stat Card variants:**
-
-- Total users: `title="Total users" value="5,000" description="Lorem dolor sit amet."`
-- Volume: `title="Volume" value="100,000" unit="SATs" badge={{label:"Estimated"}} description="Economic demand signal..."`
-- System: `title="System" value="No critical errors." badge={{label:"Stable"}} description="Last incident: Relay Timeout (4d ago)"`
+The Figma frame also draws a Volume card, a System card and two tables (Recent
+Onboarding, Recent Transactions). No endpoint ever provided their data, so the
+page does not render them.
 
 ---
 

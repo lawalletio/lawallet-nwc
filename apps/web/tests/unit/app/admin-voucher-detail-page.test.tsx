@@ -16,7 +16,11 @@ vi.mock('@/components/ui/sidebar', async () =>
   (await import('@/tests/helpers/admin-page')).sidebarMock()
 )
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn()
+}))
 vi.mock('sonner', () => ({ toast }))
 
 // Children with their own tests: they show what the page handed them.
@@ -301,17 +305,24 @@ describe('/admin/vouchers/[id]', () => {
       expect(await screen.findByText('Redeemed')).toBeInTheDocument()
     })
 
-    it('says so when the service was not asked again', async () => {
-      await showVoucher()
-      respond('post', REFRESH, { voucher: voucher(), checked: false })
-      const user = userEvent.setup()
+    it.each([
+      ['MINTED', 'Already up to date'],
+      ['TRANSFER_PENDING', 'Still being sent. Check again in a minute.']
+    ])(
+      'says so when a %s voucher was not checked again',
+      async (status, message) => {
+        await showVoucher({ status })
+        respond('post', REFRESH, {
+          voucher: voucher({ status }),
+          checked: false
+        })
+        const user = userEvent.setup()
 
-      await user.click(screen.getByRole('button', { name: 'Refresh status' }))
+        await user.click(screen.getByRole('button', { name: 'Refresh status' }))
 
-      await waitFor(() =>
-        expect(toast.success).toHaveBeenCalledWith('Already up to date')
-      )
-    })
+        await waitFor(() => expect(toast.info).toHaveBeenCalledWith(message))
+      }
+    )
 
     it("shows the service's error and leaves the voucher as it was", async () => {
       await showVoucher()

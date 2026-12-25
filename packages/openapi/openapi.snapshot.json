@@ -3351,129 +3351,6 @@
         }
       }
     },
-    "/api/jwt/protected": {
-      "get": {
-        "x-required-role": "USER",
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Demo route guarded by the unified auth chain.",
-        "operationId": "auth.protected.get",
-        "security": [
-          {
-            "BearerJWT": []
-          },
-          {
-            "NIP98": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Caller is authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ]
-                    },
-                    "pubkey": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid authentication.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Unhandled server error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "x-required-role": "USER",
-        "tags": [
-          "Auth"
-        ],
-        "summary": "Demo POST guarded by the unified auth chain.",
-        "operationId": "auth.protected.post",
-        "security": [
-          {
-            "BearerJWT": []
-          },
-          {
-            "NIP98": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Caller is authenticated.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ]
-                    }
-                  },
-                  "required": [
-                    "ok"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid authentication.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Unhandled server error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/auth/passkey/registration/options": {
       "post": {
         "x-required-role": "PUBLIC",
@@ -7957,7 +7834,7 @@
         }
       },
       "get": {
-        "x-required-role": "VIEWER",
+        "x-required-role": "OPERATOR",
         "tags": [
           "Card Activation"
         ],
@@ -9519,117 +9396,6 @@
         }
       }
     },
-    "/api/card-designs/get/{id}": {
-      "get": {
-        "x-required-role": "ADMIN",
-        "tags": [
-          "Card Designs"
-        ],
-        "summary": "Get a card design by ID (alternate path).",
-        "operationId": "cardDesigns.getById",
-        "security": [
-          {
-            "NIP98": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Card design.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "description": {
-                      "type": "string"
-                    },
-                    "imageUrl": {
-                      "type": "string",
-                      "format": "uri"
-                    },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "description",
-                    "imageUrl",
-                    "createdAt"
-                  ],
-                  "description": "Card design template (without archive state)."
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Request payload failed Zod validation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid authentication.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Caller is authenticated but lacks the required role or permission.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Unhandled server error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/card-designs/{id}": {
       "put": {
         "x-required-role": "OPERATOR",
@@ -10426,76 +10192,6 @@
           },
           "404": {
             "description": "Resource not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Unhandled server error.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/lightning-addresses/relays": {
-      "get": {
-        "x-required-role": "ADMIN",
-        "tags": [
-          "Lightning Addresses"
-        ],
-        "summary": "List relays advertised for the platform.",
-        "operationId": "lightningAddresses.relays",
-        "security": [
-          {
-            "NIP98": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Relay list.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Request payload failed Zod validation.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid authentication.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Caller is authenticated but lacks the required role or permission.",
             "content": {
               "application/json": {
                 "schema": {
@@ -24312,7 +24008,7 @@
           "Vouchers"
         ],
         "summary": "Re-read a voucher’s status from its coupon service.",
-        "description": "Polls `GET {claimUrl}?nonce=`. Status is monotonic: a voucher already CLAIMED or VOIDED is never walked back, and is not polled at all. `checked: false` means the poll was skipped (terminal status, or a recent check still within the cooldown).",
+        "description": "Polls `GET {claimUrl}?nonce=`. Status is monotonic: a voucher already CLAIMED or VOIDED is never walked back, and is not polled at all. `checked: false` means the poll was skipped (terminal status, or a recent check still within the cooldown: 30 seconds, or 90 for a voucher that is being sent).",
         "operationId": "wallet.vouchers.refresh",
         "security": [
           {
@@ -24812,7 +24508,7 @@
           "Vouchers"
         ],
         "summary": "Hand a voucher to a lightning address.",
-        "description": "Resolves the recipient’s LUD-16 payRequest, requires `allowVouchers`, and POSTs the signed voucher to their callback. The recipient swaps the nonce at the coupon service to take it, so this is **irreversible** once accepted.\n\nThe claim is a conditional `MINTED → TRANSFER_PENDING` update, so a double send cannot start two deliveries of one nonce. On refusal the coupon service — not the recipient’s answer — decides the final status: a recipient can swap the nonce and then reply with an error.",
+        "description": "Resolves the recipient’s LUD-16 payRequest, requires `allowVouchers`, and POSTs the signed voucher to their callback. The recipient swaps the nonce at the coupon service to take it, so this is **irreversible** once accepted.\n\nThe claim is a conditional `MINTED → TRANSFER_PENDING` update, so a double send cannot start two deliveries of one nonce. On refusal the coupon service — not the recipient’s answer — decides the final status: a recipient can swap the nonce and then reply with an error. If the service still reports it as minted, the voucher stays `TRANSFER_PENDING` and a status refresh makes it sendable again after 90 seconds.",
         "operationId": "wallet.vouchers.send",
         "security": [
           {
@@ -29549,7 +29245,7 @@
           "Cash-out"
         ],
         "summary": "Cancel an unpaid cash-out order.",
-        "description": "Local cancel (the providers have no cancel call): the provider is checked first, and 409 is returned once the order is paid or settled. A later valid payment proof reopens the order. Idempotent.",
+        "description": "Local cancel (the providers have no cancel call): the provider is checked first, and the chain for a USDT order. 409 once the order is settled, paid or has a payment on its way; 503 when that cannot be checked, and the order stays open. A later valid payment proof reopens the order. Idempotent.",
         "operationId": "wallet.swaps.cancel",
         "security": [
           {
@@ -29802,8 +29498,28 @@
               }
             }
           },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
             "content": {
               "application/json": {
                 "schema": {

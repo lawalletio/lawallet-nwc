@@ -33,6 +33,20 @@ export async function isNip47WalletError(error: unknown): Promise<boolean> {
 }
 
 /**
+ * True when no relay could be reached. The SDK throws this class only from the
+ * connection check that runs before a request is built, so nothing was
+ * published. A relay that drops later fails with another class (publish error,
+ * reply timeout). `nwc-unreachable-relay.test.ts` holds the SDK to that.
+ */
+export async function isNip47NetworkError(error: unknown): Promise<boolean> {
+  try {
+    return error instanceof (await loadSdk()).Nip47NetworkError
+  } catch {
+    return false
+  }
+}
+
+/**
  * Server-side mirror of `lib/client/nwc/nwc-client.ts` — memoises one
  * `NWCClient` per connection string so a long-running server (Node, Vercel
  * fluid compute, etc.) doesn't pay the relay-handshake cost on every

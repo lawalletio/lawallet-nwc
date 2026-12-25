@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   checkRequestLimits,
   checkFileLimits,
+  readRawBodyWithLimit,
   type RequestLimitOptions
 } from '@/lib/middleware/request-limits'
 import { PayloadTooLargeError } from '@/types/server/errors'
+import { logger } from '@/lib/logger'
 
 // Mock config module
 vi.mock('@/lib/config', () => ({
@@ -167,6 +169,38 @@ describe('checkRequestLimits', () => {
       await expect(checkRequestLimits(request, 'json')).rejects.toThrow(
         PayloadTooLargeError
       )
+    })
+
+    it('stops reading an oversized chunked body at the limit', async () => {
+      let pulled = 0
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled++
+          controller.enqueue(new Uint8Array(64 * 1024))
+        }
+      })
+      const req = new Request('http://localhost/api/test', {
+        method: 'POST',
+        body,
+        duplex: 'half'
+      } as RequestInit)
+
+      // The stream never ends: reading it whole would hang, not reject.
+      await expect(checkRequestLimits(req, 'json')).rejects.toThrow(
+        PayloadTooLargeError
+      )
+      expect(pulled).toBeLessThan(10)
+    })
+
+    it('leaves a chunked body within the limit readable', async () => {
+      const req = new Request('http://localhost/api/test', {
+        method: 'POST',
+        body: new Blob(['{"a":1}']).stream(),
+        duplex: 'half'
+      } as RequestInit)
+
+      await checkRequestLimits(req, 'json')
+      await expect(req.json()).resolves.toEqual({ a: 1 })
     })
 
     it('allows POST with no body and no content-length', async () => {
@@ -375,5 +409,39 @@ describe('checkFileLimits', () => {
       formData.append('email', 'test@example.com')
       expect(() => checkFileLimits(formData, 'upload')).not.toThrow()
     })
+  })
+})
+
+describe('what an oversized request logs', () => {
+  const ID = 'ab'.repeat(16)
+  const oversized = (contentLength: string | null) => {
+    const request = new Request(
+      `http://localhost/api/activation-tokens/${ID}/claim`,
+      { method: 'POST', body: 'x'.repeat(20) }
+    )
+    const get = request.headers.get.bind(request.headers)
+    request.headers.get = name =>
+      name.toLowerCase() === 'content-length' ? contentLength : get(name)
+    return request
+  }
+
+  it.each([
+    [
+      'a declared size',
+      () => checkRequestLimits(oversized('20'), { maxBodySize: 10 })
+    ],
+    ['a declared raw size', () => readRawBodyWithLimit(oversized('20'), 10)],
+    ['a counted size', () => readRawBodyWithLimit(oversized(null), 10)]
+  ])('records the redacted path for %s', async (_name, run) => {
+    vi.mocked(logger.warn).mockClear()
+
+    await expect(run()).rejects.toThrow(PayloadTooLargeError)
+
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/api/activation-tokens/[id]/claim' }),
+      'request.body_too_large'
+    )
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(ID)
   })
 })

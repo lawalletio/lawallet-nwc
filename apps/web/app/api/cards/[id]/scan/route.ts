@@ -182,5 +182,5 @@ export const GET = withErrorHandling(
       headers: { 'Access-Control-Allow-Origin': '*' }
     })
   },
-  { headers: { 'Access-Control-Allow-Origin': '*' } }
+  { headers: { 'Access-Control-Allow-Origin': '*' }, lnurl: true }
 )

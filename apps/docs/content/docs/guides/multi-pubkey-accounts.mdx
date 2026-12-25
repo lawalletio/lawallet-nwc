@@ -1,0 +1,139 @@
+---
+title: 'Multi-pubkey accounts'
+description: 'One LaWallet NWC account can hold several Nostr pubkeys. How members link a key, change the primary identity, and merge two accounts, and what the server refuses.'
+---
+
+An account owns one or more Nostr identities (pubkeys). Any of them signs the
+member in to the same account. Exactly one is the **primary**: the pubkey the
+platform shows for the account and puts in the session. Available since
+v2.0.0.
+
+Identities are added in three ways:
+
+- A member proves control of another Nostr key and links it.
+- A member adds a passkey. Each passkey derives its own key, linked as a
+  secondary identity. See [Passkeys](/docs/guides/passkeys).
+- A member adds an email to an account that had no server-held key. See
+  [Email login](/docs/guides/email-login).
+
+## Prerequisites
+
+None. There is no setting or environment variable. Every signed-in account,
+whatever its role, manages its own identities. The identity endpoints act only
+on the caller's own account, and linking needs a signature from the key being
+added, so an operator cannot do it on a member's behalf.
+
+## Where it lives
+
+**Account settings** at `/admin/account`, tab **Login methods**. The page has
+four panels: **Nostr identities**, **Passkeys**, **Emails** and **Link another
+account**.
+
+Each row in **Nostr identities** shows the pubkey, an optional label and when
+it was linked. A **Custodied** badge marks a key the server holds. The row
+menu has:
+
+- **Make primary** (not shown on the primary)
+- **Rename**, to set or clear the label
+- **Unlink**
+
+## Link a key
+
+1. In **Link another account**, click **Link / merge account**.
+2. Choose **Nostr key**, connect the other key and click **Prove ownership**.
+   Or choose **Passkey** and click **Prove with passkey** to use a passkey that
+   belongs to the other account.
+3. The outcome depends on the key:
+   - It belongs to no account: it is linked as a secondary identity.
+   - It belongs to another account: the merge flow starts.
+   - It is already on this account: `409`.
+
+The proof is a Nostr event of kind `22242` signed by the other key. It must
+carry the server's nonce in a `challenge` tag, the content
+`lawallet:link-identity`, no `relay` tag, and a timestamp within 5 minutes.
+The nonce expires after 5 minutes.
+
+## Change the primary identity
+
+**Make primary** switches the primary to another linked identity. The account's
+public pubkey changes with it.
+
+The session token still names the old primary until it is renewed. The page
+asks for a signature to renew it at once. If the member dismisses that, the
+new identity shows after their next sign-in.
+
+## Unlink an identity
+
+**Unlink** removes a secondary identity. The key itself is untouched: it just
+no longer signs in to this account.
+
+- The primary cannot be unlinked. Make another identity primary first.
+- The last identity of an account cannot be unlinked.
+
+Both are refused with `409`.
+
+## Merge two accounts
+
+When the proven key, passkey or email belongs to another account, the dialog
+walks through a merge:
+
+1. **Merge accounts**: a side-by-side preview of **This account** and the
+   **Incoming account**, with what the merge would change.
+2. **Resolve conflicts**: pick the **Main public identity**, the profile, the
+   primary lightning address and the default wallet for the merged account.
+3. **Review & merge**: confirm.
+
+The merge runs in one transaction:
+
+- Lightning addresses, wallets and their history, cards, card designs,
+  invoices, vouchers, swaps, withdraw links, poll answers, linked emails and
+  the activity log move to the account that started the merge.
+- All identities of both accounts end up on it. The chosen main identity
+  becomes primary.
+- Relay lists are combined. A wallet whose name collides gets a suffix.
+- Withdraw links move in every state: one that could be claimed before the merge
+  still can.
+- If both accounts answered the same poll, the answer of the surviving account
+  is kept and the other one is deleted.
+- The other account is deleted. This cannot be undone.
+
+The surviving account keeps its own role. The role of the deleted account is
+not carried over.
+
+The merge ticket that authorizes these steps is valid for 10 minutes.
+
+### When the other account has a server-held key
+
+An account created through email login has a Nostr key that the server holds.
+When the incoming account has one:
+
+- If the surviving account has no server-held key of its own, or only the
+  unused "Email sign-in" helper key, it adopts the incoming key. Email sign-in
+  keeps working.
+- Otherwise the preview shows **Merge blocked**, because the merge would
+  delete the incoming key. The member can cancel and keep the two accounts
+  separate, or click **Lose the key**. The merge then goes ahead and deletes
+  that secret key. Its identity still moves to the merged account, but nobody
+  can sign as it again.
+
+The block is skipped only for a key the server has recorded as exported. As of
+v2.12.0 nothing records an export, so copying the key in the wallet does not
+lift it.
+
+## Limits and failure modes
+
+| Situation                                                     | What happens                                                                   |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Proof event has the wrong kind                                | `400`.                                                                         |
+| Proof event has the wrong content                             | `401`.                                                                         |
+| Wrong nonce, proof older than 5 minutes, or the nonce expired | `401`. Start the link again.                                                   |
+| Key already linked to this account                            | `409 This key is already linked to your account`.                              |
+| Unlinking the primary or the last identity                    | `409`.                                                                         |
+| Merging an account with itself                                | `400`.                                                                         |
+| Incoming account holds a server key that cannot be adopted    | `409` unless the member chose **Lose the key**.                                |
+| Too many link, unlink or primary changes                      | `429`. These endpoints use the stricter rate limit, counted per signed-in key. |
+| Identity that does not exist or belongs to someone else       | `404`, the same answer for both.                                               |
+
+Linked identities are **not** part of
+[Backup and restore](/docs/guides/backup-and-restore). After a restore onto an
+empty database each account has only its primary pubkey.

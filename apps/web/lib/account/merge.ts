@@ -460,7 +460,7 @@ export async function mergeAccounts(params: {
     // ── Delete the empty shell BEFORE settling the primary: its
     // User.pubkey would collide with the survivor's mirror if the chosen
     // main pubkey is the absorbed account's. Everything was re-parented, so
-    // the cascade has nothing left to take.
+    // the cascade only takes poll answers the survivor's own replaced.
     await tx.user.delete({ where: { id: absorbedId } })
 
     // ── Apply the user's conflict choices (clear-then-set under the
