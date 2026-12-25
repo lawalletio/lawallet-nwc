@@ -17,7 +17,10 @@ vi.mock('sonner', () => ({ toast }))
 
 import { RemoveWalletDialog } from '@/components/admin/remove-wallet-dialog'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
-import type { RemoteWalletData } from '@/lib/client/hooks/use-remote-wallets'
+import type {
+  RemoteWalletData,
+  UnresolvedPayments
+} from '@/lib/client/hooks/use-remote-wallets'
 
 const wallet = {
   id: 'w1',
@@ -30,15 +33,30 @@ const wallet = {
   diedAt: null
 } as RemoteWalletData
 
-/** Answers each DELETE with the next balance to confirm, or 204 for `done`. */
-function answerWith(...answers: Array<number | null | 'done'>) {
-  const seen: Array<{ url: string; confirmed: string | null }> = []
+/**
+ * Answers each DELETE with the next thing to confirm, a balance or a number of
+ * unresolved payments, or 204 for `done`.
+ */
+function answerWith(
+  ...answers: Array<
+    | number
+    | null
+    | 'done'
+    | (Partial<UnresolvedPayments> & { unresolved: number })
+  >
+) {
+  const seen: Array<{
+    url: string
+    confirmed: string | null
+    unresolved: string | null
+  }> = []
   server.use(
     http.delete('*/api/remote-wallets/w1', ({ request }) => {
       const answer = answers[seen.length]
       seen.push({
         url: new URL(request.url).search,
-        confirmed: request.headers.get('x-confirm-balance')
+        confirmed: request.headers.get('x-confirm-balance'),
+        unresolved: request.headers.get('x-confirm-unresolved')
       })
       if (answer === 'done') return new HttpResponse(null, { status: 204 })
       return HttpResponse.json(
@@ -47,7 +65,16 @@ function answerWith(...answers: Array<number | null | 'done'>) {
           error: {
             message: 'Refused',
             code: 'CONFLICT',
-            details: { reason: 'BALANCE_NOT_CONFIRMED', balanceSats: answer }
+            details:
+              answer && typeof answer === 'object'
+                ? {
+                    reason: 'UNRESOLVED_PAYMENTS',
+                    unknownResult: answer.unresolved,
+                    notForwarded: 0,
+                    cards: 0,
+                    ...answer
+                  }
+                : { reason: 'BALANCE_NOT_CONFIRMED', balanceSats: answer }
           }
         },
         { status: 409 }
@@ -147,7 +174,7 @@ describe('RemoveWalletDialog', () => {
 
     await user.click(await button('Remove anyway'))
     await waitFor(() => expect(onRemoved).toHaveBeenCalledTimes(1))
-    expect(seen).toEqual([
+    expect(seen).toMatchObject([
       { url: '?permanent=true', confirmed: null },
       { url: '?permanent=true', confirmed: 'unknown' }
     ])
@@ -163,6 +190,74 @@ describe('RemoveWalletDialog', () => {
     expect(await screen.findByText(/still holds 5,000 sats/)).toBeVisible()
     expect(onRemoved).not.toHaveBeenCalled()
   })
+
+  it('asks about payments with no result apart from the balance', async () => {
+    const seen = answerWith({ unresolved: 1 }, null, { unresolved: 2 }, 'done')
+    const { user, onRemoved } = open()
+
+    await user.click(await button('Delete'))
+    expect(
+      await screen.findByText(/^1 payment or .* It stays that way/)
+    ).toBeVisible()
+    expect(screen.queryByText(/did not answer/)).toBeNull()
+
+    // The first yes says nothing about the balance.
+    await user.click(await button('Remove anyway'))
+    expect(await screen.findByText(/did not answer/)).toBeVisible()
+
+    // Another one got old meanwhile.
+    await user.click(await button('Remove anyway'))
+    expect(
+      await screen.findByText(/^2 payments or .* They stay that way/)
+    ).toBeVisible()
+    expect(onRemoved).not.toHaveBeenCalled()
+
+    await user.click(await button('Remove anyway'))
+    await waitFor(() => expect(onRemoved).toHaveBeenCalledTimes(1))
+    expect(seen.map(s => [s.unresolved, s.confirmed])).toEqual([
+      [null, null],
+      ['1', null],
+      ['1', 'unknown'],
+      ['2', 'unknown']
+    ])
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [1, false, /^1 card made one .* cannot pay, from any wallet, until its/],
+    [2, false, /^2 cards made some .* until their results arrive\.$/],
+    [1, true, /^1 card made one .* so that card will not pay again, from any/],
+    [2, true, /^2 cards made some .* so those cards will not pay again/]
+  ])(
+    'says what becomes of %i cards with such a payment (permanent: %s)',
+    async (cards, permanent, line) => {
+      answerWith({ unresolved: cards, cards })
+      const { user } = open(permanent)
+
+      await user.click(
+        await button(permanent ? 'Remove permanently' : 'Delete')
+      )
+
+      expect(await screen.findByText(line)).toBeVisible()
+    }
+  )
+
+  it.each([
+    [1, /^1 automatic forward was never completed: .* will not be\.$/],
+    [2, /^2 automatic forwards were never completed/]
+  ])(
+    'says that money %i forwards never sent stays unsent',
+    async (notForwarded, line) => {
+      answerWith({ unresolved: notForwarded, unknownResult: 0, notForwarded })
+      const { user } = open()
+
+      await user.click(await button('Delete'))
+
+      expect(await screen.findByText(line)).toBeVisible()
+      expect(screen.queryByText(/may never know/)).toBeNull()
+      expect(screen.queryByText(/ made /)).toBeNull()
+    }
+  )
 
   it('shows any other refusal as it comes', async () => {
     server.use(

@@ -32,6 +32,8 @@ import {
 } from '@/lib/wallet/primary-wallet'
 import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 
+import { reviewOpenPayments } from './open-payments'
+
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
@@ -78,7 +80,8 @@ export const GET = withErrorHandling(
  *    hide that affordance, and tests/admins benefit from the freedom.
  *  - Setting REVOKED or DEAD retires the wallet, so it is refused under the
  *    same conditions as DELETE: a payment with no final result, a forward that
- *    is not finished, or a balance the caller has not confirmed. Its cards and addresses move the same way.
+ *    is not finished, or a balance the caller has not confirmed. Its cards and
+ *    addresses move the same way.
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -110,7 +113,8 @@ export const PATCH = withErrorHandling(
       (body.status === 'REVOKED' || body.status === 'DEAD') &&
       body.status !== wallet.status
     if (retires) {
-      await assertNoOpenPayments(id)
+      const unchecked = await reviewOpenPayments(id)
+      await assertNoOpenPayments(id, request, { unchecked })
       await assertBalanceConfirmed(wallet, request)
     }
 
@@ -164,7 +168,7 @@ export const PATCH = withErrorHandling(
           if (retires) {
             move = await moveBindingsToPrimary(userId, id, request, tx)
             // Last, so a payment that started meanwhile undoes all of it.
-            await assertNoOpenPayments(id, tx)
+            await assertNoOpenPayments(id, request, { client: tx })
           } else {
             await clearPrimaryWalletLinkToWallet(userId, id, tx)
           }
@@ -223,8 +227,10 @@ export const PATCH = withErrorHandling(
  *
  * Either way it is refused with a 409 while a payment out of the wallet has no
  * final result or an automatic forward is not finished, and while the wallet
- * holds sats or does not answer. The latter goes through when `x-confirm-balance` repeats `details.balanceSats`, or
- * `unknown` when that is null.
+ * holds sats or does not answer. The latter goes through when
+ * `x-confirm-balance` repeats `details.balanceSats`, or `unknown` when that is
+ * null. The wallet is asked about its payments first; when all that is left is
+ * over 30 days old, `x-confirm-unresolved` repeats `details.unresolved`.
  */
 export const DELETE = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -239,7 +245,8 @@ export const DELETE = withErrorHandling(
     // A revoked wallet was already confirmed; only dropping its row for good,
     // credentials included, asks again.
     const confirmRemoval = async () => {
-      await assertNoOpenPayments(id)
+      const unchecked = await reviewOpenPayments(id)
+      await assertNoOpenPayments(id, request, { unchecked })
       if (permanent || wallet.status !== 'REVOKED') {
         await assertBalanceConfirmed(wallet, request)
       }
@@ -269,7 +276,7 @@ export const DELETE = withErrorHandling(
           SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
         `
         const moved = await moveBindingsToPrimary(userId, id, request, tx)
-        await assertNoOpenPayments(id, tx)
+        await assertNoOpenPayments(id, request, { client: tx })
         await tx.remoteWallet.delete({ where: { id } })
         return moved
       })
@@ -298,7 +305,7 @@ export const DELETE = withErrorHandling(
         data: { enabled: false, pausedAt: new Date() }
       })
       const moved = await moveBindingsToPrimary(userId, id, request, tx)
-      await assertNoOpenPayments(id, tx)
+      await assertNoOpenPayments(id, request, { client: tx })
       return moved
     })
     announceRemoval(wallet, move)

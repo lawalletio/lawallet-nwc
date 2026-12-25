@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  noOpenPayments,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 import {
   createRemoteWalletFixture,
   createUserFixture
@@ -101,6 +105,7 @@ function mockUnauthenticated() {
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
+  noOpenPayments()
 })
 
 // ── GET /api/remote-wallets ────────────────────────────────────────────────

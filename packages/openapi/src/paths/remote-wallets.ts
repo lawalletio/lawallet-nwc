@@ -709,12 +709,17 @@ registry.registerPath({
 })
 
 // Header parameters stay out of the MCP tools (`lib/mcp/catalog.ts` in web), so
-// an agent never sees this one.
-const confirmBalanceHeader = z.object({
+// an agent never sees these.
+const confirmRemovalHeaders = z.object({
   'x-confirm-balance': z.string().optional().openapi({
     description:
       'Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.',
     example: '1234'
+  }),
+  'x-confirm-unresolved': z.string().optional().openapi({
+    description:
+      'Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).',
+    example: '1'
   })
 })
 
@@ -730,7 +735,7 @@ registry.registerPath({
   security: protectedSecurity,
   request: {
     params: schemas.IdParam,
-    headers: confirmBalanceHeader,
+    headers: confirmRemovalHeaders,
     body: {
       content: {
         'application/json': { schema: schemas.RemoteWalletUpdateRequest }
@@ -755,7 +760,7 @@ registry.registerPath({
     'Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.',
   operationId: 'remoteWallets.delete',
   security: protectedSecurity,
-  request: { params: schemas.IdParam, headers: confirmBalanceHeader },
+  request: { params: schemas.IdParam, headers: confirmRemovalHeaders },
   responses: {
     204: noContent('Wallet revoked.'),
     ...commonErrorResponses,

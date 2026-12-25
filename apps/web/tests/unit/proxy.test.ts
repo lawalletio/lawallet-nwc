@@ -13,7 +13,7 @@ describe('CORS proxy', () => {
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*')
     expect(res.headers.get('Access-Control-Allow-Methods')).toContain('PATCH')
     expect(res.headers.get('Access-Control-Allow-Headers')).toBe(
-      'Authorization, Content-Type, X-Confirm-Balance'
+      'Authorization, Content-Type, X-Confirm-Balance, X-Confirm-Unresolved'
     )
     expect(res.headers.get('Access-Control-Max-Age')).toBe('86400')
   })

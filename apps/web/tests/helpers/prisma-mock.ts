@@ -198,3 +198,16 @@ export function resetPrismaMock() {
     answerRawQuery
   )
 }
+
+/** No wallet has a payment without a final result, as its removal checks. */
+export function noOpenPayments() {
+  for (const model of [
+    prismaMock.cardPaymentAttempt,
+    prismaMock.withdrawLink,
+    prismaMock.mcpPayment,
+    prismaMock.remoteWalletForwardReceipt
+  ]) {
+    ;(model.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(model.count as ReturnType<typeof vi.fn>).mockResolvedValue(0)
+  }
+}
