@@ -28,6 +28,10 @@ export const cashOut = {
   paying: 'Paying…',
   noWallet: 'Connect a wallet to cash out.',
   paymentFailed: 'Payment failed',
+  proofPending:
+    'You already paid this order, but it does not show the payment yet. Check the payment to send its proof from your wallet.',
+  proofMissing: 'Your wallet did not answer with the proof of the payment',
+  proofFailed: 'Could not send the proof of the payment',
   createFailed: 'Could not create the order',
   status: {
     PENDING: 'Transfer in progress',

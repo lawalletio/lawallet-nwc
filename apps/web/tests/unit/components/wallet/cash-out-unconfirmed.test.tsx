@@ -2,7 +2,11 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Nip47ReplyTimeoutError } from '@getalby/sdk'
-import { resetHarness, respond } from '@/tests/helpers/client-hooks'
+import {
+  resetHarness,
+  respond,
+  respondError
+} from '@/tests/helpers/client-hooks'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 
 const wallet = vi.hoisted(() => ({
@@ -42,6 +46,7 @@ const swap = (over = {}) => ({
   amountUsdt: null,
   network: 'lightning',
   bolt11: invoice.bolt11,
+  paymentHash: invoice.paymentHash,
   payinAddress: null,
   bip21: null,
   payinTx: null,
@@ -62,6 +67,7 @@ const click = async (name: string | RegExp) =>
   userEvent.click(await screen.findByRole('button', { name }))
 
 beforeEach(() => {
+  vi.clearAllMocks()
   window.localStorage.clear()
   clearApiCache()
   resetHarness()
@@ -241,4 +247,75 @@ it('counts the life of an order from its arrival, whatever the clock', async () 
     await screen.findByRole('button', { name: 'Pay 1,000 sats' })
   ).toBeEnabled()
   expect(screen.queryByText(/order has expired/)).toBeNull()
+})
+
+const PROOF = '/api/wallet/swaps/swap-1/paid'
+const PENDING_PROOF = /^You already paid this order/
+/** The server takes the proof: the order is paid, and open again. */
+const acceptProof = () =>
+  respond('post', PROOF, () => swap({ paidAt: new Date().toISOString() }))
+
+it('says that the proof of a payment was not sent, and sends it again', async () => {
+  respondError('post', PROOF, 503, 'Busy')
+  wallet.payInvoice.mockResolvedValue({ preimage: invoice.preimage })
+  wallet.lookupInvoice.mockResolvedValue(settled())
+  await openOrder()
+  await click('Pay 1,000 sats')
+  expect(await screen.findByText(PENDING_PROOF)).toBeVisible()
+
+  await click('Check payment')
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Busy'))
+
+  const sent = acceptProof()
+  await click('Check payment')
+  await waitFor(() => expect(screen.queryByText(PENDING_PROOF)).toBeNull())
+  expect(sent.map(r => r.body)).toEqual([{ preimage: invoice.preimage }])
+  expect(wallet.payInvoice).toHaveBeenCalledOnce()
+})
+
+it('sends the proof of an order that was closed meanwhile', async () => {
+  await payWithoutAnswer()
+  respondError('post', PROOF, 503, 'Busy')
+  respond('get', '/api/wallet/swaps/swap-1', () => swap({ status: 'EXPIRED' }))
+  wallet.lookupInvoice.mockResolvedValue(settled())
+  await click('Check payment')
+  await screen.findByRole('heading', { name: 'Order expired' })
+
+  acceptProof()
+  await click('Check payment')
+  await screen.findByRole('heading', { name: 'Transfer in progress' })
+  expect(screen.queryByText(PENDING_PROOF)).toBeNull()
+})
+
+it('sends nothing when the wallet does not have the proof', async () => {
+  respondError('post', PROOF, 503, 'Busy')
+  wallet.payInvoice.mockResolvedValue({ preimage: invoice.preimage })
+  await openOrder()
+  await click('Pay 1,000 sats')
+  await screen.findByText(PENDING_PROOF)
+
+  const sent = acceptProof()
+  await click('Check payment')
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith(
+      'Your wallet did not answer with the proof of the payment'
+    )
+  )
+  expect(sent).toEqual([])
+  expect(wallet.payInvoice).toHaveBeenCalledOnce()
+  expect(
+    await screen.findByRole('button', { name: 'Check payment' })
+  ).toBeEnabled()
+})
+
+it.each([
+  ['the order has its proof', { paidAt: new Date().toISOString() }],
+  ['the pesos were sent', { status: 'COMPLETED' }]
+])('offers no check when %s', async (_, over) => {
+  respond('post', PROOF, () => swap(over))
+  wallet.payInvoice.mockResolvedValue({ preimage: invoice.preimage })
+  await openOrder()
+  await click('Pay 1,000 sats')
+  await screen.findByRole('button', { name: 'Done' })
+  expect(screen.queryByRole('button', { name: 'Check payment' })).toBeNull()
 })
