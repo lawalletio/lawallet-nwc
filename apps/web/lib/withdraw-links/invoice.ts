@@ -71,12 +71,10 @@ export interface ClaimInvoice {
 
 /** Mainnet only in production; test networks are fine for local/regtest dev. */
 function networkAllowed(bolt11: string): boolean {
-  const mainnet = bolt11.startsWith('lnbc') && !bolt11.startsWith('lnbcrt')
-  if (mainnet) return true
-  return (
-    process.env.NODE_ENV !== 'production' &&
-    (bolt11.startsWith('lnbcrt') || bolt11.startsWith('lntb'))
-  )
+  // The network is followed by the amount or by the `1` separator: a digit
+  // either way, so signet (`lntbs`) is not taken for testnet (`lntb`).
+  if (/^lnbc\d/.test(bolt11)) return true
+  return process.env.NODE_ENV !== 'production' && /^ln(bcrt|tb)\d/.test(bolt11)
 }
 
 /**
