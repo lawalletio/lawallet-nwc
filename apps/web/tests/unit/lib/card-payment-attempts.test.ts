@@ -146,6 +146,18 @@ describe('atomic card payment attempt claim', () => {
     })
   })
 
+  it('says nothing was claimed when neither the counter nor a payment explains it', async () => {
+    vi.mocked(prismaMock.$queryRaw).mockResolvedValue([] as never)
+    vi.mocked(prismaMock.cardPaymentAttempt.findMany).mockResolvedValue([])
+    vi.mocked(prismaMock.card.findFirst).mockResolvedValue({
+      ntag424: { ctr: input.counter - 1 }
+    } as never)
+
+    await expect(claimCardPaymentAttempt(input)).resolves.toEqual({
+      outcome: 'NOT_CLAIMED'
+    })
+  })
+
   it('classifies a lower or equal counter as stale when there is no matching attempt', async () => {
     vi.mocked(prismaMock.$queryRaw).mockResolvedValue([] as never)
     vi.mocked(prismaMock.cardPaymentAttempt.findMany).mockResolvedValue([])

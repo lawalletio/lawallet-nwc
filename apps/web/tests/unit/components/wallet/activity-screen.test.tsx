@@ -341,25 +341,91 @@ describe('ActivityScreen offline cache', () => {
     expect(await screen.findByText('Relay unreachable')).toBeInTheDocument()
   })
 
-  // Correct behaviour: with cached rows on screen a failed refresh leaves the
-  // list open-ended, so paging resumes when the wallet is reachable again.
-  // Today the failure handler asks the list as it was when the load began
-  // (always empty on first load) and marks the history as finished.
-  it.fails(
-    'does not claim the end was reached when only the cache could be shown',
-    async () => {
+  it.each([
+    ['before the cached rows', false],
+    ['after the cached rows', true]
+  ])(
+    'keeps the history open-ended when the failure arrives %s',
+    async (_label, rowsFirst) => {
       await upsertMany(nwcCacheKey(NWC), [tx(5)])
       const answer = deferred<NwcTransaction[]>()
       mocks.listTransactions.mockReturnValue(answer.promise)
+      const fail = () =>
+        act(async () => answer.reject(new Error('Relay unreachable')))
 
       renderScreen()
-      await row(5)
-      await act(async () => answer.reject(new Error('Relay unreachable')))
-      await screen.findByText('Relay unreachable')
+      if (rowsFirst) {
+        await row(5)
+        await fail()
+      } else {
+        await fail()
+        await row(5)
+      }
 
+      expect(await screen.findByText('Relay unreachable')).toBeInTheDocument()
       expect(screen.queryByText('You’ve reached the end.')).toBeNull()
+
+      // The wallet is back: older payments load from the cached one on.
+      mocks.listTransactions.mockResolvedValue([tx(6)])
+      await scrollToEnd()
+      expect(await row(6)).toBeInTheDocument()
     }
   )
+
+  it('gets the newest payments too once the wallet answers again', async () => {
+    await upsertMany(nwcCacheKey(NWC), [tx(5)])
+    mocks.listTransactions.mockRejectedValueOnce(new Error('Relay unreachable'))
+    renderScreen()
+    await row(5)
+    await screen.findByText('Relay unreachable')
+
+    mocks.listTransactions
+      .mockResolvedValueOnce([tx(6)])
+      .mockResolvedValueOnce([tx(1), tx(5), tx(6)])
+    await scrollToEnd()
+
+    expect(await row(1)).toBeInTheDocument()
+    expect(rows()).toHaveLength(3)
+    expect(screen.queryByText('Relay unreachable')).toBeNull()
+    expect(screen.getByText('You’ve reached the end.')).toBeInTheDocument()
+
+    // The same after it fails another time.
+    mocks.listTransactions.mockRejectedValueOnce(new Error('Relay unreachable'))
+    await act(async () =>
+      mocks.emitPayment?.({
+        type: 'incoming',
+        amountSats: 100,
+        feesPaidSats: 0,
+        description: 'Payment 0',
+        paymentHash: 'hash-0',
+        settledAt: NOW
+      })
+    )
+    await screen.findByText('Relay unreachable')
+    mocks.listTransactions
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([tx(0)])
+    await scrollToEnd()
+
+    expect(await row(0)).toBeInTheDocument()
+    expect(screen.queryByText('Relay unreachable')).toBeNull()
+  })
+
+  it('does not go round when only the newest page keeps failing', async () => {
+    await upsertMany(nwcCacheKey(NWC), [tx(5)])
+    mocks.listTransactions.mockImplementation(async (_nwc, { until }) => {
+      if (until) return []
+      throw new Error('Relay unreachable')
+    })
+    renderScreen()
+    await row(5)
+
+    for (let i = 0; i < 6; i++) await scrollToEnd()
+
+    // First page, next page, one retry, and the next page it reopened.
+    expect(mocks.listTransactions).toHaveBeenCalledTimes(4)
+    expect(screen.getByText('Relay unreachable')).toBeInTheDocument()
+  })
 
   it('stores the loaded page for the next cold start', async () => {
     mocks.listTransactions.mockResolvedValue([tx(1), tx(2)])
@@ -403,19 +469,47 @@ describe('ActivityScreen when the wallet changes while it is open', () => {
     expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
   })
 
-  // Correct: the list belongs to one wallet. Today the rows of the previous
-  // wallet stay on screen, mixed with those of the new one.
-  it.fails('shows only the payments of the new wallet', async () => {
-    mocks.listTransactions.mockImplementation(async (nwc: string) =>
-      nwc === NWC ? [tx(1)] : [tx(2)]
-    )
+  it('shows only the payments of the new wallet, and pages it from its own oldest one', async () => {
+    mocks.listTransactions.mockResolvedValueOnce([tx(1), tx(40)])
     const view = renderScreen()
-    await row(1)
+    await row(40)
+    expect(screen.getByText('You’ve reached the end.')).toBeInTheDocument()
+
+    const answer = deferred<NwcTransaction[]>()
+    mocks.listTransactions.mockReturnValueOnce(answer.promise)
+    switchWallet(view)
+
+    // Nothing of the old wallet while the new one is still answering.
+    expect(await screen.findByText('Loading activity…')).toBeInTheDocument()
+    expect(rows()).toHaveLength(0)
+
+    await act(async () => answer.resolve(page(2, 25)))
+    await row(26)
+    expect(rows()).toHaveLength(25)
+
+    await scrollToEnd()
+    expect(mocks.listTransactions).toHaveBeenLastCalledWith(OTHER, {
+      limit: 25,
+      until: Math.floor(tx(26).createdAt / 1000) - 1
+    })
+  })
+
+  it('drops the old wallet’s next page when it arrives after the change', async () => {
+    const late = deferred<NwcTransaction[]>()
+    mocks.listTransactions
+      .mockResolvedValueOnce(page(1, 25))
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce([tx(50)])
+    const view = renderScreen()
+    await row(25)
+    await scrollToEnd()
 
     switchWallet(view)
-    await row(2)
+    await row(50)
+    await act(async () => late.resolve([tx(26)]))
 
-    expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
+    expect(rows()).toHaveLength(1)
+    expect(screen.queryByText('Loading more…')).toBeNull()
   })
 })
 
@@ -471,6 +565,7 @@ describe('ActivityScreen paging', () => {
     expect(await screen.findByText('Wallet went away')).toBeInTheDocument()
     expect(rows()).toHaveLength(25)
     expect(screen.queryByText('Loading more…')).toBeNull()
+    expect(screen.queryByText('You’ve reached the end.')).toBeNull()
   })
 })
 

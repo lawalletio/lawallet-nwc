@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  noOpenPayments,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 import {
   createRemoteWalletFixture,
   createUserFixture
@@ -41,6 +45,13 @@ vi.mock('@/lib/wallet/nwc-send-capability', () => ({
   resolveNwcModeForCreate: vi.fn(
     async (_conn: string, claimed: string) => claimed
   )
+}))
+
+// Removing a wallet reads its live balance first; what a wallet that holds sats
+// or stays silent changes is covered in remote-wallet-removal.test.ts.
+vi.mock('@/lib/wallet/last-balance', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  readWalletBalance: vi.fn(async () => 0)
 }))
 
 vi.mock('@/lib/middleware/request-limits', () => ({
@@ -94,6 +105,7 @@ function mockUnauthenticated() {
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
+  noOpenPayments()
 })
 
 // ── GET /api/remote-wallets ────────────────────────────────────────────────

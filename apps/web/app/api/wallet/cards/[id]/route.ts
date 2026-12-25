@@ -14,6 +14,7 @@ import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
+import { lockWalletForBinding } from '@/lib/wallet/primary-wallet'
 import {
   clearMasterCard,
   getMasterCardId,
@@ -131,54 +132,57 @@ export const PATCH = withErrorHandling(
       })
     }
 
-    const updated = await prisma.card.update({
-      where: { id },
-      data:
-        body.kind !== undefined
-          ? {}
-          : nextWalletId !== undefined
-            ? { remoteWalletId: nextWalletId }
-            : {
-                disabledAt: body.enabled
-                  ? null
-                  : (card.disabledAt ?? new Date())
-              },
-      select: {
-        id: true,
-        createdAt: true,
-        title: true,
-        lastUsedAt: true,
-        username: true,
-        remoteWalletId: true,
-        kind: true,
-        blockedAt: true,
-        disabledAt: true,
-        design: {
-          select: {
-            id: true,
-            imageUrl: true,
-            description: true,
-            createdAt: true
-          }
-        },
-        ntag424: {
-          select: {
-            cid: true,
-            ctr: true,
-            createdAt: true
-          }
-        },
-        user: {
-          select: {
-            pubkey: true,
-            lightningAddresses: {
-              where: { isPrimary: true },
-              take: 1,
-              select: { username: true }
+    const updated = await prisma.$transaction(async tx => {
+      if (nextWalletId) await lockWalletForBinding(nextWalletId, tx)
+      return tx.card.update({
+        where: { id },
+        data:
+          body.kind !== undefined
+            ? {}
+            : nextWalletId !== undefined
+              ? { remoteWalletId: nextWalletId }
+              : {
+                  disabledAt: body.enabled
+                    ? null
+                    : (card.disabledAt ?? new Date())
+                },
+        select: {
+          id: true,
+          createdAt: true,
+          title: true,
+          lastUsedAt: true,
+          username: true,
+          remoteWalletId: true,
+          kind: true,
+          blockedAt: true,
+          disabledAt: true,
+          design: {
+            select: {
+              id: true,
+              imageUrl: true,
+              description: true,
+              createdAt: true
+            }
+          },
+          ntag424: {
+            select: {
+              cid: true,
+              ctr: true,
+              createdAt: true
+            }
+          },
+          user: {
+            select: {
+              pubkey: true,
+              lightningAddresses: {
+                where: { isPrimary: true },
+                take: 1,
+                select: { username: true }
+              }
             }
           }
         }
-      }
+      })
     })
 
     eventBus.emit({ type: 'cards:updated', timestamp: Date.now() })
