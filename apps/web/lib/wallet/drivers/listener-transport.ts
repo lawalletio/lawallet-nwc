@@ -191,8 +191,9 @@ export async function resolveListenerBridge(): Promise<ResolvedListenerConfig> {
 /**
  * Proxies one NWC request through the listener service's already-open relay
  * connection (`POST {LISTENER_URL}/nwc/request`). This is the fast path for
- * card withdraws + LUD-16 minting on lambda deployments — no relay
- * handshake per request.
+ * lookups + LUD-16 minting on lambda deployments — no relay handshake per
+ * request. Payments go through {@link listenerNwcPayment}, which reports an
+ * unknown outcome as such.
  *
  * Error mapping:
  *  - network error / timeout / unexpected HTTP → {@link ListenerUnavailableError}
@@ -206,7 +207,7 @@ export async function listenerNwcRequest<T>(
   bridge: ResolvedListenerConfig,
   input: {
     connectionString: string
-    method: NwcProxyMethod
+    method: Exclude<NwcProxyMethod, 'pay_invoice'>
     params?: Record<string, unknown>
   }
 ): Promise<T> {
