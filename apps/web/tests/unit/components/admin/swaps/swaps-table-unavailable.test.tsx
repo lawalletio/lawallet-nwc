@@ -52,7 +52,7 @@ describe('SwapsTable with no provider on', () => {
     const onOpen = renderTable()
 
     await userEvent.click(
-      await screen.findByRole('button', { name: /Juan Perez/ })
+      await screen.findByRole('button', { name: 'Juan Perez' })
     )
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('swap-1')
     expect(screen.queryByText('Swaps are not available.')).toBeNull()

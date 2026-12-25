@@ -405,8 +405,10 @@ describe('/admin/listener', () => {
         'events'
       )
 
-      // An event row is a button: it opens the event.
-      const rows = screen.getAllByRole('button', { name: /^View details/ })
+      // Each event row holds the button that opens it.
+      const rows = screen
+        .getAllByRole('button', { name: /^View details/ })
+        .map(button => button.closest('tr')!)
       expect(
         rows.map(row => within(row).getAllByRole('cell')[0].textContent)
       ).toEqual(['hold_invoice', 'payment_received', 'payment_sentRecovered'])

@@ -32,7 +32,10 @@ import {
   CardHeader,
   CardTitle
 } from '@/components/ui/card'
-import { DataTablePagination } from '@/components/admin/data-table-pagination'
+import {
+  DataTablePagination,
+  usePaginatedRows
+} from '@/components/admin/data-table-pagination'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -622,14 +625,9 @@ function VotersCard({
   freeText?: boolean
 }) {
   const [busy, setBusy] = useState<string | null>(null)
-  const [page, setPage] = useState(1)
-  const voters = results?.voters ?? []
-  const totalPages = Math.max(1, Math.ceil(voters.length / VOTERS_PAGE_SIZE))
-  // Clamp: a refetch can shrink the list under the current page.
-  const current = Math.min(page, totalPages)
-  const pageVoters = voters.slice(
-    (current - 1) * VOTERS_PAGE_SIZE,
-    current * VOTERS_PAGE_SIZE
+  const { pageRows, page, totalPages, setPage } = usePaginatedRows(
+    results?.voters ?? [],
+    VOTERS_PAGE_SIZE
   )
   async function toggle(voter: Voter) {
     setBusy(voter.userId)
@@ -666,7 +664,7 @@ function VotersCard({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {pageVoters.map(v => (
+              {pageRows.map(v => (
                 <TableRow
                   key={v.userId}
                   className={cn(v.dismissed && 'text-muted-foreground')}
@@ -773,7 +771,7 @@ function VotersCard({
           </Table>
         )}
         <DataTablePagination
-          page={current}
+          page={page}
           totalPages={totalPages}
           onPageChange={setPage}
         />

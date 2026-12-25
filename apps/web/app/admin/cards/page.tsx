@@ -17,8 +17,6 @@ import {
   Nfc,
   Smartphone,
   Ban,
-  ChevronLeft,
-  ChevronRight,
   CreditCard,
   ImageOff,
   X as XIcon
@@ -27,6 +25,10 @@ import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { CreateCardDialog } from '@/components/admin/create-card-dialog'
 import { BulkCardGuideDialog } from '@/components/admin/bulk-card-guide-dialog'
+import {
+  DataTablePagination,
+  usePaginatedRows
+} from '@/components/admin/data-table-pagination'
 import { DevRemoveAllCards } from '@/components/admin/dev-remove-all-cards'
 import { EmptyState } from '@/components/admin/empty-state'
 import { EndpointError } from '@/components/admin/endpoint-error'
@@ -111,7 +113,6 @@ export default function CardsPage() {
   const { data: settings } = useSettings()
   const [search, setSearch] = useState('')
   const [designFilter, setDesignFilter] = useState('all')
-  const [page, setPage] = useState(1)
   // All-cards view: the server searches, filters and pages. Wait for a pause
   // in typing before asking it.
   const query = useDebouncedValue(search, 250)
@@ -159,7 +160,6 @@ export default function CardsPage() {
 
   const [designTab, setDesignTab] = useState('active')
   const [designSearch, setDesignSearch] = useState('')
-  const [designPage, setDesignPage] = useState(1)
   const [uploadDesignOpen, setUploadDesignOpen] = useState(false)
   const [bulkGuideOpen, setBulkGuideOpen] = useState(false)
 
@@ -184,13 +184,24 @@ export default function CardsPage() {
     return result
   }, [cards, search, designFilter])
 
-  const rows = viewingAll
-    ? (adminCards.data?.items ?? [])
-    : filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const ownPages = usePaginatedRows(filtered, PAGE_SIZE)
+  const rows = viewingAll ? (adminCards.data?.items ?? []) : ownPages.pageRows
+
+  // The server returns every design. Filtering by tab and search here keeps
+  // one fetch per page load and lets the SSE `designs:updated` event refresh
+  // everything at once.
+  const designQuery = designSearch.trim().toLowerCase()
+  const filteredDesigns = (designs ?? []).filter(
+    d =>
+      !!d.archivedAt === (designTab === 'archived') &&
+      ((d.description || '').toLowerCase().includes(designQuery) ||
+        d.id.toLowerCase().includes(designQuery))
+  )
+  const designPages = usePaginatedRows(filteredDesigns, DESIGN_PAGE_SIZE)
 
   /** A cursor belongs to the search and filter it was issued for. */
   function resetPaging() {
-    setPage(1)
+    ownPages.setPage(1)
     pagination.reset()
   }
 
@@ -565,10 +576,11 @@ export default function CardsPage() {
 
             {!viewingAll && (
               <Pagination
-                page={page}
+                page={ownPages.page}
                 total={filtered.length}
                 pageSize={PAGE_SIZE}
-                onPage={setPage}
+                totalPages={ownPages.totalPages}
+                onPageChange={ownPages.setPage}
               />
             )}
           </>
@@ -660,7 +672,7 @@ export default function CardsPage() {
                 value={designTab}
                 onValueChange={value => {
                   setDesignTab(value)
-                  setDesignPage(1)
+                  designPages.setPage(1)
                 }}
               >
                 <TabsList>
@@ -676,33 +688,13 @@ export default function CardsPage() {
                   value={designSearch}
                   onChange={e => {
                     setDesignSearch(e.target.value)
-                    setDesignPage(1)
+                    designPages.setPage(1)
                   }}
                 />
               </div>
             </div>
 
             {(() => {
-              // Filter by archive state (Active/Archived tab) and the search box,
-              // then paginate client-side. The server returns every design; doing
-              // it here keeps one fetch per page load and lets the SSE
-              // `designs:updated` event refresh everything at once.
-              const q = designSearch.trim().toLowerCase()
-              const filteredDesigns = (designs ?? []).filter(d => {
-                const matchesTab =
-                  designTab === 'archived' ? !!d.archivedAt : !d.archivedAt
-                if (!matchesTab) return false
-                if (!q) return true
-                return (
-                  (d.description || '').toLowerCase().includes(q) ||
-                  d.id.toLowerCase().includes(q)
-                )
-              })
-              const pageDesigns = filteredDesigns.slice(
-                (designPage - 1) * DESIGN_PAGE_SIZE,
-                designPage * DESIGN_PAGE_SIZE
-              )
-
               if (designsLoading) {
                 return (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -726,7 +718,7 @@ export default function CardsPage() {
               return (
                 <>
                   <div className="stagger-in grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    {pageDesigns.map(design => (
+                    {designPages.pageRows.map(design => (
                       <article
                         key={design.id}
                         className="lw-card flex flex-col gap-4 rounded-3xl p-4"
@@ -750,10 +742,11 @@ export default function CardsPage() {
                     ))}
                   </div>
                   <Pagination
-                    page={designPage}
+                    page={designPages.page}
                     total={filteredDesigns.length}
                     pageSize={DESIGN_PAGE_SIZE}
-                    onPage={setDesignPage}
+                    totalPages={designPages.totalPages}
+                    onPageChange={designPages.setPage}
                   />
                 </>
               )
@@ -776,22 +769,20 @@ export default function CardsPage() {
   )
 }
 
-/**
- * Shared pager for the cards table and the designs grid: a "showing X–Y of N"
- * summary plus numbered page buttons. Renders nothing for a single page.
- */
+/** "Showing X–Y of N" next to the numbered pages; nothing for a single page. */
 function Pagination({
   page,
   total,
   pageSize,
-  onPage
+  totalPages,
+  onPageChange
 }: {
   page: number
   total: number
   pageSize: number
-  onPage: (page: number) => void
+  totalPages: number
+  onPageChange: (page: number) => void
 }) {
-  const totalPages = Math.ceil(total / pageSize)
   if (totalPages <= 1) return null
   return (
     <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
@@ -799,38 +790,11 @@ function Pagination({
         Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)}{' '}
         of {total}
       </p>
-      <div className="flex items-center gap-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={page === 1}
-          onClick={() => onPage(page - 1)}
-        >
-          <ChevronLeft />
-          Previous
-        </Button>
-        {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-          <Button
-            key={p}
-            variant="ghost"
-            size="icon-sm"
-            aria-current={p === page ? 'page' : undefined}
-            className="tabular-nums text-muted-foreground aria-[current=page]:bg-primary/16 aria-[current=page]:text-tone-light"
-            onClick={() => onPage(p)}
-          >
-            {p}
-          </Button>
-        ))}
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={page === totalPages}
-          onClick={() => onPage(page + 1)}
-        >
-          Next
-          <ChevronRight />
-        </Button>
-      </div>
+      <DataTablePagination
+        page={page}
+        totalPages={totalPages}
+        onPageChange={onPageChange}
+      />
     </div>
   )
 }

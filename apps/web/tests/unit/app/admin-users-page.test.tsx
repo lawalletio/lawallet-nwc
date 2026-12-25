@@ -14,11 +14,12 @@ const mocks = vi.hoisted(() => ({
   /** Whether a failed request still has the rows of the last good one. */
   kept: false,
   totals: null as Record<string, number> | null,
-  refetch: vi.fn()
+  refetch: vi.fn(),
+  push: vi.fn()
 }))
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() })
+  useRouter: () => ({ push: mocks.push })
 }))
 
 vi.mock('@/lib/client/hooks/use-users', () => ({
@@ -67,6 +68,7 @@ beforeEach(() => {
   mocks.kept = false
   mocks.totals = { total: 41, admins: 2, withAddress: 30, withNwc: 17 }
   mocks.refetch.mockClear()
+  mocks.push.mockClear()
   mocks.page = ({ cursor }) =>
     cursor === 'a'
       ? { items: [user('b', 'bob')], nextCursor: null }
@@ -79,6 +81,20 @@ describe('UsersPage', () => {
     expect(screen.getByText('41')).toBeInTheDocument()
     expect(screen.getByText('17')).toBeInTheDocument()
     expect(shown('alice')).toBe(true)
+  })
+
+  it('opens a user from a link in the row, or from anywhere else in it', async () => {
+    render(<UsersPage />)
+    const link = screen.getByRole('link', { name: 'alice' })
+    expect(link).toHaveAttribute('href', '/admin/users/a')
+
+    // The link navigates on its own; the row must not do it again.
+    link.addEventListener('click', e => e.preventDefault())
+    await userEvent.click(link)
+    expect(mocks.push).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('cell', { name: 'User' }))
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith('/admin/users/a')
   })
 
   it('asks the server for the next page by cursor and comes back', async () => {

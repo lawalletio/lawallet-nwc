@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   /** Cursors whose page is still on its way. */
   pending: new Set<string | null>(),
   own: [] as unknown[],
+  designs: [] as unknown[],
   error: null as Error | null,
   /** What the hook still holds when a request fails. */
   kept: null as { items: unknown[]; nextCursor: null } | null,
@@ -69,15 +70,7 @@ vi.mock('@/lib/client/hooks/use-cards', () => ({
 
 vi.mock('@/lib/client/hooks/use-designs', () => ({
   useDesigns: () => ({
-    data: [
-      {
-        id: 'design-1',
-        description: 'Blue',
-        image: null,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        archivedAt: null
-      }
-    ],
+    data: mocks.designs,
     loading: false,
     refetch: vi.fn()
   }),
@@ -161,6 +154,16 @@ function card(id: string) {
   }
 }
 
+function design(n: number, archivedAt: string | null = null) {
+  return {
+    id: `design-${n}`,
+    description: n === 1 ? 'Blue' : `Design ${n}`,
+    image: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    archivedAt
+  }
+}
+
 const lastCall = () => mocks.pageCalls.at(-1)!
 const shown = (id: string) =>
   document.querySelector(`a[href="/admin/cards/${id}"]`) !== null
@@ -180,6 +183,7 @@ beforeEach(() => {
       ? { items: [card('card-b')], nextCursor: null }
       : { items: [card('card-a')], nextCursor: 'card-a' }
   mocks.own = Array.from({ length: 25 }, (_, n) => card(`own-${n}`))
+  mocks.designs = [design(1)]
 })
 
 describe('CardsPage', () => {
@@ -194,6 +198,22 @@ describe('CardsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '3' }))
     expect(screen.getByText('Showing 21–25 of 25')).toBeInTheDocument()
     expect(shown('own-24')).toBe(true)
+  })
+
+  it('goes back a page when the last design of a page is archived', async () => {
+    const designShown = (n: number) =>
+      document.querySelector(`a[href="/admin/card-designs/design-${n}"]`) !==
+      null
+    mocks.designs = [1, 2, 3, 4, 5, 6, 7].map(n => design(n))
+    const { rerender } = render(<CardsPage />)
+    await showAllCards()
+    await userEvent.click(screen.getByRole('button', { name: '2' }))
+    expect(designShown(7)).toBe(true)
+    expect(designShown(1)).toBe(false)
+
+    mocks.designs = [1, 2, 3, 4, 5, 6].map(n => design(n))
+    rerender(<CardsPage />)
+    expect(designShown(1)).toBe(true)
   })
 
   it('asks the server for one page of all cards and shows the global totals', async () => {
