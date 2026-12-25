@@ -32,6 +32,10 @@ export const cashOut: typeof En = {
   paying: 'Pagando…',
   noWallet: 'Conectá una billetera para retirar.',
   paymentFailed: 'El pago falló',
+  proofPending:
+    'Ya pagaste esta orden, pero el pago todavía no figura en ella. Comprobá el pago para enviar la prueba desde tu billetera.',
+  proofMissing: 'Tu billetera no respondió con la prueba del pago',
+  proofFailed: 'No se pudo enviar la prueba del pago',
   createFailed: 'No pudimos crear la orden',
   status: {
     PENDING: 'Transferencia en curso',

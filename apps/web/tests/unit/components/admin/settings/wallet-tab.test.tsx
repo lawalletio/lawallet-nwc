@@ -29,8 +29,8 @@ import { clearApiCache } from '@/lib/client/hooks/use-api'
 type Patch = Record<string, string>
 
 const WALLETS = [
-  { id: 'w-treasury', name: 'Treasury', type: 'NWC', status: 'ACTIVE' },
   { id: 'w-personal', name: 'Personal', type: 'NWC', status: 'ACTIVE' },
+  { id: 'w-treasury', name: 'Treasury', type: 'NWC', status: 'ACTIVE' },
   { id: 'w-old', name: 'Retired', type: 'NWC', status: 'DISABLED' }
 ]
 

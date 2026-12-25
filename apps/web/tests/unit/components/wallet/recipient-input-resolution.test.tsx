@@ -225,6 +225,17 @@ describe('RecipientInput · a lightning address', () => {
     ])
   })
 
+  it('saves the address that was understood, not the text that was pasted', async () => {
+    const user = userEvent.setup()
+
+    await submit(user, `  lightning:${ADDRESS}  `)
+
+    await waitFor(() => expect(push).toHaveBeenCalled())
+    expect(savedContacts()).toEqual([
+      expect.objectContaining({ lightningAddress: ADDRESS })
+    ])
+  })
+
   it('keeps the recipient chosen after leaving a lookup that was still running', async () => {
     let answer: (response: Response) => void = () => undefined
     network(() => new Promise<Response>(resolve => (answer = resolve)))

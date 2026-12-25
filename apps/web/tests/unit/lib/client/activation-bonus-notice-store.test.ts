@@ -6,8 +6,7 @@ import {
   rememberGrantedActivationBonus,
   resetActivationBonusForTests,
   serverActivationBonus,
-  subscribeActivationBonus,
-  takeActivationBonus
+  subscribeActivationBonus
 } from '@/lib/client/activation-bonus-notice'
 import { blockStorage } from '@/tests/helpers/blocked-storage'
 
@@ -85,7 +84,8 @@ describe('activation bonus notice store', () => {
     blockStorage('sessionStorage', ['getItem', 'setItem', 'removeItem'])
     rememberActivationBonus(500)
 
-    expect(takeActivationBonus()).toBe(500)
+    expect(readActivationBonus()).toBe(500)
+    dismissActivationBonus()
     expect(readActivationBonus()).toBeNull()
   })
 

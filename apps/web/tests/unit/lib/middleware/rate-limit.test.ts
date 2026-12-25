@@ -3,7 +3,6 @@ import {
   checkRateLimit,
   rateLimit,
   getClientIp,
-  applyRateLimitHeaders,
   RateLimitPresets
 } from '@/lib/middleware/rate-limit'
 import { TooManyRequestsError } from '@/types/server/errors'
@@ -239,44 +238,6 @@ describe('rate-limit', () => {
         expect(error).toBeInstanceOf(TooManyRequestsError)
         expect((error as TooManyRequestsError).retryAfter).toBeGreaterThan(0)
       }
-    })
-  })
-
-  describe('applyRateLimitHeaders', () => {
-    it('should add rate limit headers to response', () => {
-      const response = new Response('OK', { status: 200 })
-      const result = {
-        success: true,
-        limit: 100,
-        remaining: 95,
-        reset: Math.floor(Date.now() / 1000) + 60
-      }
-
-      const newResponse = applyRateLimitHeaders(response, result)
-
-      expect(newResponse.headers.get('X-RateLimit-Limit')).toBe('100')
-      expect(newResponse.headers.get('X-RateLimit-Remaining')).toBe('95')
-      expect(newResponse.headers.get('X-RateLimit-Reset')).toBe(
-        result.reset.toString()
-      )
-    })
-
-    it('should add Retry-After header when rate limited', () => {
-      const response = new Response('Too Many Requests', { status: 429 })
-      const resetTime = Math.floor(Date.now() / 1000) + 30
-      const result = {
-        success: false,
-        limit: 100,
-        remaining: 0,
-        reset: resetTime
-      }
-
-      const newResponse = applyRateLimitHeaders(response, result)
-
-      expect(newResponse.headers.get('Retry-After')).toBeDefined()
-      expect(parseInt(newResponse.headers.get('Retry-After')!)).toBeGreaterThan(
-        0
-      )
     })
   })
 

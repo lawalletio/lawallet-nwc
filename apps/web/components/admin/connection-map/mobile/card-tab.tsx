@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { CreditCard } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
@@ -12,16 +12,17 @@ import { WalletPickerDrawer, type PickerRow } from './wallet-picker-drawer'
 
 interface Props {
   cards: CardData[]
-  wallets: RemoteWalletData[]
+  /** Null until they are read: without them nothing can be bound or unbound. */
+  wallets: RemoteWalletData[] | null
   onOpenDetail: (cardId: string) => void
 }
 
 function chipFor(
   card: CardData,
-  wallets: RemoteWalletData[]
+  wallets: RemoteWalletData[] | null
 ): { label: string; tone: BindingTone } {
   if (card.remoteWalletId) {
-    const w = wallets.find(w => w.id === card.remoteWalletId)
+    const w = wallets?.find(w => w.id === card.remoteWalletId)
     return { label: w?.name ?? 'Unknown wallet', tone: 'bound' }
   }
   // Unbound cards spend through the owner's primary-address wallet at run-time.
@@ -52,26 +53,27 @@ export function CardTab({ cards, wallets, onOpenDetail }: Props) {
     }
   }
 
-  const pickerRows: PickerRow[] = picker
-    ? [
-        ...wallets.map(w => ({
-          key: w.id,
-          label: w.name,
-          sublabel: w.isDefault ? 'Primary wallet' : w.type,
-          active: picker.remoteWalletId === w.id,
-          tone: 'wallet' as const,
-          onSelect: () => rebind(picker, w.id)
-        })),
-        {
-          key: '__default__',
-          label: 'Use primary wallet',
-          sublabel: 'Spend through your primary address wallet',
-          active: picker.remoteWalletId === null,
-          tone: 'default' as const,
-          onSelect: () => rebind(picker, null)
-        }
-      ]
-    : []
+  const pickerRows: PickerRow[] =
+    picker && wallets
+      ? [
+          ...wallets.map(w => ({
+            key: w.id,
+            label: w.name,
+            sublabel: w.isDefault ? 'Primary wallet' : w.type,
+            active: picker.remoteWalletId === w.id,
+            tone: 'wallet' as const,
+            onSelect: () => rebind(picker, w.id)
+          })),
+          {
+            key: '__default__',
+            label: 'Use primary wallet',
+            sublabel: 'Spend through your primary address wallet',
+            active: picker.remoteWalletId === null,
+            tone: 'default' as const,
+            onSelect: () => rebind(picker, null)
+          }
+        ]
+      : []
 
   if (cards.length === 0) {
     return (
@@ -139,6 +141,7 @@ export function CardTab({ cards, wallets, onOpenDetail }: Props) {
                   <BindingChip
                     label={chip.label}
                     tone={chip.tone}
+                    disabled={!wallets}
                     onClick={() => setPicker(card)}
                   />
                 </div>

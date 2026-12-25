@@ -1337,6 +1337,63 @@ describe('PATCH /api/remote-wallets/[id]', () => {
     expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
   })
 
+  describe('choosing the wallet of the primary address', () => {
+    async function patch(
+      body: object,
+      wallet: Parameters<typeof createRemoteWalletFixture>[0] = {}
+    ) {
+      mockAuth()
+      const user = createUserFixture({ pubkey: USER_PUBKEY })
+      vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+      vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+        createRemoteWalletFixture({
+          id: 'w1',
+          userId: user.id,
+          ...wallet
+        }) as never
+      )
+      const res = await patchHandler(
+        createNextRequest('/api/remote-wallets/w1', { method: 'PATCH', body }),
+        createParamsPromise({ id: 'w1' })
+      )
+      return { status: res.status, body: JSON.stringify(await res.json()) }
+    }
+
+    it.each([
+      [
+        'to take the flag away',
+        { isDefault: false },
+        {},
+        /derived from the primary/
+      ],
+      [
+        'an archived wallet',
+        { isDefault: true },
+        { status: 'DEAD' as const },
+        /archived wallet/
+      ],
+      [
+        'a wallet that the same request archives',
+        { isDefault: true, status: 'REVOKED' },
+        {},
+        /archived wallet/
+      ],
+      [
+        'a wallet while there is no primary address',
+        { isDefault: true },
+        {},
+        /Set a primary lightning address first/
+      ]
+    ])('refuses %s', async (_, body, wallet, message) => {
+      const res = await patch(body, wallet)
+
+      expect(res.status).toBe(400)
+      expect(res.body).toMatch(message)
+      expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
+      expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+    })
+  })
+
   it('returns 409 on a name collision', async () => {
     mockAuth()
     const user = createUserFixture({ pubkey: USER_PUBKEY })
@@ -1445,6 +1502,38 @@ describe('DELETE /api/remote-wallets/[id]', () => {
     expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
   })
 
+  it('?permanent=true refuses a wallet with a withdraw link being paid (409)', async () => {
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'DEAD'
+      }) as never
+    )
+    // Only this wallet can say what became of the claim.
+    vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue({
+      id: 'link-1'
+    } as never)
+
+    const res = await deleteHandler(
+      createNextRequest('/api/remote-wallets/w1', {
+        method: 'DELETE',
+        searchParams: { permanent: 'true' }
+      }),
+      createParamsPromise({ id: 'w1' })
+    )
+
+    expect(res.status).toBe(409)
+    expect(prismaMock.withdrawLink.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({ walletId: 'w1', status: 'PENDING' }),
+      select: { id: true }
+    })
+    expect(prismaMock.remoteWallet.delete).not.toHaveBeenCalled()
+  })
+
   it('?permanent=true refuses to hard-delete an ACTIVE wallet (400)', async () => {
     mockAuth()
     const user = createUserFixture({ pubkey: USER_PUBKEY })
@@ -1467,6 +1556,33 @@ describe('DELETE /api/remote-wallets/[id]', () => {
     )
 
     expect(res.status).toBe(400)
+    expect(prismaMock.remoteWallet.delete).not.toHaveBeenCalled()
+  })
+
+  it('?permanent=true keeps a wallet whose forwards are on record', async () => {
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'DEAD'
+      }) as never
+    )
+    vi.mocked(
+      prismaMock.remoteWalletForwardReceipt.findFirst
+    ).mockResolvedValue({ id: 'receipt-1' } as never)
+
+    const res = await deleteHandler(
+      createNextRequest('/api/remote-wallets/w1', {
+        method: 'DELETE',
+        searchParams: { permanent: 'true' }
+      }),
+      createParamsPromise({ id: 'w1' })
+    )
+
+    expect(res.status).toBe(409)
     expect(prismaMock.remoteWallet.delete).not.toHaveBeenCalled()
   })
 
