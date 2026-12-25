@@ -316,7 +316,7 @@ function TransferBody({
       <Rows>
         <Row label="Amount" value={formatArs(swap.amountArs)} />
         <Row label="Provider status" value={swap.providerStatus ?? '—'} />
-        <Row label="Transfer id" value={swap.externalId} mono copy />
+        <Row label="Provider reference" value={swap.externalId} mono copy />
         {PROVIDER_ETA[swap.provider] && (
           <Row label="Usually takes" value={PROVIDER_ETA[swap.provider]!} />
         )}

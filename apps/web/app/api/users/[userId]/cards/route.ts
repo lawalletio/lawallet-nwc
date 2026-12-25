@@ -43,7 +43,6 @@ export const GET = withErrorHandling(
         title: true,
         lastUsedAt: true,
         username: true,
-        otc: true,
         design: {
           select: {
             id: true,
@@ -71,8 +70,7 @@ export const GET = withErrorHandling(
       title: card.title || undefined,
       lastUsedAt: card.lastUsedAt || undefined,
       pubkey: card.user?.pubkey,
-      username: card.username || undefined,
-      otc: card.otc || undefined
+      username: card.username || undefined
     }))
 
     return NextResponse.json(transformedCards)

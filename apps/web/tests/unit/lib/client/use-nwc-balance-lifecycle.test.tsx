@@ -241,21 +241,17 @@ describe('useNwcBalance wallet switch', () => {
     expect(result.current).toMatchObject({ sats: 77, fromCache: true })
   })
 
-  // Wrong in the source: `sats` keeps the previous wallet's balance until the new one answers.
-  it.fails(
-    'does not show the previous wallet balance for a wallet with no cached balance',
-    async () => {
-      const { result, rerender } = mount({ nwc: WALLET_A })
-      await settle()
-      expect(result.current.sats).toBe(5000)
-      getBalance.mockRejectedValue(new Error('failed to connect to any relay'))
+  it('does not show the previous wallet balance for a wallet with no cached balance', async () => {
+    const { result, rerender } = mount({ nwc: WALLET_A })
+    await settle()
+    expect(result.current.sats).toBe(5000)
+    getBalance.mockRejectedValue(new Error('failed to connect to any relay'))
 
-      rerender({ nwc: WALLET_B })
-      await settle()
+    rerender({ nwc: WALLET_B })
+    await settle()
 
-      expect(result.current.sats).toBeNull()
-    }
-  )
+    expect(result.current.sats).toBeNull()
+  })
 
   it('closes the previous wallet connection and its notification subscription', async () => {
     const { rerender } = mount({ nwc: WALLET_A })

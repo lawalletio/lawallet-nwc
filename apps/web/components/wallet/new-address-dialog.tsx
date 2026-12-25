@@ -98,6 +98,7 @@ export function NewAddressDialog({
     formatError,
     submitting,
     submitDisabled,
+    alreadyPaid,
     domain,
     handleSubmit,
     invoice,
@@ -188,7 +189,9 @@ export function NewAddressDialog({
                 <DialogTitle className="text-[22px] font-extrabold tracking-tight">
                   {tc.dialog.title}
                 </DialogTitle>
-                <DialogDescription>{tc.dialog.subtitle}</DialogDescription>
+                <DialogDescription>
+                  {alreadyPaid ? tc.introPaid : tc.dialog.subtitle}
+                </DialogDescription>
               </div>
             </DialogHeader>
 

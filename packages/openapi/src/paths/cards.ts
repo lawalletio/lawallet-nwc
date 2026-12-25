@@ -46,6 +46,10 @@ const cardSchema = z
           'it holds the designation, a sibling’s when another does, null ' +
           'when the holder has none or the card is unpaired.'
       }),
+    otc: z.string().optional().openapi({
+      description:
+        'Activation code. Present only for callers with `cards:write`.'
+    }),
     createdAt: z.string().datetime()
   })
   .openapi({

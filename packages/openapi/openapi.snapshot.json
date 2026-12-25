@@ -1322,6 +1322,12 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-f0-9]+$"
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "pattern": "^[a-z0-9]+$"
           }
         },
         "required": [
@@ -5502,6 +5508,10 @@
                             ],
                             "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                           },
+                          "otc": {
+                            "type": "string",
+                            "description": "Activation code. Present only for callers with `cards:write`."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -5632,6 +5642,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -5865,6 +5879,10 @@
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                     },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -6010,6 +6028,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -27296,7 +27318,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -27878,7 +27900,7 @@
                           },
                           "externalId": {
                             "type": "string",
-                            "description": "Provider order (or matched transfer) id."
+                            "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                           },
                           "destination": {
                             "type": "string"
@@ -28156,7 +28178,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28448,7 +28470,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28741,7 +28763,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29022,7 +29044,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29285,7 +29307,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"

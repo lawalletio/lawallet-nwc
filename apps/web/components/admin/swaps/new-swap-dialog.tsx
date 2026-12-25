@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { useAuth } from '@/components/admin/auth-context'
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,7 @@ export function NewSwapDialog({
   onCreated: (swapId: string) => void
 }) {
   const [busy, setBusy] = useState(false)
+  const { pubkey } = useAuth()
   return (
     <Dialog
       open={open}
@@ -53,7 +55,15 @@ export function NewSwapDialog({
           Send pesos to an Argentine bank account, paid from your Lightning
           wallet.
         </DialogDescription>
-        {open && <SwapWizard bare onBusyChange={setBusy} onDone={onCreated} />}
+        {/* The recipient belongs to one account: another one starts again. */}
+        {open && (
+          <SwapWizard
+            key={pubkey}
+            bare
+            onBusyChange={setBusy}
+            onDone={onCreated}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )

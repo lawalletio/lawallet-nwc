@@ -44,8 +44,8 @@ export interface SwapProvider {
   status(swap: {
     externalId: string
     network?: SwapNetwork
-    amountArs: number
-    createdAt: Date
+    /** When we learned of its payment, if we did. */
+    paidAt?: Date | null
   }): Promise<{
     status: SwapStatus
     providerStatus: string
@@ -54,11 +54,6 @@ export interface SwapProvider {
     receiptUrl?: string | null
     /** The provider has the sats (even if we never got the preimage). */
     paid?: boolean
-    /**
-     * `paid` rests only on a transfer matched by amount and time, so it does
-     * not hold if another order has that transfer.
-     */
-    paidByMatch?: boolean
     /**
      * Short of `paid`: the provider sees a pay-in (`started`), or its answer
      * does not tell (`unknown`). Such an order must not be canceled or expired
@@ -87,7 +82,10 @@ export function normalizeSwapStatus(raw?: string | null): SwapStatus {
  */
 /** Appended while the provider sees a pay-in it has not settled. */
 export const PAYIN_ON_ITS_WAY = '(payment on its way)'
-/** The bank transfer the provider names is recorded on another order. */
+/**
+ * The order is paid, but the provider has not named its bank transfer for
+ * hours, or names one that is recorded on another order.
+ */
 export const TRANSFER_UNCONFIRMED = 'Transfer to be reviewed'
 /** We closed the order without being able to ask the provider. */
 export const closedUnchecked = (reason: 'disabled' | 'unreachable') =>
