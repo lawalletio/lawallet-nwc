@@ -31,15 +31,16 @@ import {
   ListenerPaymentAmbiguousError
 } from '@/lib/wallet/drivers/listener-transport'
 import {
+  claimSubmission,
   isRuledOut,
   journalRejection,
-  mayBeSubmitted,
   maySubmitAgain,
   NOT_SUBMITTED,
   paymentErrorCode,
   rejection,
   reviewForward,
-  reviewUnknownAttempt
+  reviewUnknownAttempt,
+  storeUnsent
 } from '@/lib/wallet/outgoing-payment-lookup'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import {
@@ -56,7 +57,9 @@ import {
   coveredLegs,
   covers,
   FINISHED,
-  loadAttempts
+  loadAttempts,
+  type LoadedAttempt,
+  possibleLegs
 } from './coverage'
 import { emitForwardingUpdated } from './service'
 import { enqueueForwardedReceiptNotifications } from '@/lib/remote-wallet-notifications/service'
@@ -778,15 +781,7 @@ async function reconcileLeg(
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended(${receipt.walletId}, 0))
       `
-      const activeAction = await tx.remoteWalletReceiveAction.findFirst({
-        where: {
-          id: receipt.actionId,
-          enabled: true,
-          leaseOwner: receipt.leaseOwner
-        },
-        select: { id: true }
-      })
-      if (!activeAction) return null
+      if (!(await holdsAction(tx, receipt))) return null
       const eligibleLegs = await tx.remoteWalletForwardLeg.findMany({
         where: {
           id: { in: members.map(member => member.id) },
@@ -889,8 +884,7 @@ async function reconcileLeg(
   let result
   try {
     result =
-      (await submitAttempt(bridge, receipt.walletId, members, attempt)) ??
-      NOT_SUBMITTED
+      (await submitAttempt(bridge, receipt, members, attempt)) ?? NOT_SUBMITTED
   } catch (error) {
     if (!(error instanceof ListenerPaymentAmbiguousError)) throw error
     await markAttempt(attempt.id, 'UNKNOWN', 'transport_unknown', error.message)
@@ -923,7 +917,13 @@ async function reconcileLeg(
   // The first submission of this attempt, so `not_started` proves it never
   // left. Its request id is new: no earlier one can have been dispatched.
   const closed = rejection(result, true)
-  await closeAttempt(attempt.id, closed)
+  if (closed.unpaidProof === 'NOT_DISPATCHED') {
+    // Another worker that has taken over may have sent it, and goes on.
+    const table = prisma.remoteWalletForwardAttempt
+    if (!(await storeUnsent(table, attempt, closed))) return
+  } else {
+    await closeAttempt(attempt.id, closed)
+  }
   // A rejection that proves nothing by itself is checked right away, while the
   // wallet still tells a failed payment from an expired one. What it cannot
   // rule out is held as unknown before this worker lets go of the action: until
@@ -955,8 +955,8 @@ interface ForwardingBatch {
   anchorId: string
   /** Its open legs, the one being reconciled among them. */
   members: RemoteWalletForwardLeg[]
-  /** Every attempt that covers any of them. */
-  attempts: RemoteWalletForwardAttempt[]
+  /** Every attempt that may cover any of them. */
+  attempts: LoadedAttempt[]
   latest: RemoteWalletForwardAttempt | null
 }
 
@@ -1201,29 +1201,51 @@ async function creditSettled(
 }
 
 /**
+ * Whether this worker still holds the wallet's action, and it is not paused.
+ * Inside a transaction, nobody can take it over until the end.
+ */
+async function holdsAction(
+  db: Prisma.TransactionClient,
+  receipt: ReceiptWithRelations
+): Promise<boolean> {
+  const held = await db.$queryRaw<unknown[]>`
+    SELECT "id"
+      FROM "RemoteWalletReceiveAction"
+     WHERE "id" = ${receipt.actionId}
+       AND "enabled"
+       AND "leaseOwner" = ${receipt.leaseOwner}
+       AND "leaseExpiresAt" > clock_timestamp()
+       FOR UPDATE
+  `
+  return held.length > 0
+}
+
+/**
  * Every submission of an attempt goes through here. Null when it was not made,
- * because this attempt is over, another one of these legs is not ruled out, or
- * the money went to an earlier destination.
+ * because this attempt is over, another one of these legs is not ruled out, the
+ * money went to an earlier destination, or this worker no longer holds the
+ * action.
  */
 async function submitAttempt(
   bridge: Awaited<ReturnType<typeof getListenerConfig>>,
-  walletId: string,
+  receipt: ReceiptWithRelations,
   legs: RemoteWalletForwardLeg[],
   attempt: RemoteWalletForwardAttempt
 ) {
   if (
     (await earlierPayments(legs)).length > 0 ||
-    !(await mayBeSubmitted(
+    !(await claimSubmission(
       prisma.remoteWalletForwardAttempt,
       attemptsCovering(legs),
-      attempt
+      attempt,
+      () => holdsAction(prisma, receipt)
     ))
   ) {
     return null
   }
   return listenerNwcPayment(bridge, {
     requestId: attempt.requestId,
-    walletId,
+    walletId: receipt.walletId,
     invoice: attempt.bolt11,
     paymentHash: attempt.paymentHash,
     idempotencyScope: attempt.legId,
@@ -1259,7 +1281,7 @@ async function reconcileAttempt(
       return 'WAIT'
     }
     try {
-      result = await submitAttempt(bridge, receipt.walletId, members, attempt)
+      result = await submitAttempt(bridge, receipt, members, attempt)
       // It may never be sent again, so the wallet has to say what became of it.
       if (!result) return resolveUnknownAttempt(receipt, attempt)
     } catch (error) {
@@ -1271,7 +1293,7 @@ async function reconcileAttempt(
     // was not dispatched, and the first one may have been. The outcome is
     // unknown until the wallet rules the payment out.
     if (!result.ok && result.status === 'not_started') {
-      return resolveUnknownAttempt(receipt, attempt, false)
+      return resolveUnknownAttempt(receipt, attempt)
     }
   }
   if (result.ok) {
@@ -1302,14 +1324,10 @@ async function reconcileAttempt(
  * An attempt whose outcome is unknown: the journal cannot say, and its invoice
  * has expired or its resubmission was not dispatched. `RETRY` only once the
  * wallet rules the payment out.
- *
- * `payable`: the invoice has not expired, so the request may not have reached
- * the wallet yet and "no such payment" proves nothing.
  */
 async function resolveUnknownAttempt(
   receipt: Pick<ReceiptWithRelations, 'wallet'>,
-  attempt: RemoteWalletForwardAttempt,
-  payable = attempt.expiresAt > new Date()
+  attempt: RemoteWalletForwardAttempt
 ): Promise<'SUCCEEDED' | 'RETRY' | 'WAIT'> {
   const bridge = await getListenerConfig()
   const { lookup, ruledOut } = await reviewUnknownAttempt(
@@ -1317,8 +1335,7 @@ async function resolveUnknownAttempt(
     bridge,
     walletConfig(receipt).connectionString,
     { legId: attempt.legId },
-    attempt,
-    payable
+    attempt
   )
   if (lookup.outcome === 'SETTLED') {
     await settleAttempt(attempt, lookup.preimage, lookup.feesPaidMsats)
@@ -1432,12 +1449,12 @@ async function completeBatch(
 ): Promise<void> {
   const log = { batchAnchorId: attempt.legId, paymentHash: attempt.paymentHash }
   const legIds = await coveredLegs(attempt)
-  const covered = await prisma.remoteWalletForwardLeg.findMany({
-    where: legIds
-      ? { id: { in: legIds } }
-      : { OR: [{ id: attempt.legId }, { batchAnchorId: attempt.legId }] },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
-  })
+  const covered = legIds
+    ? await prisma.remoteWalletForwardLeg.findMany({
+        where: { id: { in: legIds } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
+      })
+    : await possibleLegs(attempt)
   // The destination has already been paid by the time this runs, so nothing
   // here may throw: an exception would mark the receipt BLOCKED and re-enter
   // this function forever while the money is gone.
@@ -1581,13 +1598,9 @@ async function markAlsoPaid(
   finished: RemoteWalletForwardLeg[]
 ): Promise<boolean> {
   if (finished.length === 0) return false
-  const others = await tx.remoteWalletForwardAttempt.findMany({
-    where: {
-      ...attemptsCovering(finished),
-      id: { not: attemptId },
-      status: 'SUCCEEDED'
-    }
-  })
+  const others = (await loadAttempts(finished, tx)).filter(
+    other => other.id !== attemptId && other.status === 'SUCCEEDED'
+  )
   const marked = await tx.remoteWalletForwardLeg.updateMany({
     where: {
       AND: [

@@ -144,7 +144,9 @@ export interface PaymentAttempt {
   unpaidProof: string | null
   inDoubt: boolean
   walletRecordAt: Date | null
+  expiresAt: Date
   createdAt: Date
+  updatedAt: Date
 }
 
 type AttemptStatus = 'PENDING' | 'UNKNOWN' | 'REJECTED' | 'EXPIRED'
@@ -152,11 +154,12 @@ type AttemptStatus = 'PENDING' | 'UNKNOWN' | 'REJECTED' | 'EXPIRED'
 interface AttemptData {
   status?: 'REJECTED' | 'UNKNOWN'
   errorCode?: string
-  errorMessage?: string
+  errorMessage?: string | null
   unpaidProof?: UnpaidProof
   inDoubt?: boolean
   walletRecordAt?: Date
   resolvedAt?: Date | null
+  updatedAt?: Date
 }
 
 interface AttemptFilter {
@@ -174,9 +177,15 @@ type Forward = Pick<AttemptFilter, 'proxyPaymentId' | 'legId' | 'OR'>
 export interface AttemptTable<A extends PaymentAttempt> {
   findMany(args: { where: AttemptFilter }): PromiseLike<A[]>
   updateMany(args: {
-    where: { id: string; status: { in: AttemptStatus[] } }
+    where: {
+      id: string
+      status: { in: AttemptStatus[] }
+      updatedAt?: Date
+      errorCode?: null
+      inDoubt?: false
+    }
     data: AttemptData
-  }): PromiseLike<unknown>
+  }): PromiseLike<{ count: number }>
 }
 
 /** Every status a settlement can still replace. */
@@ -372,19 +381,15 @@ async function readJournal(
  * Stores what one lookup says about every attempt with its payment hash. They
  * are all of one forward, and so of the wallet that was asked: the database
  * refuses an invoice that another forward has used.
- * `asked` is an attempt whose outcome is still unknown, when the lookup is made
- * for one: "no such payment" is about it too.
  */
 async function storeAnswer(
   table: AttemptTable<PaymentAttempt>,
   rows: PaymentAttempt[],
-  lookup: Exclude<OutgoingPaymentLookup, { outcome: 'SETTLED' }>,
-  asked?: PaymentAttempt
+  lookup: Exclude<OutgoingPaymentLookup, { outcome: 'SETTLED' }>
 ): Promise<void> {
-  const sent = rows
-    .filter(
-      row => row.status !== 'SUCCEEDED' && row.unpaidProof !== 'NOT_DISPATCHED'
-    )
+  const unsettled = rows.filter(row => row.status !== 'SUCCEEDED')
+  const sent = unsettled
+    .filter(row => row.unpaidProof !== 'NOT_DISPATCHED' || row.inDoubt)
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
   const ruleOut = (row: PaymentAttempt, data: AttemptData) =>
     store(table, row, {
@@ -394,9 +399,15 @@ async function storeAnswer(
     })
 
   if (lookup.outcome === 'NOT_PAID' && lookup.state !== 'failed') {
-    // Not one that the wallet may not have received yet.
+    // Not one that may still be on its way to the wallet, which refuses it once
+    // its invoice has expired.
     for (const row of sent) {
-      if (row === asked || row.inDoubt || row.unpaidProof || isClosed(row)) {
+      if (
+        row.inDoubt ||
+        row.unpaidProof ||
+        isClosed(row) ||
+        row.expiresAt <= new Date()
+      ) {
         await ruleOut(row, { unpaidProof: 'NO_RECORD' })
       }
     }
@@ -412,8 +423,11 @@ async function storeAnswer(
         : {})
     })
   }
-  const doubted = lookup.outcome === 'IN_FLIGHT' ? (about ? [about] : sent) : []
-  for (const row of sent) {
+  // In flight, and none of these was sent: somebody else pays the same invoice.
+  const suspects = sent.length > 0 ? sent : unsettled
+  const doubted =
+    lookup.outcome === 'IN_FLIGHT' ? (about ? [about] : suspects) : []
+  for (const row of suspects) {
     // One nobody has rejected yet is waiting for its answer, not in doubt,
     // unless the wallet says that it has it.
     if (
@@ -429,30 +443,20 @@ async function storeAnswer(
  * Asks the wallet about an attempt whose outcome is unknown, and stores the
  * answer. `ruledOut` is about this attempt alone: `reviewForward` checks the
  * rest before anything is paid.
- *
- * `payable`: its invoice has not expired, so the request may not have reached
- * the wallet yet and "no such payment" proves nothing.
  */
 export async function reviewUnknownAttempt(
   table: AttemptTable<PaymentAttempt>,
   bridge: ResolvedListenerConfig,
   connectionString: string,
   forward: Forward,
-  attempt: PaymentAttempt,
-  payable: boolean
+  attempt: PaymentAttempt
 ): Promise<{ lookup: OutgoingPaymentLookup; ruledOut: boolean }> {
   const lookup = await lookupOutgoingPayment(
     bridge,
     connectionString,
     attempt.paymentHash
   )
-  const noRecord = lookup.outcome === 'NOT_PAID' && lookup.state !== 'failed'
-  if (
-    lookup.outcome === 'SETTLED' ||
-    (noRecord && payable && !attempt.inDoubt)
-  ) {
-    return { lookup, ruledOut: false }
-  }
+  if (lookup.outcome === 'SETTLED') return { lookup, ruledOut: false }
   const asked = { ...attempt }
   const others = await table.findMany({
     where: {
@@ -461,31 +465,73 @@ export async function reviewUnknownAttempt(
       id: { notIn: [attempt.id] }
     }
   })
-  await storeAnswer(
-    table,
-    [asked, ...others.map(row => ({ ...row }))],
-    lookup,
-    asked
-  )
+  await storeAnswer(table, [asked, ...others.map(row => ({ ...row }))], lookup)
   return { lookup, ruledOut: isRuledOut(asked) }
 }
 
 /**
- * The last check before an attempt is submitted, for the first time or again.
+ * The last step before an attempt is submitted, for the first time or again.
  * As they are stored now, it is still open and may be submitted, and every
  * other attempt of the forward is ruled out. One that settled is not.
+ *
+ * It leaves a mark on the row, `updatedAt`, before anything is sent: whoever
+ * submitted it earlier can no longer say that it never was (`storeUnsent`).
  */
-export async function mayBeSubmitted(
+export async function claimSubmission(
   table: AttemptTable<PaymentAttempt>,
   forward: Forward,
-  attempt: Pick<PaymentAttempt, 'id'>
+  attempt: Pick<PaymentAttempt, 'id' | 'updatedAt'>,
+  holdsLease: () => Promise<boolean>
 ): Promise<boolean> {
   const attempts = await table.findMany({ where: forward })
-  return attempts.every(row =>
-    row.id === attempt.id
-      ? row.status !== 'SUCCEEDED' && !isClosed(row) && maySubmitAgain(row)
-      : isRuledOut(row)
+  if (
+    !attempts.every(row =>
+      row.id === attempt.id
+        ? row.status !== 'SUCCEEDED' && !isClosed(row) && maySubmitAgain(row)
+        : isRuledOut(row)
+    ) ||
+    !(await holdsLease())
+  ) {
+    return false
+  }
+  const stored = attempts.find(row => row.id === attempt.id) ?? attempt
+  const updatedAt = new Date(
+    Math.max(Date.now(), stored.updatedAt.getTime() + 1)
   )
+  const { count } = await table.updateMany({
+    where: {
+      id: attempt.id,
+      status: { in: ['PENDING', 'UNKNOWN'] },
+      updatedAt: stored.updatedAt
+    },
+    data: { updatedAt }
+  })
+  if (count === 0) return false
+  attempt.updatedAt = updatedAt
+  return true
+}
+
+/**
+ * Closes a new attempt that its worker did not get to send. Only when nobody
+ * has touched the row since: a slow worker's lease runs out, and the one that
+ * takes over may have sent it. False when somebody has.
+ */
+export async function storeUnsent(
+  table: AttemptTable<PaymentAttempt>,
+  attempt: Pick<PaymentAttempt, 'id' | 'updatedAt'>,
+  data: ReturnType<typeof rejection>
+): Promise<boolean> {
+  const { count } = await table.updateMany({
+    where: {
+      id: attempt.id,
+      status: { in: ['PENDING'] },
+      updatedAt: attempt.updatedAt,
+      errorCode: null,
+      inDoubt: false
+    },
+    data
+  })
+  return count > 0
 }
 
 /** The answer to a first submission that was not made. */
@@ -494,7 +540,7 @@ export const NOT_SUBMITTED = {
   status: 'not_started' as const,
   error: {
     code: 'not_submitted',
-    message: 'An earlier attempt may have been paid'
+    message: 'The payment was not sent'
   }
 }
 

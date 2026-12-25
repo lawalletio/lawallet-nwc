@@ -27306,7 +27306,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -27888,7 +27888,7 @@
                           },
                           "externalId": {
                             "type": "string",
-                            "description": "Provider order (or matched transfer) id."
+                            "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                           },
                           "destination": {
                             "type": "string"
@@ -28166,7 +28166,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28458,7 +28458,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28751,7 +28751,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29032,7 +29032,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29295,7 +29295,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"

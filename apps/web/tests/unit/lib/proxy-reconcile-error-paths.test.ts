@@ -165,6 +165,8 @@ const attemptWrites = () =>
   vi
     .mocked(prismaMock.proxyForwardAttempt.updateMany)
     .mock.calls.map(([args]) => args.data as Record<string, unknown>)
+    // The mark that a submission leaves says nothing about its outcome.
+    .filter(data => Object.keys(data).join() !== 'updatedAt')
 
 function expectNoNewPayment() {
   expect(requestDestinationInvoice).not.toHaveBeenCalled()
