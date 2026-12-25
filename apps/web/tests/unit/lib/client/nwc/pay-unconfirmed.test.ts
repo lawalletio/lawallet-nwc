@@ -276,15 +276,31 @@ describe('payInvoice', () => {
     await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
   })
 
-  it('believes a wallet that refuses a repeat and lists the failure before it', async () => {
-    const error = refusal('PAYMENT_FAILED')
-    wallet.payInvoice.mockRejectedValue(error)
+  it('believes Alby Hub when it refuses a repeat as too soon', async () => {
+    const error = refusal('INTERNAL')
+    wallet.payInvoice.mockRejectedValueOnce(error)
     wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
     await expect(pay()).rejects.toBe(error)
-    // It "failed recently": the wallet did not try, and lists the first one.
-    await expect(pay()).rejects.toBe(error)
+
+    const tooSoon = new Nip47WalletError(
+      'this payment failed recently, please try again in a few seconds',
+      'INTERNAL'
+    )
+    wallet.payInvoice.mockRejectedValueOnce(tooSoon)
+    await expect(pay()).rejects.toBe(tooSoon)
     expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+    expect(wallet.lookupInvoice).toHaveBeenCalledOnce()
     expect(unresolvedPayments('')).toEqual([])
+
+    // It speaks of the repeat only: what was open before stays open.
+    stored()
+    wallet.payInvoice.mockRejectedValueOnce(tooSoon)
+    await expect(send(true, invoice)).rejects.toBe(tooSoon)
+    expect(unresolvedPayments('ana')).toMatchObject([{ attempts: ['1'] }])
+
+    // Any other error leaves room for a payment that was made.
+    wallet.payInvoice.mockRejectedValueOnce(error)
+    await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
   })
 
   it('does not take the failure of a refused repeat for an attempt in flight', async () => {

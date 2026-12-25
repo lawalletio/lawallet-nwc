@@ -30,6 +30,12 @@ export interface PayResult {
   feesPaidSats: number
 }
 
+/**
+ * Alby Hub refuses an invoice for ten seconds after a failure of it, before it
+ * makes a payment, and has no code for it.
+ */
+const TOO_SOON = /^this payment failed recently\b/i
+
 /** An invoice that was paid by a payment whose receipt is not at hand. */
 const PAID_BEFORE: PayResult = { preimage: '', feesPaidSats: 0 }
 
@@ -174,22 +180,20 @@ function rulesOut(
 ): boolean {
   // It may have answered before a later attempt, or rejection, reached it.
   if (!attempts.every(a => before.attempts.includes(a))) return false
-  // The wallet itself answered each of them with an error.
-  const refused = attempts.every(a => before.rejected.includes(a))
   if (answer.state === 'failed') {
-    // One failure is about one attempt. When it is no news it is about an
-    // earlier one: the wallet has listed nothing since, so it must have
-    // answered this one itself.
-    if (attempts.length !== 1) return false
-    if (failures.includes(answer.at)) return refused
+    // One failure is about one attempt, and only when it is news.
     return (
-      !failures.includes(null) && (answer.at !== null || failures.length === 0)
+      attempts.length === 1 &&
+      !failures.includes(null) &&
+      (answer.at === null
+        ? failures.length === 0
+        : !failures.includes(answer.at))
     )
   }
   return (
     answer.state === 'not-found' &&
     // A request without an answer may not have reached the wallet yet.
-    (wasOver || refused)
+    (wasOver || attempts.every(a => before.rejected.includes(a)))
   )
 }
 
@@ -489,7 +493,8 @@ async function sendPayment(
       error instanceof Nip47NetworkError ||
       error instanceof Nip47UnsupportedEncryptionError ||
       // Refused by the wallet before it sent anything.
-      (rejected && isPreFlightCode(error.code))
+      (rejected &&
+        (isPreFlightCode(error.code) || TOO_SOON.test(error.message)))
     ) {
       withdrawAttempt(payment, attempt)
       throw error
