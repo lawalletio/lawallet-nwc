@@ -107,9 +107,7 @@ describe('CreateWithdrawLinkDialog', () => {
     const { onCreated } = await openDialog(user)
     await screen.findByText('Balance: 5,000 sats')
 
-    // Anything that is not a digit is dropped as it is typed.
-    await user.type(screen.getByLabelText('Amount'), '2,1a00')
-    expect(screen.getByLabelText('Amount')).toHaveValue('2100')
+    await user.type(screen.getByLabelText('Amount'), '2100')
     await user.type(screen.getByLabelText(/Note/), '  Happy birthday  ')
     await user.click(screen.getByRole('button', { name: 'Create link' }))
 
@@ -142,9 +140,19 @@ describe('CreateWithdrawLinkDialog', () => {
     expect(posts[0].body).toMatchObject({ remoteWalletId: 'w-second' })
   })
 
-  // The dot is dropped and its digits joined, so the link carries more sats
-  // than the person wrote.
-  it.fails.each([
+  it('keeps an unclear amount as it was typed and creates no link with it', async () => {
+    const user = userEvent.setup()
+    await openDialog(user)
+    await screen.findByText('Balance: 5,000 sats')
+
+    await user.type(screen.getByLabelText('Amount'), '2,1a00')
+
+    expect(screen.getByLabelText('Amount')).toHaveValue('2,1a00')
+    expect(screen.getByLabelText('Amount')).toBeInvalid()
+    expect(screen.getByRole('button', { name: 'Create link' })).toBeDisabled()
+  })
+
+  it.each([
     ['1000.00', '100000'],
     ['1.5', '15']
   ])('does not turn %s into %s sats', async (typed, joined) => {
