@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { randomBytes } from 'crypto'
-import { signNtag424Tap, verifyNtag424FromPC } from '@/lib/ntag424'
+import {
+  cardToNtag424WipeData,
+  cardToNtag424WriteData,
+  generateNtag424Values,
+  signNtag424Tap,
+  verifyNtag424FromPC
+} from '@/lib/ntag424'
 import type { Ntag424 } from '@/types/ntag424'
 
 // `signNtag424Tap` is the server-side inverse of `verifyNtag424FromPC` (used by
@@ -53,5 +59,75 @@ describe('signNtag424Tap ↔ verifyNtag424FromPC', () => {
     )
     const res = await verifyNtag424FromPC(ntag, p, c)
     expect('ok' in res).toBe(true)
+  })
+})
+
+describe('verifyNtag424FromPC with a URL that no card wrote', () => {
+  it.each([
+    ['no p', undefined, 'A'.repeat(16)],
+    ['a short p', 'A'.repeat(31), 'A'.repeat(16)],
+    ['a lower-case p', 'a'.repeat(32), 'A'.repeat(16)],
+    ['no c', 'A'.repeat(32), undefined],
+    ['a long c', 'A'.repeat(32), 'A'.repeat(17)],
+    ['a p of another key', 'A'.repeat(32), 'A'.repeat(16)]
+  ])('refuses %s', async (_, p, c) => {
+    expect(await verifyNtag424FromPC(fakeNtag(), p, c)).toEqual({
+      error: expect.anything()
+    })
+  })
+})
+
+describe('what a phone writes to the card', () => {
+  const card = () => fakeNtag()
+
+  it('carries the keys of the chip and the scan URL of the card', () => {
+    const ntag = card()
+    const { k0, k1, k2, k3, k4 } = ntag
+
+    expect(
+      cardToNtag424WriteData(ntag, 'card-1', 'Ana', 'wallet.example')
+    ).toMatchObject({
+      card_name: 'Ana',
+      id: ntag.cid,
+      k0,
+      k1,
+      k2,
+      k3,
+      k4,
+      lnurlw_base: expect.stringMatching(
+        /^lnurlw:\/\/wallet\.example\/.*card-1/
+      )
+    })
+  })
+
+  it('names a card without a title', () => {
+    expect(
+      cardToNtag424WriteData(card(), 'card-1', null, 'wallet.example').card_name
+    ).toBe('Unnamed')
+  })
+
+  it('wipes with the same keys', () => {
+    const ntag = card()
+    const { cid, k0, k1, k2, k3, k4 } = ntag
+
+    expect(cardToNtag424WipeData(ntag)).toMatchObject({
+      action: 'wipe',
+      uid: cid,
+      k0,
+      k1,
+      k2,
+      k3,
+      k4
+    })
+  })
+
+  it('gives every card five different keys and a counter at zero', () => {
+    const a = generateNtag424Values('04aabbccddeeff')
+    const b = generateNtag424Values('04aabbccddeeff')
+    const keys = [a, b].flatMap(v => [v.k0, v.k1, v.k2, v.k3, v.k4])
+
+    expect(new Set(keys).size).toBe(10)
+    expect(keys.every(key => /^[0-9a-f]{32}$/.test(key))).toBe(true)
+    expect(a).toMatchObject({ cid: '04aabbccddeeff', ctr: 0 })
   })
 })
