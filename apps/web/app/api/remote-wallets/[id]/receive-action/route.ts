@@ -15,11 +15,6 @@ import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { idParam } from '@/lib/validation/schemas'
 import { withErrorHandling } from '@/types/server/error-handler'
 
-async function userIdFor(request: Request): Promise<string> {
-  const userId = await requireUserId(request)
-  return userId
-}
-
 export const GET = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
     const { id } = validateParams(await params, idParam)

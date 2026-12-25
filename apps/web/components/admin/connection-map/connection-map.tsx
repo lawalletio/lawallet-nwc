@@ -51,10 +51,7 @@ import {
   ConnectionDetailDialog,
   type ConnectionSelection
 } from './connection-detail-dialog'
-import {
-  getPrimaryWallet,
-  withDerivedPrimaryWalletFlags
-} from './primary-wallet'
+import { withDerivedPrimaryWalletFlags } from './primary-wallet'
 import { indexProxyDestinations } from './proxy-destinations'
 
 /** Stable id helpers — used by both nodes and edges so they always agree. */
@@ -217,12 +214,6 @@ function ConnectionMapInner() {
   const { updateAddress } = useAddressMutations()
   const { setCardWallet } = useMyCardMutations()
 
-  /** Primary-address wallet, highlighted in the canvas. */
-  const defaultWallet = useMemo(
-    () => getPrimaryWallet(walletList, addresses),
-    [walletList, addresses]
-  )
-
   const { nodes: computedNodes, edges: computedEdges } = useMemo(
     () =>
       buildGraph({
@@ -230,7 +221,6 @@ function ConnectionMapInner() {
         addresses,
         cards,
         forwardingActions: forwardingMap?.actions ?? null,
-        defaultWallet,
         domain,
         lncurlEnabled
       }),
@@ -239,7 +229,6 @@ function ConnectionMapInner() {
       addresses,
       cards,
       forwardingMap?.actions,
-      defaultWallet,
       domain,
       lncurlEnabled
     ]
@@ -684,7 +673,6 @@ interface BuildGraphInput {
   addresses: WalletAddress[] | null
   cards: CardData[] | null
   forwardingActions: RemoteWalletForwardingMapAction[] | null
-  defaultWallet: RemoteWalletData | null
   domain: string
   /** When the wallet column is empty, render a ghost LNCurl create-CTA node. */
   lncurlEnabled: boolean
@@ -714,7 +702,6 @@ export function buildGraph({
   addresses,
   cards,
   forwardingActions,
-  defaultWallet,
   domain,
   lncurlEnabled
 }: BuildGraphInput): BuiltGraph {

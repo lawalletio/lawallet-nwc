@@ -43,7 +43,7 @@ export function WalletTab({ wallets, addresses, cards, onOpenDetail }: Props) {
       {wallets.map(w => {
         // Same binding logic as WalletDetailBody / buildGraph.
         const boundLas = addresses.filter(a => {
-          return routesThroughPrimaryWallet(a, w.id, addresses)
+          return routesThroughPrimaryWallet(a, w.id)
         })
         const boundCards = cards.filter(c => c.remoteWalletId === w.id)
         const isLive = w.status !== 'REVOKED'

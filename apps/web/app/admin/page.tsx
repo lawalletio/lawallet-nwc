@@ -20,7 +20,7 @@ import {
 import { useApi } from '@/lib/client/hooks/use-api'
 
 export default function AdminDashboardPage() {
-  const { isAuthorized, role, status } = useAuth()
+  const { isAuthorized, status } = useAuth()
   const router = useRouter()
 
   // Track loading + error too. If `/api/users/me` (our core identity call)
