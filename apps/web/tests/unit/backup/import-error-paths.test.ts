@@ -78,7 +78,6 @@ describe('applyBackup — rows the archive should not contain', () => {
     expect(result.hadErrors).toBe(true)
   })
 
-  // Suspicious, see the report: these rows vanish from the restore unannounced.
   it('does not restore a table whose category the manifest does not declare', async () => {
     const db = backupDb()
 
@@ -301,8 +300,8 @@ describe('applyBackup merge — what a clash does to the live row', () => {
     })
   })
 
-  // Suspicious, see the report: analyze offers "rename" for this clash.
-  it('treats "rename" on a wallet id clash as a skip: the live wallet is left untouched', async () => {
+  // The id is what clashes, so a new name cannot make room for a copy.
+  it('ignores "rename" on a wallet id clash: the live wallet is left untouched', async () => {
     const live = row.remoteWallet('w1', 'u1', { name: 'live' })
     const db = backupDb({ users: [row.user('u1')], remoteWallets: [live] })
 
@@ -556,25 +555,29 @@ describe('applyBackup — wallet secrets', () => {
     })
   })
 
-  // Suspicious, see the report: analyze accepts this archive, import answers 500.
-  it('refuses the whole restore, before opening a transaction, when an NWC wallet has no connection string', async () => {
-    const db = backupDb({ users: [row.user('u1')] })
+  it.each([{}, { connectionString: '' }, { connectionString: 7 }, null])(
+    'reports an NWC wallet whose config is %j as invalid and restores the rest',
+    async config => {
+      const db = backupDb({ users: [row.user('u1')] })
 
-    await expect(
-      applyBackup(
+      const result = await applyBackup(
         parsedBackup(['core'], {
           users: [row.user('u2')],
-          remoteWallets: [
-            row.remoteWallet('w1', 'u1', { type: 'NWC', config: {} })
-          ]
+          remoteWallets: [row.remoteWallet('w1', 'u1', { type: 'NWC', config })]
         }),
         options()
       )
-    ).rejects.toThrow('NWC remote wallet config has no connectionString')
 
-    expect(db.transactions).toBe(0)
-    expect(db.rows.users.map(r => r.id)).toEqual(['u1'])
-  })
+      expect(db.rows.users.map(r => r.id)).toEqual(['u1', 'u2'])
+      expect(db.rows.remoteWallets).toEqual([])
+      expect(result.tables.remoteWallets).toMatchObject({
+        imported: 0,
+        failed: 1,
+        notes: [{ id: 'row-0', reason: 'invalid-row' }]
+      })
+      expect(result.hadErrors).toBe(true)
+    }
+  )
 })
 
 describe('applyBackup replace', () => {

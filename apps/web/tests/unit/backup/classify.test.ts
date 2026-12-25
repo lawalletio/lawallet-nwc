@@ -105,9 +105,19 @@ describe('backup classify', () => {
       expect(result.status).toBe('conflicting')
       expect(result.conflict?.kind).toBe('pk')
       expect(result.conflict?.suggestedStrategy).toBe('rename')
-      // rename is only an allowed strategy for tables with a renameField.
+      // The username is the primary key, so a new one makes room for a copy.
       expect(result.conflict?.allowedStrategies).toContain('rename')
       expect(result.conflict?.existingOwnerId).toBe('user-B')
+    })
+
+    it('does not offer "rename" for a wallet whose id is taken: a new name would not free it', () => {
+      const desc = TABLE_DESCRIPTORS.remoteWallets
+      const row = { id: 'w1', userId: 'user-A', name: 'Backup' }
+      const ctx = emptyCtx()
+      ctx.existingByPk.set(pkKey(desc, row), { ...row, name: 'Live' })
+      const result = classifyRow(desc, row, ctx, parentAvailable)
+      expect(result.conflict?.kind).toBe('pk')
+      expect(result.conflict?.allowedStrategies).toEqual(['skip', 'overwrite'])
     })
 
     it('flags a users row whose pubkey collides on a different id as "secondary-unique"', () => {

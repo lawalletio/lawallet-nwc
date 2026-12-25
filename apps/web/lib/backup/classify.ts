@@ -188,7 +188,8 @@ export function classifyRow(
       'userId' in row &&
       existing.userId !== row.userId
     const allowed: BackupResolutionStrategy[] = ['skip', 'overwrite']
-    if (desc.renameField) allowed.push('rename')
+    // A new name frees the clash only where the name is the primary key.
+    if (desc.renameChangesPk) allowed.push('rename')
     return {
       status: 'conflicting',
       conflict: makeConflict(desc, rowKey, {

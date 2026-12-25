@@ -540,19 +540,27 @@ async function runReplace(
       }
     }
   } else {
+    let staged = false
     try {
       await safeTransaction(
         prisma,
-        async tx => apply(tx as unknown as WriteClient),
+        async tx => {
+          await apply(tx as unknown as WriteClient)
+          staged = true
+        },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
       )
     } catch (err) {
       const wrapped = wrapTransactionError(err)
-      // Replace is one transaction either way: nothing above was kept.
-      markAtomicRollback(result, tables)
-      result.errors.push({
-        message: wrapped instanceof Error ? wrapped.message : 'Replace failed'
-      })
+      if (commitOutcomeUnknown(staged, wrapped)) {
+        result.errors.push({ message: COMMIT_OUTCOME_UNKNOWN })
+      } else {
+        // Replace is one transaction either way: nothing above was kept.
+        markAtomicRollback(result, tables)
+        result.errors.push({
+          message: wrapped instanceof Error ? wrapped.message : 'Replace failed'
+        })
+      }
     }
   }
 }
@@ -742,18 +750,27 @@ async function runMerge(
     }
   } else {
     for (const table of tables) {
+      let staged = false
       try {
         await safeTransaction(
           prisma,
-          async tx => processTable(tx as unknown as WriteClient, table),
+          async tx => {
+            await processTable(tx as unknown as WriteClient, table)
+            staged = true
+          },
           { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
         )
       } catch (err) {
         const wrapped = wrapTransactionError(err)
-        // This table's transaction rolled back: none of its rows were kept,
-        // so they must not count, nor pass for parents of later tables.
-        markAtomicRollback(result, [table])
+        // Later tables look their parents up again instead of trusting rows
+        // that may not be there.
         delete state.livePks[table]
+        if (commitOutcomeUnknown(staged, wrapped)) {
+          result.errors.push({ table, message: COMMIT_OUTCOME_UNKNOWN })
+          continue
+        }
+        // This table's transaction rolled back: none of its rows were kept.
+        markAtomicRollback(result, [table])
         result.errors.push({
           table,
           message: wrapped instanceof Error ? wrapped.message : 'Import failed'

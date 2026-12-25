@@ -106,6 +106,8 @@ const ntag424Row = z.object({
   userId: z.string().nullable()
 })
 
+const nwcConfig = z.object({ connectionString: z.string().min(1) })
+
 const remoteWalletRow = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
@@ -302,7 +304,11 @@ export const ROW_SCHEMAS: Record<
   users: userRow,
   cardDesigns: cardDesignRow,
   ntag424s: ntag424Row,
-  remoteWallets: remoteWalletRow,
+  // Restore seals the connection string; without one there is nothing to seal.
+  remoteWallets: remoteWalletRow.refine(
+    row => row.type !== 'NWC' || nwcConfig.safeParse(row.config).success,
+    { path: ['config'], message: 'NWC wallet without a connection string' }
+  ),
   lightningAddresses: lightningAddressRow,
   cards: cardRow,
   cardActivationTokens: cardActivationTokenRow,
