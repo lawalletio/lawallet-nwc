@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { __resetContactsCacheForTests } from '@/lib/client/contacts-store'
@@ -53,6 +53,54 @@ describe('LightningAddressInput', () => {
     await user.click(screen.getByRole('combobox'))
 
     expect(screen.getByRole('listbox')).toBeInTheDocument()
+  })
+
+  describe('leaving the field', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      seedContacts(3)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+    it('closes the list a moment later, so a click on an option still lands', async () => {
+      render(<Harness />)
+      fireEvent.focus(screen.getByRole('combobox'))
+      fireEvent.blur(screen.getByRole('combobox'))
+
+      await wait(100)
+      expect(screen.getByRole('listbox')).toBeInTheDocument()
+      await wait(20)
+      expect(screen.queryByRole('listbox')).toBeNull()
+    })
+
+    it('keeps the list open when the user is back before it closed', async () => {
+      render(<Harness />)
+      fireEvent.focus(screen.getByRole('combobox'))
+      fireEvent.blur(screen.getByRole('combobox'))
+      await wait(60)
+      fireEvent.focus(screen.getByRole('combobox'))
+
+      await wait(200)
+      expect(screen.getByRole('listbox')).toBeInTheDocument()
+    })
+
+    it('leaves nothing waiting when the field goes away', async () => {
+      const { unmount } = render(<Harness />)
+      await wait(1000)
+      fireEvent.focus(screen.getByRole('combobox'))
+      fireEvent.blur(screen.getByRole('combobox'))
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+      unmount()
+      // The popover library ends its own work on the next tick.
+      await wait(0)
+
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 
   it('shows the list immediately in the inline variant', () => {

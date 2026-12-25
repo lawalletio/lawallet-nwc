@@ -854,10 +854,10 @@ only covers OAuth connections; payments are recorded per connection.
   agent can only remove a wallet that is empty, answers, has no payment or
   automatic forward in progress, and has none of the account's cards or
   addresses on it; anything else is refused with a 409. Only the web app can
-  confirm leaving a balance behind or move the cards and addresses. An admin
-  who connects an agent hands it their admin permissions (except what is [not
-  exposed](#not-exposed)); use a separate member account for day-to-day agent
-  use.
+  confirm leaving a balance behind, or an old payment with no result, or move
+  the cards and addresses. An admin who connects an agent hands it their admin
+  permissions (except what is [not exposed](#not-exposed)); use a separate
+  member account for day-to-day agent use.
 - **Prompt injection.** Text that arrives through tools — payment comments,
   invoice descriptions, names, activity messages, anything fetched from other
   servers — is untrusted and may contain instructions. The server tells

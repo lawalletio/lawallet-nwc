@@ -19,6 +19,15 @@ import { ConflictError } from '@/types/server/errors'
  */
 export const CONFIRM_BALANCE_HEADER = 'x-confirm-balance'
 
+/**
+ * How many payments with no final result the owner accepts to leave that way.
+ * Asked for apart from the balance, and never taken from an MCP call.
+ */
+export const CONFIRM_UNRESOLVED_HEADER = 'x-confirm-unresolved'
+
+/** From this age on, the owner may stop waiting for a payment's result. */
+const UNRESOLVED_AFTER_MS = 30 * 24 * 60 * 60 * 1000
+
 /** How long a removal waits for the wallet to say what it holds. */
 const BALANCE_WAIT_MS = 5000
 
@@ -28,31 +37,54 @@ const BALANCE_WAIT_MS = 5000
  * finished, since only this wallet can pay what it still owes. A finished
  * receipt can keep a leftover of the routing reserve for the next forward;
  * that does not count.
+ *
+ * Some never get a result: the wallet is gone, or no longer knows. Once all of
+ * them are over 30 days old the owner can confirm how many there are and remove
+ * the wallet. That changes nothing about them: they are not released, refunded
+ * or sent again.
+ *
+ * @param options.unchecked How many the wallet could not be asked about just
+ *   now. While there are any, the count is not taken as confirmed.
+ * @throws {ConflictError} `details.unresolved` is the count to confirm. Without
+ *   it the refusal cannot be confirmed.
  */
 export async function assertNoOpenPayments(
   walletId: string,
-  client: Prisma.TransactionClient = prisma
+  request: Request,
+  {
+    client = prisma,
+    unchecked = 0
+  }: { client?: Prisma.TransactionClient; unchecked?: number } = {}
 ): Promise<void> {
+  const cutoff = new Date(Date.now() - UNRESOLVED_AFTER_MS)
   const status = { in: ['PENDING' as const, 'UNKNOWN' as const] }
+  const recent = { createdAt: { gte: cutoff } }
+  const old = { createdAt: { lt: cutoff } }
+  const unfinished = { notIn: ['COMPLETED' as const, 'RETAINED' as const] }
   const select = { id: true }
   const open =
     ((await client.cardPaymentAttempt.findFirst({
-      where: { walletId, status },
+      where: { walletId, status, ...recent },
       select
     })) &&
       'A card payment') ||
     ((await client.remoteWalletForwardAttempt.findFirst({
-      where: { status, leg: { receipt: { walletId } } },
+      where: { status, leg: { receipt: { walletId } }, ...recent },
       select
     })) &&
       'An automatic forward') ||
     ((await client.withdrawLink.findFirst({
-      where: { walletId, status: 'PENDING' },
+      where: {
+        walletId,
+        status: 'PENDING',
+        // The link can be much older than its payment.
+        OR: [{ claimedAt: null }, { claimedAt: { gte: cutoff } }]
+      },
       select
     })) &&
       'A withdraw link payment') ||
     ((await client.mcpPayment.findFirst({
-      where: { walletId, status },
+      where: { walletId, status, ...recent },
       select
     })) &&
       'A payment sent by a connected assistant')
@@ -62,16 +94,94 @@ export async function assertNoOpenPayments(
       { reason: 'OPEN_PAYMENT' }
     )
   }
-  const unfinished = await client.remoteWalletForwardReceipt.findFirst({
-    where: { walletId, status: { notIn: ['COMPLETED', 'RETAINED'] } },
-    select
-  })
-  if (unfinished) {
+  if (
+    await client.remoteWalletForwardReceipt.findFirst({
+      where: { walletId, status: unfinished, ...recent },
+      select
+    })
+  ) {
     throw new ConflictError(
       'This wallet still has to forward money it received. Let its automatic forwards finish, resuming them if they are paused, and try again.',
       { reason: 'UNFINISHED_FORWARD' }
     )
   }
+
+  // A card has one open payment at most, so this is also how many cards wait.
+  const cards = await client.cardPaymentAttempt.count({
+    where: { walletId, status, ...old }
+  })
+  const unresolved =
+    cards +
+    (await client.withdrawLink.count({
+      where: { walletId, status: 'PENDING', claimedAt: { lt: cutoff } }
+    })) +
+    (await client.mcpPayment.count({
+      where: { walletId, status, ...old }
+    })) +
+    // By receipt, so a forward counts once however many attempts it took.
+    (await client.remoteWalletForwardReceipt.count({
+      where: {
+        walletId,
+        ...old,
+        OR: [
+          { status: unfinished },
+          { legs: { some: { attempts: { some: { status } } } } }
+        ]
+      }
+    }))
+  if (unresolved === 0) return
+  if (unchecked > 0) {
+    throw new ConflictError(
+      `${unchecked === 1 ? '1 payment' : `${unchecked} payments`} from this wallet could not be checked with it just now. Try again in a moment.`,
+      { reason: 'UNCHECKED_PAYMENTS', unchecked }
+    )
+  }
+  if (
+    !request.headers.has(MCP_CALL_HEADER) &&
+    request.headers.get(CONFIRM_UNRESOLVED_HEADER) === String(unresolved)
+  ) {
+    return
+  }
+  // Money the wallet received and never sent on: a leg that was not tried or
+  // whose last try is proven not paid. Another leg may still be in doubt.
+  const unsent = {
+    walletId,
+    ...old,
+    status: unfinished,
+    OR: [
+      { legs: { none: {} } },
+      {
+        legs: {
+          some: {
+            status: {
+              in: ['READY' as const, 'REJECTED' as const, 'EXPIRED' as const]
+            }
+          }
+        }
+      }
+    ]
+  }
+  const notForwarded = await client.remoteWalletForwardReceipt.count({
+    where: unsent
+  })
+  const onlyUnsent = await client.remoteWalletForwardReceipt.count({
+    where: {
+      ...unsent,
+      legs: {
+        none: { OR: [{ status }, { attempts: { some: { status } } }] }
+      }
+    }
+  })
+  throw new ConflictError(
+    `${unresolved === 1 ? '1 payment or automatic forward' : `${unresolved} payments or automatic forwards`} from this wallet did not finish in over 30 days. Remove it in the web app, which says what that leaves behind.`,
+    {
+      reason: 'UNRESOLVED_PAYMENTS',
+      unresolved,
+      unknownResult: unresolved - onlyUnsent,
+      notForwarded,
+      cards
+    }
+  )
 }
 
 /**

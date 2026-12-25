@@ -389,13 +389,13 @@ export function SwapTracker({
             </div>
             {phase === 'awaiting' ? (
               <div className="order-2">
-                <PayPanel swap={swap} />
+                <PayPanel swap={swap} refetch={refetch} />
               </div>
             ) : (
               swap.bolt11 &&
               !paid && (
                 <div className="order-2 empty:hidden">
-                  <LightningPayPanel swap={swap} closed />
+                  <LightningPayPanel swap={swap} refetch={refetch} closed />
                 </div>
               )
             )}
@@ -549,7 +549,13 @@ function CancelOrderButton({
 const PAY_STEP = ['', 'Connecting to wallet…', 'Paying…', 'Confirming…']
 
 /** Pay a created-but-unpaid order: on-chain deposit QR, or a wallet. */
-function PayPanel({ swap }: { swap: Swap }) {
+function PayPanel({
+  swap,
+  refetch
+}: {
+  swap: Swap
+  refetch: () => Promise<void>
+}) {
   if (swap.network !== 'lightning' && swap.payinAddress) {
     return (
       <div className="lw-inset flex animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
@@ -565,11 +571,19 @@ function PayPanel({ swap }: { swap: Swap }) {
       </div>
     )
   }
-  return <LightningPayPanel swap={swap} />
+  return <LightningPayPanel swap={swap} refetch={refetch} />
 }
 
 /** Of a `closed` order only a payment without an outcome is left to settle. */
-function LightningPayPanel({ swap, closed }: { swap: Swap; closed?: boolean }) {
+function LightningPayPanel({
+  swap,
+  refetch,
+  closed
+}: {
+  swap: Swap
+  refetch: () => Promise<void>
+  closed?: boolean
+}) {
   const payment = useSwapPayment(swap)
   const [step, setStep] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -582,6 +596,7 @@ function LightningPayPanel({ swap, closed }: { swap: Swap; closed?: boolean }) {
       toast.success(
         (await payment.checkUnresolved(unresolved)) ? paid : notPaid
       )
+      void refetch()
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Could not check the payment'
@@ -593,7 +608,10 @@ function LightningPayPanel({ swap, closed }: { swap: Swap; closed?: boolean }) {
     setError(null)
     try {
       await payment.pay(swap, setStep, again)
+      // Before "Pay" comes back: the order is paid now.
+      await refetch()
     } catch (err) {
+      void refetch()
       setError(
         err instanceof Error && err.message
           ? err.message
