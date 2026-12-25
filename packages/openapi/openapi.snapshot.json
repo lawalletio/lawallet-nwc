@@ -259,6 +259,26 @@
           }
         }
       },
+      "ListPageQuery": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
       "ScanCardQuery": {
         "type": "object",
         "properties": {
@@ -13294,6 +13314,7 @@
         ],
         "summary": "List users.",
         "operationId": "users.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last row still exists or still matches `q`. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same permission check and filters apply whatever it holds. Users are never reordered, so a walk neither repeats nor skips one; a user created during it is not shown. `q` searches the pubkey and the primary lightning address, case-insensitively and literally (`%` and `_` are not wildcards).",
         "security": [
           {
             "BearerJWT": []
@@ -13302,15 +13323,46 @@
             "NIP98": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Users.",
+            "description": "Users: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -13344,10 +13396,151 @@
                         "additionalProperties": {},
                         "description": "User record."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "pubkey": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "enum": [
+                                  "ADMIN",
+                                  "OPERATOR",
+                                  "VIEWER",
+                                  "USER"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "pubkey",
+                              "role",
+                              "createdAt"
+                            ],
+                            "additionalProperties": {},
+                            "description": "User record."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/counts": {
+      "get": {
+        "x-required-role": "VIEWER",
+        "tags": [
+          "Users"
+        ],
+        "summary": "Count users.",
+        "operationId": "users.counts",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "admins": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "withAddress": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "withNwc": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [
-                    "data"
+                    "total",
+                    "admins",
+                    "withAddress",
+                    "withNwc"
                   ]
                 }
               }
