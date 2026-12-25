@@ -59,6 +59,9 @@ const fileInputOf = (buttonName: string) =>
   screen.getByRole('button', { name: buttonName })
     .previousElementSibling as HTMLInputElement
 
+/** Decorative, so it has no accessible name. */
+const cover = () => document.querySelector('img[alt=""]:not([src^="/logos/"])')
+
 const avatar = () => screen.getByRole('img', { name: 'La Crypta isotypo' })
 
 beforeEach(() => {
@@ -142,7 +145,7 @@ describe('/admin/community', () => {
       expect(screen.queryByText(/No contact links configured/)).toBeNull()
     })
 
-    it('keeps a full URL or mailto as it was stored and skips blank entries', async () => {
+    it('keeps a full URL or mailto as it was stored', async () => {
       await showCommunity({
         social_website: 'http://plain.example',
         social_twitter: 'https://twitter.com/lacryptaok',
@@ -150,8 +153,7 @@ describe('/admin/community', () => {
         social_whatsapp: 'https://chat.whatsapp.com/xyz',
         social_discord: 'https://discord.com/invite/xyz',
         social_nostr: 'https://njump.me/npub1community',
-        social_email: 'mailto:hola@lacrypta.ar',
-        community_cover_url: '   '
+        social_email: 'mailto:hola@lacrypta.ar'
       })
 
       const hrefs = screen
@@ -169,6 +171,23 @@ describe('/admin/community', () => {
         ])
       )
     })
+  })
+
+  it('treats a blank entry as one that was never set', async () => {
+    respond('get', SETTINGS, {
+      community_name: '  ',
+      domain: 'lacrypta.ar',
+      social_website: '  ',
+      community_cover_url: '  '
+    })
+    render(<CommunityAboutPage />)
+    await screen.findByText('@lacrypta.ar')
+
+    expect(
+      screen.getByRole('heading', { name: 'Unnamed community' })
+    ).toBeInTheDocument()
+    expect(screen.getByText(/No contact links configured/)).toBeInTheDocument()
+    expect(cover()).toBeNull()
   })
 
   describe('a role without settings:write', () => {
@@ -297,6 +316,7 @@ describe('/admin/community', () => {
       expect(saves.map(r => r.body)).toEqual([
         { community_cover_url: UPLOADED }
       ])
+      expect(cover()).toHaveAttribute('src', UPLOADED)
     })
 
     it('refuses an unsupported file before uploading anything', async () => {
@@ -314,8 +334,9 @@ describe('/admin/community', () => {
       expect(blossom.upload).not.toHaveBeenCalled()
     })
 
-    it('shows why the upload failed and saves nothing', async () => {
-      await showCommunity()
+    it('shows why the upload failed, saves nothing and keeps the old cover', async () => {
+      const stored = 'https://blossom.example/old-cover.png'
+      await showCommunity({ community_cover_url: stored })
       const saves = respond('post', SETTINGS, { ok: true })
       blossom.upload.mockRejectedValue('relay exploded')
       const user = userEvent.setup()
@@ -327,6 +348,7 @@ describe('/admin/community', () => {
       )
       await settle()
       expect(saves).toHaveLength(0)
+      expect(cover()).toHaveAttribute('src', stored)
     })
 
     it('stays quiet when the upload was cancelled', async () => {
@@ -347,13 +369,17 @@ describe('/admin/community', () => {
       await showCommunity()
       const user = userEvent.setup()
 
-      const cover = screen.getByRole('button', { name: '40%' })
-      expect(cover).toBeDisabled()
+      const button = screen.getByRole('button', { name: '40%' })
+      expect(button).toBeDisabled()
       expect(
         screen.getByRole('button', { name: 'Change avatar' })
       ).toBeDisabled()
 
-      await user.upload(cover.previousElementSibling as HTMLInputElement, png())
+      await user.upload(
+        button.previousElementSibling as HTMLInputElement,
+        png()
+      )
+      await user.upload(fileInputOf('Change avatar'), png())
       expect(blossom.upload).not.toHaveBeenCalled()
     })
   })

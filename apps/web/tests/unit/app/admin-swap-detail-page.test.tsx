@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import { server } from '@/tests/mocks/server'
-import { respond } from '@/tests/helpers/client-hooks'
+import { respond, respondError } from '@/tests/helpers/client-hooks'
 import { nav, resetPage } from '@/tests/helpers/admin-page'
 
 vi.mock('next/navigation', async () =>
@@ -46,14 +46,28 @@ describe('/admin/swaps/[id]', () => {
     expect(screen.queryByText('Swaps are not available.')).toBeNull()
   })
 
-  it('says swaps are unavailable and tracks nothing when no provider is enabled', async () => {
-    respond('get', SETTINGS, {})
+  // The setting says whether a new swap can be started; the page also uses it
+  // to hide one that exists, which may be paid and on its way to the bank.
+  it.fails(
+    'keeps tracking a swap after the providers were switched off',
+    async () => {
+      respond('get', SETTINGS, {})
+      render(<SwapDetailPage />)
+
+      expect(
+        await screen.findByRole('region', { name: 'Tracker of swap-7' })
+      ).toBeInTheDocument()
+    }
+  )
+
+  // Same cause: without the settings the page takes swaps for disabled.
+  it.fails('keeps tracking a swap when the settings fail to load', async () => {
+    respondError('get', SETTINGS, 500, 'database unavailable')
     render(<SwapDetailPage />)
 
     expect(
-      await screen.findByText('Swaps are not available.')
+      await screen.findByRole('region', { name: 'Tracker of swap-7' })
     ).toBeInTheDocument()
-    expect(screen.queryByRole('region')).toBeNull()
   })
 
   it('tracks the swap named in the URL and links back to the list', async () => {

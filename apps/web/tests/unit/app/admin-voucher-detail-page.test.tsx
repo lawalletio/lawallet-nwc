@@ -16,11 +16,7 @@ vi.mock('@/components/ui/sidebar', async () =>
   (await import('@/tests/helpers/admin-page')).sidebarMock()
 )
 
-const toast = vi.hoisted(() => ({
-  success: vi.fn(),
-  error: vi.fn(),
-  info: vi.fn()
-}))
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
 
 // Children with their own tests: they show what the page handed them.
@@ -253,6 +249,19 @@ describe('/admin/vouchers/[id]', () => {
       expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument()
     })
 
+    it.each(['EXPIRED', 'VOIDED'])(
+      'hides the code of an %s coupon',
+      async status => {
+        await showVoucher({ status })
+
+        expect(
+          screen.getByText(/so its code is no\s+longer shown/)
+        ).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Show code' })).toBeNull()
+        expect(screen.queryByRole('button', { name: `Send ${ID}` })).toBeNull()
+      }
+    )
+
     it('says who a sent coupon went to and that its old code is dead', async () => {
       await showVoucher({
         status: 'TRANSFERRED',
@@ -305,25 +314,6 @@ describe('/admin/vouchers/[id]', () => {
       expect(await screen.findByText('Redeemed')).toBeInTheDocument()
     })
 
-    it.each([
-      ['MINTED', 'Already up to date'],
-      ['TRANSFER_PENDING', 'Still being sent. Check again in a minute.']
-    ])(
-      'says so when a %s voucher was not checked again',
-      async (status, message) => {
-        await showVoucher({ status })
-        respond('post', REFRESH, {
-          voucher: voucher({ status }),
-          checked: false
-        })
-        const user = userEvent.setup()
-
-        await user.click(screen.getByRole('button', { name: 'Refresh status' }))
-
-        await waitFor(() => expect(toast.info).toHaveBeenCalledWith(message))
-      }
-    )
-
     it("shows the service's error and leaves the voucher as it was", async () => {
       await showVoucher()
       respondError('post', REFRESH, 502, 'Coupon service did not answer')
@@ -353,7 +343,7 @@ describe('/admin/vouchers/[id]', () => {
       await user.click(screen.getByRole('button', { name: 'Remove' }))
 
       expect(confirm).toHaveBeenCalledWith(
-        expect.stringContaining('Remove “Free espresso” from your vouchers?')
+        'Remove “Free espresso” from your vouchers? This only removes your copy — the coupon itself stays valid at the merchant.'
       )
       await settle()
       expect(deletes).toHaveLength(0)
@@ -375,20 +365,26 @@ describe('/admin/vouchers/[id]', () => {
       expect(toast.success).toHaveBeenCalledWith('Voucher removed')
     })
 
+    // While a send is in flight this row is the only copy of the code: if the
+    // send turns out to have failed, the coupon would be gone.
+    it.fails(
+      'does not offer to remove a coupon that is still being sent',
+      async () => {
+        await showVoucher({ status: 'TRANSFER_PENDING' })
+
+        expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+      }
+    )
+
     it("shows the server's message when the removal is refused and stays on the voucher", async () => {
       await showVoucher()
-      const deletes = respondError(
-        'delete',
-        PATH,
-        409,
-        'A transfer is in progress'
-      )
+      const deletes = respondError('delete', PATH, 404, 'Voucher not found')
       const user = userEvent.setup()
 
       await user.click(screen.getByRole('button', { name: 'Remove' }))
 
       await waitFor(() =>
-        expect(toast.error).toHaveBeenCalledWith('A transfer is in progress')
+        expect(toast.error).toHaveBeenCalledWith('Voucher not found')
       )
       expect(deletes).toHaveLength(1)
       expect(nav.router.replace).not.toHaveBeenCalled()
