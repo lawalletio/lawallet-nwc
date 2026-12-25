@@ -16,6 +16,9 @@ export const claim = {
   checkingAvailability: 'Checking availability…',
   taken: 'That username is taken.',
   available: 'Available',
+  closedTitle: 'New addresses are closed',
+  closedBody:
+    'Only an admin can create Lightning addresses here. Ask one to create yours.',
   usernameHint: 'Lowercase letters and numbers, max 16 characters.',
   claiming: 'Claiming…',
   claimAddress: 'Claim address',
