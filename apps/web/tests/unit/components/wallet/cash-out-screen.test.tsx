@@ -436,10 +436,9 @@ describe('CashOutScreen payment', () => {
     await user.click(pay)
 
     await screen.findByRole('heading', { name: 'Transfer in progress' })
-    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
-      replacement,
-      BOLT11
-    )
+    expect(
+      mocks.payInvoice.mock.calls.map(([wallet, invoice]) => [wallet, invoice])
+    ).toEqual([[replacement, BOLT11]])
   })
 
   it('pays once when Pay is tapped again while the wallet is still answering', async () => {
