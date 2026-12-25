@@ -6,7 +6,7 @@ import {
   validateParams,
   JsonParseError
 } from '@/lib/validation/middleware'
-import { ValidationError } from '@/types/server/errors'
+import { PayloadTooLargeError, ValidationError } from '@/types/server/errors'
 
 describe('Validation Middleware', () => {
   const testSchema = z.object({
@@ -33,6 +33,32 @@ describe('Validation Middleware', () => {
       })
       const result = await validateBody(request, testSchema)
       expect(result).toEqual({ name: 'Alice', age: 30 })
+    })
+
+    const oversized = (bytes: number) =>
+      new Request('http://localhost', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'x'.repeat(bytes) })
+      })
+
+    it('refuses a body over the JSON limit by default', async () => {
+      // REQUEST_MAX_JSON_SIZE defaults to 100 KB.
+      await expect(
+        validateBody(oversized(150 * 1024), testSchema)
+      ).rejects.toBeInstanceOf(PayloadTooLargeError)
+    })
+
+    it('accepts a bigger body only when the caller passes a larger limit', async () => {
+      const result = await validateBody(oversized(150 * 1024), testSchema, {
+        maxBodySize: 200 * 1024
+      })
+      expect(result.name).toHaveLength(150 * 1024)
+      await expect(
+        validateBody(oversized(250 * 1024), testSchema, {
+          maxBodySize: 200 * 1024
+        })
+      ).rejects.toBeInstanceOf(PayloadTooLargeError)
     })
 
     it('throws ValidationError for invalid body', async () => {
@@ -106,9 +132,10 @@ describe('Validation Middleware', () => {
     })
 
     it('re-throws non-SyntaxError exceptions', async () => {
-      const request = {
-        json: () => Promise.reject(new TypeError('Network error'))
-      } as unknown as Request
+      const request = Object.assign(
+        new Request('http://localhost', { method: 'POST' }),
+        { json: () => Promise.reject(new TypeError('Network error')) }
+      )
       await expect(validateBody(request, testSchema)).rejects.toThrow(TypeError)
       await expect(validateBody(request, testSchema)).rejects.toThrow(
         'Network error'

@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '@/tests/mocks/server'
-import { resetHarness, settle } from '@/tests/helpers/client-hooks'
+import {
+  resetHarness,
+  respondError,
+  settle
+} from '@/tests/helpers/client-hooks'
 import {
   address,
   apiCard,
@@ -99,6 +103,20 @@ describe('ConnectionMapMobile', () => {
       await screen.findByText('No remote wallets yet.')
     ).toBeInTheDocument()
   })
+
+  // The tabs look only at the lists, so a failed read looks like an empty one.
+  it.fails(
+    'does not say there is no address when they cannot be read',
+    async () => {
+      serveConnectionMap(ACCOUNT)
+      respondError('get', '/api/wallet/addresses', 500, 'Something broke')
+      render(<ConnectionMapMobile />)
+      await tab(/Wallets/)
+      await settle(60)
+
+      expect(screen.queryByText('No Lightning addresses yet.')).toBeNull()
+    }
+  )
 
   it('opens the address that is tapped, marked primary through its wallet', async () => {
     serveConnectionMap(ACCOUNT)

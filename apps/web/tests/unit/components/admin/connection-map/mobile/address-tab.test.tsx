@@ -174,7 +174,7 @@ describe('AddressTab', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('sends one rebind, however fast the row is tapped', async () => {
+  it('sends one rebind: the row is locked while it is sent', async () => {
     let release!: () => void
     const gate = new Promise<void>(resolve => (release = resolve))
     let received = 0

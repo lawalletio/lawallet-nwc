@@ -755,7 +755,8 @@ describe('recoverAccountViaCard', () => {
             { id: 'w-main', name: 'Main', isDefault: true },
             { id: 'w-dead', name: 'Old', isDefault: false }
           ]
-        }
+        },
+        revokeLinks: true
       })
     })
 
@@ -843,6 +844,19 @@ describe('recoverAccountViaCard', () => {
       })
     })
 
+    it('moves what connected apps paid, after revoking their grants', async () => {
+      await recover()
+
+      const { updateMany } = vi.mocked(prismaMock.mcpPayment)
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { userId: FROM },
+        data: { userId: CLAIMER }
+      })
+      expect(updateMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+        vi.mocked(prismaMock.oAuthGrant.updateMany).mock.invocationCallOrder[0]
+      )
+    })
+
     it('records the recovery with its summary', async () => {
       await recover()
 
@@ -869,7 +883,6 @@ describe('recoverAccountViaCard', () => {
       const metadata = {
         recoveryId: 'recovery-1',
         cardId: CARD,
-        tokenId: TOKEN,
         fromUserId: FROM,
         toUserId: CLAIMER,
         mergedIntoExisting: false,
