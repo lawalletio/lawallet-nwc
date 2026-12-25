@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { ApiClientError } from '@/lib/client/api-client'
 
 // Hoisted mutable mock state so each test can install the wallet the page
 // resolves, without re-declaring the module-level mocks.
@@ -11,7 +12,9 @@ const state = vi.hoisted(() => ({
     status: 'ACTIVE' | 'DISABLED' | 'REVOKED' | 'DEAD'
     isOwner: boolean
     receiveCapabilities: null
-  }
+  },
+  error: null as Error | null,
+  refetch: vi.fn()
 }))
 
 // Captures every props object the page passes into RemoteWalletForwardingPanel.
@@ -26,8 +29,8 @@ vi.mock('@/lib/client/hooks/use-remote-wallets', () => ({
   useRemoteWallet: () => ({
     data: state.wallet,
     loading: false,
-    error: null,
-    refetch: vi.fn()
+    error: state.error,
+    refetch: state.refetch
   }),
   // The page only reads .data/.loading off the connection hook; keep it inert.
   useRemoteWalletConnectionString: () => ({
@@ -89,6 +92,8 @@ function wallet(
 
 beforeEach(() => {
   forwardingProps.mockClear()
+  state.error = null
+  state.refetch.mockClear()
 })
 
 describe('WalletRemoteWalletDetailPage → RemoteWalletForwardingPanel wiring', () => {
@@ -136,5 +141,28 @@ describe('WalletRemoteWalletDetailPage → RemoteWalletForwardingPanel wiring', 
     expect(forwardingProps).toHaveBeenLastCalledWith(
       expect.objectContaining({ walletActive: false, readOnly: true })
     )
+  })
+})
+
+describe('WalletRemoteWalletDetailPage without a wallet', () => {
+  beforeEach(() => {
+    state.wallet = null
+  })
+
+  it('says a wallet the server does not know was not found', () => {
+    state.error = new ApiClientError(404, 'Wallet not found')
+    render(<WalletRemoteWalletDetailPage />)
+
+    expect(screen.getByText('Wallet not found.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('offers a retry for a wallet that could not be read', () => {
+    state.error = new ApiClientError(500, 'Down')
+    render(<WalletRemoteWalletDetailPage />)
+
+    expect(screen.queryByText('Wallet not found.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(state.refetch).toHaveBeenCalledOnce()
   })
 })
