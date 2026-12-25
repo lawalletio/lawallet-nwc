@@ -3,6 +3,7 @@ export const cashOut = {
   homeCta: 'Cash out to a bank account (ARS)',
   amountLabel: 'Amount in pesos',
   amountPlaceholder: '10000',
+  amountUnclear: 'That amount is not clear. Write it like 20000 or 20.000,50.',
   destinationLabel: 'CBU, CVU or alias',
   destinationPlaceholder: 'mi.alias.mp or 22 digits',
   destinationInvalid: 'Enter a 22-digit CBU/CVU or a 6–20 character alias',
@@ -14,7 +15,7 @@ export const cashOut = {
   quoting: 'Getting quotes…',
   noProviders: 'No cash-out provider is available right now.',
   quoteSats: (sats: string) => `${sats} sats`,
-  minimum: (ars: string) => `Minimum ARS ${ars}`,
+  minimum: (ars: string) => `Minimum ${ars}`,
   needsCbu: 'Needs a CBU/CVU',
   unavailable: 'Unavailable',
   continue: 'Continue',
@@ -48,6 +49,9 @@ export const cashOut = {
     'We could not check whether this order was paid. If you did pay it, contact the community admin with the order id below.',
   depositBody:
     'This order is closed, but we saw a deposit for it. Contact the community admin with the order id below.',
+  orderExpired:
+    'This order has expired. Get a new one to pay at the current rate.',
+  newOrder: 'New order',
   reviewTitle: 'Transfer needs review',
   orderId: 'Order id',
   onchain: {

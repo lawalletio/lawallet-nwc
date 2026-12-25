@@ -175,12 +175,13 @@ describe('CashOutScreen form', () => {
     ])
   })
 
-  it('keeps only digits and dots of what is typed as the amount', async () => {
+  it('keeps what was typed and asks to write the amount again when it is not one', async () => {
     const user = setup()
 
     await user.type(screen.getByLabelText('Amount in pesos'), '$ 1a0.5x')
 
-    expect(screen.getByLabelText('Amount in pesos')).toHaveValue('10.5')
+    expect(screen.getByLabelText('Amount in pesos')).toHaveValue('$ 1a0.5x')
+    expect(screen.getByText(/That amount is not clear/)).toBeInTheDocument()
   })
 
   it('shows no provider list before an amount is typed', () => {
@@ -229,7 +230,7 @@ describe('CashOutScreen form', () => {
 
     const bull = await screen.findByRole('button', { name: /Bull Bitcoin/ })
     expect(bull).toBeDisabled()
-    expect(bull).toHaveTextContent(`Minimum ARS ${n(5000)}`)
+    expect(bull).toHaveTextContent('Minimum 5.000 ARS')
     expect(screen.getByRole('button', { name: /Wapu/ })).toBeEnabled()
   })
 
@@ -351,7 +352,7 @@ describe('CashOutScreen order', () => {
     ])
     expect(screen.getByText('You pay')).toBeInTheDocument()
     expect(screen.getByText(n(12500))).toBeInTheDocument()
-    expect(screen.getByText(`ARS ${n(10000)}`)).toBeInTheDocument()
+    expect(screen.getByText('10.000 ARS')).toBeInTheDocument()
     expect(screen.getByText(`Juan Perez · ${ALIAS}`)).toBeInTheDocument()
     expect(screen.getByText('Wapu · Lightning')).toBeInTheDocument()
     expect(mocks.payInvoice).not.toHaveBeenCalled()
@@ -416,7 +417,12 @@ describe('CashOutScreen payment', () => {
     expect(
       await screen.findByRole('heading', { name: 'Transfer in progress' })
     ).toBeInTheDocument()
-    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(NWC, BOLT11)
+    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
+      NWC,
+      BOLT11,
+      undefined,
+      expect.objectContaining({ orderId: 'swap-1', again: undefined })
+    )
     expect(paid.map(r => r.body)).toEqual([{ preimage: 'pre-1' }])
     expect(
       screen.getByText(
