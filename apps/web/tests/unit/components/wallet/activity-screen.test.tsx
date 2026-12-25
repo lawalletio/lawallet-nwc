@@ -341,25 +341,21 @@ describe('ActivityScreen offline cache', () => {
     expect(await screen.findByText('Relay unreachable')).toBeInTheDocument()
   })
 
-  // Correct behaviour: with cached rows on screen a failed refresh leaves the
-  // list open-ended, so paging resumes when the wallet is reachable again.
-  // Today the failure handler asks the list as it was when the load began
-  // (always empty on first load) and marks the history as finished.
-  it.fails(
-    'does not claim the end was reached when only the cache could be shown',
-    async () => {
-      await upsertMany(nwcCacheKey(NWC), [tx(5)])
-      const answer = deferred<NwcTransaction[]>()
-      mocks.listTransactions.mockReturnValue(answer.promise)
+  it('does not claim the end was reached when only the cache could be shown', async () => {
+    await upsertMany(nwcCacheKey(NWC), [tx(5)])
+    mocks.listTransactions.mockRejectedValue(new Error('Relay unreachable'))
 
-      renderScreen()
-      await row(5)
-      await act(async () => answer.reject(new Error('Relay unreachable')))
-      await screen.findByText('Relay unreachable')
+    renderScreen()
+    await row(5)
+    await screen.findByText('Relay unreachable')
 
-      expect(screen.queryByText('You’ve reached the end.')).toBeNull()
-    }
-  )
+    expect(screen.queryByText('You’ve reached the end.')).toBeNull()
+
+    // The wallet is back: older payments load from the cached one on.
+    mocks.listTransactions.mockResolvedValue([tx(6)])
+    await scrollToEnd()
+    expect(await row(6)).toBeInTheDocument()
+  })
 
   it('stores the loaded page for the next cold start', async () => {
     mocks.listTransactions.mockResolvedValue([tx(1), tx(2)])
@@ -471,6 +467,7 @@ describe('ActivityScreen paging', () => {
     expect(await screen.findByText('Wallet went away')).toBeInTheDocument()
     expect(rows()).toHaveLength(25)
     expect(screen.queryByText('Loading more…')).toBeNull()
+    expect(screen.queryByText('You’ve reached the end.')).toBeNull()
   })
 })
 

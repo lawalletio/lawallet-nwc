@@ -97,10 +97,9 @@ export function ActivityScreen() {
       .catch(err => {
         if (cancelled || id !== fetchIdRef.current) return
         setError(err instanceof Error ? err : new Error(t.activity.loadFailed))
-        // If we don't have a cached fallback, mark hasMore false so the
-        // sentinel doesn't keep retrying. With cache, leave it true so a
-        // network recovery can resume.
-        setHasMore(prev => (transactions.length > 0 ? prev : false))
+        // The wallet didn't say where its history ends, so cached rows stay
+        // open-ended and paging can resume.
+        setHasMore(true)
       })
       .finally(() => {
         if (cancelled || id !== fetchIdRef.current) return
@@ -110,8 +109,8 @@ export function ActivityScreen() {
     return () => {
       cancelled = true
     }
-    // `transactions` is read inside `setHasMore(prev => …)` so safe to
-    // omit from deps; including it would refetch on every list update.
+    // `t` is only read for an error message; including it would refetch on a
+    // language change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nwcString, refreshKey])
 
@@ -317,7 +316,7 @@ function Body({
       {hasMore && (
         <InfiniteSentinel onIntersect={onLoadMore} loading={loadingMore} />
       )}
-      {!hasMore && groups.length > 0 && (
+      {!hasMore && !error && groups.length > 0 && (
         <p className="py-4 text-center text-[13px] text-subtle">
           {t.activity.end}
         </p>

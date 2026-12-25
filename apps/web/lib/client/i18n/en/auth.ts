@@ -116,6 +116,10 @@ export const auth = {
     invalidBody:
       'Sign-in links work once and expire after 15 minutes. Request a new one to continue.',
     requestNew: 'Get a new link',
+    uncheckedTitle: 'We couldn’t check your link.',
+    uncheckedBody:
+      'The link itself may be fine. Check your connection, wait a moment and try again.',
+    checkAgain: 'Try again',
     poweredBy: 'Powered by'
   }
 }

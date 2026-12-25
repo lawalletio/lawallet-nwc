@@ -151,10 +151,7 @@ describe('EmailLanding — opening the link', () => {
     expect(screen.queryByRole('button', { name: /Continue/ })).toBeNull()
   })
 
-  // email-landing.tsx shows the expired screen for every failed preview, though
-  // the link is still good after a rate limit, a server error or a lost
-  // connection.
-  it.fails.each([
+  it.each([
     ['is rate limited', () => respondError('post', PREVIEW, 429, 'Nope')],
     ['fails on the server', () => respondError('post', PREVIEW, 500, 'Nope')],
     ['cannot be reached', () => respondNetworkFailure('post', PREVIEW)]
@@ -170,6 +167,32 @@ describe('EmailLanding — opening the link', () => {
       ).toBeNull()
     }
   )
+
+  it('checks the same link again when the user asks', async () => {
+    respondError('post', PREVIEW, 429, 'Nope')
+    openLink('/wallet/auth/email', '#token=tok-1')
+    const again = await screen.findByRole('button', { name: 'Try again' })
+    expect(
+      screen.getByRole('heading', { name: 'We couldn’t check your link.' })
+    ).toBeInTheDocument()
+
+    const previews = respond('post', PREVIEW, RETURNING)
+    await setupUser().click(again)
+
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome back, Ana' })
+    ).toBeInTheDocument()
+    expect(previews.map(r => r.body)).toEqual([{ token: 'tok-1' }])
+  })
+
+  it('treats a malformed token as a dead link', async () => {
+    respondError('post', PREVIEW, 400, 'Validation failed')
+    openLink('/wallet/auth/email', '#token=x')
+
+    expect(
+      await screen.findByRole('heading', { name: 'This link has expired.' })
+    ).toBeInTheDocument()
+  })
 
   it('welcomes a new address to the community and says what it gets', async () => {
     respond('post', PREVIEW, NEW_USER)

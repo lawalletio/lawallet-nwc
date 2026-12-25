@@ -115,6 +115,10 @@ export const auth: typeof En = {
     invalidBody:
       'Los enlaces de acceso funcionan una sola vez y vencen a los 15 minutos. Pide uno nuevo para continuar.',
     requestNew: 'Pedir un enlace nuevo',
+    uncheckedTitle: 'No pudimos verificar tu enlace.',
+    uncheckedBody:
+      'Puede que el enlace esté bien. Revisa tu conexión, espera un momento e inténtalo de nuevo.',
+    checkAgain: 'Intentar de nuevo',
     poweredBy: 'Impulsado por'
   }
 }
