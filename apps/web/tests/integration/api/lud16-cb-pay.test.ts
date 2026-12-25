@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
-import b11 from 'bolt11'
 import {
   finalizeEvent,
   generateSecretKey,
@@ -166,23 +165,11 @@ function zapRequest(amountMsats: number): string {
 
 /** A signed invoice whose description hash commits to `descriptionHash`. */
 function invoiceCommittingTo(descriptionHash: string, amountMsats: number) {
-  const paymentHash = crypto.randomBytes(32).toString('hex')
-  const encoded = b11.encode({
-    millisatoshis: String(amountMsats),
-    timestamp: Math.floor(Date.now() / 1000),
-    tags: [
-      { tagName: 'payment_hash', data: paymentHash },
-      {
-        tagName: 'payment_secret',
-        data: crypto.randomBytes(32).toString('hex')
-      },
-      { tagName: 'purpose_commit_hash', data: descriptionHash },
-      { tagName: 'expire_time', data: 600 }
-    ]
+  return signedInvoice({
+    msats: String(amountMsats),
+    expirySeconds: 600,
+    descriptionHash
   })
-  const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
-  if (!paymentRequest) throw new Error('failed to sign test invoice')
-  return { bolt11: paymentRequest, paymentHash }
 }
 
 /** What the fake wallet answers for one make_invoice. */

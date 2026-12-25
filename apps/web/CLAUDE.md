@@ -50,7 +50,7 @@ zero call-site changes.
 ## Database
 
 PostgreSQL via Prisma; schema `prisma/schema.prisma`; client generated into
-`lib/generated/prisma` (never edit). Seed: `pnpm seed` (ts-node
+`lib/generated/prisma` (never edit). Seed: `pnpm seed` (tsx
 `prisma/seed.ts`, also wired as `prisma db seed` via `prisma.config.ts`).
 Migrations run against the per-checkout DB from `.env.local`
 (see `scripts/dev-worktree.mjs`).
