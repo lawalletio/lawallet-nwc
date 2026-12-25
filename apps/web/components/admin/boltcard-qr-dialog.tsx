@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react'
 import { Copy, Lock, QrCode, TriangleAlert } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { ApiClientError } from '@/lib/client/api-client'
+import { copyText } from '@/components/ui/copy-text'
 
 type MintState = 'loading' | 'ready' | 'used' | 'error'
 
@@ -87,10 +88,9 @@ export function BoltcardQrDialog({
 
   async function handleCopy() {
     if (!url) return
-    try {
-      await navigator.clipboard.writeText(url)
+    if (await copyText(url)) {
       toast.success('URL copied')
-    } catch {
+    } else {
       toast.error('Could not copy')
     }
   }

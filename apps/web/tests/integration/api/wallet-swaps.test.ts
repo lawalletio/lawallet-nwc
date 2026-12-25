@@ -29,7 +29,10 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
   RateLimitPresets: { sensitive: {}, auth: {} }
 }))
 vi.mock('@/lib/auth/unified-auth', () => ({ authenticate: vi.fn() }))
-vi.mock('@/lib/auth/account', () => ({ resolveAccountByPubkey: vi.fn() }))
+vi.mock('@/lib/auth/account', () => ({
+  resolveAccountByPubkey: vi.fn(),
+  requireUserId: vi.fn()
+}))
 vi.mock('@/lib/activity-log', () => ({
   ActivityEvent: {},
   logActivity: { fireAndForget: vi.fn() }
@@ -61,7 +64,8 @@ import { GET as GetOne } from '@/app/api/wallet/swaps/[id]/route'
 import { GET as Alias } from '@/app/api/wallet/alias/[query]/route'
 import { GET as Receipt } from '@/app/api/wallet/swaps/[id]/receipt/route'
 import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId, resolveAccountByPubkey } from '@/lib/auth/account'
+import { NotFoundError } from '@/types/server/errors'
 import { getIntegrationConfig } from '@/lib/integrations/server'
 import { getBullOrderSummary } from '@/lib/integrations/bullbitcoin'
 import { lookupAlias } from '@/lib/integrations/alias'
@@ -79,6 +83,7 @@ beforeEach(() => {
     method: 'jwt'
   } as any)
   vi.mocked(resolveAccountByPubkey).mockResolvedValue({ id: 'user-1' } as any)
+  vi.mocked(requireUserId).mockResolvedValue('user-1')
 })
 
 describe('POST /api/wallet/swaps', () => {
@@ -177,7 +182,9 @@ describe('POST /api/wallet/swaps/onchain', () => {
   })
 
   it('404s for a caller without an account', async () => {
-    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    vi.mocked(requireUserId).mockRejectedValueOnce(
+      new NotFoundError('User not found')
+    )
     const res = await PostOnchain(
       createNextRequest(url, {
         method: 'POST',
@@ -271,7 +278,9 @@ describe('USDT cash-out (Wapu)', () => {
   })
 
   it('404s for a caller without an account', async () => {
-    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    vi.mocked(requireUserId).mockRejectedValueOnce(
+      new NotFoundError('User not found')
+    )
     const res = await PostUsdt(
       createNextRequest(url, {
         method: 'POST',

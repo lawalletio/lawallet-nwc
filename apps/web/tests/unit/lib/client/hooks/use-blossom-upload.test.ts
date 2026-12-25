@@ -257,9 +257,7 @@ describe('useBlossomUpload — against the servers', () => {
     expect(result.current.progress).toBe(100)
   })
 
-  // Correct: a descriptor whose sha256 is not the hash of the uploaded file
-  // is refused. Today it is returned as-is, so a server can hand back the
-  // URL of different content.
+  // Wrong in the source: the descriptor's sha256 is not compared with the file's.
   it.fails(
     'refuses a descriptor whose hash is not the uploaded file’s',
     async () => {
@@ -588,9 +586,7 @@ describe('useBlossomUpload — requests held open', () => {
     })
   })
 
-  // Correct: the upload that replaced an earlier one is still shown as
-  // uploading and can still be cancelled. Today the cancelled upload's
-  // cleanup overwrites the new one's state and drops its abort handle.
+  // Wrong in the source: the cancelled upload's cleanup resets the new one's state.
   it.fails(
     'keeps a replacement upload marked as uploading and cancellable',
     async () => {
