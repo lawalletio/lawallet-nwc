@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  type RenderOptions
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { settle } from '@/tests/helpers/client-hooks'
 
@@ -84,12 +90,16 @@ function flow() {
 let leave: () => void
 
 /** Renders the step and keys in 21 sats. */
-async function enter21(user: ReturnType<typeof userEvent.setup>) {
+async function enter21(
+  user: ReturnType<typeof userEvent.setup>,
+  options?: RenderOptions
+) {
   const { rerender } = render(
     <>
       <Flow />
       <ReceiveAmountStep />
-    </>
+    </>,
+    options
   )
   leave = () => rerender(<Flow />)
   await user.click(screen.getByRole('button', { name: 'Enter 2' }))
@@ -157,6 +167,12 @@ describe('ReceiveAmountStep · creating the invoice', () => {
     expect(mocks.makeInvoice).toHaveBeenCalledWith(moved, 21, '')
     // A wallet already exists, so none is minted.
     expect(mocks.api.post).not.toHaveBeenCalled()
+  })
+
+  it('still opens the invoice when React mounts the step twice', async () => {
+    const user = userEvent.setup()
+    await user.click(await enter21(user, { reactStrictMode: true }))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1))
   })
 
   it('submits with Enter from the keyboard', async () => {
