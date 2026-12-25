@@ -8,7 +8,8 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure
+  respondNetworkFailure,
+  settle
 } from '@/tests/helpers/client-hooks'
 
 const mocks = vi.hoisted(() => ({
@@ -239,6 +240,7 @@ describe('CreateProxyWalletDialog', () => {
     await user.click(within(dialog()).getByRole('button', { name: 'Cancel' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await settle()
     expect(writes).toHaveLength(0)
     expect(onChanged).not.toHaveBeenCalled()
   })

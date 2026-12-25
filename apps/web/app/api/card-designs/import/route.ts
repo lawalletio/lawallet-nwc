@@ -28,7 +28,9 @@ export const POST = withErrorHandling(async (request: Request) => {
   }
 
   logger.info('Fetching card designs from veintiuno.lat')
-  const res = await fetch('https://veintiuno.lat/api/cards.json')
+  const res = await fetch('https://veintiuno.lat/api/cards.json', {
+    signal: AbortSignal.timeout(10_000)
+  })
   if (!res.ok) {
     logger.error(
       { status: res.status },

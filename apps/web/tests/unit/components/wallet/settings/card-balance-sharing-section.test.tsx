@@ -8,7 +8,8 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure
+  respondNetworkFailure,
+  settle
 } from '@/tests/helpers/client-hooks'
 
 const mocks = vi.hoisted(() => ({
@@ -59,6 +60,7 @@ describe('CardBalanceSharingSection', () => {
     render(<CardBalanceSharingSection />)
 
     await waitFor(() => expect(reads).toHaveLength(1))
+    await settle()
     expect(toggle()).toBeDisabled()
   })
 
