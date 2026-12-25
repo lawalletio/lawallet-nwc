@@ -7,9 +7,13 @@ import { resetHarness, respond } from '@/tests/helpers/client-hooks'
 const mocks = vi.hoisted(() => ({
   makeInvoice: vi.fn(),
   payLnurl: vi.fn(),
-  configure: vi.fn()
+  configure: vi.fn(),
+  toastError: vi.fn()
 }))
 
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), error: mocks.toastError }
+}))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() })
 }))
@@ -153,6 +157,7 @@ describe.each([
     destination: 'CBU, CVU or alias',
     holder: 'Account holder name',
     next: 'Continue',
+    receive: 'They receive',
     unclear: ARS_UNCLEAR
   },
   {
@@ -161,10 +166,11 @@ describe.each([
     destination: 'CBU, CVU o alias',
     holder: 'Titular de la cuenta',
     next: 'Continuar',
+    receive: 'Recibe',
     unclear: 'No queda claro qué monto es. Escribilo como 20000 o 20.000,50.'
   }
 ] as const)('pesos in the wallet cash-out, in $locale', copy => {
-  async function fill() {
+  async function fill(amountArs = 20_000) {
     setLocalePreference(copy.locale)
     respond('get', QUOTE_PATH, [
       { provider: 'wapu', sats: 12_500, arsPerBtc: 80_000_000, minArs: null }
@@ -173,7 +179,7 @@ describe.each([
       id: 'swap-1',
       provider: 'wapu',
       destination: CBU,
-      amountArs: 20_000,
+      amountArs,
       amountSats: 12_500,
       network: 'lightning',
       status: 'PENDING'
@@ -189,7 +195,7 @@ describe.each([
     ['20.000', 20_000, '20.000 ARS'],
     ['10000,50', 10_000.5, '10.000,5 ARS']
   ])('orders %s as it was written', async (text, amountArs, understood) => {
-    const { user, orders } = await fill()
+    const { user, orders } = await fill(amountArs)
 
     await user.paste(text)
     await debounce()
@@ -199,6 +205,9 @@ describe.each([
     await user.click(button(copy.next))
     await waitFor(() => expect(orders).toHaveLength(1))
     expect(orders[0].body).toMatchObject({ amountArs })
+    // The review writes it as the field did, not as the browser would.
+    expect(await screen.findByText(copy.receive)).toBeInTheDocument()
+    expect(screen.getByText(understood)).toBeInTheDocument()
   })
 
   it('stops once the amount can be read in two ways', async () => {
@@ -298,21 +307,27 @@ describe('sats in the actions of a wallet', () => {
   })
 })
 
-it('says when the sats of the card emulator are not clear', async () => {
+it('does not tap a card for sats that are not clear', async () => {
   respond('get', '/api/cards', [
     { id: 'card-1', ntag424: { cid: '04a1b2c3', ctr: 0 } }
   ])
   const user = setup(<CardEmulator />)
   await user.click(await screen.findByRole('combobox'))
   await user.click(await screen.findByRole('option', { name: /04a1b2c3/ }))
+  await user.type(
+    document.querySelector<HTMLInputElement>('#emu-address')!,
+    'alice@example.com'
+  )
   const field = await screen.findByLabelText('Amount (sats)')
 
   await user.clear(field)
   await user.type(field, '1.5')
   expect(screen.getByText(SATS_UNCLEAR)).toBeInTheDocument()
+  expect(button('Tap card & pay')).toBeDisabled()
 
   await user.type(field, '00')
   expect(screen.getByText('1,500 sats')).toBeInTheDocument()
+  expect(button('Tap card & pay')).toBeEnabled()
 })
 
 describe('sats in the wallet settings', () => {
@@ -341,6 +356,8 @@ describe('sats in the wallet settings', () => {
     await debounce()
     expect(screen.getByText(SATS_UNCLEAR)).toBeInTheDocument()
     expect(saves).toHaveLength(0)
+    // Not tried and failed: the hint is enough.
+    expect(mocks.toastError).not.toHaveBeenCalled()
 
     await user.clear(field)
     await user.paste('2.500')
@@ -433,6 +450,8 @@ describe.each([
       const field = screen.getByLabelText(label)
 
       await user.clear(field)
+      expect(screen.getByText(unclear)).toBeInTheDocument()
+      expect(field).toBeInvalid()
       expect(button(save)).toBeDisabled()
       await user.type(field, '1.5')
       expect(screen.getByText(unclear)).toBeInTheDocument()

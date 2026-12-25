@@ -134,6 +134,8 @@ describe('RemoteWalletForwardingPanel', () => {
     const save = screen.getByRole('button', { name: 'Save changes' })
 
     await user.clear(field)
+    expect(screen.getByText(/Sats are whole/)).toBeInTheDocument()
+    expect(field).toBeInvalid()
     expect(save).toBeDisabled()
     await user.type(field, '1.5')
     expect(screen.getByText(/Sats are whole/)).toBeInTheDocument()

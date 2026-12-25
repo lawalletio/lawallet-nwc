@@ -893,7 +893,7 @@ function ForwardingConfigDialog({
               <Input
                 id="forward-base-fee"
                 inputMode="numeric"
-                aria-invalid={baseFee.trim() !== '' && baseFeeSats === null}
+                aria-invalid={baseFeeSats === null}
                 aria-describedby="forward-base-fee-hint"
                 value={baseFee}
                 onChange={event => setBaseFee(event.target.value)}
@@ -906,6 +906,7 @@ function ForwardingConfigDialog({
             <AmountHint
               id="forward-base-fee-hint"
               text={baseFee}
+              required
               understood={
                 baseFeeSats === null
                   ? null

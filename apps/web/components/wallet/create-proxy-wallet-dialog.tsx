@@ -146,7 +146,7 @@ export function CreateProxyWalletDialog({
               <Input
                 id="proxy-wallet-base"
                 inputMode="numeric"
-                aria-invalid={baseFee.trim() !== '' && baseFeeSats === null}
+                aria-invalid={baseFeeSats === null}
                 aria-describedby="proxy-wallet-base-hint"
                 value={baseFee}
                 onChange={event => setBaseFee(event.target.value)}
@@ -154,6 +154,7 @@ export function CreateProxyWalletDialog({
               <AmountHint
                 id="proxy-wallet-base-hint"
                 text={baseFee}
+                required
                 understood={
                   baseFeeSats === null
                     ? null

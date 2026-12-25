@@ -19,7 +19,7 @@ export const cashOut: typeof En = {
   quoting: 'Cotizando…',
   noProviders: 'No hay proveedores de retiro disponibles ahora.',
   quoteSats: (sats: string) => `${sats} sats`,
-  minimum: (ars: string) => `Mínimo ARS ${ars}`,
+  minimum: (ars: string) => `Mínimo ${ars}`,
   needsCbu: 'Requiere CBU/CVU',
   unavailable: 'No disponible',
   continue: 'Continuar',

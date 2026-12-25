@@ -9,7 +9,8 @@ export function AmountHint({
   id,
   text,
   understood,
-  error
+  error,
+  required
 }: {
   id: string
   /** What is in the field. */
@@ -17,8 +18,10 @@ export function AmountHint({
   /** The amount, formatted; null when it could not be told. */
   understood: string | null
   error: string
+  /** Say so when the field is empty too: it was filled in, and cannot stay blank. */
+  required?: boolean
 }) {
-  if (!text.trim()) return null
+  if (!text.trim() && !required) return null
   return (
     <p
       id={id}

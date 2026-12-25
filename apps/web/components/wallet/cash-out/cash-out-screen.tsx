@@ -246,7 +246,7 @@ export function CashOutScreen() {
     if (usdt && usdtQuote?.usdt === null) return t.cashOut.unavailable
     if (q.error || q.sats == null) return t.cashOut.unavailable
     if (q.minArs && amountArs < q.minArs) {
-      return t.cashOut.minimum(q.minArs.toLocaleString())
+      return t.cashOut.minimum(formatArs(q.minArs))
     }
     // Bull Bitcoin pays to CBU/CVU only; an alias works once resolved.
     if (
@@ -384,7 +384,9 @@ export function CashOutScreen() {
             <span className="text-xl font-medium text-muted-foreground">
               ARS
             </span>{' '}
-            {swap.amountArs.toLocaleString()}
+            {swap.amountArs.toLocaleString('es-AR', {
+              maximumFractionDigits: 2
+            })}
           </p>
           {swap.status === 'PENDING' && (
             <Spinner size={16} className="text-tone-light" />
@@ -412,7 +414,7 @@ export function CashOutScreen() {
 
   if (step === 'confirm' && swap) {
     const rows: [string, string][] = [
-      [t.cashOut.theyReceive, `ARS ${swap.amountArs.toLocaleString()}`],
+      [t.cashOut.theyReceive, formatArs(swap.amountArs)],
       [
         t.cashOut.to,
         swap.holderName

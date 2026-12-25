@@ -230,7 +230,7 @@ describe('CashOutScreen form', () => {
 
     const bull = await screen.findByRole('button', { name: /Bull Bitcoin/ })
     expect(bull).toBeDisabled()
-    expect(bull).toHaveTextContent(`Minimum ARS ${n(5000)}`)
+    expect(bull).toHaveTextContent('Minimum 5.000 ARS')
     expect(screen.getByRole('button', { name: /Wapu/ })).toBeEnabled()
   })
 
@@ -352,7 +352,7 @@ describe('CashOutScreen order', () => {
     ])
     expect(screen.getByText('You pay')).toBeInTheDocument()
     expect(screen.getByText(n(12500))).toBeInTheDocument()
-    expect(screen.getByText(`ARS ${n(10000)}`)).toBeInTheDocument()
+    expect(screen.getByText('10.000 ARS')).toBeInTheDocument()
     expect(screen.getByText(`Juan Perez · ${ALIAS}`)).toBeInTheDocument()
     expect(screen.getByText('Wapu · Lightning')).toBeInTheDocument()
     expect(mocks.payInvoice).not.toHaveBeenCalled()
