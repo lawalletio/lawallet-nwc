@@ -310,7 +310,10 @@ export function CashOutScreen() {
         toast.error(t.cashOut.noWallet)
         return
       }
-      const { preimage } = await payInvoice(nwc, swap.bolt11)
+      const { preimage } = await payInvoice(nwc, swap.bolt11).catch(err => {
+        setUnconfirmed(err instanceof PaymentUnconfirmedError)
+        throw err
+      })
       // Best effort: tracking still works off the provider status without it.
       await apiClient
         .post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
@@ -318,7 +321,6 @@ export function CashOutScreen() {
         .catch(() => {})
       setStep('status')
     } catch (err) {
-      setUnconfirmed(err instanceof PaymentUnconfirmedError)
       toast.error(nwcErrorText(t, err, t.cashOut.paymentFailed))
     } finally {
       setBusy(false)

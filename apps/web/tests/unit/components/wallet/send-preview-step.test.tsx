@@ -36,9 +36,10 @@ vi.mock('@/lib/client/hooks/use-api', () => ({
   invalidateApiPath: vi.fn()
 }))
 
+const refreshUserMock = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock('@/components/admin/auth-context', () => ({
   useAuth: () => ({
-    apiClient: { get: vi.fn(async () => undefined) }
+    apiClient: { get: refreshUserMock }
   })
 }))
 
@@ -215,6 +216,30 @@ describe('SendPreviewStep payer note', () => {
       'nostr+walletconnect://test',
       expect.objectContaining({ paymentRequest: 'lnbc1quote' })
     )
+  })
+
+  it('keeps the invoice when the check could not reach the wallet', async () => {
+    const user = userEvent.setup()
+    quotePaymentMock.mockResolvedValue(quote(null))
+    payQuotedInvoiceMock.mockRejectedValue(
+      new PaymentUnconfirmedError('lnbc1quote')
+    )
+    render(<SendPreviewStep />)
+    await user.click(
+      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
+    )
+    await screen.findByRole('button', { name: /Check payment/ })
+    quotePaymentMock.mockClear()
+
+    refreshUserMock.mockRejectedValueOnce(new Error('Network error'))
+    await user.click(screen.getByRole('button', { name: /Check payment/ }))
+
+    await waitFor(() => expect(refreshUserMock).toHaveBeenCalledTimes(2))
+    expect(
+      await screen.findByRole('button', { name: /Check payment/ })
+    ).toBeEnabled()
+    expect(payQuotedInvoiceMock).toHaveBeenCalledTimes(1)
+    expect(quotePaymentMock).not.toHaveBeenCalled()
   })
 
   it('offers to pay again once the payment is ruled out', async () => {

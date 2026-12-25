@@ -236,7 +236,18 @@ export function SendPreviewStep() {
         setPaying(false)
         return
       }
-      const result = await payQuotedInvoice(nwc, currentQuote.quote)
+      // Only the payment call settles this: any other failure, such as the
+      // read above, says nothing about a payment that is still unconfirmed.
+      const result = await payQuotedInvoice(nwc, currentQuote.quote).catch(
+        err => {
+          sendActions.setUnconfirmed(
+            quoteKey && err instanceof PaymentUnconfirmedError
+              ? { key: quoteKey, quote: currentQuote.quote }
+              : null
+          )
+          throw err
+        }
+      )
       const paymentHash = paymentHashFromBolt11(
         currentQuote.quote.paymentRequest
       )
@@ -263,11 +274,6 @@ export function SendPreviewStep() {
     } catch (err) {
       const message = nwcErrorText(t, err, t.send.preview.paymentFailed)
       sendActions.setError(message)
-      sendActions.setUnconfirmed(
-        quoteKey && err instanceof PaymentUnconfirmedError
-          ? { key: quoteKey, quote: currentQuote.quote }
-          : null
-      )
       toast.error(message)
       setPaying(false)
     }
