@@ -34,6 +34,15 @@ describe('shared config and logger mocks', () => {
     expect(logger.warn).toHaveBeenCalledTimes(2)
   })
 
+  it('still hands out the logger after every mock was reset', () => {
+    vi.resetAllMocks()
+
+    createLogger({ module: 'x' }).child({ reqId: '1' }).warn('a')
+
+    expect(logger.child({})).toBe(logger)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves a wrapped route handler as it was', () => {
     const handler = async () => new Response('ok')
 

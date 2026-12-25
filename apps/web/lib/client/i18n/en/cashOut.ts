@@ -39,8 +39,17 @@ export const cashOut = {
     'Your sats were sent. The bank transfer usually lands within minutes.',
   completedBody: 'The bank transfer was completed.',
   failedBody:
-    'The provider reported a failure. Contact the community admin with this order.',
-  expiredBody: 'The order was never paid, so no funds moved.',
+    'The provider reported a failure. Contact the community admin with the order id below.',
+  expiredBody:
+    'The order was closed and we saw no payment for it. If you did pay it, contact the community admin with the order id below.',
+  closedBody:
+    'We saw your payment, but the provider has not confirmed the transfer. Contact the community admin with the order id below.',
+  uncheckedBody:
+    'We could not check whether this order was paid. If you did pay it, contact the community admin with the order id below.',
+  depositBody:
+    'This order is closed, but we saw a deposit for it. Contact the community admin with the order id below.',
+  reviewTitle: 'Transfer needs review',
+  orderId: 'Order id',
   onchain: {
     payWith: 'Pay with',
     lightning: 'Lightning',

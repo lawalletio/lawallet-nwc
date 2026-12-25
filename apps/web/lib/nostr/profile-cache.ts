@@ -9,10 +9,10 @@ import {
 } from '@/lib/nostr/profile'
 import {
   RELAY_FETCH_MAX_WAIT_MS,
-  RELAY_FETCH_TIMEOUT_MS,
-  withTimeout
+  RELAY_FETCH_TIMEOUT_MS
 } from '@/lib/nostr/relay-list'
 import { precacheProfileImages } from '@/lib/nostr/profile-image-cache'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 import { Prisma } from '@/lib/generated/prisma'
 
 interface RelayProfileEvent {
@@ -360,9 +360,9 @@ async function fetchProfilesFromRelays(
         { kinds: [0], authors: pubkeys },
         { maxWait: RELAY_FETCH_MAX_WAIT_MS }
       ),
-      RELAY_FETCH_TIMEOUT_MS
+      RELAY_FETCH_TIMEOUT_MS,
+      'Relay query timed out'
     )
-    if (!events) throw new Error('Relay query timed out')
     return events
       .filter(event => event?.content)
       .map(event => ({

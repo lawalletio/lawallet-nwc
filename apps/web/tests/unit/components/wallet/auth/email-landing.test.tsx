@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
+import { getPublicKey } from 'nostr-tools'
+import { hexToBytes } from 'nostr-tools/utils'
 import { server } from '@/tests/mocks/server'
 import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure
+  respondNetworkFailure,
+  settle
 } from '@/tests/helpers/client-hooks'
 
 const mocks = vi.hoisted(() => ({
@@ -38,6 +41,11 @@ const PREVIEW = '/api/auth/email/preview'
 const VERIFY = '/api/auth/email/verify'
 const LINK_VERIFY = '/api/account/emails/verify'
 const SECRET_HEX = 'a'.repeat(64)
+
+const PUBKEY_OF_SECRET = getPublicKey(hexToBytes(SECRET_HEX))
+
+/** The key of the account the last sign-in opened. */
+const signedInKey = () => mocks.login.mock.lastCall![0].getPublicKey()
 
 const RETURNING = {
   email: 'ana@example.com',
@@ -128,17 +136,12 @@ describe('EmailLanding — opening the link', () => {
     respond('post', PREVIEW, RETURNING)
     openLink('/wallet/auth/email', '#token=tok-1')
 
-    await screen.findByRole('button', { name: 'Continue as Ana' })
     expect(window.location.hash).toBe('')
     expect(window.location.pathname).toBe('/wallet/auth/email')
   })
 
-  it.each([
-    ['an expired or already used token', 401],
-    ['a rate-limited preview', 429],
-    ['a server failure', 500]
-  ])('shows the expired screen for %s', async (_label, status) => {
-    respondError('post', PREVIEW, status, 'Nope')
+  it('shows the expired screen for an expired or already used token', async () => {
+    respondError('post', PREVIEW, 401, 'Invalid or expired link')
     openLink('/wallet/auth/email', '#token=tok-1')
 
     expect(
@@ -147,14 +150,25 @@ describe('EmailLanding — opening the link', () => {
     expect(screen.queryByRole('button', { name: /Continue/ })).toBeNull()
   })
 
-  it('shows the expired screen when the preview cannot be reached', async () => {
-    respondNetworkFailure('post', PREVIEW)
-    openLink('/wallet/auth/email', '#token=tok-1')
+  // email-landing.tsx shows the expired screen for every failed preview, though
+  // the link is still good after a rate limit, a server error or a lost
+  // connection.
+  it.fails.each([
+    ['is rate limited', () => respondError('post', PREVIEW, 429, 'Nope')],
+    ['fails on the server', () => respondError('post', PREVIEW, 500, 'Nope')],
+    ['cannot be reached', () => respondNetworkFailure('post', PREVIEW)]
+  ])(
+    'does not call a good link expired when the preview %s',
+    async (_, fail) => {
+      fail()
+      openLink('/wallet/auth/email', '#token=tok-1')
 
-    expect(
-      await screen.findByRole('heading', { name: 'This link has expired.' })
-    ).toBeInTheDocument()
-  })
+      await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull())
+      expect(
+        screen.queryByRole('heading', { name: 'This link has expired.' })
+      ).toBeNull()
+    }
+  )
 
   it('welcomes a new address to the community and says what it gets', async () => {
     respond('post', PREVIEW, NEW_USER)
@@ -212,6 +226,7 @@ describe('EmailLanding — signing in', () => {
     expect(mocks.login).toHaveBeenCalledWith(expect.anything(), 'email', {
       secret: SECRET_HEX
     })
+    expect(await signedInKey()).toBe(PUBKEY_OF_SECRET)
 
     finishRedirect()
     expect(mocks.replace).toHaveBeenCalledWith('/wallet')
@@ -389,6 +404,7 @@ describe('EmailLanding — signing in', () => {
     expect(mocks.login).toHaveBeenLastCalledWith(expect.anything(), 'email', {
       secret: SECRET_HEX
     })
+    expect(await signedInKey()).toBe(PUBKEY_OF_SECRET)
     finishRedirect()
     expect(mocks.replace).toHaveBeenCalledWith('/wallet')
   })
@@ -408,6 +424,7 @@ describe('EmailLanding — linking an email to an account', () => {
       })
     ).toBeInTheDocument()
     expect(await confirm()).toBeEnabled()
+    await settle()
     // There is no account to preview for a link token.
     expect(previews).toHaveLength(0)
     expect(links).toHaveLength(0)

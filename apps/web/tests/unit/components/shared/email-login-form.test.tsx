@@ -7,7 +7,8 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure
+  respondNetworkFailure,
+  settle
 } from '@/tests/helpers/client-hooks'
 import { EmailLoginForm } from '@/components/shared/email-login-form'
 
@@ -57,6 +58,7 @@ describe('EmailLoginForm', () => {
       render(<EmailLoginForm />)
 
       await requestLink(email)
+      await settle()
 
       expect(
         screen.getByText('Enter a valid email address')
@@ -158,26 +160,45 @@ describe('EmailLoginForm', () => {
     expect(onSentChange).toHaveBeenLastCalledWith(false)
   })
 
-  it('reports a server failure that carries no message', async () => {
-    respondError('post', REQUEST, 500)
-    render(<EmailLoginForm />)
+  const FAILURES: [string, () => unknown][] = [
+    ['the server fails', () => respondError('post', REQUEST, 500)],
+    ['the network is down', () => respondNetworkFailure('post', REQUEST)]
+  ]
 
-    await requestLink('ana@example.com')
+  // email-login-api.ts always gives the error a message, so the form shows raw
+  // text ("Request failed (500)") and never its own translated line.
+  it.fails.each(FAILURES)(
+    'explains in plain words when %s',
+    async (_, fail) => {
+      fail()
+      render(<EmailLoginForm />)
 
-    expect(await screen.findByText('Request failed (500)')).toBeInTheDocument()
-    expect(screen.queryByText('Check your inbox')).toBeNull()
-  })
+      await requestLink('ana@example.com')
+      await waitFor(() =>
+        expect(field()).toHaveAttribute('aria-invalid', 'true')
+      )
 
-  it('does not claim a link was sent when the network is down', async () => {
-    respondNetworkFailure('post', REQUEST)
-    render(<EmailLoginForm />)
+      expect(
+        screen.getByText('Could not send the link — try again')
+      ).toBeInTheDocument()
+    }
+  )
 
-    await requestLink('ana@example.com')
+  it.each(FAILURES)(
+    'does not claim a link was sent when %s',
+    async (_, fail) => {
+      fail()
+      render(<EmailLoginForm />)
 
-    await waitFor(() => expect(field()).toHaveAttribute('aria-invalid', 'true'))
-    expect(screen.queryByText('Check your inbox')).toBeNull()
-    expect(submit()).toBeEnabled()
-  })
+      await requestLink('ana@example.com')
+
+      await waitFor(() =>
+        expect(field()).toHaveAttribute('aria-invalid', 'true')
+      )
+      expect(screen.queryByText('Check your inbox')).toBeNull()
+      expect(submit()).toBeEnabled()
+    }
+  )
 
   it('holds the resend back for 30 seconds, then sends the same address again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
