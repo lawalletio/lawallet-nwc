@@ -7,13 +7,11 @@ vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ isTest: true, isDevelopment: false }))
 }))
 
-import { normalizeSwapStatus } from '@/lib/integrations/swap-provider'
 import {
-  matchFiatTransfer,
-  quoteUsdt,
-  shapeOf,
-  wapuProvider
-} from '@/lib/integrations/wapu'
+  isPaidButClosed,
+  normalizeSwapStatus
+} from '@/lib/integrations/swap-provider'
+import { quoteUsdt, shapeOf, wapuProvider } from '@/lib/integrations/wapu'
 import {
   bip21For,
   bullBitcoinProvider,
@@ -34,66 +32,6 @@ describe('normalizeSwapStatus', () => {
     [null, 'PENDING']
   ])('%s → %s', (raw, expected) => {
     expect(normalizeSwapStatus(raw)).toBe(expected)
-  })
-})
-
-describe('matchFiatTransfer (Wapu)', () => {
-  const createdAt = new Date('2026-11-13T15:00:00Z') // 12:00 ART
-  const tx = (
-    id: string,
-    amount: number,
-    at: string,
-    type = 'fiat_transfer'
-  ) => ({
-    transactionId: id,
-    type,
-    status: 'Pending',
-    paymentAmount: amount,
-    paymentCurrency: 'ARS',
-    createdAt: at,
-    receiptImageUrl: null,
-    expiresAt: null
-  })
-
-  it('matches a known id directly', () => {
-    const txs = [
-      tx('a', 999, '2026-11-13 12:00:00'),
-      tx('known', 1, '2020-01-01 00:00:00')
-    ]
-    expect(
-      matchFiatTransfer(
-        txs,
-        { externalId: 'known', amountArs: 50_000, createdAt },
-        new Set()
-      )?.transactionId
-    ).toBe('known')
-  })
-
-  it('correlates by amount and nearest time, skipping deposits and taken ids', () => {
-    const txs = [
-      tx('deposit', 50_000, '2026-11-13 12:00:01', 'deposit'),
-      tx('taken', 50_000, '2026-11-13 12:00:02'),
-      tx('far', 50_000, '2026-11-13 12:30:00'),
-      tx('near', 50_010, '2026-11-13 12:00:30'),
-      tx('wrong-amount', 60_000, '2026-11-13 12:00:00'),
-      tx('too-early', 50_000, '2026-11-13 11:00:00')
-    ]
-    const match = matchFiatTransfer(
-      txs,
-      { externalId: 'dep-id', amountArs: 50_000, createdAt },
-      new Set(['taken'])
-    )
-    expect(match?.transactionId).toBe('near')
-  })
-
-  it('returns null when nothing fits', () => {
-    expect(
-      matchFiatTransfer(
-        [],
-        { externalId: 'x', amountArs: 1, createdAt },
-        new Set()
-      )
-    ).toBeNull()
   })
 })
 
@@ -362,11 +300,7 @@ describe('Wapu USDT', () => {
 })
 
 describe('Wapu status (order deposit)', () => {
-  const swap = {
-    externalId: 'dep-1',
-    amountArs: 50_000,
-    createdAt: new Date('2026-11-13T04:49:59Z')
-  }
+  const swap = { externalId: 'dep-1' }
   const deposit = (
     status: string,
     expires_at: string | null = null,
@@ -479,6 +413,176 @@ describe('Wapu status (order deposit)', () => {
       externalId: 'fiat-9',
       receiptUrl: 'https://r/9',
       paid: true
+    })
+  })
+
+  it.each(['Pending', 'FUNDING_ISSUED', 'Canceled', 'Expired'])(
+    'reads a deposit "%s" as unpaid',
+    async status => {
+      deposit(status)
+      const s = await wapuProvider('k').status(swap)
+      expect(s.paid).toBeFalsy()
+      expect(s.payin).toBeUndefined()
+    }
+  )
+
+  it.each(['PROCESSING', 'Failed', 'Reversed', ''])(
+    'does not read a deposit "%s" as unpaid',
+    async status => {
+      deposit(status)
+      expect(await wapuProvider('k').status(swap)).toMatchObject({
+        status: 'PENDING',
+        payin: 'unknown'
+      })
+    }
+  )
+
+  it.each([
+    ['an empty body', () => new HttpResponse('', { status: 200 })],
+    ['a list without the deposit', () => HttpResponse.json([])]
+  ])('does not read %s as unpaid', async (_label, answer) => {
+    deposit('Pending')
+    server.use(http.get(`${WAPU}/transactions/my_transactions`, answer))
+    expect(await wapuProvider('k').status(swap)).toMatchObject({
+      status: 'PENDING',
+      payin: 'unknown'
+    })
+  })
+
+  /** The order's deposit, and a delivered transfer in the same account. */
+  const depositAndTransfer = (depositStatus: string, tentative?: object) =>
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({
+          tentatives: tentative
+            ? [{ funding_transaction_id: 'dep-1', ...tentative }]
+            : []
+        })
+      ),
+      http.get(`${WAPU}/transactions/my_transactions`, () =>
+        HttpResponse.json([
+          { transaction_id: 'dep-1', type: 'deposit', status: depositStatus },
+          {
+            transaction_id: 'fiat-1',
+            type: 'fiat_transfer',
+            status: 'Completed',
+            payment_amount: 50_000,
+            payment_currency: 'ARS',
+            created_at: '2026-11-13 01:55:00',
+            receipt_image_url: 'https://r/1'
+          }
+        ])
+      )
+    )
+
+  // The account is shared: a transfer Wapu does not name on the order may be
+  // another customer's.
+  it.each([
+    ['Completed', undefined, 'PENDING', 'Sats received'],
+    ['Completed', {}, 'PENDING', 'Sats received'],
+    ['Completed', { executed_transaction_id: '' }, 'PENDING', 'Sats received'],
+    // Named, but not in the list: never another one in its place.
+    [
+      'Completed',
+      { executed_transaction_id: 'fiat-9' },
+      'PENDING',
+      'Sats received'
+    ],
+    // Not a bank transfer.
+    [
+      'Completed',
+      { executed_transaction_id: 'dep-1' },
+      'PENDING',
+      'Sats received'
+    ],
+    ['PROCESSING', undefined, 'PENDING', 'PROCESSING'],
+    ['Pending', undefined, 'PENDING', 'Awaiting transfer'],
+    ['Expired', undefined, 'EXPIRED', 'Expired']
+  ])(
+    'attaches no transfer to a deposit "%s" whose order says %j',
+    async (depositStatus, tentative, status, providerStatus) => {
+      depositAndTransfer(depositStatus, tentative)
+      const s = await wapuProvider('k').status(swap)
+      expect(s).toMatchObject({ status, providerStatus })
+      expect(s.externalId).toBeUndefined()
+      expect(s.receiptUrl).toBeUndefined()
+      expect(!!s.paid).toBe(depositStatus === 'Completed')
+    }
+  )
+
+  it('keeps following a transfer whose id the order already holds', async () => {
+    depositAndTransfer('Completed')
+    expect(
+      await wapuProvider('k').status({ externalId: 'fiat-1' })
+    ).toMatchObject({
+      status: 'COMPLETED',
+      externalId: 'fiat-1',
+      receiptUrl: 'https://r/1',
+      paid: true
+    })
+  })
+
+  describe('a paid order Wapu names no transfer for', () => {
+    const hoursAgo = (n: number) => new Date(Date.now() - n * 3600_000)
+
+    it.each([
+      ['Completed', 'Transfer to be reviewed'],
+      ['PROCESSING', 'Transfer to be reviewed'],
+      ['Pending', 'Transfer to be reviewed'],
+      // Says more than "to be reviewed", and is reviewed all the same.
+      ['Failed', 'Failed']
+    ])(
+      'is left open for review after a few hours, with a deposit "%s"',
+      async (depositStatus, providerStatus) => {
+        depositAndTransfer(depositStatus)
+        const s = await wapuProvider('k').status({
+          ...swap,
+          paidAt: hoursAgo(5)
+        })
+        expect(s).toMatchObject({ status: 'PENDING', providerStatus })
+        expect(
+          isPaidButClosed({
+            status: s.status,
+            providerStatus: s.providerStatus,
+            paidAt: hoursAgo(5)
+          })
+        ).toBe(true)
+        expect(s.receiptUrl).toBeUndefined()
+      }
+    )
+
+    it('waits first: the transfer can take a couple of hours', async () => {
+      depositAndTransfer('Completed')
+      expect(
+        await wapuProvider('k').status({ ...swap, paidAt: hoursAgo(3) })
+      ).toMatchObject({ status: 'PENDING', providerStatus: 'Sats received' })
+    })
+
+    it('completes once Wapu names it, however late', async () => {
+      depositAndTransfer('Completed', { executed_transaction_id: 'fiat-1' })
+      expect(
+        await wapuProvider('k').status({ ...swap, paidAt: hoursAgo(50) })
+      ).toMatchObject({ status: 'COMPLETED', externalId: 'fiat-1' })
+    })
+  })
+
+  it('does not read as unpaid an executed order whose transfer is not listed yet', async () => {
+    deposit('Pending')
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
+        HttpResponse.json({
+          tentatives: [
+            {
+              funding_transaction_id: 'dep-1',
+              executed_transaction_id: 'fiat-9'
+            }
+          ]
+        })
+      )
+    )
+    expect(await wapuProvider('k').status(swap)).toMatchObject({
+      status: 'PENDING',
+      payin: 'unknown'
     })
   })
 
@@ -759,6 +863,23 @@ describe('Bull Bitcoin', () => {
     expect(methods).toEqual(['refreshOrderSummary', 'getOrderSummary'])
   })
 
+  // Only the first two say that nobody has paid.
+  it.each([
+    ['Not started', undefined],
+    ['Awaiting payment', undefined],
+    ['In progress', 'started'],
+    ['Under review', 'started'],
+    ['Rejected', 'started'],
+    ['Unknown', 'unknown'],
+    ['A new state', 'unknown'],
+    [undefined, 'unknown']
+  ])('reads payin status %s as payin %s', async (payin, read) => {
+    summary({ orderStatus: 'In progress', payinStatus: payin })
+    const answer = await bullBitcoinProvider('k').status(order)
+    expect(answer.paid).toBe(false)
+    expect(answer.payin).toBe(read)
+  })
+
   it('completes, and treats a dropped unpaid order as expired', async () => {
     summary({ orderStatus: 'Completed', payinStatus: 'Completed' })
     expect(await bullBitcoinProvider('k').status(order)).toMatchObject({
@@ -826,5 +947,175 @@ describe('Bull Bitcoin', () => {
       statusCode: 400,
       message: expect.stringMatching(/minimum amount is 5000 ARS/)
     })
+  })
+
+  it.each([401, 403])('says the API key was rejected on a %i', async status => {
+    server.use(
+      http.post(`${BB}/ak/api-users`, () =>
+        HttpResponse.json({ error: { message: 'nope' } }, { status })
+      )
+    )
+    await expect(bullBitcoinProvider('k').test()).rejects.toThrow(
+      'Bull Bitcoin rejected the API key'
+    )
+  })
+
+  it('reports the status of a failure that is not JSON', async () => {
+    server.use(
+      http.post(`${BB}/ak/api-users`, () =>
+        HttpResponse.text('<html>Bad gateway</html>', { status: 502 })
+      )
+    )
+    await expect(bullBitcoinProvider('k').test()).rejects.toThrow('HTTP 502')
+  })
+
+  it('names the connected account, and still connects without one', async () => {
+    let element: unknown = { email: 'ops@example.com' }
+    server.use(
+      http.post(`${BB}/ak/api-users`, () =>
+        HttpResponse.json({ result: { element } })
+      )
+    )
+    expect(await bullBitcoinProvider('k').test()).toBe(
+      'Connected as ops@example.com'
+    )
+    element = {}
+    expect(await bullBitcoinProvider('k').test()).toBe(
+      'Connected to Bull Bitcoin'
+    )
+  })
+
+  describe('a recipient that is not listed', () => {
+    /** An empty list, and `create` as the answer to adding the account. */
+    function creating(create: object) {
+      const sent: any[] = []
+      server.use(
+        http.post(`${BB}/ak/api-recipients`, async ({ request }) => {
+          const body = (await request.json()) as any
+          if (body.method !== 'createRecipientFiat')
+            return HttpResponse.json({
+              result: {
+                elements: [
+                  { recipientId: 'old', claveUniform: CBU, isArchived: true }
+                ]
+              }
+            })
+          sent.push(body.params.element)
+          return HttpResponse.json(create)
+        })
+      )
+      return sent
+    }
+
+    it('is added for the CBU and the holder', async () => {
+      const sent = creating({ result: { element: { recipientId: 'r9' } } })
+
+      expect(await findOrCreateRecipient('k', CBU, 'Ana')).toBe('r9')
+      expect(sent).toEqual([
+        expect.objectContaining({ claveUniform: CBU, name: 'Ana' })
+      ])
+    })
+
+    it.each([
+      ['Ana', 'Ana'],
+      [undefined, 'lawallet user']
+    ])('is added under the holder %s of the order', async (holder, name) => {
+      const sent = creating({ result: { element: { recipientId: 'r9' } } })
+      let order: any
+      server.use(
+        http.post(`${BB}/ak/api-orders`, async ({ request }) => {
+          order = ((await request.json()) as any).params
+          return HttpResponse.json({
+            result: {
+              element: {
+                orderId: 'o1',
+                lightningInvoice: 'lnbc1',
+                payinAmount: 0.0001,
+                payinCurrency: 'BTC'
+              }
+            }
+          })
+        })
+      )
+
+      await bullBitcoinProvider('k').createSell({
+        amountArs: 20_000,
+        destination: CBU,
+        holderName: holder
+      })
+
+      expect(sent[0]).toMatchObject({ claveUniform: CBU, name })
+      // The money goes to the recipient that was just added.
+      expect(order.recipientId).toBe('r9')
+    })
+
+    it('stops the order when it comes back without an id', async () => {
+      creating({ result: { element: {} } })
+
+      await expect(findOrCreateRecipient('k', CBU, 'Ana')).rejects.toThrow(
+        'did not return the recipient'
+      )
+    })
+
+    it('says so when the account is archived there', async () => {
+      creating({
+        error: { message: '409', data: { apiError: { code: 'ERR_RCP_409' } } }
+      })
+
+      await expect(findOrCreateRecipient('k', CBU, 'Ana')).rejects.toThrow(
+        /archived/
+      )
+    })
+
+    it('passes any other refusal on', async () => {
+      creating({ error: { message: 'Invalid CBU' } })
+
+      await expect(findOrCreateRecipient('k', CBU, 'Ana')).rejects.toThrow(
+        'Bull Bitcoin: Invalid CBU'
+      )
+    })
+  })
+})
+
+describe('Wapu errors and connection test', () => {
+  const answer = (body: object, status: number) =>
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, () =>
+        HttpResponse.json(body, { status })
+      )
+    )
+
+  it.each([
+    [422, { detail: 'Amount too low' }, 400, 'Wapu: Amount too low'],
+    [401, { message: 'Bad key' }, 503, 'Wapu: Bad key'],
+    [500, {}, 503, 'Wapu: HTTP 500']
+  ])(
+    'blames the request on a %i only when it was the request',
+    async (status, body, statusCode, message) => {
+      answer(body, status)
+
+      await expect(wapuProvider('k').quote(10_000)).rejects.toMatchObject({
+        statusCode,
+        message
+      })
+    }
+  )
+
+  it('refuses an order under the minimum without asking Wapu', async () => {
+    await expect(
+      wapuProvider('k').createSell({ amountArs: 1, destination: CBU })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringMatching(/minimum/)
+    })
+  })
+
+  it('reports the live rate when the connection works', async () => {
+    answer({ total_amount_sats: 10_000 }, 200)
+
+    // 10,000 ARS for 10,000 sats.
+    expect(await wapuProvider('k').test()).toBe(
+      'Connected — 1 sat ≈ ARS 1.0000'
+    )
   })
 })

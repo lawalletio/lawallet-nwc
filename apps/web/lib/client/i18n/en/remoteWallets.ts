@@ -22,7 +22,8 @@ export const remoteWallets = {
   },
   detail: {
     title: 'Remote wallet',
-    notFound: 'Wallet not found.'
+    notFound: 'Wallet not found.',
+    loadFailed: 'Wallet unavailable'
   },
   protocols: {
     label: 'Receive protocols',

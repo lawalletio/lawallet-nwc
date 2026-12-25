@@ -66,6 +66,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { Role } from '@/lib/auth/permissions'
 import { truncateNpub } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 const PAGE_SIZE = 10
 
@@ -204,30 +205,11 @@ export default function AdminAddressesPage() {
         : a
     )
 
-  /**
-   * Copy the full lightning address (username@domain) to the clipboard.
-   * Falls back to a textarea + execCommand in insecure contexts (http:// in
-   * local dev). Toast confirms success either way.
-   */
+  /** Copy the full lightning address (username@domain) to the clipboard. */
   async function handleCopyAddress(username: string) {
     const full = `${username}@${domain}`
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(full)
-      } else {
-        const ta = document.createElement('textarea')
-        ta.value = full
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        document.execCommand('copy')
-        ta.remove()
-      }
-      toast.success(`Copied ${full}`)
-    } catch {
-      toast.error('Could not copy to clipboard')
-    }
+    if (await copyText(full)) toast.success(`Copied ${full}`)
+    else toast.error('Could not copy to clipboard')
   }
 
   return (

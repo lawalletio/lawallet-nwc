@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   activityDetailBackHref,
-  activityDetailHref,
-  activityDetailTitle
+  activityDetailHref
 } from '@/lib/client/activity-detail'
 
 const HASH = 'a591a6d40bf420404a011733cfb7b190d62c65bf0bcda32b57b277d9ad9f146e'
@@ -38,17 +37,5 @@ describe('activityDetailBackHref', () => {
   it('returns the full activity list otherwise', () => {
     expect(activityDetailBackHref()).toBe('/wallet/activity')
     expect(activityDetailBackHref('activity')).toBe('/wallet/activity')
-  })
-})
-
-describe('activityDetailTitle', () => {
-  it('mirrors the post-flow summary titles for settled payments', () => {
-    expect(activityDetailTitle('incoming', 'settled')).toBe('Payment received')
-    expect(activityDetailTitle('outgoing', 'settled')).toBe('Payment sent')
-  })
-
-  it('uses a status title for pending and failed payments', () => {
-    expect(activityDetailTitle('incoming', 'pending')).toBe('Payment pending')
-    expect(activityDetailTitle('outgoing', 'failed')).toBe('Payment failed')
   })
 })

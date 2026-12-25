@@ -13,7 +13,22 @@ export function isLocalHost(host: string): boolean {
     host.startsWith('localhost:') ||
     host.endsWith('.localhost') ||
     host.includes('.localhost:') ||
-    host.startsWith('127.')
+    // The whole address: `127.example.com` is a public name.
+    /^127\.\d+\.\d+\.\d+(:\d+)?$/.test(host)
+  )
+}
+
+/**
+ * Whether a hostname is only reachable on the local network: localhost, mDNS
+ * (`umbrel.local`) or a private IPv4 address.
+ */
+export function isLanHostname(hostname: string): boolean {
+  return (
+    isLocalHost(hostname) ||
+    hostname.endsWith('.local') ||
+    /^10\.\d+\.\d+\.\d+$/.test(hostname) ||
+    /^192\.168\.\d+\.\d+$/.test(hostname) ||
+    /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(hostname)
   )
 }
 

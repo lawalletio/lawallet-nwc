@@ -80,25 +80,25 @@ export default function UsersPage() {
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <StatCard
             title="Total users"
-            value={totals?.total ?? 0}
+            value={totals?.total}
             description="Signed-in pubkeys."
             loading={totalsLoading}
           />
           <StatCard
             title="With address"
-            value={totals?.withAddress ?? 0}
+            value={totals?.withAddress}
             description="Own at least one Lightning address."
             loading={totalsLoading}
           />
           <StatCard
             title="With NWC"
-            value={totals?.withNwc ?? 0}
+            value={totals?.withNwc}
             description="Have an NWC wallet configured."
             loading={totalsLoading}
           />
           <StatCard
             title="Admins"
-            value={totals?.admins ?? 0}
+            value={totals?.admins}
             description="Users with ADMIN role."
             loading={totalsLoading}
           />
@@ -142,6 +142,23 @@ export default function UsersPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {/* Above whatever rows are still on screen, never instead of
+                    them: a failed page or search is not an empty one. */}
+                {error && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={4} className="p-4">
+                      <EndpointError
+                        error={error}
+                        label={
+                          users.length > 0
+                            ? 'Couldn’t load the users. These are the last ones that loaded.'
+                            : 'Couldn’t load the users'
+                        }
+                        onRetry={refetch}
+                      />
+                    </TableCell>
+                  </TableRow>
+                )}
                 {loading ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={4} className="py-16 text-center">
@@ -149,17 +166,7 @@ export default function UsersPage() {
                       <span className="sr-only">Loading...</span>
                     </TableCell>
                   </TableRow>
-                ) : error ? (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={4} className="p-4">
-                      <EndpointError
-                        error={error}
-                        label="Couldn’t load the users"
-                        onRetry={refetch}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ) : users.length === 0 ? (
+                ) : error && users.length === 0 ? null : users.length === 0 ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={4} className="px-6 py-16 text-center">
                       <div className="mx-auto flex max-w-sm flex-col items-center gap-4">
