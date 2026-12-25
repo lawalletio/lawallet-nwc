@@ -16,7 +16,11 @@ vi.mock('@/components/ui/sidebar', async () =>
   (await import('@/tests/helpers/admin-page')).sidebarMock()
 )
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn()
+}))
 vi.mock('sonner', () => ({ toast }))
 
 // Children with their own tests: they show what the page handed them.
@@ -89,6 +93,7 @@ beforeEach(() => {
   nav.params = { id: ID }
   toast.success.mockReset()
   toast.error.mockReset()
+  toast.info.mockReset()
   confirm.mockReset()
   confirm.mockReturnValue(true)
   vi.stubGlobal('confirm', confirm)
@@ -231,6 +236,19 @@ describe('/admin/vouchers/[id]', () => {
       expect(screen.queryByText(NONCE)).toBeNull()
     })
 
+    it('copies the whole code', async () => {
+      const user = userEvent.setup()
+      await showVoucher()
+
+      await user.click(screen.getByRole('button', { name: 'Show code' }))
+      await user.click(screen.getByRole('button', { name: 'Copy coupon code' }))
+
+      expect(await navigator.clipboard.readText()).toBe(NONCE)
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+        'Coupon code copied'
+      )
+    })
+
     it('never offers the code, a send or a status refresh for a redeemed coupon', async () => {
       await showVoucher({
         status: 'CLAIMED',
@@ -312,6 +330,17 @@ describe('/admin/vouchers/[id]', () => {
       expect(posts).toHaveLength(1)
       expect(reloads).toHaveLength(1)
       expect(await screen.findByText('Redeemed')).toBeInTheDocument()
+    })
+
+    it('does not claim the status was refreshed when the service was not asked', async () => {
+      await showVoucher()
+      respond('post', REFRESH, { voucher: voucher(), checked: false })
+      const user = userEvent.setup()
+
+      await user.click(screen.getByRole('button', { name: 'Refresh status' }))
+
+      await waitFor(() => expect(toast.info).toHaveBeenCalledTimes(1))
+      expect(toast.success).not.toHaveBeenCalled()
     })
 
     it("shows the service's error and leaves the voucher as it was", async () => {

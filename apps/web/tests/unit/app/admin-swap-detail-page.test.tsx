@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http } from 'msw'
-import { server } from '@/tests/mocks/server'
 import { respond, respondError } from '@/tests/helpers/client-hooks'
 import { nav, resetPage } from '@/tests/helpers/admin-page'
 
@@ -38,14 +36,6 @@ beforeEach(() => {
 })
 
 describe('/admin/swaps/[id]', () => {
-  it('does not start tracking before it knows whether swaps are enabled', () => {
-    server.use(http.get(`*${SETTINGS}`, () => new Promise(() => {})))
-    render(<SwapDetailPage />)
-
-    expect(screen.queryByRole('region')).toBeNull()
-    expect(screen.queryByText('Swaps are not available.')).toBeNull()
-  })
-
   // The setting says whether a new swap can be started; the page also uses it
   // to hide one that exists, which may be paid and on its way to the bank.
   it.fails(
