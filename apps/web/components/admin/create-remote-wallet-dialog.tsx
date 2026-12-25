@@ -499,7 +499,10 @@ export function CreateRemoteWalletDialog({
               type="button"
               variant="secondary"
               disabled={creating}
-              onClick={() => setDialogOpen(false)}
+              onClick={() => {
+                setDialogOpen(false)
+                resetForm()
+              }}
             >
               Cancel
             </Button>

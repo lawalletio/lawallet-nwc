@@ -49,9 +49,7 @@ describe('MobileTabBar', () => {
     expect(bar.queryByRole('link', { name: 'Settings' })).toBeNull()
   })
 
-  // An operator holds ACTIVITY_READ, which is what GET /api/activity asks for;
-  // this bar (and the sidebar) gate the tab on SETTINGS_READ instead.
-  it.fails('shows Activity to an operator, who may read it', () => {
+  it('shows Activity to an operator, who may read it', () => {
     const bar = renderBar(Role.OPERATOR)
 
     expect(bar.getByRole('link', { name: 'Activity' })).toBeInTheDocument()
@@ -81,17 +79,11 @@ describe('MobileTabBar', () => {
     )
   })
 
-  // The desktop sidebar states the rule ("Settings is ADMIN-only. VIEWER has
-  // SETTINGS_READ for API reads but must not see the settings UI in the nav");
-  // this bar gates the tab on SETTINGS_READ, so a viewer gets it on a phone.
-  it.fails(
-    'keeps the Settings tab away from a viewer, like the sidebar does',
-    () => {
-      const bar = renderBar(Role.VIEWER)
+  it('keeps the Settings tab away from a viewer, like the sidebar does', () => {
+    const bar = renderBar(Role.VIEWER)
 
-      expect(bar.queryByRole('link', { name: 'Settings' })).toBeNull()
-    }
-  )
+    expect(bar.queryByRole('link', { name: 'Settings' })).toBeNull()
+  })
 
   it('marks the tab of the section being viewed, and Home only on the dashboard itself', () => {
     nav.pathname = '/admin/users/abc'
