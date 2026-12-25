@@ -225,39 +225,34 @@ describe('RecipientInput · a lightning address', () => {
     ])
   })
 
-  // recipient-input.tsx never drops a lookup the user walked away from: when it
-  // answers late, its recipient replaces the one chosen since.
-  it.fails(
-    'keeps the recipient chosen after leaving a lookup that was still running',
-    async () => {
-      let answer: (response: Response) => void = () => undefined
-      network(() => new Promise<Response>(resolve => (answer = resolve)))
-      const { rerender } = render(
-        <>
-          <Flow />
-          <RecipientInput />
-        </>
-      )
-      await userEvent.click(screen.getByRole('combobox'))
-      await userEvent.paste(ADDRESS)
-      await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  it('keeps the recipient chosen after leaving a lookup that was still running', async () => {
+    let answer: (response: Response) => void = () => undefined
+    network(() => new Promise<Response>(resolve => (answer = resolve)))
+    const { rerender } = render(
+      <>
+        <Flow />
+        <RecipientInput />
+      </>
+    )
+    await userEvent.click(screen.getByRole('combobox'))
+    await userEvent.paste(ADDRESS)
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
-      rerender(<Flow />)
-      act(() =>
-        sendActions.setRecipient({
-          raw: 'bob@other.example',
-          destination: parseDestination('bob@other.example')
-        })
-      )
-      await act(async () => {
-        answer(new Response(null, { status: 404 }))
-        await new Promise(resolve => setTimeout(resolve, 20))
+    rerender(<Flow />)
+    act(() =>
+      sendActions.setRecipient({
+        raw: 'bob@other.example',
+        destination: parseDestination('bob@other.example')
       })
+    )
+    await act(async () => {
+      answer(new Response(null, { status: 404 }))
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
 
-      expect(flow().recipient.raw).toBe('bob@other.example')
-      expect(push).not.toHaveBeenCalled()
-    }
-  )
+    expect(flow().recipient.raw).toBe('bob@other.example')
+    expect(push).not.toHaveBeenCalled()
+  })
 
   it('uses the plain-text name when the recipient publishes no identifier, and no picture when there is none', async () => {
     const user = userEvent.setup()
