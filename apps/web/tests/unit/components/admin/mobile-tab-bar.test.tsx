@@ -40,10 +40,21 @@ describe('MobileTabBar', () => {
     )
   })
 
-  it('leaves Activity and Settings out for an operator, who cannot read settings', () => {
+  it('leaves Settings out for an operator, who cannot read them', () => {
     const bar = renderBar(Role.OPERATOR)
 
-    expect(tabNames(bar)).toEqual(['Home', 'Users', 'Cards'])
+    expect(tabNames(bar)).toEqual(
+      expect.arrayContaining(['Home', 'Users', 'Cards'])
+    )
+    expect(bar.queryByRole('link', { name: 'Settings' })).toBeNull()
+  })
+
+  // An operator holds ACTIVITY_READ, which is what GET /api/activity asks for;
+  // this bar (and the sidebar) gate the tab on SETTINGS_READ instead.
+  it.fails('shows Activity to an operator, who may read it', () => {
+    const bar = renderBar(Role.OPERATOR)
+
+    expect(bar.getByRole('link', { name: 'Activity' })).toBeInTheDocument()
   })
 
   it('shows every admin tab to an admin', () => {

@@ -15,6 +15,10 @@ import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
 import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useT } from '@/lib/client/i18n'
+import {
+  isClosedUnchecked,
+  isPaidButClosed
+} from '@/lib/integrations/swap-provider'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
 import {
@@ -59,6 +63,7 @@ interface Swap {
   expiresAt: string | null
   paidAt: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
+  providerStatus: string | null
   receiptUrl: string | null
 }
 
@@ -216,7 +221,13 @@ export function CashOutScreen() {
         .get<Swap>(`/api/wallet/swaps/${swap.id}`)
         .then(next => {
           setSwap(next)
-          if (next.paidAt || next.status !== 'PENDING') setStep('status')
+          if (
+            next.paidAt ||
+            next.status !== 'PENDING' ||
+            isPaidButClosed(next)
+          ) {
+            setStep('status')
+          }
         })
         .catch(() => {})
     }, POLL_MS)
@@ -333,7 +344,9 @@ export function CashOutScreen() {
             <Icon className="size-9" strokeWidth={2.5} aria-hidden />
           </span>
           <h2 className="mt-2 text-[28px] font-extrabold leading-tight tracking-tight text-foreground">
-            {t.cashOut.status[swap.status]}
+            {isPaidButClosed(swap)
+              ? t.cashOut.reviewTitle
+              : t.cashOut.status[swap.status]}
           </h2>
           <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
             {swap.status === 'COMPLETED'
@@ -341,11 +354,26 @@ export function CashOutScreen() {
               : swap.status === 'FAILED'
                 ? t.cashOut.failedBody
                 : swap.status === 'EXPIRED' || swap.status === 'CANCELED'
-                  ? t.cashOut.expiredBody
-                  : swap.amountUsdt != null
-                    ? t.cashOut.pendingBodyUsdt
-                    : t.cashOut.pendingBody}
+                  ? swap.payinTx
+                    ? t.cashOut.depositBody
+                    : isClosedUnchecked(swap)
+                      ? t.cashOut.uncheckedBody
+                      : t.cashOut.expiredBody
+                  : isPaidButClosed(swap)
+                    ? t.cashOut.closedBody
+                    : swap.amountUsdt != null
+                      ? t.cashOut.pendingBodyUsdt
+                      : t.cashOut.pendingBody}
           </p>
+          {/* What "contact the admin" asks them to quote. */}
+          {(failed || isPaidButClosed(swap)) && (
+            <p className="max-w-full break-all text-[13px] text-muted-foreground">
+              {t.cashOut.orderId}{' '}
+              <span className="select-all font-mono text-foreground">
+                {swap.id}
+              </span>
+            </p>
+          )}
           <p className="lw-balance mt-2 text-4xl text-foreground">
             <span className="text-xl font-medium text-muted-foreground">
               ARS

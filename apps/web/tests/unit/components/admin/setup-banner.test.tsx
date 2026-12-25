@@ -69,6 +69,14 @@ describe('SetupBanner', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  // The banner only waits while the settings load: with a failed load it has no
+  // domain to look at and reads that as "not configured".
+  it.fails('does not claim the domain is missing when settings fail', () => {
+    renderBanner(Role.ADMIN, null)
+
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it.each([Role.OPERATOR, Role.VIEWER, Role.USER])(
     'is not shown to a %s, who cannot fix the domain',
     role => {

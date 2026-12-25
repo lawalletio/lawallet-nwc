@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   migrateRemoteWalletNwcConfigs: vi.fn(),
   migrateProxyNwcVault: vi.fn(),
-  ensureZapReceiptSigner: vi.fn()
+  ensureZapReceiptSigner: vi.fn(),
+  reportManagedKeys: vi.fn()
 }))
 
 vi.mock('@/lib/wallet/migrate-remote-wallet-vault', () => ({
@@ -16,6 +17,10 @@ vi.mock('@/lib/proxy/migrate-nwc-vault', () => ({
 
 vi.mock('@/lib/proxy/initialize-receipt-signer', () => ({
   ensureZapReceiptSigner: mocks.ensureZapReceiptSigner
+}))
+
+vi.mock('@/lib/auth/managed-key', () => ({
+  reportManagedKeys: mocks.reportManagedKeys
 }))
 
 import { register } from '@/instrumentation'
@@ -51,6 +56,13 @@ describe('server instrumentation', () => {
     ).toBeLessThan(mocks.migrateProxyNwcVault.mock.invocationCallOrder[0])
     expect(mocks.migrateProxyNwcVault.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.ensureZapReceiptSigner.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('reports the custodied keys that depend on JWT_SECRET', async () => {
+    await register()
+    await vi.waitFor(() =>
+      expect(mocks.reportManagedKeys).toHaveBeenCalledOnce()
     )
   })
 
