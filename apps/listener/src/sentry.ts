@@ -14,14 +14,20 @@ const PII_PATTERNS: RegExp[] = [
   /npub1[a-z0-9]+/gi,
   /lnbc[a-z0-9]+/gi,
   /lnurl[a-z0-9]+/gi,
-  /\b[0-9a-f]{64}\b/gi,
-  /[\w.+-]+@[\w-]+\.[\w.-]+/g
+  /\b[0-9a-f]{64}\b/gi
 ]
+
+// A run of address characters, with its domain when it is an address. Matching
+// plain runs too makes the search resume after them: one that only matched
+// addresses would retry from every character of a long run.
+export const EMAIL_OR_RUN = /[\w.+-]+(@[\w-]+\.[\w.-]+)?/g
 
 function scrub(text: string): string {
   return PII_PATTERNS.reduce(
     (acc, pattern) => acc.replace(pattern, '[redacted]'),
     text
+  ).replace(EMAIL_OR_RUN, (run, domain?: string) =>
+    domain ? '[redacted]' : run
   )
 }
 
