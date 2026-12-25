@@ -10,6 +10,7 @@ export type Card = {
   lastUsedAt?: Date
   pubkey?: string
   username?: string
+  /** Activation code. Only for callers who can write cards. */
   otc?: string
   /** RemoteWallet this card spends from, or null if unbound. */
   remoteWalletId?: string | null
