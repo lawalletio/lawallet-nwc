@@ -259,8 +259,10 @@ describe('VerifyProtocolsDialog — outcomes', () => {
       const { release } = slowScan()
       const user = userEvent.setup()
       const { onOpenChange } = renderDialog()
-      await screen.findByRole('button', { name: 'Stop' })
+      await screen.findByText('Now scanning')
 
+      // The first Escape only closes the tooltip of the focused chip.
+      await user.keyboard('{Escape}')
       await user.keyboard('{Escape}')
 
       expect(onOpenChange).not.toHaveBeenCalled()

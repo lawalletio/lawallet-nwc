@@ -252,7 +252,8 @@ export type RecoverAccountResult =
  *
  * The old account keeps its login material — identities, passkeys, managed
  * key — so it stays a valid, now-empty login that sees the transfer notice.
- * Its connected apps are revoked: they were authorized by the old key.
+ * Its connected apps and unclaimed withdraw links are revoked: they were
+ * authorized by the old key.
  * `role` never travels, so an admin's card can't hand out admin rights.
  *
  * Every precondition is re-checked inside the transaction (card still held
@@ -363,7 +364,10 @@ export async function recoverAccountViaCard(params: {
       incoming: {
         hasPrimaryAddress: from.lightningAddresses.some(a => a.isPrimary),
         wallets: from.remoteWallets
-      }
+      },
+      // Unclaimed withdraw links were handed out by the old key, like its QRs
+      // and connected apps below. A claim in flight is left to settle.
+      revokeLinks: true
     })
 
     // The snapshot predates the move, but reparenting can demote the
@@ -443,6 +447,12 @@ export async function recoverAccountViaCard(params: {
       where: { userId: fromId, revokedAt: null },
       data: { revokedAt: new Date() }
     })
+    // What those apps paid is history of the wallets that moved. After the
+    // grants, the order a new payment locks them in.
+    await tx.mcpPayment.updateMany({
+      where: { userId: fromId },
+      data: { userId: claimerId }
+    })
 
     const recovery = await tx.accountRecovery.create({
       data: {
@@ -472,7 +482,6 @@ export async function recoverAccountViaCard(params: {
   const metadata = {
     recoveryId: result.recoveryId,
     cardId: result.cardId,
-    tokenId,
     fromUserId: result.fromUserId,
     toUserId: claimerId,
     mergedIntoExisting: result.mergedIntoExisting,
@@ -520,8 +529,16 @@ export async function getAccountTransferNotice(
     orderBy: { createdAt: 'desc' },
     select: { id: true, createdAt: true, summary: true }
   })
-  if (!row) return null
-  const summary = row.summary as unknown as Partial<RecoverySummary>
+  return row ? toAccountTransferNotice(row) : null
+}
+
+/** The notice the wallet shows, from the recovery row it was read from. */
+export function toAccountTransferNotice(row: {
+  id: string
+  createdAt: Date
+  summary: unknown
+}): AccountTransferNotice {
+  const summary = row.summary as Partial<RecoverySummary>
   return {
     id: row.id,
     transferredAt: row.createdAt.toISOString(),

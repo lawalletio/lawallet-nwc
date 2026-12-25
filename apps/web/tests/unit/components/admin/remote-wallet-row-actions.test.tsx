@@ -291,6 +291,17 @@ describe('RemoteWalletRowActions', () => {
       expect(onChanged).not.toHaveBeenCalled()
     })
 
+    // lib/wallet/resolve-payment-route.ts never reroutes an explicit binding:
+    // those addresses stop receiving and those cards stop paying.
+    it.fails(
+      'does not promise that what is bound to it moves to another wallet',
+      async () => {
+        const { dialog } = await openDelete()
+
+        expect(dialog).not.toHaveTextContent(/fall back to your primary wallet/)
+      }
+    )
+
     it('deletes the wallet once confirmed', async () => {
       const deleted = respond('delete', WALLET, { ok: true })
       const { user, onChanged, dialog } = await openDelete()
@@ -331,9 +342,9 @@ describe('RemoteWalletRowActions', () => {
 
     it.each([
       [
-        'the wallet is still in use',
-        () => respondError('delete', WALLET, 409, 'Wallet backs 2 cards'),
-        'Wallet backs 2 cards'
+        'the server gives a reason',
+        () => respondError('delete', WALLET, 429, 'Too many requests'),
+        'Too many requests'
       ],
       [
         'the wallet no longer exists',

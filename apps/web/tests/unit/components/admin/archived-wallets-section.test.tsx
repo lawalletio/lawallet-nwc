@@ -312,7 +312,9 @@ describe('ArchivedWalletsSection', () => {
     })
 
     it('reports a refusal and leaves the wallet listed', async () => {
-      respondError('delete', WALLET, 409, 'Active wallets cannot be removed')
+      const reason =
+        'This wallet has an unresolved card payment and cannot be removed yet'
+      respondError('delete', WALLET, 409, reason)
       const user = userEvent.setup()
       const { onChanged } = renderSection()
 
@@ -322,11 +324,7 @@ describe('ArchivedWalletsSection', () => {
         within(dialog).getByRole('button', { name: 'Remove permanently' })
       )
 
-      await waitFor(() =>
-        expect(toast.error).toHaveBeenCalledWith(
-          'Active wallets cannot be removed'
-        )
-      )
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason))
       expect(onChanged).not.toHaveBeenCalled()
       expect(screen.getByRole('alertdialog')).toBeInTheDocument()
     })

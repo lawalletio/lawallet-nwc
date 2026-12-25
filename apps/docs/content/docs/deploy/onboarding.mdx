@@ -1,136 +1,74 @@
 ---
-title: 'User Onboarding'
-description: 'Current onboarding flow in the repo, plus the longer-term progressive self-custody model.'
+title: 'User onboarding'
+description: 'How a member goes from signing in to receiving on their own wallet, and which settings shape that path.'
 ---
 
-## Current Status
+LaWallet NWC lets a member start with nothing and move to more control at
+their own pace. Each step below is something the instance does today; none
+is required to reach the next.
 
-The current `lawallet-nwc` repository implements a narrower onboarding flow than the full product vision.
+## Signing in
 
-Implemented today:
+A member signs in with a Nostr key. The first authenticated call to
+`GET /api/users/me` creates their account.
 
-- User creation/loading through `GET /api/users/me`
-- Optional automatic LNCurl courtesy-wallet provisioning when auto-create is enabled
-- User-managed lightning address assignment via `PUT /api/users/[userId]/lightning-address`
-- User-managed NWC URI updates via `PUT /api/users/[userId]/nwc`
-- LUD-16 pay responses for users that already have an NWC URI configured
+| Method                    | Who holds the key                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------- |
+| Browser extension or nsec | The member                                                                            |
+| Remote signer (NIP-46)    | The member's signer app                                                               |
+| Passkey                   | The member's device: the key is derived from the passkey and never sent to the server |
+| Email link (if enabled)   | The instance: it generates a key for the account and keeps it encrypted               |
 
-Not implemented in this repo yet:
+A member who started with an email link or a passkey can link another Nostr
+key to the same account later, from **Account settings** in the dashboard.
 
-- Alias or redirect-based lightning address routing
-- Courtesy NWC provisioning via `lncurl`
-- NIP-05 verification at `.well-known/nostr.json`
-- Multi-stage onboarding UI in the frontend
+## Getting a Lightning address
 
----
+The member picks a username and gets `username@your-domain`. Four settings
+control who can do this:
 
-## Current Flow
+- **User registration**: when off, only admins create addresses.
+- **Paid registration**: when on, the member pays a Lightning invoice before
+  the address is created. See the
+  [registration flow](/docs/sdk/registration-flow) for the API.
+- **First address free**: with paid registration on, an account that owns no
+  address gets one without paying.
+- **Admin bypass**: admins and operators skip the payment.
 
-1. Authenticate with NIP-98 and exchange that request for a JWT at `POST /api/jwt`.
-2. Call `GET /api/users/me` to load the user. If LNCurl auto-create is enabled, the server may provision a courtesy NWC wallet.
-3. Set a username with `PUT /api/users/[userId]/lightning-address`.
-4. If needed, set or replace the user's NWC URI with `PUT /api/users/[userId]/nwc`.
-5. Once the user has an NWC URI, the lightning address can resolve through `GET /api/lud16/[username]`.
+A new address receives on the member's primary wallet if they have an active
+one. Otherwise it starts disabled until they connect a wallet or set a
+redirect.
 
-## Current Resolution Rule
+Every address is also a NIP-05 identifier, served at
+`/.well-known/nostr.json`. See
+[NIP-05 identity claims](/docs/architecture/nostr-identity-claims).
 
-Today, LUD-16 resolution succeeds only when the user already has an NWC URI stored on their account. If no NWC URI is present, the lookup returns an error instead of falling back to redirect behavior.
+## Where payments go
 
----
+Each address has one routing mode, which the member can change at any time.
 
-## Target Progressive Self-Custody Model
+| Stage | Mode                           | What happens to an incoming payment                                                         | What the member needs         |
+| ----- | ------------------------------ | ------------------------------------------------------------------------------------------- | ----------------------------- |
+| 1     | Redirect (`ALIAS`)             | The payer is handed the invoice of another Lightning address. No money touches the instance | An existing Lightning address |
+| 2     | Courtesy wallet (`CUSTOM_NWC`) | The invoice is created on an LNCurl wallet the instance minted for them                     | Nothing                       |
+| 3     | Own wallet (`CUSTOM_NWC`)      | The invoice is created on the NWC wallet the member connected                               | An NWC connection string      |
+| —     | Disabled (`IDLE`)              | The address does not resolve                                                                | —                             |
 
-The roadmap still aims for a broader progressive self-custody model. The stages below describe that target state, not the currently shipped repo behavior.
+Stages 2 and 3 are the same mode; the difference is whose wallet is bound to
+the address.
 
-## Stage 1: Alias / Redirect (Planned)
+- **Courtesy wallets** exist only when the operator enables them. See
+  [Courtesy wallets via LNCurl](/docs/architecture/nwc-proxy).
+- **Own wallet**: any wallet that speaks Nostr Wallet Connect (NIP-47). The
+  connection string is stored encrypted.
+- **Forwarding through the instance** is a fourth, operator-run option: the
+  instance receives on its own wallet, keeps a fee, and forwards the rest to
+  the member's redirect once the payment settles. It is configured in
+  **Admin → Settings → NWC services**.
 
-**Friction: Zero**
+## Running your own instance
 
-The long-term goal is for a user to sign up and get a lightning address (for example, `alice@domain.com`) that can redirect to an existing wallet.
-
-- User provides an existing lightning address
-- Platform stores a redirect target
-- Sender resolves `alice@domain.com` and the platform proxies the LNURL-pay request
-- No NWC connection is required
-
----
-
-## Stage 2: Courtesy NWC via lncurl (Planned)
-
-**Friction: Low**
-
-The roadmap also includes a temporary courtesy NWC flow provisioned via [**lncurl**](https://github.com/rolznz/lncurl).
-
-- User requests a courtesy NWC wallet from the platform
-- Platform calls [lncurl](https://lncurl.lol) to provision a new wallet (single HTTP POST)
-- lncurl returns an NWC connection string
-- Connection string is linked to the user's lightning address
-- User can later replace it with their own wallet
-
----
-
-## Stage 3: Own NWC Wallet (Partially Supported Today)
-
-**Friction: Medium**
-
-This is the stage closest to the current implementation.
-
-- User provides their own NWC connection string
-- Platform links the string to their lightning address
-- Full control over wallet and funds
-
----
-
-## Stage 4: Self-Hosted LaWallet (Planned)
-
-**Friction: High (one-time setup)**
-
-The user runs their own LaWallet instance on their own hardware, achieving full sovereignty.
-
-- Deploy on Umbrel, Start9, or Docker
-- Run both containers (web, listener) or just the web container
-- Own domain, own database, own infrastructure
-- Full control over everything
-
-**User controls:** Full sovereignty
-
----
-
-## Planned Onboarding UX Flow
-
-```
-Sign Up
-  │
-  ├─→ "I have a lightning address" → Enter existing address → Stage 1 (Alias)
-  │     │
-  │     └─→ "Upgrade to NWC" → Select provider → Stage 2 (Courtesy NWC)
-  │           │
-  │           └─→ "Use my own wallet" → Paste NWC string → Stage 3 (Own NWC)
-  │
-  └─→ "Get me started" → Auto-provision courtesy NWC → Stage 2
-        │
-        └─→ Same upgrade path as above
-```
-
----
-
-## Planned Nostr Identity Integration
-
-The roadmap also includes Nostr identity features that are not implemented in this repo yet:
-
-- Set their npub (Nostr public key)
-- Use NIP-05 to resolve their npub from an existing Nostr identity
-- Get NIP-05 verification served by the platform (`alice@domain.com` → npub)
-- Unify their lightning address and Nostr identity under one domain
-
----
-
-## Planned Resolution Priority
-
-In the target model, lightning address resolution would check in this order:
-
-| Priority | Method             | Description                                                     |
-| -------- | ------------------ | --------------------------------------------------------------- |
-| 1        | Own NWC Connection | User connected their own NWC wallet                             |
-| 2        | Courtesy NWC       | Temporary wallet via [lncurl](https://github.com/rolznz/lncurl) |
-| 3        | Alias / Redirect   | Redirects to external lightning address                         |
+The last step is to stop depending on someone else's instance: deploy your
+own on [Docker](/docs/deploy/docker), [Umbrel](/docs/deploy/umbrel) or
+[Start9](/docs/deploy/start9), with your own domain and database. See
+[Deploy](/docs/deploy).

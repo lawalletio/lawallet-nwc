@@ -101,11 +101,7 @@ describe('Connection Map mobile rows', () => {
   it('renders card detail and binding actions as sibling buttons', async () => {
     const onOpenDetail = vi.fn()
     const { container } = render(
-      <CardTab
-        cards={[card]}
-        wallets={[]}
-        onOpenDetail={onOpenDetail}
-      />
+      <CardTab cards={[card]} wallets={[]} onOpenDetail={onOpenDetail} />
     )
 
     expect(container.querySelector('button button')).toBeNull()
@@ -137,11 +133,15 @@ describe('Connection Map mobile rows', () => {
       />
     )
 
-    await userEvent.click(screen.getByRole('button', { name: 'Primary wallet' }))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Primary wallet' })
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Savings' }))
     expect(setCardWallet).toHaveBeenCalledWith('card-1', 'wallet-1')
 
-    await userEvent.click(screen.getByRole('button', { name: 'Primary wallet' }))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Primary wallet' })
+    )
     await userEvent.click(
       screen.getByRole('button', { name: 'Use primary wallet' })
     )
