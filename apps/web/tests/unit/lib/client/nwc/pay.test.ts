@@ -132,15 +132,12 @@ describe('payInvoice', () => {
         'INTERNAL'
       )
     ]
-  ])(
-    'reports no payment and asks only once when the wallet %s',
-    async (_label, error) => {
-      walletPay.mockRejectedValue(error)
+  ])('rejects and asks only once when the wallet %s', async (_label, error) => {
+    walletPay.mockRejectedValue(error)
 
-      await expect(payInvoice(NWC, 'lnbc1invoice')).rejects.toThrow()
-      expect(walletPay).toHaveBeenCalledOnce()
-    }
-  )
+    await expect(payInvoice(NWC, 'lnbc1invoice')).rejects.toThrow()
+    expect(walletPay).toHaveBeenCalledOnce()
+  })
 
   // Wrong in the source: these reject like a payment the wallet refused.
   it.fails.each([
