@@ -631,6 +631,22 @@ describe('NWC listener settings', () => {
     expect(body.listener_url_effective).toBeUndefined()
   })
 
+  it('GET (public) says whether only admins may create addresses, and nothing else about registration', async () => {
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
+    vi.mocked(getSettings).mockResolvedValue({
+      root: mockPubkey,
+      registration_user_enabled: 'false',
+      registration_ln_address: 'treasury@example.com'
+    })
+
+    const body: any = await assertResponse(
+      await GET(createNextRequest('/api/settings')),
+      200
+    )
+    expect(body.registration_user_enabled).toBe('false')
+    expect(body.registration_ln_address).toBeUndefined()
+  })
+
   it('GET (public) reads the hot snapshot; settings readers read fresh', async () => {
     vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
 
