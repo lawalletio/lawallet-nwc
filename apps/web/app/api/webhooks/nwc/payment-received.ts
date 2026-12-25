@@ -78,6 +78,20 @@ export async function settleFromPaymentReceived(
     return null
   }
 
+  // Paying for an address gives nothing by itself: the claim, which carries the
+  // same preimage, settles the invoice together with the address it creates.
+  // `paidAt` keeps retention from deleting it until then.
+  if (
+    invoice.purpose === 'REGISTRATION' ||
+    invoice.purpose === 'WALLET_ADDRESS'
+  ) {
+    await prisma.invoice.updateMany({
+      where: { id: invoice.id, paidAt: null },
+      data: { paidAt }
+    })
+    return null
+  }
+
   if (invoice.proxyPayment) {
     const proxyPayment = invoice.proxyPayment
     const proxyConfig = await prisma.proxyServiceConfig.findUnique({

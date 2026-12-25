@@ -7,13 +7,11 @@ vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ isTest: true, isDevelopment: false }))
 }))
 
-import { normalizeSwapStatus } from '@/lib/integrations/swap-provider'
 import {
-  matchFiatTransfer,
-  quoteUsdt,
-  shapeOf,
-  wapuProvider
-} from '@/lib/integrations/wapu'
+  isPaidButClosed,
+  normalizeSwapStatus
+} from '@/lib/integrations/swap-provider'
+import { quoteUsdt, shapeOf, wapuProvider } from '@/lib/integrations/wapu'
 import {
   bip21For,
   bullBitcoinProvider,
@@ -34,66 +32,6 @@ describe('normalizeSwapStatus', () => {
     [null, 'PENDING']
   ])('%s → %s', (raw, expected) => {
     expect(normalizeSwapStatus(raw)).toBe(expected)
-  })
-})
-
-describe('matchFiatTransfer (Wapu)', () => {
-  const createdAt = new Date('2026-11-13T15:00:00Z') // 12:00 ART
-  const tx = (
-    id: string,
-    amount: number,
-    at: string,
-    type = 'fiat_transfer'
-  ) => ({
-    transactionId: id,
-    type,
-    status: 'Pending',
-    paymentAmount: amount,
-    paymentCurrency: 'ARS',
-    createdAt: at,
-    receiptImageUrl: null,
-    expiresAt: null
-  })
-
-  it('matches a known id directly', () => {
-    const txs = [
-      tx('a', 999, '2026-11-13 12:00:00'),
-      tx('known', 1, '2020-01-01 00:00:00')
-    ]
-    expect(
-      matchFiatTransfer(
-        txs,
-        { externalId: 'known', amountArs: 50_000, createdAt },
-        new Set()
-      )?.transactionId
-    ).toBe('known')
-  })
-
-  it('correlates by amount and nearest time, skipping deposits and taken ids', () => {
-    const txs = [
-      tx('deposit', 50_000, '2026-11-13 12:00:01', 'deposit'),
-      tx('taken', 50_000, '2026-11-13 12:00:02'),
-      tx('far', 50_000, '2026-11-13 12:30:00'),
-      tx('near', 50_010, '2026-11-13 12:00:30'),
-      tx('wrong-amount', 60_000, '2026-11-13 12:00:00'),
-      tx('too-early', 50_000, '2026-11-13 11:00:00')
-    ]
-    const match = matchFiatTransfer(
-      txs,
-      { externalId: 'dep-id', amountArs: 50_000, createdAt },
-      new Set(['taken'])
-    )
-    expect(match?.transactionId).toBe('near')
-  })
-
-  it('returns null when nothing fits', () => {
-    expect(
-      matchFiatTransfer(
-        [],
-        { externalId: 'x', amountArs: 1, createdAt },
-        new Set()
-      )
-    ).toBeNull()
   })
 })
 
@@ -362,11 +300,7 @@ describe('Wapu USDT', () => {
 })
 
 describe('Wapu status (order deposit)', () => {
-  const swap = {
-    externalId: 'dep-1',
-    amountArs: 50_000,
-    createdAt: new Date('2026-11-13T04:49:59Z')
-  }
+  const swap = { externalId: 'dep-1' }
   const deposit = (
     status: string,
     expires_at: string | null = null,
@@ -515,40 +449,122 @@ describe('Wapu status (order deposit)', () => {
     })
   })
 
-  const depositAndTransfer = (status: string) =>
+  /** The order's deposit, and a delivered transfer in the same account. */
+  const depositAndTransfer = (depositStatus: string, tentative?: object) =>
     server.use(
       http.get(`${WAPU}/transactions/direct-fiat/tentatives`, () =>
-        HttpResponse.json({ tentatives: [] })
+        HttpResponse.json({
+          tentatives: tentative
+            ? [{ funding_transaction_id: 'dep-1', ...tentative }]
+            : []
+        })
       ),
       http.get(`${WAPU}/transactions/my_transactions`, () =>
         HttpResponse.json([
-          { transaction_id: 'dep-1', type: 'deposit', status },
+          { transaction_id: 'dep-1', type: 'deposit', status: depositStatus },
           {
             transaction_id: 'fiat-1',
             type: 'fiat_transfer',
             status: 'Completed',
             payment_amount: 50_000,
             payment_currency: 'ARS',
-            created_at: '2026-11-13 01:55:00'
+            created_at: '2026-11-13 01:55:00',
+            receipt_image_url: 'https://r/1'
           }
         ])
       )
     )
 
+  // The account is shared: a transfer Wapu does not name on the order may be
+  // another customer's.
   it.each([
-    ['Pending', 'PENDING'],
-    ['Expired', 'EXPIRED']
+    ['Completed', undefined, 'PENDING', 'Sats received'],
+    ['Completed', {}, 'PENDING', 'Sats received'],
+    ['Completed', { executed_transaction_id: '' }, 'PENDING', 'Sats received'],
+    // Named, but not in the list: never another one in its place.
+    [
+      'Completed',
+      { executed_transaction_id: 'fiat-9' },
+      'PENDING',
+      'Sats received'
+    ],
+    // Not a bank transfer.
+    [
+      'Completed',
+      { executed_transaction_id: 'dep-1' },
+      'PENDING',
+      'Sats received'
+    ],
+    ['PROCESSING', undefined, 'PENDING', 'PROCESSING'],
+    ['Pending', undefined, 'PENDING', 'Awaiting transfer'],
+    ['Expired', undefined, 'EXPIRED', 'Expired']
   ])(
-    'takes no transfer for an order whose deposit is "%s"',
-    async (depositStatus, status) => {
-      depositAndTransfer(depositStatus)
+    'attaches no transfer to a deposit "%s" whose order says %j',
+    async (depositStatus, tentative, status, providerStatus) => {
+      depositAndTransfer(depositStatus, tentative)
       const s = await wapuProvider('k').status(swap)
-      expect(s.status).toBe(status)
-      expect(s.paid).toBeFalsy()
+      expect(s).toMatchObject({ status, providerStatus })
       expect(s.externalId).toBeUndefined()
       expect(s.receiptUrl).toBeUndefined()
+      expect(!!s.paid).toBe(depositStatus === 'Completed')
     }
   )
+
+  it('keeps following a transfer whose id the order already holds', async () => {
+    depositAndTransfer('Completed')
+    expect(
+      await wapuProvider('k').status({ externalId: 'fiat-1' })
+    ).toMatchObject({
+      status: 'COMPLETED',
+      externalId: 'fiat-1',
+      receiptUrl: 'https://r/1',
+      paid: true
+    })
+  })
+
+  describe('a paid order Wapu names no transfer for', () => {
+    const hoursAgo = (n: number) => new Date(Date.now() - n * 3600_000)
+
+    it.each([
+      ['Completed', 'Transfer to be reviewed'],
+      ['PROCESSING', 'Transfer to be reviewed'],
+      ['Pending', 'Transfer to be reviewed'],
+      // Says more than "to be reviewed", and is reviewed all the same.
+      ['Failed', 'Failed']
+    ])(
+      'is left open for review after a few hours, with a deposit "%s"',
+      async (depositStatus, providerStatus) => {
+        depositAndTransfer(depositStatus)
+        const s = await wapuProvider('k').status({
+          ...swap,
+          paidAt: hoursAgo(5)
+        })
+        expect(s).toMatchObject({ status: 'PENDING', providerStatus })
+        expect(
+          isPaidButClosed({
+            status: s.status,
+            providerStatus: s.providerStatus,
+            paidAt: hoursAgo(5)
+          })
+        ).toBe(true)
+        expect(s.receiptUrl).toBeUndefined()
+      }
+    )
+
+    it('waits first: the transfer can take a couple of hours', async () => {
+      depositAndTransfer('Completed')
+      expect(
+        await wapuProvider('k').status({ ...swap, paidAt: hoursAgo(3) })
+      ).toMatchObject({ status: 'PENDING', providerStatus: 'Sats received' })
+    })
+
+    it('completes once Wapu names it, however late', async () => {
+      depositAndTransfer('Completed', { executed_transaction_id: 'fiat-1' })
+      expect(
+        await wapuProvider('k').status({ ...swap, paidAt: hoursAgo(50) })
+      ).toMatchObject({ status: 'COMPLETED', externalId: 'fiat-1' })
+    })
+  })
 
   it('does not read as unpaid an executed order whose transfer is not listed yet', async () => {
     deposit('Pending')
@@ -569,22 +585,6 @@ describe('Wapu status (order deposit)', () => {
       payin: 'unknown'
     })
   })
-
-  // Tells the caller what is left if another order has the same transfer.
-  it.each([
-    ['PROCESSING', true],
-    ['Completed', false]
-  ])(
-    'with a transfer matched by amount and a deposit "%s", paid rests on the match: %s',
-    async (status, paidByMatch) => {
-      depositAndTransfer(status)
-      expect(await wapuProvider('k').status(swap)).toMatchObject({
-        externalId: 'fiat-1',
-        paid: true,
-        paidByMatch
-      })
-    }
-  )
 
   it('expires an unpaid deposit Wapu dropped', async () => {
     deposit('Canceled')

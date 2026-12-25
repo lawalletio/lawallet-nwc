@@ -355,7 +355,10 @@ export const schemas = {
   ),
   InvoiceClaimRequest: registry.register(
     'InvoiceClaimRequest',
-    claimInvoiceSchema
+    // The same extension as in apps/web/lib/validation/schemas.ts.
+    claimInvoiceSchema.extend({
+      username: createInvoiceSchema.shape.metadata.unwrap().shape.username
+    })
   ),
 
   // ── JWT ───────────────────────────────────────────────────────────────

@@ -17,8 +17,10 @@ import { resetAllFlows } from '@/lib/client/wallet-flow-store'
 // API reads only. The page cache holds the precached app shell, which is not
 // account data; the service worker prunes its other entries on logout.
 const USER_CACHE_STORAGE_PREFIXES = ['lawallet-api-']
+/** An invoice for an address that may be paid. It names its account. */
+export const PENDING_INVOICE_KEY = 'lawallet:pending-invoice'
 const USER_SESSION_STORAGE_PREFIXES = [
-  'lawallet:pending-invoice',
+  PENDING_INVOICE_KEY,
   'lawallet:first-load-done',
   'lawallet-loading-recovery-at',
   'lawallet-domain-wizard-'
@@ -27,7 +29,7 @@ const CLEAR_USER_DATA_MESSAGE = 'CLEAR_USER_DATA'
 
 let cleanupPromise: Promise<void> = Promise.resolve()
 
-function removeSessionStorageData(): void {
+function removeSessionStorageData(keepPendingInvoice?: boolean): void {
   if (typeof window === 'undefined') return
   try {
     const keys: string[] = []
@@ -35,6 +37,7 @@ function removeSessionStorageData(): void {
       const key = window.sessionStorage.key(i)
       if (
         key &&
+        !(keepPendingInvoice && key === PENDING_INVOICE_KEY) &&
         USER_SESSION_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix))
       ) {
         keys.push(key)
@@ -86,8 +89,8 @@ function notifyServiceWorker(): void {
  * through the returned promise.
  *
  * `keepPaymentDestinations` is for a session that expired with its credentials
- * kept: who the account paid is stored nowhere else, and the same account is
- * expected back. A different account signing in drops them (see
+ * kept: who the account paid, and an address invoice it may have paid, are
+ * stored nowhere else, and the same account is expected back. A different account signing in drops them (see
  * `claimPaymentDestinations`).
  */
 export function clearSessionCaches(
@@ -105,7 +108,7 @@ export function clearSessionCaches(
   if (!options.keepPaymentDestinations) clearPaymentDestinations()
   clearActivityDetailStore()
   resetAllFlows()
-  removeSessionStorageData()
+  removeSessionStorageData(options.keepPaymentDestinations)
   notifyServiceWorker()
 
   cleanupPromise = Promise.all([
