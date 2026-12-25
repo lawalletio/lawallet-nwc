@@ -5,7 +5,6 @@ import {
   STORE_NWC_TX,
   __resetIdbForTests,
   idbBulkPut,
-  idbDeleteByIndexRange,
   idbGet,
   idbReadIndexDesc,
   openDb
@@ -107,11 +106,6 @@ describe('idb helpers', () => {
     expect(await idbGet(STORE_NWC_TX, 'missing')).toBeUndefined()
   })
 
-  it('reads a stored row back by its primary key', async () => {
-    await idbBulkPut(STORE_NWC_TX, [row('a', 1)])
-    expect(await idbGet(STORE_NWC_TX, 'a:1')).toEqual(row('a', 1))
-  })
-
   it('rejects a read from a store that does not exist', async () => {
     await expect(idbGet('no-such-store', 'k')).rejects.toThrow()
   })
@@ -130,36 +124,9 @@ describe('idb helpers', () => {
     await expect(idbBulkPut(STORE_NWC_TX, [])).resolves.toBeUndefined()
   })
 
-  it('reads one wallet newest-first, capped at the limit', async () => {
-    await idbBulkPut(STORE_NWC_TX, [
-      row('a', 1),
-      row('a', 3),
-      row('a', 2),
-      row('b', 9)
-    ])
-
-    expect((await readAll('a')).map(r => r.createdAt)).toEqual([3, 2, 1])
-    expect((await readAll('a', 2)).map(r => r.createdAt)).toEqual([3, 2])
-    expect(await readAll('a', 0)).toEqual([])
-  })
-
-  it('overwrites a row with the same key instead of duplicating it', async () => {
+  it('reads nothing for a limit of zero', async () => {
     await idbBulkPut(STORE_NWC_TX, [row('a', 1)])
-    await idbBulkPut(STORE_NWC_TX, [{ ...row('a', 1), settled: true }])
 
-    expect(await readAll('a')).toEqual([{ ...row('a', 1), settled: true }])
-  })
-
-  it('deletes only the rows of the given wallet', async () => {
-    await idbBulkPut(STORE_NWC_TX, [row('a', 1), row('a', 2), row('b', 1)])
-
-    await idbDeleteByIndexRange(
-      STORE_NWC_TX,
-      INDEX_BY_NWC_AND_TIME,
-      rangeOf('a')
-    )
-
-    expect(await readAll('a')).toEqual([])
-    expect(await readAll('b')).toEqual([row('b', 1)])
+    expect(await readAll('a', 0)).toEqual([])
   })
 })

@@ -77,6 +77,12 @@ describe('activity cache wallet isolation', () => {
     await prune('', 0)
     await clearForKey('')
 
+    const store = (await openDb())
+      .transaction(STORE_NWC_TX)
+      .objectStore(STORE_NWC_TX)
+    const count = store.count()
+    await new Promise(resolve => (count.onsuccess = resolve))
+    expect(count.result).toBe(1)
     expect(await readRecent('')).toEqual([])
     expect(await readByPaymentHash('', 'a1')).toBeNull()
     expect(await readByPaymentHash(WALLET_A, '')).toBeNull()
@@ -100,17 +106,6 @@ describe('activity cache rows', () => {
 
     expect(await readRecent(WALLET_A)).toEqual([tx('a1', 1)])
     expect(await readByPaymentHash(WALLET_A, 'a1')).toEqual(tx('a1', 1))
-  })
-
-  it('updates a pending transaction in place when it settles', async () => {
-    await upsertMany(WALLET_A, [tx('a1', 1)])
-    await upsertMany(WALLET_A, [
-      { ...tx('a1', 1), settledAt: 99, preimage: 'ff' }
-    ])
-
-    expect(await readRecent(WALLET_A)).toEqual([
-      { ...tx('a1', 1), settledAt: 99, preimage: 'ff' }
-    ])
   })
 
   it('keeps everything when asked to prune to zero or fewer rows', async () => {

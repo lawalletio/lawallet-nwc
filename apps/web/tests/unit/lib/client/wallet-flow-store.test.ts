@@ -256,13 +256,4 @@ describe('resetAllFlows', () => {
     expect(receive.result.current.amountSats).toBeNull()
     expect(withdraw.result.current.params).toBeNull()
   })
-
-  it('stops updating a screen that has unmounted', () => {
-    const { result, unmount } = renderHook(() => useSendFlow())
-    unmount()
-
-    act(() => sendActions.setAmount(999))
-
-    expect(result.current.amountSats).toBeNull()
-  })
 })

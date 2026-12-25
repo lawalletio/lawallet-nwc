@@ -1,28 +1,17 @@
 'use client'
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import {
-  Key,
   KeyRound,
   Globe,
-  Plug,
-  Eye,
-  EyeOff,
   AlertCircle,
   AlertTriangle,
-  Check,
   Fingerprint,
-  QrCode,
-  Copy,
-  Link,
-  RefreshCw,
-  Smartphone,
   ChevronLeft,
   ChevronRight,
   Mail,
   Sparkles
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import { generateSecretKey } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
@@ -34,21 +23,15 @@ import {
   DialogTitle,
   DialogDescription
 } from '@/components/ui/dialog'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
-import { useIsMobile } from '@/components/ui/use-mobile'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/components/admin/auth-context'
 import {
   createNsecSigner,
   createBrowserSigner,
-  createBunkerSigner,
-  createNostrConnectSigner,
   hasBrowserExtension
 } from '@/lib/client/nostr-signer'
 import { PasskeyLoginButton } from '@/components/shared/passkey-login-button'
@@ -57,6 +40,10 @@ import type { EmailLoginContext } from '@/lib/validation/schemas'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { isPasskeySupported } from '@/lib/client/passkey-api'
 import { SecretKeyReveal } from '@/components/shared/secret-key-reveal'
+import {
+  NostrConnectForm,
+  type NostrAttemptReporter
+} from '@/components/shared/nostr-connect-form'
 import { BrandLogotype } from '@/components/ui/brand-logotype'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
@@ -70,7 +57,6 @@ interface LoginModalProps {
 }
 
 type Step = LoginStep
-type BunkerConnectionStatus = 'generating' | 'waiting' | 'connecting' | 'error'
 
 /**
  * Login wizard steps. `choose` is the method picker; the rest are each
@@ -262,7 +248,7 @@ function ChooseMethodStep({
       <MethodButton
         icon={<KeyRound />}
         title="Nostr"
-        subtitle="Secret key, bunker, or a new key"
+        subtitle="Private key, bunker, or a new key"
         onClick={() => onPick('nostr')}
       />
       {passkeySupported && (
@@ -454,30 +440,33 @@ function NostrMethods({
   onBunkerBusyChange: (busy: boolean) => void
   onCreateNew: () => void
 }) {
-  return (
-    <Tabs defaultValue="nsec" className="w-full">
-      {!bunkerBusy && (
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="nsec">
-            <Key className="size-4" />
-            Secret key
-          </TabsTrigger>
-          <TabsTrigger value="bunker">
-            <Plug className="size-4" />
-            Bunker
-          </TabsTrigger>
-        </TabsList>
-      )}
+  const reportAttempt = useCallback<NostrAttemptReporter>(
+    (outcome, method, flow) =>
+      trackEvent(
+        outcome === 'started'
+          ? AnalyticsEvent.LOGIN_STARTED
+          : AnalyticsEvent.LOGIN_FAILED,
+        flow ? { method, flow } : { method }
+      ),
+    []
+  )
 
-      <TabsContent value="nsec">
-        <NsecTab />
-      </TabsContent>
-      <TabsContent value="bunker">
-        <BunkerTab onBusyChange={onBunkerBusyChange} />
-      </TabsContent>
+  return (
+    <>
+      {/* No `persistSecret`: a key or bunker URL typed here is not stored, so
+          a reload asks for it again. "Generate a new key" below is the one
+          path of this modal that stores the key it creates. */}
+      <NostrConnectForm
+        submitLabel="Sign in"
+        loadingLabel="Signing in…"
+        onAttempt={reportAttempt}
+        showExtension={false}
+        onBusyChange={onBunkerBusyChange}
+        signerAppLink
+      />
 
       {/* Symmetric with the Passkey step's "New here?" — a first-class path to
-          mint a fresh Nostr key. Hidden during the bunker QR takeover. */}
+          mint a fresh Nostr key. Hidden while a bunker sign-in settles. */}
       {!bunkerBusy && (
         <div className="mt-5 flex flex-col gap-3">
           <OrDivider>New to Nostr?</OrDivider>
@@ -487,411 +476,7 @@ function NostrMethods({
           </Button>
         </div>
       )}
-    </Tabs>
-  )
-}
-
-// ─── Nsec Tab ──────────────────────────────────────────────────────────────
-
-function NsecTab() {
-  const { login } = useAuth()
-  const [nsec, setNsec] = useState('')
-  const [showKey, setShowKey] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setError(null)
-    setLoading(true)
-    trackEvent(AnalyticsEvent.LOGIN_STARTED, { method: 'nsec' })
-
-    try {
-      const signer = createNsecSigner(nsec)
-      await login(signer, 'nsec')
-    } catch (err) {
-      trackEvent(AnalyticsEvent.LOGIN_FAILED, { method: 'nsec' })
-      const message = err instanceof Error ? err.message : 'Failed to login'
-      setError(message)
-      toast.error(message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-      <div className="space-y-2">
-        <Label htmlFor="nsec-input">Private key (nsec or hex)</Label>
-        <div className="relative">
-          <Input
-            id="nsec-input"
-            type={showKey ? 'text' : 'password'}
-            placeholder="nsec or hex private key..."
-            value={nsec}
-            onChange={e => {
-              setNsec(e.target.value)
-              setError(null)
-            }}
-            className="pr-12"
-            aria-invalid={error ? true : undefined}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-          />
-          <button
-            type="button"
-            onClick={() => setShowKey(!showKey)}
-            aria-label={showKey ? 'Hide key' : 'Show key'}
-            className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
-            tabIndex={-1}
-          >
-            {showKey ? (
-              <EyeOff className="size-4" />
-            ) : (
-              <Eye className="size-4" />
-            )}
-          </button>
-        </div>
-        {error && <ErrorNote>{error}</ErrorNote>}
-      </div>
-
-      <KeyNotice>
-        Your key is used locally for signing and is{' '}
-        <strong>never sent to the server</strong>. For better security, consider
-        using a browser extension or NsecBunker.
-      </KeyNotice>
-
-      <Button
-        type="submit"
-        disabled={!nsec.trim() || loading}
-        className="w-full"
-      >
-        {loading ? (
-          <>
-            <Spinner size={16} className="text-current" />
-            Signing in…
-          </>
-        ) : (
-          <>
-            <Key />
-            Sign in
-          </>
-        )}
-      </Button>
-    </form>
-  )
-}
-
-// ─── Bunker Tab (NIP-46) ──────────────────────────────────────────────────
-
-function BunkerTab({
-  onBusyChange
-}: {
-  onBusyChange?: (busy: boolean) => void
-}) {
-  const [mode, setMode] = useState<'qr' | 'paste'>('qr')
-  const [qrStatus, setQrStatus] = useState<BunkerConnectionStatus>('generating')
-  const [pasteLoading, setPasteLoading] = useState(false)
-  const busy = pasteLoading || (mode === 'qr' && qrStatus === 'connecting')
-
-  useEffect(() => {
-    onBusyChange?.(busy)
-    return () => onBusyChange?.(false)
-  }, [busy, onBusyChange])
-
-  return (
-    <div className="flex flex-col gap-4">
-      {!busy && (
-        <div className="flex gap-1 rounded-pill bg-white/6 p-1 inset-ring inset-ring-white/10">
-          {(
-            [
-              { value: 'qr', label: 'Show QR', icon: QrCode },
-              { value: 'paste', label: 'Paste URL', icon: Link }
-            ] as const
-          ).map(option => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={mode === option.value}
-              onClick={() => setMode(option.value)}
-              className={cn(
-                'flex h-9 flex-1 items-center justify-center gap-1.5 rounded-pill text-[13px] font-semibold transition-colors',
-                mode === option.value
-                  ? 'bg-white/14 text-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              <option.icon className="size-4" />
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {mode === 'qr' ? (
-        <BunkerQRMode onStatusChange={setQrStatus} />
-      ) : (
-        <BunkerPasteMode onLoadingChange={setPasteLoading} />
-      )}
-    </div>
-  )
-}
-
-// ─── Bunker QR Mode (nostrconnect://) ─────────────────────────────────────
-
-function BunkerQRMode({
-  onStatusChange
-}: {
-  onStatusChange?: (status: BunkerConnectionStatus) => void
-}) {
-  const { login } = useAuth()
-  const isMobile = useIsMobile()
-  const [uri, setUri] = useState<string | null>(null)
-  const [status, setStatus] = useState<BunkerConnectionStatus>('generating')
-  const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
-
-  const startConnection = useCallback(async () => {
-    // Abort any existing connection
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    setUri(null)
-    setError(null)
-    setStatus('generating')
-    setCopied(false)
-    trackEvent(AnalyticsEvent.LOGIN_STARTED, { method: 'bunker', flow: 'qr' })
-
-    try {
-      const signer = await createNostrConnectSigner({
-        timeout: 60_000,
-        signal: controller.signal,
-        onURI: generatedUri => {
-          setUri(generatedUri)
-          setStatus('waiting')
-        }
-      })
-
-      if (controller.signal.aborted) return
-
-      setStatus('connecting')
-      await login(signer, 'bunker')
-    } catch (err) {
-      if (controller.signal.aborted) return
-      trackEvent(AnalyticsEvent.LOGIN_FAILED, { method: 'bunker', flow: 'qr' })
-      const message = err instanceof Error ? err.message : 'Failed to connect'
-      setError(
-        message.includes('timed out') || message.includes('abort')
-          ? 'Connection timed out. Make sure your signer app scanned the QR code.'
-          : message
-      )
-      setStatus('error')
-    }
-  }, [login])
-
-  useEffect(() => {
-    const id = requestAnimationFrame(() => startConnection())
-    return () => {
-      cancelAnimationFrame(id)
-      abortRef.current?.abort()
-    }
-  }, [startConnection])
-
-  useEffect(() => {
-    onStatusChange?.(status)
-  }, [onStatusChange, status])
-
-  async function handleCopy() {
-    if (!uri) return
-    await navigator.clipboard.writeText(uri)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-
-  if (status === 'generating') {
-    return (
-      <div className="flex flex-col items-center gap-3 py-8">
-        <Spinner size={24} className="text-tone-light" />
-        <p className="text-sm text-muted-foreground">Generating connection…</p>
-      </div>
-    )
-  }
-
-  if (status === 'connecting') {
-    return (
-      <div className="flex flex-col items-center gap-3 py-8">
-        <Spinner size={24} className="text-tone-light" />
-        <p className="text-sm text-muted-foreground">
-          Signer connected, signing in…
-        </p>
-      </div>
-    )
-  }
-
-  if (status === 'error') {
-    return (
-      <div className="flex animate-fade flex-col items-center gap-4 py-6 text-center">
-        <span className="flex size-12 items-center justify-center rounded-full bg-danger/15 text-danger">
-          <AlertCircle className="size-5" />
-        </span>
-        <p role="alert" className="text-sm text-muted-foreground">
-          {error}
-        </p>
-        <Button variant="secondary" onClick={startConnection}>
-          <RefreshCw />
-          Try again
-        </Button>
-      </div>
-    )
-  }
-
-  // status === 'waiting'
-  return (
-    <div className="flex animate-fade flex-col items-center gap-4">
-      <div className="rounded-2xl bg-white p-4">
-        <QRCodeSVG value={uri!} size={200} />
-      </div>
-
-      <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
-        <Spinner size={12} className="text-tone-light" />
-        Waiting for signer to connect…
-      </div>
-
-      <div className="flex w-full flex-col gap-2.5">
-        {isMobile && (
-          <Button asChild className="w-full">
-            <a href={uri!}>
-              <Smartphone />
-              Log in with Amber
-            </a>
-          </Button>
-        )}
-
-        <Button variant="secondary" onClick={handleCopy} className="w-full">
-          {copied ? <Check className="text-success" /> : <Copy />}
-          {copied ? 'Copied' : 'Copy URI'}
-        </Button>
-      </div>
-
-      <p className="text-center text-[13px] text-subtle">
-        Scan with your signer app (
-        <a
-          href="https://nsec.app"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-tone-light underline-offset-4 hover:underline"
-        >
-          nsec.app
-        </a>
-        , Amber, etc.)
-      </p>
-    </div>
-  )
-}
-
-// ─── Bunker Paste Mode (bunker://) ────────────────────────────────────────
-
-function BunkerPasteMode({
-  onLoadingChange
-}: {
-  onLoadingChange?: (loading: boolean) => void
-}) {
-  const { login } = useAuth()
-  const [bunkerUrl, setBunkerUrl] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setError(null)
-
-    if (!bunkerUrl.startsWith('bunker://')) {
-      setError('URL must start with bunker://')
-      return
-    }
-
-    setLoading(true)
-    onLoadingChange?.(true)
-    trackEvent(AnalyticsEvent.LOGIN_STARTED, {
-      method: 'bunker',
-      flow: 'paste'
-    })
-    try {
-      const signer = await createBunkerSigner(bunkerUrl, { timeout: 30_000 })
-      await login(signer, 'bunker')
-    } catch (err) {
-      trackEvent(AnalyticsEvent.LOGIN_FAILED, {
-        method: 'bunker',
-        flow: 'paste'
-      })
-      const message =
-        err instanceof Error ? err.message : 'Failed to connect to bunker'
-      setError(message)
-      toast.error(message)
-    } finally {
-      setLoading(false)
-      onLoadingChange?.(false)
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-      <div className="space-y-2">
-        <Label htmlFor="bunker-input">Bunker URL</Label>
-        <Input
-          id="bunker-input"
-          type="text"
-          placeholder="bunker://..."
-          value={bunkerUrl}
-          onChange={e => {
-            setBunkerUrl(e.target.value)
-            setError(null)
-          }}
-          aria-invalid={error ? true : undefined}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          disabled={loading}
-        />
-        {error && <ErrorNote>{error}</ErrorNote>}
-      </div>
-
-      <p className="text-[13px] text-muted-foreground">
-        Get a bunker URL from your{' '}
-        <a
-          href="https://nsec.app"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-tone-light underline-offset-4 hover:underline"
-        >
-          NsecBunker
-        </a>{' '}
-        provider.
-      </p>
-
-      <Button
-        type="submit"
-        disabled={!bunkerUrl.trim() || loading}
-        className="w-full"
-      >
-        {loading ? (
-          <>
-            <Spinner size={16} className="text-current" />
-            Connecting to bunker…
-          </>
-        ) : (
-          <>
-            <Plug />
-            Connect
-          </>
-        )}
-      </Button>
-    </form>
+    </>
   )
 }
 

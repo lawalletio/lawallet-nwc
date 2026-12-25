@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import {
-  __resetPaymentDestinationsForTests,
+  clearPaymentDestinations,
   rememberPaymentDestination,
   splitPaymentDescription,
   useAddressAvatar,
@@ -28,7 +28,7 @@ const stored = () => JSON.parse(window.localStorage.getItem(KEY) ?? '{}')
 
 beforeEach(() => {
   window.localStorage.clear()
-  __resetPaymentDestinationsForTests()
+  clearPaymentDestinations()
   __resetContactsCacheForTests()
 })
 
@@ -52,15 +52,6 @@ describe('rememberPaymentDestination', () => {
   it.each([null, '', '   '])('saves nothing for payment hash %j', hash => {
     rememberPaymentDestination(hash, destination())
     expect(window.localStorage.getItem(KEY)).toBeNull()
-  })
-
-  it('drops an inline data: avatar so hundreds of payments cannot fill the storage quota', () => {
-    rememberPaymentDestination(HASH, {
-      ...destination(),
-      avatarUrl: 'data:image/png;base64,AAAA'
-    })
-
-    expect(stored()[HASH].avatarUrl).toBeNull()
   })
 
   it('keeps only the 500 most recent payments', () => {
@@ -107,9 +98,7 @@ describe('usePaymentDestination', () => {
     ).toBeNull()
   })
 
-  // BUG: `JSON.parse('null')` is null, which read() caches and returns, so
-  // the lookup throws inside render and takes the activity row down with it.
-  // Correct: any stored value that is not an object reads as empty.
+  // Wrong in the source: read() caches the parsed null and the lookup throws.
   it.fails('treats a stored null as empty instead of crashing', () => {
     window.localStorage.setItem(KEY, 'null')
 

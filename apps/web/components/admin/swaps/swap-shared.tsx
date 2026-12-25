@@ -13,6 +13,10 @@ import {
 import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import {
+  isClosedUnchecked,
+  isPaidButClosed
+} from '@/lib/integrations/swap-provider'
+import {
   type PayinTx,
   type SwapNetwork,
   isUsdtNetwork,
@@ -91,9 +95,21 @@ export function swapPhase(swap: Swap, now = Date.now()): SwapPhase {
   if (swap.status === 'FAILED') return 'failed'
   if (swap.status === 'EXPIRED') return 'expired'
   if (swap.status === 'CANCELED') return 'canceled'
-  if (swap.paidAt) return 'transferring'
+  if (swap.paidAt || isPaidButClosed(swap)) return 'transferring'
+  // A deposit seen on chain outlives the deadline: it only needs confirming.
+  if (swap.payinTx) return 'awaiting'
   if (swap.expiresAt && Date.parse(swap.expiresAt) < now) return 'expired'
   return 'awaiting'
+}
+
+/** What we know about the payment of an order nobody has proven paid. */
+export function unpaidNote(swap: Swap, phase: SwapPhase): string | undefined {
+  if (swap.payinTx) return 'Deposit seen, not confirmed'
+  if (isClosedUnchecked(swap)) return 'Could not be checked'
+  if (phase !== 'expired' && phase !== 'canceled') return undefined
+  return swap.status === 'PENDING'
+    ? 'Checking for a payment'
+    : 'No payment seen'
 }
 
 export const PHASE_LABEL: Record<SwapPhase, string> = {

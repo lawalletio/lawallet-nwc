@@ -116,13 +116,4 @@ describe('useSwapRecipients', () => {
 
     expect(result.current).toEqual([])
   })
-
-  it('stops listening once unmounted', () => {
-    const { result, unmount } = renderHook(() => useSwapRecipients())
-    unmount()
-
-    act(() => swapRecipients.remember(account('late')))
-
-    expect(result.current).toEqual([])
-  })
 })

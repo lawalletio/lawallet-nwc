@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, renderHook, screen } from '@testing-library/react'
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor
+} from '@testing-library/react'
 import type { ReactNode } from 'react'
 import {
   I18nProvider,
@@ -65,21 +71,17 @@ describe('I18nProvider', () => {
 
   it.each(['fr', 'ES', '', '{"locale":"es"}'])(
     'ignores the corrupted stored choice %j and follows the device',
-    stored => {
-      deviceLanguages(['en-US'])
+    async stored => {
+      deviceLanguages(['es-AR'])
       window.localStorage.setItem(KEY, stored)
 
       const { result } = renderHook(() => useLocale(), { wrapper })
 
-      expect(result.current).toBe('en')
+      await waitFor(() => expect(result.current).toBe('es'))
     }
   )
 
-  // BUG: `isLocale` checks `value in LOCALES`, which is also true for keys
-  // inherited from Object.prototype. A stored "toString" / "constructor" is
-  // accepted as the locale, `dicts[locale]` resolves to a prototype function
-  // and every `t.<namespace>.<key>` read throws: the wallet cannot render.
-  // Correct: only own keys of LOCALES are locales.
+  // Wrong in the source: `value in LOCALES` is also true for inherited keys.
   it.fails.each(['toString', 'constructor'])(
     'ignores the stored choice %j, which is not a locale',
     stored => {
