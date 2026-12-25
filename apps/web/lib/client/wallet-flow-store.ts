@@ -2,7 +2,6 @@
 
 import { useSyncExternalStore } from 'react'
 import type { ParsedDestination } from './nwc/parse-destination'
-import type { PaymentQuote } from './nwc/pay'
 import type { LnurlWithdrawParams } from './lnurl-scan'
 
 /**
@@ -44,8 +43,6 @@ export interface SendFlowState {
   comment: string
   result: SendFlowResult | null
   error: string | null
-  /** A payment the wallet never confirmed, and the preview (`key`) it is of. */
-  unconfirmed: { key: string; quote: PaymentQuote } | null
 }
 
 export interface ReceiveFlowState {
@@ -89,8 +86,7 @@ const INITIAL_STATE: WalletFlowState = {
     amountSats: null,
     comment: '',
     result: null,
-    error: null,
-    unconfirmed: null
+    error: null
   },
   receive: {
     amountSats: null,
@@ -177,18 +173,11 @@ export const sendActions = {
     emit()
   },
   setResult(result: SendFlowState['result']) {
-    state = {
-      ...state,
-      send: { ...state.send, result, error: null, unconfirmed: null }
-    }
+    state = { ...state, send: { ...state.send, result, error: null } }
     emit()
   },
   setError(error: string | null) {
     state = { ...state, send: { ...state.send, error } }
-    emit()
-  },
-  setUnconfirmed(unconfirmed: SendFlowState['unconfirmed']) {
-    state = { ...state, send: { ...state.send, unconfirmed } }
     emit()
   },
   reset() {

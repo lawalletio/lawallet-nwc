@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Nip47ReplyTimeoutError } from '@getalby/sdk'
 import { resetHarness, respond } from '@/tests/helpers/client-hooks'
@@ -23,74 +23,160 @@ vi.mock('@/lib/client/hooks/use-settings', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
+import { toast } from 'sonner'
+import { unresolvedPayments } from '@/lib/client/nwc/unresolved-payments'
 import { CashOutScreen } from '@/components/wallet/cash-out/cash-out-screen'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 
 const NWC = 'nostr+walletconnect://payer'
 const CBU = '0'.repeat(22)
 
+let invoice: ReturnType<typeof signedInvoice>
+const swap = (over = {}) => ({
+  id: 'swap-1',
+  provider: 'wapu',
+  destination: CBU,
+  holderName: 'Ana',
+  amountArs: 10_000,
+  amountSats: 1000,
+  amountUsdt: null,
+  network: 'lightning',
+  bolt11: invoice.bolt11,
+  payinAddress: null,
+  bip21: null,
+  payinTx: null,
+  expiresAt: null,
+  paidAt: null,
+  status: 'PENDING',
+  providerStatus: null,
+  receiptUrl: null,
+  ...over
+})
+const settled = () => ({
+  type: 'outgoing',
+  state: 'settled',
+  preimage: invoice.preimage
+})
+const click = async (name: string | RegExp) =>
+  userEvent.click(await screen.findByRole('button', { name }))
+
 beforeEach(() => {
+  window.localStorage.clear()
   clearApiCache()
   resetHarness()
-})
-
-it('looks an unconfirmed cash-out payment up instead of paying again', async () => {
-  const user = userEvent.setup()
-  const invoice = signedInvoice()
-  const swap = {
-    id: 'swap-1',
-    provider: 'wapu',
-    destination: CBU,
-    holderName: 'Ana',
-    amountArs: 10_000,
-    amountSats: 1000,
-    amountUsdt: null,
-    network: 'lightning',
-    bolt11: invoice.bolt11,
-    payinAddress: null,
-    bip21: null,
-    payinTx: null,
-    expiresAt: null,
-    paidAt: null,
-    status: 'PENDING',
-    providerStatus: null,
-    receiptUrl: null
-  }
-  wallet.payInvoice.mockRejectedValue(
-    new Nip47ReplyTimeoutError('reply timeout: event x', 'INTERNAL')
-  )
-  wallet.lookupInvoice.mockResolvedValue({ type: 'outgoing', state: 'pending' })
-  respond('get', '/api/users/me', { effectiveNwcString: NWC, nwcString: NWC })
+  invoice = signedInvoice()
+  wallet.payInvoice
+    .mockReset()
+    .mockRejectedValue(
+      new Nip47ReplyTimeoutError('reply timeout: event x', 'INTERNAL')
+    )
+  wallet.lookupInvoice
+    .mockReset()
+    .mockResolvedValue({ type: 'outgoing', state: 'pending' })
+  respond('get', '/api/users/me', {
+    effectiveNwcString: NWC,
+    nwcString: NWC,
+    walletId: 'w1'
+  })
   respond('get', '/api/wallet/swaps/quote', [
     { provider: 'wapu', sats: 1000, arsPerBtc: 1e9, minArs: null }
   ])
-  respond('post', '/api/wallet/swaps', swap)
-  const paid = respond('post', '/api/wallet/swaps/swap-1/paid', swap)
-
-  render(<CashOutScreen />)
-  await user.type(document.getElementById('cash-out-amount')!, '10000')
-  await user.type(document.getElementById('cash-out-destination')!, CBU)
-  await user.type(screen.getAllByRole('textbox').at(-1)!, 'Ana')
-  await user.click(await screen.findByRole('button', { name: /Wapu/ }))
-  await user.click(screen.getByRole('button', { name: 'Continue' }))
-  await user.click(
-    await screen.findByRole('button', { name: 'Pay 1,000 sats' })
-  )
-
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'It may still go through'
-  )
-  expect(screen.queryByRole('button', { name: /^Pay/ })).toBeNull()
-
-  wallet.lookupInvoice.mockResolvedValue({
-    type: 'outgoing',
-    state: 'settled',
-    preimage: invoice.preimage
+  respond('post', '/api/wallet/swaps', () => swap())
+  respond('get', '/api/wallet/swaps/swap-1', () => swap())
+  respond('get', '/api/remote-wallets/w1/connection-string', {
+    connectionString: NWC
   })
-  await user.click(screen.getByRole('button', { name: 'Check payment' }))
+})
+
+async function openOrder() {
+  const view = render(<CashOutScreen />)
+  await userEvent.type(document.getElementById('cash-out-amount')!, '10000')
+  await userEvent.type(document.getElementById('cash-out-destination')!, CBU)
+  await userEvent.type(document.getElementById('cash-out-holder')!, 'Ana')
+  await click(/Wapu/)
+  await click('Continue')
+  return view
+}
+async function payWithoutAnswer() {
+  const view = await openOrder()
+  await click('Pay 1,000 sats')
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'A payment of 1,000 sats is not confirmed'
+  )
+  return view
+}
+
+it('looks an unconfirmed payment up instead of paying again', async () => {
+  const paid = respond('post', '/api/wallet/swaps/swap-1/paid', () => swap())
+  await payWithoutAnswer()
+  expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
+
+  wallet.lookupInvoice.mockResolvedValue(settled())
+  await click('Check payment')
 
   await waitFor(() =>
     expect(paid.map(r => r.body)).toEqual([{ preimage: invoice.preimage }])
   )
+  expect(await screen.findByRole('button', { name: 'Done' })).toBeVisible()
   expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+})
+
+it('still knows the order after leaving the screen', async () => {
+  const { unmount } = await payWithoutAnswer()
+  unmount()
+
+  // The provider got the payment, whatever the wallet says.
+  respond('get', '/api/wallet/swaps/swap-1', () =>
+    swap({ paidAt: new Date().toISOString() })
+  )
+  wallet.lookupInvoice.mockClear()
+  render(<CashOutScreen />)
+  await click('Check payment')
+
+  expect(await screen.findByRole('button', { name: 'Done' })).toBeVisible()
+  expect(wallet.lookupInvoice).not.toHaveBeenCalled()
+  expect(unresolvedPayments('user-pubkey')).toEqual([])
+})
+
+it('warns about the earlier payment before another order is paid', async () => {
+  const { unmount } = await payWithoutAnswer()
+  unmount()
+
+  const second = signedInvoice()
+  respond('post', '/api/wallet/swaps', () =>
+    swap({ id: 'swap-2', bolt11: second.bolt11 })
+  )
+  const paid = respond('post', '/api/wallet/swaps/swap-2/paid', () =>
+    swap({ id: 'swap-2' })
+  )
+  await openOrder()
+  expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
+
+  wallet.payInvoice.mockResolvedValue({ preimage: second.preimage })
+  await click('Pay again')
+  await userEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Pay again'
+    })
+  )
+  await waitFor(() => expect(paid).toHaveLength(1))
+  expect(unresolvedPayments('user-pubkey')).toMatchObject([
+    { orderId: 'swap-1' }
+  ])
+})
+
+it('offers to pay once the wallet rules the payment out', async () => {
+  await payWithoutAnswer()
+  await click('Check payment')
+  await waitFor(() =>
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining('own history')
+    )
+  )
+
+  wallet.lookupInvoice.mockResolvedValue({ type: 'outgoing', state: 'failed' })
+  await click('Check payment')
+  expect(
+    await screen.findByRole('button', { name: 'Pay 1,000 sats' })
+  ).toBeEnabled()
 })

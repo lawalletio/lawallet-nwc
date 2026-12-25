@@ -39,6 +39,19 @@ export const shared = {
     unreachable:
       'Could not reach the wallet relay. Check your internet connection and try again.'
   },
+  unresolvedPayment: {
+    title: (sats: string) => `A payment of ${sats} sats is not confirmed`,
+    body: 'It may still go through. Check it, or look for it in your wallet’s own history, before you pay again.',
+    check: 'Check payment',
+    checking: 'Checking…',
+    payAgain: 'Pay again',
+    confirmTitle: 'Pay a second time?',
+    confirmBody: (sats: string) =>
+      `The earlier payment of ${sats} sats may still go through. Then you will have paid twice, and a Lightning payment cannot be undone.`,
+    cancel: 'Cancel',
+    paid: 'That payment did go through.',
+    notPaid: 'That payment did not go through. You can pay now.'
+  },
   receipt: {
     shareTitle: 'Payment receipt',
     copied: 'Receipt copied',

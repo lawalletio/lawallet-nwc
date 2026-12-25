@@ -49,7 +49,7 @@ export const errors = {
       "Couldn't reach your wallet. Its relay looks offline — check the wallet connection and try again.",
     timeout: "Your wallet didn't respond in time. Please try again.",
     unconfirmed:
-      'Your wallet has not confirmed this payment. It may still go through, so check it before you pay again.',
+      'Your wallet has not confirmed the payment. It may still go through, so look for it in your wallet’s own history before you pay again.',
     generic: 'Something went wrong. Please try again.'
   }
 }

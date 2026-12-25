@@ -42,17 +42,16 @@ export function nwcErrorKind(err: unknown): NwcErrorKind | null {
 }
 
 /**
- * The wallet may have paid `bolt11`: it never said, and a lookup did not settle
- * it. Calling `payInvoice` again with the same invoice asks about the payment
- * and does not send another.
+ * A payment may have been made: the wallet never said, and a lookup did not
+ * settle it. `paymentId` is its payment hash. `checkPayment` asks again.
  */
 export class PaymentUnconfirmedError extends Error {
   constructor(
-    readonly bolt11: string,
+    readonly paymentId: string,
     options?: { cause?: unknown }
   ) {
     super(
-      'Your wallet has not confirmed this payment. It may still go through, so check it before you pay again.',
+      'Your wallet has not confirmed the payment. It may still go through, so look for it in your wallet’s own history before you pay again.',
       options
     )
     this.name = 'PaymentUnconfirmedError'

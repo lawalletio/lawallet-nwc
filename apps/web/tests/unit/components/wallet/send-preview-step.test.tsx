@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SendPreviewStep } from '@/components/wallet/send/preview-step'
 import { __resetContactsCacheForTests } from '@/lib/client/contacts-store'
@@ -10,6 +16,12 @@ import {
 } from '@/lib/client/wallet-flow-store'
 import type { PaymentQuote } from '@/lib/client/nwc/pay'
 import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
+import {
+  destinationDigest,
+  saveUnresolvedPayment,
+  type UnresolvedPayment
+} from '@/lib/client/nwc/unresolved-payments'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 
 const replaceMock = vi.hoisted(() => vi.fn())
 const quotePaymentMock = vi.hoisted(() => vi.fn())
@@ -27,7 +39,8 @@ vi.mock('@/lib/client/hooks/use-api', () => ({
   useApi: () => ({
     data: {
       effectiveNwcString: 'nostr+walletconnect://test',
-      nwcString: 'nostr+walletconnect://test'
+      nwcString: 'nostr+walletconnect://test',
+      walletId: 'w1'
     },
     loading: false,
     error: null,
@@ -36,10 +49,14 @@ vi.mock('@/lib/client/hooks/use-api', () => ({
   invalidateApiPath: vi.fn()
 }))
 
-const refreshUserMock = vi.hoisted(() => vi.fn(async () => undefined))
+const apiGet = vi.hoisted(() => vi.fn())
+const lookupInvoice = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/client/nwc/nwc-client', () => ({
+  getNwcClient: async () => ({ lookupInvoice })
+}))
 vi.mock('@/components/admin/auth-context', () => ({
   useAuth: () => ({
-    apiClient: { get: refreshUserMock }
+    apiClient: { get: apiGet }
   })
 }))
 
@@ -60,6 +77,7 @@ vi.mock('@/lib/client/nwc', () => ({
 }))
 
 const ADDRESS = 'satoshi@example.com'
+const PAID = signedInvoice()
 
 function quote(comment: string | null): PaymentQuote {
   return {
@@ -86,6 +104,8 @@ describe('SendPreviewStep payer note', () => {
     __resetContactsCacheForTests()
     resetAllFlows()
     replaceMock.mockReset()
+    apiGet.mockReset().mockResolvedValue(undefined)
+    lookupInvoice.mockReset()
     quotePaymentMock.mockReset()
     payQuotedInvoiceMock.mockReset()
     payQuotedInvoiceMock.mockResolvedValue({
@@ -156,7 +176,8 @@ describe('SendPreviewStep payer note', () => {
     })
     expect(payQuotedInvoiceMock).toHaveBeenCalledWith(
       'nostr+walletconnect://test',
-      expect.objectContaining({ comment: null, paymentRequest: 'lnbc1quote' })
+      expect.objectContaining({ comment: null, paymentRequest: 'lnbc1quote' }),
+      expect.anything()
     )
     expect(replaceMock).toHaveBeenCalledWith('/wallet/send/summary')
   })
@@ -182,83 +203,149 @@ describe('SendPreviewStep payer note', () => {
     })
   })
 
-  it('looks an unconfirmed payment up, also after leaving the screen', async () => {
-    const user = userEvent.setup()
-    quotePaymentMock.mockResolvedValue(quote(null))
-    payQuotedInvoiceMock.mockRejectedValue(
-      new PaymentUnconfirmedError('lnbc1quote')
-    )
-    const { unmount } = render(<SendPreviewStep />)
-    await user.click(
+  /** The payer's side: a timeout leaves the payment on record. */
+  function leavesUnresolved(over: Partial<UnresolvedPayment> = {}) {
+    payQuotedInvoiceMock.mockImplementationOnce(async () => {
+      saveUnresolvedPayment({
+        id: PAID.paymentHash,
+        account: '',
+        to: destinationDigest(ADDRESS),
+        walletId: 'w1',
+        amountSats: 1000,
+        expiresAt: null,
+        sentAt: Date.now(),
+        ...over
+      })
+      throw new PaymentUnconfirmedError(PAID.paymentHash)
+    })
+  }
+  const pay = async () =>
+    userEvent.click(
       await screen.findByRole('button', { name: /Pay 1,000 sats/ })
     )
+  const settled = { type: 'outgoing', state: 'settled', ...PAID }
 
+  it('finds an unconfirmed payment after leaving, with another note', async () => {
+    quotePaymentMock.mockResolvedValue(quote(null))
+    leavesUnresolved()
+    const { unmount } = render(<SendPreviewStep />)
+    await pay()
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'It may still go through'
+      'A payment of 1,000 sats is not confirmed'
+    )
+    unmount()
+
+    sendActions.setComment('Another note')
+    apiGet.mockResolvedValue({ connectionString: 'nostr+walletconnect://w1' })
+    lookupInvoice.mockResolvedValue(settled)
+    render(
+      <>
+        <ResultProbe />
+        <SendPreviewStep />
+      </>
     )
     expect(screen.queryByRole('button', { name: /Pay 1,000/ })).toBeNull()
     expect(screen.queryByText('Swipe to pay')).toBeNull()
-    unmount()
-
-    // Back on the same payment: another invoice would be another payment.
-    quotePaymentMock.mockClear()
-    payQuotedInvoiceMock.mockResolvedValue({ preimage: 'ab', feesPaidSats: 2 })
-    render(<SendPreviewStep />)
-    await user.click(
-      await screen.findByRole('button', { name: /Check payment/ })
-    )
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(screen.getByRole('button', { name: 'Check payment' }))
 
     await waitFor(() =>
       expect(replaceMock).toHaveBeenCalledWith('/wallet/send/summary')
     )
-    expect(quotePaymentMock).not.toHaveBeenCalled()
-    expect(payQuotedInvoiceMock).toHaveBeenLastCalledWith(
-      'nostr+walletconnect://test',
-      expect.objectContaining({ paymentRequest: 'lnbc1quote' })
+    expect(apiGet).toHaveBeenLastCalledWith(
+      '/api/remote-wallets/w1/connection-string'
     )
-  })
-
-  it('keeps the invoice when the check could not reach the wallet', async () => {
-    const user = userEvent.setup()
-    quotePaymentMock.mockResolvedValue(quote(null))
-    payQuotedInvoiceMock.mockRejectedValue(
-      new PaymentUnconfirmedError('lnbc1quote')
-    )
-    render(<SendPreviewStep />)
-    await user.click(
-      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
-    )
-    await screen.findByRole('button', { name: /Check payment/ })
-    quotePaymentMock.mockClear()
-
-    refreshUserMock.mockRejectedValueOnce(new Error('Network error'))
-    await user.click(screen.getByRole('button', { name: /Check payment/ }))
-
-    await waitFor(() => expect(refreshUserMock).toHaveBeenCalledTimes(2))
-    expect(
-      await screen.findByRole('button', { name: /Check payment/ })
-    ).toBeEnabled()
     expect(payQuotedInvoiceMock).toHaveBeenCalledTimes(1)
-    expect(quotePaymentMock).not.toHaveBeenCalled()
+    // The note typed now is not the one of the payment that was found.
+    expect(screen.getByTestId('send-result')).toHaveAttribute(
+      'data-comment',
+      ''
+    )
   })
 
-  it('offers to pay again once the payment is ruled out', async () => {
-    const user = userEvent.setup()
+  it('sees a payment that another tab has just started', async () => {
     quotePaymentMock.mockResolvedValue(quote(null))
-    payQuotedInvoiceMock
-      .mockRejectedValueOnce(new PaymentUnconfirmedError('lnbc1quote'))
-      .mockRejectedValueOnce(new Error('reply timeout: event x'))
     render(<SendPreviewStep />)
-    await user.click(
-      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
-    )
-    await user.click(
-      await screen.findByRole('button', { name: /Check payment/ })
-    )
+    await screen.findByRole('button', { name: /Pay 1,000 sats/ })
 
+    window.localStorage.setItem(
+      'lawallet-unresolved-payment::other:w1',
+      JSON.stringify({
+        id: 'other',
+        account: '',
+        to: destinationDigest(ADDRESS),
+        walletId: 'w1',
+        amountSats: 5,
+        expiresAt: null,
+        sentAt: 1
+      })
+    )
+    fireEvent(window, new StorageEvent('storage'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('5 sats')
+    expect(screen.queryByRole('button', { name: /Pay 1,000/ })).toBeNull()
+  })
+
+  it('keeps the warning when the check has no answer', async () => {
+    quotePaymentMock.mockResolvedValue(quote(null))
+    leavesUnresolved()
+    render(<SendPreviewStep />)
+    await pay()
+
+    apiGet.mockRejectedValueOnce(new Error('Network error'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Check payment' })
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Check payment' })
+    ).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Pay 1,000/ })).toBeNull()
+  })
+
+  it('offers to pay once the wallet rules the payment out', async () => {
+    quotePaymentMock.mockResolvedValue(quote(null))
+    leavesUnresolved()
+    render(<SendPreviewStep />)
+    await pay()
+
+    apiGet.mockResolvedValue({ connectionString: 'nostr+walletconnect://w1' })
+    lookupInvoice.mockResolvedValue({ type: 'outgoing', state: 'failed' })
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Check payment' })
+    )
     expect(
       await screen.findByRole('button', { name: /Pay 1,000 sats/ })
     ).toBeEnabled()
-    expect(screen.getByRole('alert')).toHaveTextContent('Please try again')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('pays again only after the warning is accepted', async () => {
+    quotePaymentMock.mockResolvedValue(quote(null))
+    leavesUnresolved()
+    render(<SendPreviewStep />)
+    await pay()
+    expect(payQuotedInvoiceMock.mock.lastCall?.[2]).toMatchObject({
+      destination: ADDRESS,
+      walletId: 'w1',
+      again: false
+    })
+
+    const again = { name: 'Pay again' }
+    await userEvent.click(await screen.findByRole('button', again))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+      'paid twice'
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(payQuotedInvoiceMock).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(await screen.findByRole('button', again))
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', again)
+    )
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith('/wallet/send/summary')
+    )
+    expect(payQuotedInvoiceMock.mock.lastCall?.[2]).toMatchObject({
+      again: true
+    })
   })
 })

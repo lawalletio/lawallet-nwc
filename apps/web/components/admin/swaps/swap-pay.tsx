@@ -25,7 +25,8 @@ import {
   useRemoteWallets
 } from '@/lib/client/hooks/use-remote-wallets'
 import { payInvoice } from '@/lib/client/nwc'
-import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { cn } from '@/lib/utils'
 import { formatSats, type Swap } from './swap-shared'
 
@@ -47,7 +48,8 @@ export const INVOICE = 'invoice'
  * default) or a WebLN extension, then proves it to the server with the
  * preimage. The INVOICE method pays nothing here — the user scans the QR.
  */
-export function useSwapPayment(amountSats: number | null) {
+export function useSwapPayment(swap: Swap | null) {
+  const amountSats = swap?.amountSats ?? null
   const { apiClient } = useAuth()
   const { data: wallets, loading: walletsLoading } = useRemoteWallets({
     status: 'ACTIVE'
@@ -57,9 +59,8 @@ export function useSwapPayment(amountSats: number | null) {
     [wallets]
   )
   const hasWebLn = useHasWebLn()
+  const { account, to, check } = useUnresolvedPayments()
   const [choice, setMethod] = useState<string | null>(null)
-  // The wallet never said whether it paid: `pay` asks it again.
-  const [unconfirmed, setUnconfirmed] = useState(false)
   const valid = (m: string | null) =>
     m === INVOICE || (m === WEBLN && hasWebLn) || payable.some(w => w.id === m)
   const fallback =
@@ -70,7 +71,6 @@ export function useSwapPayment(amountSats: number | null) {
   const selectedWallet = payable.find(w => w.id === method) ?? null
   const { data: balance } = useRemoteWalletBalance(selectedWallet?.id ?? null)
   const insufficient =
-    !unconfirmed &&
     !!selectedWallet &&
     amountSats != null &&
     balance?.reachable !== false &&
@@ -79,8 +79,9 @@ export function useSwapPayment(amountSats: number | null) {
 
   /** `onStep`: 1 connecting, 2 paying, 3 confirming. */
   async function pay(
-    swap: Pick<Swap, 'id' | 'bolt11'>,
-    onStep?: (step: number) => void
+    swap: Pick<Swap, 'id' | 'bolt11' | 'destination'>,
+    onStep?: (step: number) => void,
+    again = false
   ) {
     const bolt11 = swap.bolt11
     if (!bolt11) throw new Error('This order is paid on-chain')
@@ -97,12 +98,13 @@ export function useSwapPayment(amountSats: number | null) {
         connectionString: string
       }>(`/api/remote-wallets/${selectedWallet.id}/connection-string`)
       onStep?.(2)
-      try {
-        ;({ preimage } = await payInvoice(connectionString, bolt11))
-      } catch (err) {
-        setUnconfirmed(err instanceof PaymentUnconfirmedError)
-        throw err
-      }
+      ;({ preimage } = await payInvoice(connectionString, bolt11, undefined, {
+        account,
+        destination: swap.destination,
+        walletId: selectedWallet.id,
+        orderId: swap.id,
+        again
+      }))
     } else {
       throw new Error('Choose a wallet first')
     }
@@ -112,6 +114,13 @@ export function useSwapPayment(amountSats: number | null) {
       .post(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
       .catch(() => {})
     invalidateApiPath('/api/wallet/swaps')
+  }
+
+  /** Whether the payment without an outcome to this destination was made. */
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    const paid = await check(payment)
+    invalidateApiPath('/api/wallet/swaps')
+    return paid !== null
   }
 
   return {
@@ -127,7 +136,9 @@ export function useSwapPayment(amountSats: number | null) {
       method === WEBLN ? 'your extension' : (selectedWallet?.name ?? 'wallet'),
     balance,
     insufficient,
-    unconfirmed,
+    /** A payment without an outcome to where this swap goes. */
+    unresolved: to(swap?.destination),
+    checkUnresolved,
     /** A pay button can fire (INVOICE never does — the user scans). */
     canPay: method === WEBLN || (!!selectedWallet && !insufficient),
     pay
@@ -157,8 +168,7 @@ export function WalletPicker({
     setMethod,
     selectedWallet,
     balance,
-    insufficient,
-    unconfirmed
+    insufficient
   } = payment
   return (
     <div className="flex flex-col gap-2">
@@ -166,11 +176,7 @@ export function WalletPicker({
       {walletsLoading && !wallets ? (
         <Skeleton className="h-[50px] w-full rounded-xl" />
       ) : (
-        <Select
-          value={method ?? undefined}
-          onValueChange={setMethod}
-          disabled={unconfirmed}
-        >
+        <Select value={method ?? undefined} onValueChange={setMethod}>
           <SelectTrigger>
             <SelectValue placeholder="Choose how to pay" />
           </SelectTrigger>

@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Nip47ReplyTimeoutError, Nip47WalletError } from '@getalby/sdk'
 import { resetHarness, respond } from '@/tests/helpers/client-hooks'
@@ -22,6 +29,10 @@ vi.mock('@/lib/client/hooks/use-settings', () => ({
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import { toast } from 'sonner'
+import {
+  saveUnresolvedPayment,
+  unresolvedPayments
+} from '@/lib/client/nwc/unresolved-payments'
 import { WalletActions } from '@/components/admin/connection-map/wallet-detail-dialog'
 import { SwapTracker } from '@/components/admin/swaps/swap-tracker'
 import { SwapWizard } from '@/components/admin/swaps/swap-wizard'
@@ -65,6 +76,7 @@ const click = async (name: string | RegExp) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  window.localStorage.clear()
   clearApiCache()
   resetHarness()
   invoice = signedInvoice()
@@ -130,9 +142,10 @@ describe('an unconfirmed payment in the admin', () => {
     render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
 
     await click(/^Pay 1,000/)
-    expect(await screen.findByText(/may still go through/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Pay/ })).toBeNull()
-    expect(screen.getByRole('combobox')).toBeDisabled()
+    expect(
+      await screen.findByText('A payment of 1,000 sats is not confirmed')
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
 
     wallet.lookupInvoice.mockResolvedValue(settled())
     await click('Check payment')
@@ -237,6 +250,141 @@ describe('an unconfirmed payment in the admin', () => {
       vi.unstubAllGlobals()
     }
   }, 15_000)
+})
+
+describe('paying again in the admin', () => {
+  const again = async () => {
+    await click('Pay again')
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Pay again'
+      })
+    )
+  }
+  beforeEach(() =>
+    respond('get', '/api/remote-wallets/w1/balance', {
+      reachable: true,
+      balanceSats: 5000
+    })
+  )
+
+  it('is offered by the tracker once the payment is ruled out', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await click('Check payment')
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+
+    wallet.lookupInvoice.mockResolvedValue({
+      type: 'outgoing',
+      state: 'failed'
+    })
+    await click('Check payment')
+    expect(
+      await screen.findByRole('button', { name: /^Pay 1,000/ })
+    ).toBeEnabled()
+    expect(toast.success).toHaveBeenCalledWith(
+      expect.stringContaining('did not go through')
+    )
+  })
+
+  it('takes a warning in the tracker', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    const paid = respond('post', '/api/wallet/swaps/swap-1/paid', {})
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+
+    wallet.payInvoice.mockResolvedValue({ preimage: invoice.preimage })
+    await again()
+    await waitFor(() => expect(paid).toHaveLength(1))
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes a warning or a ruled out payment in the wizard', async () => {
+    const onDone = vi.fn()
+    await openWizardToSend(onDone)
+    await click('Check payment')
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+    await again()
+    await screen.findByRole('heading', { name: 'Payment not confirmed.' })
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+
+    // Two attempts are on record: only the end of the invoice rules both out.
+    const [record] = unresolvedPayments('user-pubkey')
+    saveUnresolvedPayment({ ...record, expiresAt: 0 })
+    wallet.lookupInvoice.mockRejectedValue(
+      new Nip47WalletError('not found', 'NOT_FOUND')
+    )
+    await click('Check payment')
+    expect(
+      await screen.findByRole('heading', { name: 'Payment failed.' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+    expect(onDone).not.toHaveBeenCalled()
+  })
+
+  it('takes a warning in the wallet panel, also after closing it', async () => {
+    invoice = signedInvoice({ sats: null })
+    const paySome = async () => {
+      await userEvent.type(await screen.findByPlaceholderText('sats'), '700')
+      await click('Send')
+    }
+    await openPanelToSend(invoice.bolt11)
+    await paySome()
+    await screen.findByRole('alert', {}, { timeout: 4000 })
+    await click('Check payment')
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenLastCalledWith(
+        expect.stringContaining('own history')
+      )
+    )
+    cleanup()
+
+    await openPanelToSend(invoice.bolt11)
+    expect(await screen.findByRole('alert')).toHaveTextContent('700 sats')
+    wallet.payInvoice.mockResolvedValue({ preimage: invoice.preimage })
+    await again()
+    await paySome()
+    expect(
+      await screen.findByText('Payment sent', {}, { timeout: 4000 })
+    ).toBeInTheDocument()
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+  }, 15_000)
+
+  it('is offered by the wallet panel once the payment is ruled out', async () => {
+    await openPanelToSend(invoice.bolt11)
+    await screen.findByRole('alert', {}, { timeout: 4000 })
+    wallet.lookupInvoice.mockResolvedValue({
+      type: 'outgoing',
+      state: 'failed'
+    })
+    await click('Check payment')
+    expect(
+      await screen.findByRole('button', { name: 'Continue' })
+    ).toBeEnabled()
+  }, 15_000)
+
+  it('stops waiting for an extension that does not answer', async () => {
+    vi.stubGlobal('webln', {
+      enable: () => new Promise(() => undefined),
+      makeInvoice: vi.fn()
+    })
+    await openPanelToSend()
+    await click('Send to Alby')
+    await userEvent.type(await screen.findByPlaceholderText('sats'), '1000')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(toast.error).toHaveBeenCalledWith(
+        'Your browser extension did not answer'
+      )
+      expect(wallet.payInvoice).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('a refused payment in the admin', () => {

@@ -13,8 +13,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
-import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
-import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
+import { resolvePayingWallet } from '@/lib/client/wallet-nwc'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { useT } from '@/lib/client/i18n'
 import {
   isClosedUnchecked,
@@ -22,6 +23,7 @@ import {
 } from '@/lib/integrations/swap-provider'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import {
   NetworkPicker,
   SwapDeposit,
@@ -71,6 +73,7 @@ interface Swap {
 interface UserMeResponse {
   effectiveNwcString: string | null
   nwcString: string
+  walletId?: string | null
 }
 
 const PROVIDER_NAMES: Record<Provider, string> = {
@@ -121,7 +124,7 @@ export function CashOutScreen() {
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
   const [busy, setBusy] = useState(false)
-  const [unconfirmed, setUnconfirmed] = useState(false)
+  const { account, payments, to, check } = useUnresolvedPayments()
 
   const amountArs = Number(amount)
   const dest = destination.trim()
@@ -297,22 +300,46 @@ export function CashOutScreen() {
     }
   }
 
-  async function pay() {
+  /** A payment of an order that may not be the one on screen. */
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    try {
+      if (!(await check(payment))) {
+        toast.success(t.shared.unresolvedPayment.notPaid)
+        return
+      }
+      const order = await apiClient
+        .get<Swap>(`/api/wallet/swaps/${payment.orderId}`)
+        .catch(() => (swap?.id === payment.orderId ? swap : null))
+      if (order) {
+        setSwap(order)
+        setStep('status')
+      } else {
+        toast.success(t.shared.unresolvedPayment.paid)
+      }
+    } catch (err) {
+      toast.error(nwcErrorText(t, err))
+    }
+  }
+
+  async function pay(again = false) {
     if (!swap?.bolt11 || busy) return
     setBusy(true)
     try {
-      const nwc = await resolveFreshUserNwc(
+      const { nwc, walletId } = await resolvePayingWallet(
         () => apiClient.get<UserMeResponse>('/api/users/me'),
-        resolveUserNwc(me)
+        me
       )
       invalidateApiPath('/api/users/me')
       if (!nwc) {
         toast.error(t.cashOut.noWallet)
         return
       }
-      const { preimage } = await payInvoice(nwc, swap.bolt11).catch(err => {
-        setUnconfirmed(err instanceof PaymentUnconfirmedError)
-        throw err
+      const { preimage } = await payInvoice(nwc, swap.bolt11, undefined, {
+        account,
+        destination: swap.destination,
+        walletId,
+        orderId: swap.id,
+        again
       })
       // Best effort: tracking still works off the provider status without it.
       await apiClient
@@ -430,6 +457,7 @@ export function CashOutScreen() {
       ]
     ]
     const deposit = swap.network !== 'lightning' && !!swap.payinAddress
+    const unresolved = busy ? null : to(swap.destination)
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
         <div className="min-h-0 flex-1 animate-fade space-y-4 overflow-y-auto overscroll-y-contain pb-4">
@@ -483,36 +511,47 @@ export function CashOutScreen() {
         </div>
         {!deposit && (
           <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline">
-            {unconfirmed && (
-              <p
-                role="alert"
-                className={cn(FIELD_MESSAGE, 'mb-3 text-warning')}
+            {unresolved ? (
+              <UnresolvedPaymentNotice
+                payment={unresolved}
+                labels={t.shared.unresolvedPayment}
+                onCheck={() => checkUnresolved(unresolved)}
+                onPayAgain={() => pay(true)}
+              />
+            ) : (
+              <Button
+                size="lg"
+                className="w-full"
+                disabled={busy}
+                onClick={() => pay()}
               >
-                <CircleAlert className={FIELD_MESSAGE_ICON} aria-hidden />
-                {t.errors.nwc.unconfirmed}
-              </p>
+                {busy ? (
+                  <>
+                    <Spinner size={16} className="text-current" />{' '}
+                    {t.cashOut.paying}
+                  </>
+                ) : (
+                  t.cashOut.pay(swap.amountSats.toLocaleString())
+                )}
+              </Button>
             )}
-            <Button size="lg" className="w-full" disabled={busy} onClick={pay}>
-              {busy ? (
-                <>
-                  <Spinner size={16} className="text-current" />{' '}
-                  {unconfirmed ? t.common.loading : t.cashOut.paying}
-                </>
-              ) : unconfirmed ? (
-                t.common.checkPayment
-              ) : (
-                t.cashOut.pay(swap.amountSats.toLocaleString())
-              )}
-            </Button>
           </div>
         )}
       </div>
     )
   }
 
+  const unresolvedOrder = payments.find(p => p.orderId)
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
       <div className="-mx-1 min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-1 pb-4 pt-2">
+        {unresolvedOrder && (
+          <UnresolvedPaymentNotice
+            payment={unresolvedOrder}
+            labels={t.shared.unresolvedPayment}
+            onCheck={() => checkUnresolved(unresolvedOrder)}
+          />
+        )}
         <div className="space-y-2">
           <Label htmlFor="cash-out-amount" className={FIELD_LABEL}>
             {t.cashOut.amountLabel}

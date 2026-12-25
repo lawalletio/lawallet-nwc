@@ -50,7 +50,7 @@ export const errors: typeof En = {
       'No se pudo conectar con tu billetera. Su relay parece estar desconectado — revisa la conexión de la billetera e inténtalo de nuevo.',
     timeout: 'Tu billetera no respondió a tiempo. Inténtalo de nuevo.',
     unconfirmed:
-      'Tu billetera no confirmó este pago. Todavía puede completarse, así que compruébalo antes de volver a pagar.',
+      'Tu billetera no confirmó el pago. Todavía puede completarse, así que búscalo en el historial de tu propia billetera antes de volver a pagar.',
     generic: 'Algo salió mal. Inténtalo de nuevo.'
   }
 }

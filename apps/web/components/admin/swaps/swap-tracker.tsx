@@ -30,6 +30,9 @@ import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 import { formatDateTime } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import en from '@/lib/client/i18n/en'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import {
   BankAccountCard,
   ErrorMark,
@@ -559,15 +562,29 @@ function PayPanel({ swap }: { swap: Swap }) {
 }
 
 function LightningPayPanel({ swap }: { swap: Swap }) {
-  const payment = useSwapPayment(swap.amountSats)
+  const payment = useSwapPayment(swap)
   const [step, setStep] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const paying = step > 0
 
-  async function pay() {
+  async function checkUnresolved(unresolved: UnresolvedPayment) {
     setError(null)
     try {
-      await payment.pay(swap, setStep)
+      const { paid, notPaid } = en.shared.unresolvedPayment
+      toast.success(
+        (await payment.checkUnresolved(unresolved)) ? paid : notPaid
+      )
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not check the payment'
+      )
+    }
+  }
+
+  async function pay(again = false) {
+    setError(null)
+    try {
+      await payment.pay(swap, setStep, again)
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -585,26 +602,31 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
         {BODY.awaiting}
       </p>
       <WalletPicker payment={payment} bolt11={swap.bolt11} />
-      {error && (
+      {error && !payment.unresolved && (
         <p className="flex items-start gap-2 text-xs text-danger">
           <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
           {error}
         </p>
       )}
-      {payment.method !== INVOICE && (
-        <Button
-          size="lg"
-          className="w-full"
-          disabled={paying || !payment.canPay}
-          onClick={pay}
-        >
-          {paying ? <Spinner size={16} /> : <Zap />}
-          {paying
-            ? PAY_STEP[step]
-            : payment.unconfirmed
-              ? 'Check payment'
-              : `Pay ${formatSats(swap.amountSats)}`}
-        </Button>
+      {payment.unresolved && !paying ? (
+        <UnresolvedPaymentNotice
+          payment={payment.unresolved}
+          onCheck={() => checkUnresolved(payment.unresolved!)}
+          onPayAgain={() => pay(true)}
+          payAgainDisabled={!payment.canPay}
+        />
+      ) : (
+        payment.method !== INVOICE && (
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={paying || !payment.canPay}
+            onClick={() => pay()}
+          >
+            {paying ? <Spinner size={16} /> : <Zap />}
+            {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
+          </Button>
+        )
       )}
       {swap.expiresAt && (
         <p className="text-center text-xs tabular-nums text-subtle">

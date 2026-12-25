@@ -18,7 +18,6 @@ import {
 } from 'lucide-react'
 import { QRCodeSVG } from '@/components/ui/qr-code'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,7 +42,12 @@ import {
   type MakeInvoiceResult,
   type ParsedDestination
 } from '@/lib/client/nwc'
-import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
+import { destinationKey } from '@/lib/client/nwc/pay'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
+import en from '@/lib/client/i18n/en'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import { useAuth } from '@/components/admin/auth-context'
 import { toast } from 'sonner'
 
@@ -74,6 +78,11 @@ interface WebLnProvider {
   }): Promise<{ paymentRequest: string }>
 }
 type WebLnWindow = Window & { webln?: WebLnProvider }
+
+/** The extension may ask its user first; nothing is sent until it answers. */
+const WEBLN_WAIT_MS = 120_000
+/** What payments to the browser extension's own wallet are recorded under. */
+const WEBLN_DESTINATION = 'webln'
 
 /**
  * Remote Wallet detail dialog. Balance is the dominant element with
@@ -390,11 +399,17 @@ export function WalletActions({
   // Amount of the just-settled send, shown on the success screen.
   const [sentAmount, setSentAmount] = useState<number | null>(null)
   const [paying, setPaying] = useState(false)
-  // A send the wallet never confirmed: it is looked up, not sent again.
-  const [unconfirmed, setUnconfirmed] = useState<{
-    bolt11: string
-    amountSats: number
-  } | null>(null)
+  // The user chose to pay although an earlier payment has no outcome.
+  const [again, setAgain] = useState(false)
+  const { account, to, check } = useUnresolvedPayments()
+  const unresolved =
+    paying || again
+      ? null
+      : sendStep === 'amount-alby'
+        ? to(WEBLN_DESTINATION)
+        : sendStep !== 'idle' && destination
+          ? to(destinationKey(destination))
+          : null
 
   // Shared
   const [hasWebLn, setHasWebLn] = useState(false)
@@ -520,7 +535,7 @@ export function WalletActions({
     setSendAmount('')
     setSentAmount(null)
     setPaying(false)
-    setUnconfirmed(null)
+    setAgain(false)
   }, [])
 
   // Mutual exclusion: when opening one flow, ensure the other is idle.
@@ -597,8 +612,8 @@ export function WalletActions({
   // Declared first so `handleDestinationSubmit` can capture it cleanly
   // through its `useCallback` deps array (the rendered button always
   // sees the latest closure either way, but the deps are honest).
-  const send = useCallback(
-    async (amountSats: number, start: (nwc: string) => Promise<unknown>) => {
+  const payDestination = useCallback(
+    async (dest: ParsedDestination, amountSats: number) => {
       const nwc = connection.data?.connectionString
       if (!nwc) {
         toast.error('Wallet connection unavailable')
@@ -611,7 +626,24 @@ export function WalletActions({
       const baseline = await fetchServerBalance()
       let payOk = false
       let payError: unknown = null
-      void start(nwc)
+      const options = {
+        account,
+        destination: destinationKey(dest),
+        walletId,
+        again
+      }
+      void (
+        dest.kind === 'invoice'
+          ? payInvoice(
+              nwc,
+              dest.bolt11,
+              dest.amountSats ? undefined : amountSats,
+              options
+            )
+          : dest.kind === 'lnurl-pay'
+            ? payLnurl(nwc, dest, amountSats, undefined, options)
+            : Promise.reject(new Error('Unsupported destination'))
+      )
         .then(() => {
           payOk = true
         })
@@ -626,39 +658,35 @@ export function WalletActions({
         () => payError
       )
       setPaying(false)
+      setAgain(false)
       if (settled) {
-        setUnconfirmed(null)
         setSentAmount(amountSats)
         setSendStep('sent')
         onPaidRef.current?.()
       } else {
-        setUnconfirmed(
-          payError instanceof PaymentUnconfirmedError
-            ? { bolt11: payError.bolt11, amountSats }
-            : null
-        )
         toast.error(
           payError instanceof Error ? payError.message : 'Payment failed'
         )
       }
     },
-    [connection.data, fetchServerBalance, waitForSend]
+    [connection.data, fetchServerBalance, waitForSend, account, walletId, again]
   )
 
-  const payDestination = useCallback(
-    (dest: ParsedDestination, amountSats: number) =>
-      send(amountSats, async nwc => {
-        if (dest.kind === 'npub') throw new Error('Unsupported destination')
-        return dest.kind === 'invoice'
-          ? payInvoice(
-              nwc,
-              dest.bolt11,
-              dest.amountSats ? undefined : amountSats
-            )
-          : payLnurl(nwc, dest, amountSats)
-      }),
-    [send]
-  )
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    try {
+      if (await check(payment)) {
+        setSentAmount(payment.amountSats)
+        setSendStep('sent')
+        onPaidRef.current?.()
+      } else {
+        toast.success(en.shared.unresolvedPayment.notPaid)
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not check the payment'
+      )
+    }
+  }
 
   // ── Send: parse destination + dispatch to next step ────────────────
   const handleDestinationSubmit = useCallback(
@@ -709,15 +737,59 @@ export function WalletActions({
           toast.error('WebLN unavailable')
           return
         }
-        const { webln } = w
-        await send(sats, async nwc => {
-          await webln.enable()
-          const { paymentRequest } = await webln.makeInvoice!({
-            amount: sats,
-            defaultMemo: `From ${walletName}`
+        const nwc = connection.data?.connectionString
+        if (!nwc) {
+          toast.error('Wallet connection unavailable')
+          return
+        }
+        setPaying(true)
+        try {
+          const noAnswer = 'Your browser extension did not answer'
+          await withTimeout(w.webln.enable(), WEBLN_WAIT_MS, noAnswer)
+          const { paymentRequest } = await withTimeout(
+            w.webln.makeInvoice({
+              amount: sats,
+              defaultMemo: `From ${walletName}`
+            }),
+            WEBLN_WAIT_MS,
+            noAnswer
+          )
+          const baseline = await fetchServerBalance()
+          let payOk = false
+          let payError: unknown = null
+          void payInvoice(nwc, paymentRequest, undefined, {
+            account,
+            destination: WEBLN_DESTINATION,
+            walletId,
+            again
           })
-          return payInvoice(nwc, paymentRequest)
-        })
+            .then(() => {
+              payOk = true
+            })
+            .catch(err => {
+              payError = err
+            })
+          const settled = await waitForSend(
+            baseline,
+            sats,
+            () => payOk,
+            () => payError
+          )
+          if (settled) {
+            setSentAmount(sats)
+            setSendStep('sent')
+            onPaidRef.current?.()
+          } else {
+            toast.error(
+              payError instanceof Error ? payError.message : 'Send failed'
+            )
+          }
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : 'Send failed')
+        } finally {
+          setPaying(false)
+          setAgain(false)
+        }
         return
       }
 
@@ -728,7 +800,19 @@ export function WalletActions({
       }
       await payDestination(destination, sats)
     },
-    [sendAmount, sendStep, destination, walletName, payDestination, send]
+    [
+      sendAmount,
+      sendStep,
+      destination,
+      connection.data,
+      walletName,
+      payDestination,
+      fetchServerBalance,
+      waitForSend,
+      account,
+      walletId,
+      again
+    ]
   )
 
   // ── Render: Send SENT state — success animation ────────────────────
@@ -947,35 +1031,22 @@ export function WalletActions({
     )
   }
 
-  // ── Render: Send UNCONFIRMED state ─────────────────────────────────
-  if (unconfirmed) {
+  // ── Render: a payment to this destination has no outcome yet ───────
+  if (unresolved) {
     return (
-      <div className="flex animate-fade flex-col gap-3">
+      <div className="flex flex-col gap-3">
         <StepHeader
           icon={<ArrowUpRight className="size-3.5 shrink-0" />}
           onCancel={resetSend}
-          disabled={paying}
+          disabled={false}
         >
-          {unconfirmed.amountSats.toLocaleString()} sats
+          Send
         </StepHeader>
-        <Alert variant="warning">
-          <AlertDescription>
-            Your wallet has not confirmed this payment. It may still go through,
-            so check it before you pay again.
-          </AlertDescription>
-        </Alert>
-        <Button
-          type="button"
-          className="w-full"
-          disabled={paying}
-          onClick={() =>
-            send(unconfirmed.amountSats, nwc =>
-              payInvoice(nwc, unconfirmed.bolt11)
-            )
-          }
-        >
-          {paying ? <Spinner size={16} /> : 'Check payment'}
-        </Button>
+        <UnresolvedPaymentNotice
+          payment={unresolved}
+          onCheck={() => checkUnresolved(unresolved)}
+          onPayAgain={() => setAgain(true)}
+        />
       </div>
     )
   }

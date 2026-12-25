@@ -40,6 +40,19 @@ export const shared: typeof En = {
     unreachable:
       'No se pudo conectar con el relay de la billetera. Revisa tu conexión a internet e inténtalo de nuevo.'
   },
+  unresolvedPayment: {
+    title: (sats: string) => `Un pago de ${sats} sats está sin confirmar`,
+    body: 'Todavía puede completarse. Compruébalo, o búscalo en el historial de tu propia billetera, antes de volver a pagar.',
+    check: 'Comprobar el pago',
+    checking: 'Comprobando…',
+    payAgain: 'Pagar de nuevo',
+    confirmTitle: '¿Pagar por segunda vez?',
+    confirmBody: (sats: string) =>
+      `El pago anterior de ${sats} sats todavía puede completarse. En ese caso habrás pagado dos veces, y un pago por Lightning no se puede deshacer.`,
+    cancel: 'Cancelar',
+    paid: 'Ese pago sí se completó.',
+    notPaid: 'Ese pago no se completó. Ya puedes pagar.'
+  },
   receipt: {
     shareTitle: 'Comprobante de pago',
     copied: 'Comprobante copiado',

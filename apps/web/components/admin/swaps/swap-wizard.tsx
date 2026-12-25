@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowLeft, Lock, Zap } from 'lucide-react'
+import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
 import { Button } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
@@ -12,6 +13,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { cn } from '@/lib/utils'
+import en from '@/lib/client/i18n/en'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import { swapRecipients } from '@/lib/client/swap-recipients-store'
 import {
   BankAccountCard,
@@ -285,7 +289,7 @@ export function SwapWizard({
   const swap = currentOrder?.swap ?? null
 
   // Only a Lightning order is paid from a wallet here.
-  const payment = useSwapPayment(deposit ? null : (swap?.amountSats ?? null))
+  const payment = useSwapPayment(deposit ? null : swap)
 
   /* ----------------------------- processing ---------------------------- */
   const [phase, setPhase] = useState(0)
@@ -298,13 +302,24 @@ export function SwapWizard({
     'Confirming the payment'
   ]
 
-  async function send() {
+  async function checkUnresolved(unresolved: UnresolvedPayment) {
+    try {
+      const paid = await payment.checkUnresolved(unresolved)
+      // The order that was paid: an earlier one to this account, maybe.
+      if (paid) onDone(unresolved.orderId!)
+      else setFailure(en.shared.unresolvedPayment.notPaid)
+    } catch (err) {
+      toast.error(errMessage(err, 'Could not check the payment'))
+    }
+  }
+
+  async function send(again = false) {
     if (!swap || !payment.canPay || sending.current) return
     sending.current = true
     setFailure(null)
     go('processing')
     try {
-      await payment.pay(swap, setPhase)
+      await payment.pay(swap, setPhase, again)
       setPhase(4)
       onDone(swap.id)
     } catch (err) {
@@ -743,17 +758,28 @@ export function SwapWizard({
           >
             <ErrorMark />
             <h2 className="mt-5 text-2xl font-extrabold tracking-tight">
-              {payment.unconfirmed
+              {payment.unresolved
                 ? 'Payment not confirmed.'
                 : 'Payment failed.'}
             </h2>
-            <p className="mt-3 max-w-sm text-sm text-danger">{failure}</p>
-            {!payment.unconfirmed && (
-              <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">
-                Lightning payments can&apos;t go through twice, so it&apos;s
-                safe to retry. If you&apos;re unsure, check the swap status
-                first.
-              </p>
+            {payment.unresolved ? (
+              <div className="mt-5 w-full text-left">
+                <UnresolvedPaymentNotice
+                  payment={payment.unresolved}
+                  onCheck={() => checkUnresolved(payment.unresolved!)}
+                  onPayAgain={() => send(true)}
+                  payAgainDisabled={!payment.canPay}
+                />
+              </div>
+            ) : (
+              <>
+                <p className="mt-3 max-w-sm text-sm text-danger">{failure}</p>
+                <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">
+                  Lightning payments can&apos;t go through twice, so it&apos;s
+                  safe to retry. If you&apos;re unsure, check the swap status
+                  first.
+                </p>
+              </>
             )}
           </div>
         )}
@@ -800,7 +826,7 @@ export function SwapWizard({
                 <Button
                   className="flex-1"
                   disabled={!swap || !payment.canPay}
-                  onClick={send}
+                  onClick={() => send()}
                 >
                   <Zap />
                   {swap ? `Send ${formatSats(swap.amountSats)}` : 'Send'}
@@ -819,11 +845,7 @@ export function SwapWizard({
                   Check status
                 </Button>
               )}
-              {payment.unconfirmed ? (
-                <Button className="flex-1" onClick={send}>
-                  Check payment
-                </Button>
-              ) : (
+              {!payment.unresolved && (
                 <Button className="flex-1" onClick={() => go('review', 'back')}>
                   Try again
                 </Button>
