@@ -31,6 +31,9 @@ export function isImpersonating(): boolean {
  * (e.g. `window.location.href = '/wallet'`) so the AuthProvider rehydrates.
  */
 export async function startImpersonation(pubkey: string): Promise<void> {
+  if (!isDevEnv()) {
+    throw new Error('Impersonation is only available in development')
+  }
   const currentToken = localStorage.getItem(JWT_KEY)
   if (!currentToken) {
     throw new Error('An admin session is required to impersonate')

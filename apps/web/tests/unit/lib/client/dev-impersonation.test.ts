@@ -45,6 +45,7 @@ function serveImpersonate(response: () => Response) {
 }
 
 beforeEach(() => {
+  vi.stubEnv('NODE_ENV', 'development')
   localStorage.clear()
   vi.mocked(clearSessionCaches).mockClear()
 })
@@ -160,8 +161,7 @@ describe('startImpersonation', () => {
     })
   })
 
-  // Wrong in the source: the request is sent in every environment.
-  it.fails('sends nothing outside development', async () => {
+  it('sends nothing outside development', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     seedAdminSession()
     const seen = serveImpersonate(() => HttpResponse.json({}, { status: 404 }))
