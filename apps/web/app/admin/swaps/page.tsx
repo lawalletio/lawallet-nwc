@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { SwapsTable } from '@/components/admin/swaps/swaps-table'
 import { NewSwapDialog } from '@/components/admin/swaps/new-swap-dialog'
-import { SwapsUnavailable } from '@/components/admin/swaps/swaps-unavailable'
 import { useSwapsEnabled } from '@/components/admin/swaps/use-swaps-enabled'
 
 function SwapsContent() {
@@ -51,14 +50,12 @@ function SwapsContent() {
           <div className="flex justify-center py-24">
             <Spinner size={24} className="text-muted-foreground" />
           </div>
-        ) : !enabled ? (
-          <SwapsUnavailable />
         ) : (
           <SwapsTable
             page={page}
             onPageChange={p => setQuery({ page: p })}
             onOpen={id => router.push(`${pathname}/${encodeURIComponent(id)}`)}
-            onNew={openNew}
+            onNew={enabled ? openNew : undefined}
           />
         )}
       </div>
