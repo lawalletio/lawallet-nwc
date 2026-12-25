@@ -265,7 +265,7 @@ describe('ApiDocsClient: which server the docs talk to', () => {
       `GET ${ORIGIN}${OTHER_SPEC}`
     )
     // Nothing is sent to the chosen server just by opening the page.
-    expect(seen.filter(r => r.url.startsWith(OTHER))).toEqual([])
+    expect(seen.filter(r => new URL(r.url).origin === OTHER)).toEqual([])
   })
 
   // Correct: a remembered selection passes the same http(s) check as a typed
