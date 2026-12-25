@@ -153,14 +153,19 @@ function ConnectionMapInner() {
     error: cardsError,
     refetch: refetchCards
   } = useMyCards()
-  const { data: forwardingMap, loading: forwardingLoading } =
-    useRemoteWalletForwardingMap()
+  const {
+    data: forwardingMap,
+    loading: forwardingLoading,
+    error: forwardingError,
+    refetch: refetchForwarding
+  } = useRemoteWalletForwardingMap()
 
   // A column that was never read is missing, not empty.
   const readError =
     (!wallets && walletsError) ||
     (!addresses && addressesError) ||
     (!cards && cardsError) ||
+    (!forwardingMap && forwardingError) ||
     null
 
   const loading =
@@ -630,6 +635,7 @@ function ConnectionMapInner() {
                   void refetchWallets()
                   void refetchAddresses()
                   void refetchCards()
+                  void refetchForwarding()
                 }}
               />
             </Panel>

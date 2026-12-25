@@ -238,18 +238,19 @@ describe('ConnectionMap graph', () => {
     expect(screen.queryByText('Nothing here yet.')).toBeNull()
   })
 
-  it.each(['/api/wallet/addresses', '/api/wallet/cards'])(
-    'says that part is missing when only %s cannot be read',
-    async path => {
-      serveConnectionMap({ wallets: [wallet({ id: 'w1', name: 'Savings' })] })
-      respondError('get', path, 500, 'Something broke')
-      render(<ConnectionMap />)
+  it.each([
+    '/api/wallet/addresses',
+    '/api/wallet/cards',
+    '/api/remote-wallets/forwarding-map'
+  ])('says that part is missing when only %s cannot be read', async path => {
+    serveConnectionMap({ wallets: [wallet({ id: 'w1', name: 'Savings' })] })
+    respondError('get', path, 500, 'Something broke')
+    render(<ConnectionMap />)
 
-      expect(
-        await screen.findByText('Part of your account could not be read')
-      ).toBeInTheDocument()
-    }
-  )
+    expect(
+      await screen.findByText('Part of your account could not be read')
+    ).toBeInTheDocument()
+  })
 
   it('says what is missing when one list cannot be read, and reads it again', async () => {
     const data = {

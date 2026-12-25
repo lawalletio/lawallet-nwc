@@ -60,8 +60,8 @@ export function ConnectionMapMobile() {
   // cards paired to themselves (an admin included). Mirrors the desktop map.
   const cardsRead = useMyCards()
   const { data: cards, loading: cardsLoading } = cardsRead
-  const { data: forwardingMap, loading: forwardingLoading } =
-    useRemoteWalletForwardingMap()
+  const forwardingRead = useRemoteWalletForwardingMap()
+  const { data: forwardingMap, loading: forwardingLoading } = forwardingRead
 
   const domain = settings?.domain || 'your-domain'
   const loading =
@@ -93,6 +93,16 @@ export function ConnectionMapMobile() {
       </div>
     )
   }
+
+  // Why the wallet of an address or a card cannot be changed.
+  const walletsNotice = (
+    <EndpointError
+      error={wallets ? null : walletsRead.error}
+      label="Could not read your wallets"
+      onRetry={() => void walletsRead.refetch()}
+      className="mb-4"
+    />
+  )
 
   return (
     <div className="flex h-full flex-col">
@@ -142,14 +152,21 @@ export function ConnectionMapMobile() {
             and the safe area, so the list only needs its own breathing
             room at the end. */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-4">
+          <EndpointError
+            error={forwardingMap ? null : forwardingRead.error}
+            label="Could not read your forwarding destinations"
+            onRetry={() => void forwardingRead.refetch()}
+            className="mb-4"
+          />
           <TabsContent value="addresses" className="mt-0">
             <WhenRead
               read={addressesRead}
               label="Could not read your addresses"
             >
+              {walletsNotice}
               <AddressTab
                 addresses={addressList}
-                wallets={walletList}
+                wallets={wallets && walletList}
                 onOpenDetail={username => setSelected({ kind: 'la', username })}
               />
             </WhenRead>
@@ -166,9 +183,10 @@ export function ConnectionMapMobile() {
           </TabsContent>
           <TabsContent value="cards" className="mt-0">
             <WhenRead read={cardsRead} label="Could not read your cards">
+              {walletsNotice}
               <CardTab
                 cards={cardList}
-                wallets={walletList}
+                wallets={wallets && walletList}
                 onOpenDetail={id => setSelected({ kind: 'card', id })}
               />
             </WhenRead>

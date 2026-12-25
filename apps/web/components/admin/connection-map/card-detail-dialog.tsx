@@ -156,7 +156,9 @@ export function CardDetailBody({
                 )
               ) : (
                 <span className="text-muted-foreground">
-                  None (uses primary wallet)
+                  {card.remoteWalletId
+                    ? 'Unknown wallet'
+                    : 'None (uses primary wallet)'}
                 </span>
               )
             }
