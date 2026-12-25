@@ -1,11 +1,11 @@
 import { preimageMatchesPaymentHash } from '@/lib/card-payments/lifecycle'
-import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
+import { DriverRemoteError, NOT_SENT } from '@/lib/wallet/drivers/errors'
 import {
   getListenerNwcPayment,
   listenerNwcRequest,
   type ResolvedListenerConfig
 } from '@/lib/wallet/drivers/listener-transport'
-import { asPreFlightCode } from '@/lib/wallet/payment-outcome'
+import { asPreFlightCode, normalizeCode } from '@/lib/wallet/payment-outcome'
 
 /** Wallet answers that say nothing about the payment: ask again later. */
 const TRANSIENT_WALLET_ERRORS = new Set(['RATE_LIMITED', 'INTERNAL'])
@@ -236,7 +236,7 @@ export function paymentErrorCode(result: PaymentFailure): string | null {
   const walletCode = result.error?.walletErrorCode
   return walletCode &&
     walletCode !== DESTINATION_CHANGED &&
-    walletCode.toUpperCase().replace(/[^A-Z0-9_]/g, '_') !== 'NOT_SENT'
+    normalizeCode(walletCode) !== NOT_SENT
     ? walletCode
     : (result.error?.code ?? null)
 }
@@ -314,7 +314,10 @@ function recordedAttempt<A extends PaymentAttempt>(
   return told || sinceCreated > CLOCK_SKEW_MS ? latest : null
 }
 
-/** Updates a row and its copy, unless a settlement got there first. */
+/**
+ * Updates a row and its copy, unless a settlement got there first. A doubt is
+ * always written: another worker may have removed the one in the copy.
+ */
 async function store(
   table: AttemptTable<PaymentAttempt>,
   row: PaymentAttempt,
@@ -324,7 +327,7 @@ async function store(
     ([key, value]) =>
       key !== 'resolvedAt' && row[key as keyof PaymentAttempt] !== value
   )
-  if (!changed) return
+  if (!changed && !data.inDoubt) return
   await table.updateMany({
     where: { id: row.id, status: { in: UNSETTLED } },
     data
@@ -387,7 +390,7 @@ async function storeAnswer(
   if (lookup.outcome === 'NOT_PAID' && lookup.state !== 'failed') {
     // Not one that the wallet may not have received yet.
     for (const row of sent) {
-      if (row === asked || row.inDoubt || isClosed(row)) {
+      if (row === asked || row.inDoubt || row.unpaidProof || isClosed(row)) {
         await ruleOut(row, { unpaidProof: 'NO_RECORD' })
       }
     }
@@ -459,6 +462,37 @@ export async function reviewUnknownAttempt(
   return { lookup, ruledOut: isRuledOut(asked) }
 }
 
+/** Which attempts belong to one forward. */
+type Forward = Pick<AttemptFilter, 'proxyPaymentId' | 'legId'>
+
+/**
+ * The last check before an attempt is submitted, for the first time or again.
+ * As they are stored now, it is still open and may be submitted, and every
+ * other attempt of the forward is ruled out. One that settled is not.
+ */
+export async function mayBeSubmitted(
+  table: AttemptTable<PaymentAttempt>,
+  forward: Forward,
+  attempt: Pick<PaymentAttempt, 'id'>
+): Promise<boolean> {
+  const attempts = await table.findMany({ where: forward })
+  return attempts.every(row =>
+    row.id === attempt.id
+      ? row.status !== 'SUCCEEDED' && !isClosed(row) && maySubmitAgain(row)
+      : isRuledOut(row)
+  )
+}
+
+/** The answer to a first submission that was not made. */
+export const NOT_SUBMITTED = {
+  ok: false as const,
+  status: 'not_started' as const,
+  error: {
+    code: 'not_submitted',
+    message: 'An earlier attempt may have been paid'
+  }
+}
+
 export type ForwardReview<A> =
   /** Paid after all: complete the forward with this attempt. */
   | { outcome: 'SETTLED'; attempt: A; preimage: string; feesPaidMsats: number }
@@ -484,13 +518,18 @@ export type ForwardReview<A> =
  * It reads the attempts of the forward and any other in the same table with one
  * of its payment hashes. A payment of the same invoice made elsewhere, by hand
  * or by a card, is seen only through the wallet's answer.
+ *
+ * `resending`: the latest attempt may never have reached the listener and is
+ * about to be submitted again. It is the others that have to be ruled out, and
+ * the wallet is asked about every other invoice: their proofs may be old.
  */
 export async function reviewForward<A extends PaymentAttempt>(
   table: AttemptTable<A>,
   bridge: ResolvedListenerConfig,
   connectionString: string,
-  forward: Pick<AttemptFilter, 'proxyPaymentId' | 'legId'>,
-  latestAttempt: A
+  forward: Forward,
+  latestAttempt: A,
+  resending = false
 ): Promise<ForwardReview<A>> {
   const latest = { ...latestAttempt }
   const own = [
@@ -513,12 +552,16 @@ export async function reviewForward<A extends PaymentAttempt>(
     if (proof) await store(table, row, { unpaidProof: proof })
   }
 
+  const isOver = (row: PaymentAttempt) =>
+    isRuledOut(row) || (resending && row === latest)
   const reviews = await Promise.all(
     hashes.map(async paymentHash => {
       const attempts = rows.filter(row => row.paymentHash === paymentHash)
       const asks =
-        !attempts.every(isRuledOut) ||
-        (paymentHash === latest.paymentHash && latest.status === 'REJECTED')
+        !attempts.every(isOver) ||
+        (resending
+          ? paymentHash !== latest.paymentHash
+          : paymentHash === latest.paymentHash && latest.status === 'REJECTED')
       if (!asks) return null
       const lookup = await lookupOutgoingPayment(
         bridge,
@@ -544,7 +587,7 @@ export async function reviewForward<A extends PaymentAttempt>(
         feesPaidMsats: lookup.feesPaidMsats
       }
     }
-    const held = !attempts.every(isRuledOut)
+    const held = !attempts.every(isOver)
     if (!held && lookup.outcome !== 'UNCHECKED') continue
     const reason =
       lookup.outcome === 'UNCHECKED'
