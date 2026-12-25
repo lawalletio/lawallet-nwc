@@ -1,9 +1,11 @@
+import { bech32 } from 'bech32'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ClaimRejection,
   MAX_FINAL_CLTV_BLOCKS,
   validateClaimInvoice
 } from '@/lib/withdraw-links/invoice'
+import { parseExactPaymentInvoice } from '@/lib/invoice-utils'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 
 function rejection(fn: () => unknown): string | undefined {
@@ -108,6 +110,29 @@ describe('validateClaimInvoice', () => {
         rejection(() => validateClaimInvoice(blocks(several).bolt11, 1000))
       ).toBe('INVALID_INVOICE')
     }
+  })
+
+  it('refuses a final timeout too long to read as a number', () => {
+    const inv = signedInvoice({ finalCltvBlocks: 18 })
+    const { prefix, words } = bech32.decode(inv.bolt11, 5000)
+    // One more field 24, with 210 words, ahead of the 104 of the signature.
+    // It names no payee, so the signature still gives some public key.
+    const field = [24, 210 >> 5, 210 % 32, ...Array(210).fill(0)]
+    const bolt11 = bech32.encode(
+      prefix,
+      [...words.slice(0, -104), ...field, ...words.slice(-104)],
+      5000
+    )
+    // What makes this case different: above the cap is not what it is.
+    expect(parseExactPaymentInvoice(bolt11).minFinalCltvBlocks).toBeNaN()
+
+    expect(rejection(() => validateClaimInvoice(bolt11, 1000))).toBe(
+      'INVALID_INVOICE'
+    )
+    expect(
+      validateClaimInvoice(bolt11, 1000, { repeatOf: inv.paymentHash })
+        .paymentHash
+    ).toBe(inv.paymentHash)
   })
 
   it('rejects expired invoices and ones with under 30s left', () => {
