@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { GitBranch, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { CreateRemoteWalletDialog } from '@/components/admin/create-remote-wallet-dialog'
@@ -17,6 +17,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import { Label } from '@/components/ui/label'
+import { AmountHint } from '@/components/shared/amount-hint'
+import { parseSats } from '@/lib/client/parse-amount'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
 import { useRemoteWalletForwardingMutations } from '@/lib/client/hooks/use-remote-wallet-forwarding'
@@ -38,17 +40,18 @@ export function CreateProxyWalletDialog({
   const [destination, setDestination] = useState('')
   const [fee, setFee] = useState('0.50')
   const [baseFee, setBaseFee] = useState('1')
+  const baseFeeSats = parseSats(baseFee)
   const mutations = useRemoteWalletForwardingMutations(walletId)
   const selectable = wallets.filter(
     wallet => wallet.type === 'NWC' && wallet.status === 'ACTIVE'
   )
 
   async function configure() {
-    if (!walletId || !destination.trim()) return
+    if (!walletId || !destination.trim() || baseFeeSats === null) return
     try {
       await mutations.configure({
         feeBps: Math.round(Number(fee) * 100),
-        baseFeeSats: Number(baseFee),
+        baseFeeSats,
         enabled: true,
         destinations: [{ address: destination.trim(), allocationBps: 10_000 }]
       })
@@ -142,11 +145,22 @@ export function CreateProxyWalletDialog({
               <Label htmlFor="proxy-wallet-base">{tp.baseFee}</Label>
               <Input
                 id="proxy-wallet-base"
-                type="number"
-                min="0"
-                step="1"
+                inputMode="numeric"
+                aria-invalid={baseFeeSats === null}
+                aria-describedby="proxy-wallet-base-hint"
                 value={baseFee}
                 onChange={event => setBaseFee(event.target.value)}
+              />
+              <AmountHint
+                id="proxy-wallet-base-hint"
+                text={baseFee}
+                required
+                understood={
+                  baseFeeSats === null
+                    ? null
+                    : t.common.sats(baseFeeSats.toLocaleString())
+                }
+                error={t.common.satsUnclear}
               />
             </div>
           </div>
@@ -157,7 +171,12 @@ export function CreateProxyWalletDialog({
           </Button>
           <Button
             onClick={() => void configure()}
-            disabled={!walletId || !destination.trim() || mutations.loading}
+            disabled={
+              !walletId ||
+              !destination.trim() ||
+              baseFeeSats === null ||
+              mutations.loading
+            }
           >
             {mutations.loading && (
               <Spinner data-icon="inline-start" size={16} />

@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiClientError } from '@/lib/client/api-client'
+import { toast } from 'sonner'
 
+const replace = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
-    replace: vi.fn(),
+    replace,
     push: vi.fn(),
     back: vi.fn(),
     prefetch: vi.fn()
@@ -104,7 +106,7 @@ describe('ClaimAddressScreen — paid registration', () => {
     postMock.mockRejectedValueOnce(
       new ApiClientError(
         503,
-        'Lightning address callback failed (This operation was aborted)',
+        'Lightning address callback is not reachable',
         'SERVICE_UNAVAILABLE'
       )
     )
@@ -117,7 +119,7 @@ describe('ClaimAddressScreen — paid registration', () => {
         name: /payment couldn’t be started/i
       })
     ).toBeTruthy()
-    expect(screen.getByText(/This operation was aborted/)).toBeTruthy()
+    expect(screen.getByText(/callback is not reachable/)).toBeTruthy()
 
     // Retrying re-mints without making the user re-pick a username.
     postMock.mockResolvedValueOnce(INVOICE)
@@ -128,5 +130,48 @@ describe('ClaimAddressScreen — paid registration', () => {
     ).toBeTruthy()
 
     unmount() // see above — stop the poller before globals are restored
+  })
+
+  it.each([false, true])(
+    'goes back from the invoice to the name, not out of the page (after a card: %s)',
+    async fromActivate => {
+      postMock.mockResolvedValue(INVOICE)
+      const { unmount } = render(
+        <ClaimAddressScreen fromActivate={fromActivate} />
+      )
+      await submitUsername()
+      await screen.findByRole('heading', { name: /pay 21 sats/i })
+
+      await userEvent.click(screen.getByRole('button', { name: /back/i }))
+      expect(screen.getByLabelText('Username')).toHaveValue('satoshi')
+      expect(replace).not.toHaveBeenCalled()
+      unmount()
+    }
+  )
+
+  it('returns to the wallet when the name step is closed', async () => {
+    render(<ClaimAddressScreen />)
+    await userEvent.click(screen.getByRole('button', { name: /back/i }))
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/wallet')
+  })
+
+  it('says so when the invoice could not be copied', async () => {
+    postMock.mockResolvedValue(INVOICE)
+    const toastError = vi.spyOn(toast, 'error')
+    const { unmount } = render(<ClaimAddressScreen />)
+    await submitUsername()
+    const copy = await screen.findByRole('button', { name: 'Copy invoice' })
+
+    // After the typing above: `userEvent` installs its own clipboard.
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      configurable: true
+    })
+    fireEvent.click(copy)
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('Copy failed'))
+    expect(screen.getByRole('button', { name: 'Copy invoice' })).toBeTruthy()
+
+    unmount()
   })
 })

@@ -1,7 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/lib/public-url', () => ({
+  resolvePublicEndpoint: async () => ({
+    host: 'this-instance.example',
+    url: 'https://this-instance.example'
+  }),
+  resolveApiUrl: async () => 'https://this-instance.example',
+  resolveAddressDomain: async () => 'this-instance.example'
+}))
+
 import {
   createPinnedLookup,
   fetchDestinationMetadata,
+  isEncoded,
   isPrivateNetworkAddress
 } from '@/lib/proxy/lnurl'
 
@@ -107,7 +118,10 @@ describe('proxy LNURL network safety', () => {
   })
 
   it('returns an address array when Node requests all lookup results', async () => {
-    const lookup = createPinnedLookup({ address: '1.1.1.1', family: 4 })
+    const lookup = createPinnedLookup([
+      { address: '1.1.1.1', family: 4 },
+      { address: '2606:4700::1', family: 6 }
+    ])
 
     const result = await new Promise<{
       address: string | Array<{ address: string; family: number }>
@@ -120,13 +134,16 @@ describe('proxy LNURL network safety', () => {
     })
 
     expect(result).toEqual({
-      address: [{ address: '1.1.1.1', family: 4 }],
+      address: [
+        { address: '1.1.1.1', family: 4 },
+        { address: '2606:4700::1', family: 6 }
+      ],
       family: undefined
     })
   })
 
   it('returns one address for the classic lookup callback', async () => {
-    const lookup = createPinnedLookup({ address: '1.1.1.1', family: 4 })
+    const lookup = createPinnedLookup([{ address: '1.1.1.1', family: 4 }])
 
     const result = await new Promise<{
       address: string | Array<{ address: string; family: number }>
@@ -139,5 +156,31 @@ describe('proxy LNURL network safety', () => {
     })
 
     expect(result).toEqual({ address: '1.1.1.1', family: 4 })
+  })
+
+  it('tries four addresses at most', async () => {
+    const addresses = [1, 2, 3, 4, 5].map(n => ({
+      address: `1.1.1.${n}`,
+      family: 4 as const
+    }))
+    const given = vi.fn()
+    createPinnedLookup(addresses)('destination.example', { all: true }, given)
+    expect(given).toHaveBeenCalledWith(null, addresses.slice(0, 4))
+  })
+
+  it.each([
+    ['gzip', true],
+    ['x-gzip', true],
+    ['BR', true],
+    ['identity, zstd', true],
+    // A plain body with a wrong label.
+    ['utf-8', false],
+    ['base64', false],
+    ['aws-chunked', false],
+    ['none', false],
+    ['identity', false],
+    [undefined, false]
+  ])('content-encoding %s means a compressed body: %s', (value, encoded) => {
+    expect(isEncoded({ 'content-encoding': value })).toBe(encoded)
   })
 })

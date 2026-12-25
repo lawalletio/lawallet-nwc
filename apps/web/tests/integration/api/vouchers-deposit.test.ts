@@ -362,6 +362,49 @@ describe('POST /api/vouchers', () => {
     expect(args.create.voucherEvent).not.toBeNull()
   })
 
+  it.each(['npub', 'merchantPubkey', 'servicePubkey'])(
+    'refuses a %s that is no public key, before looking anyone up',
+    async field => {
+      mockAuth()
+      mockRecipient()
+
+      const response = await Deposit(request(body({ [field]: 'npub1nope' })))
+
+      expect(response.status).toBe(400)
+      expect(JSON.stringify(await response.json())).toContain(field)
+      expect(resolveAccountByPubkey).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['mintUrl', 'refreshUrl'])(
+    'refuses a %s carrying credentials',
+    async field => {
+      mockAuth()
+      mockRecipient()
+
+      const response = await Deposit(
+        request(body({ [field]: 'https://user:pass@merchant.example.com/x' }))
+      )
+
+      expect(response.status).toBe(400)
+      expect(prismaMock.voucher.upsert).not.toHaveBeenCalled()
+    }
+  )
+
+  it('gives an account that was just deleted the same refusal as a blocked sender', async () => {
+    mockAuth()
+    mockRecipient()
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(null)
+
+    const response = await Deposit(request(body()))
+
+    expect(response.status).toBe(403)
+    expect(JSON.stringify(await response.json())).toContain(
+      'does not accept vouchers from this sender'
+    )
+    expect(prismaMock.voucher.upsert).not.toHaveBeenCalled()
+  })
+
   it('rejects a nonce that is not 22 characters', async () => {
     mockAuth()
     mockRecipient()
