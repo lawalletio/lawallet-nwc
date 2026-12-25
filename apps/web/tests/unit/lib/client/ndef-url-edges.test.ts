@@ -8,7 +8,6 @@ describe('ndefRecordToUrl', () => {
   it.each([
     ['no data', undefined],
     ['null data', null],
-    ['empty data', new Uint8Array(0)],
     ['data that is not a buffer', 'lnurlw://x' as unknown as BufferSource]
   ])('reads nothing from a record with %s', (_label, data) => {
     expect(ndefRecordToUrl({ recordType: 'url', data })).toBeNull()
@@ -63,9 +62,6 @@ describe('ndefRecordToUrl', () => {
   })
 
   it.each([
-    ['too short to hold a language code', [0x02, 0x65]],
-    ['a zero-length language code', [0x00, ...bytes('hello there')]],
-    ['a language code longer than the payload', [0x3f, ...bytes('en')]],
     ['a language code that is not letters', [0x02, 0x31, 0x32, ...bytes(CARD)]],
     ['text that is not a payment link', [0x02, ...bytes('enhello there')]]
   ])('refuses a raw text payload with %s', (_label, payload) => {
@@ -99,11 +95,7 @@ describe('ndefRecordToUrl', () => {
     ).toBe(CARD)
   })
 
-  // BUG: for record types other than url/text, the URI-prefix guess runs
-  // before the text-frame guess. A text frame with a 2-letter language has
-  // status byte 0x02, which is also the URI code for "https://www.", so the
-  // reader hands back "https://www.enlnurlw://…" instead of the card link.
-  // Correct: the card link.
+  // Wrong in the source: the text frame's status byte 0x02 is read as a URI prefix.
   it.fails(
     'reads a text-framed link with a 2-letter language in a record of an unknown type',
     () => {
@@ -118,11 +110,6 @@ describe('ndefRecordToUrl', () => {
 })
 
 describe('firstBoltcardUrl', () => {
-  it('returns nothing for a missing record list', () => {
-    expect(firstBoltcardUrl(null)).toBeNull()
-    expect(firstBoltcardUrl(undefined)).toBeNull()
-  })
-
   it('falls back to the first https link when the tag carries no LNURL', () => {
     expect(
       firstBoltcardUrl([

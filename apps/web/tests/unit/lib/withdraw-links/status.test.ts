@@ -19,6 +19,18 @@ describe('effectiveStatus', () => {
     )
   })
 
+  it('reads a released claim of a revoked link as REVOKED, expired or not', () => {
+    const revokedAt = new Date(NOW - 1000)
+    for (const expiresAt of [new Date(NOW + 1), new Date(NOW - 1)]) {
+      expect(effectiveStatus(link({ revokedAt, expiresAt }), NOW)).toBe(
+        'REVOKED'
+      )
+    }
+    expect(effectiveStatus(link({ status: 'PENDING', revokedAt }), NOW)).toBe(
+      'PENDING'
+    )
+  })
+
   it('never expires a claim in flight or a final state', () => {
     const past = new Date(NOW - 1)
     for (const status of ['PENDING', 'PAID', 'REVOKED'] as const) {

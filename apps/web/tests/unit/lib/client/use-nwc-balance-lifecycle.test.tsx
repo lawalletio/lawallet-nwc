@@ -205,9 +205,10 @@ describe('useNwcBalance connection toasts', () => {
   it('stays silent on a disconnect unless the screen asked for announcements', async () => {
     getBalance.mockRejectedValue(new Error('failed to connect to any relay'))
 
-    mount({ nwc: WALLET_A })
+    const { result } = mount({ nwc: WALLET_A })
     await settle()
 
+    expect(result.current.status).toBe('disconnected')
     expect(toastError).not.toHaveBeenCalled()
   })
 
@@ -240,10 +241,7 @@ describe('useNwcBalance wallet switch', () => {
     expect(result.current).toMatchObject({ sats: 77, fromCache: true })
   })
 
-  // BUG: switching to a wallet that has no cached balance leaves `sats` (and
-  // `updatedAt`) of the previous wallet on screen, with `fromCache: false`,
-  // until the new wallet answers — forever if its relay is down.
-  // Correct: no balance is shown until the new wallet reports one.
+  // Wrong in the source: `sats` keeps the previous wallet's balance until the new one answers.
   it.fails(
     'does not show the previous wallet balance for a wallet with no cached balance',
     async () => {
@@ -477,8 +475,10 @@ describe('useNwcBalance payment notifications', () => {
 
     const { result } = mount({ nwc: WALLET_A })
     await settle()
+    getBalance.mockResolvedValue({ balance: 7_000_000 })
+    await settle(30_000)
 
-    expect(result.current).toMatchObject({ sats: 5000, status: 'connected' })
+    expect(result.current).toMatchObject({ sats: 7000, status: 'connected' })
   })
 
   it('resubscribes after a failed poll recovers, since the relay socket was probably lost', async () => {

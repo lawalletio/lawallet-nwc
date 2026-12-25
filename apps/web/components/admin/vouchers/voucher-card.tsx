@@ -11,6 +11,7 @@ import { formatBenefit, formatBenefitCap } from '@/lib/vouchers/benefit'
 import { useNow } from '@/lib/client/hooks/use-now'
 import type { Voucher } from '@/lib/client/hooks/use-vouchers'
 import {
+  canRefresh,
   isSpent,
   VoucherStatusBadge
 } from '@/components/admin/vouchers/voucher-status-badge'
@@ -94,7 +95,7 @@ export function VoucherCard({
           <ExpiryNote voucher={voucher} />
           {/* Terminal statuses can't change, so the refresh would be a no-op
               round-trip against somebody else's service. */}
-          {spent ? null : (
+          {canRefresh(voucher.status) ? (
             <Button
               type="button"
               variant="ghost"
@@ -109,7 +110,7 @@ export function VoucherCard({
               />
               Refresh
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
     </article>

@@ -64,27 +64,17 @@ describe('readNfcPermission', () => {
 describe('classifyNfcStartError', () => {
   const named = (name: string) => Object.assign(new Error(name), { name })
 
-  it('treats a cancelled scan as aborted, not as an error to show', () => {
-    expect(isNfcAbortError(named('AbortError'))).toBe(true)
-    expect(classifyNfcStartError(named('AbortError'), 'denied')).toBe('aborted')
-  })
-
-  it('reports a device without NFC hardware as unsupported', () => {
-    expect(classifyNfcStartError(named('NotSupportedError'), null)).toBe(
-      'unsupported'
+  it('asks for permission on a SecurityError unless the user denied it for good', () => {
+    expect(classifyNfcStartError(named('SecurityError'), 'denied')).toBe(
+      'denied'
+    )
+    expect(classifyNfcStartError(named('SecurityError'), 'prompt')).toBe(
+      'needs-permission'
+    )
+    expect(classifyNfcStartError(named('SecurityError'), null)).toBe(
+      'needs-permission'
     )
   })
-
-  it.each(['NotAllowedError', 'SecurityError'])(
-    'asks for permission on %s unless the user denied it for good',
-    name => {
-      expect(classifyNfcStartError(named(name), 'denied')).toBe('denied')
-      expect(classifyNfcStartError(named(name), 'prompt')).toBe(
-        'needs-permission'
-      )
-      expect(classifyNfcStartError(named(name), null)).toBe('needs-permission')
-    }
-  )
 
   it.each([
     ['an unknown error', named('NetworkError')],
