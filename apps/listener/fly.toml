@@ -22,6 +22,10 @@
 
 app = 'lawallet-listener'
 primary_region = 'iad'
+# Fly's default grace is 5s. Shutdown closes every relay subscription and
+# flushes in-flight webhook deliveries first, and gives itself 10s to do it.
+kill_signal = 'SIGTERM'
+kill_timeout = '15s'
 
 [build]
   # Resolved relative to THIS file, not to the build context. Spelling it as

@@ -110,7 +110,7 @@ cp apps/web/.env.example apps/web/.env
 # 5. Start a local Postgres (skip if you already have one)
 #    The compose file has no default JWT_SECRET (fail-closed on purpose);
 #    a throwaway value is enough for the postgres-only flow.
-JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
+POSTGRES_PASSWORD=lawallet_password JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
 
 # 6. Apply migrations and seed mock data
 cd apps/web
@@ -160,8 +160,9 @@ bash ./scripts/test-install-cli-docker.sh
 ```
 
 That runner executes the same root `install.sh` bootstrap, clones the repo into
-a fresh directory, starts the bundled `web + docs + openapi + postgres` Docker
-Compose stack, and verifies each health endpoint before exiting.
+a fresh directory, starts the published web image with Postgres, and verifies the
+health endpoint before exiting. It needs the images of the version in
+`apps/cli/package.json` on Docker Hub.
 
 ---
 
@@ -250,7 +251,7 @@ Instead:
 # Start the shared local Postgres once. The compose file has no default
 # JWT_SECRET (fail-closed on purpose) and resolves interpolation for the
 # whole file, so pass a throwaway value even for the postgres-only flow.
-JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
+POSTGRES_PASSWORD=lawallet_password JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
 
 # In each worktree, create or reuse a unique database and export DATABASE_URL
 eval "$(./scripts/worktree-db.sh env)"

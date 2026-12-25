@@ -56,7 +56,7 @@ RUN DATABASE_URL=postgresql://build:build@localhost:5432/build \
 # ── runner: minimal runtime image (no pnpm, no build toolchain) ────────
 FROM node:24-trixie-slim AS runner
 WORKDIR /app
-ARG PRISMA_VERSION=7.10.0
+ARG PRISMA_VERSION=7.10.1
 
 # curl: the docker-compose healthcheck curls /api/health from inside the
 # container. Create the non-root user in the same layer to keep it lean.
@@ -98,4 +98,6 @@ ENV HOSTNAME=0.0.0.0
 ENV PORT=2288
 
 WORKDIR /app/apps/web
-CMD ["sh", "-c", "prisma migrate deploy && node server.js"]
+# `exec` so node replaces the shell as PID 1 and receives SIGTERM itself;
+# behind `sh -c` a `docker stop` waited out the grace period and killed it.
+CMD ["sh", "-c", "prisma migrate deploy && exec node server.js"]
