@@ -39,14 +39,6 @@ export async function settleFromPaymentReceived(
   // Unknown hash (not one of our minted invoices) or already settled —
   // nothing to apply, still 200 so listener retries are no-ops.
   if (!invoice) return null
-  // Paying for an address gives nothing by itself: the claim, which carries the
-  // same preimage, settles the invoice together with the address it creates.
-  if (
-    invoice.purpose === 'REGISTRATION' ||
-    invoice.purpose === 'WALLET_ADDRESS'
-  ) {
-    return null
-  }
   const paidAt = event.payment.settledAt
     ? new Date(event.payment.settledAt * 1000)
     : new Date()
@@ -83,6 +75,20 @@ export async function settleFromPaymentReceived(
       },
       'nwc.webhook_invoice_wallet_mismatch'
     )
+    return null
+  }
+
+  // Paying for an address gives nothing by itself: the claim, which carries the
+  // same preimage, settles the invoice together with the address it creates.
+  // `paidAt` keeps retention from deleting it until then.
+  if (
+    invoice.purpose === 'REGISTRATION' ||
+    invoice.purpose === 'WALLET_ADDRESS'
+  ) {
+    await prisma.invoice.updateMany({
+      where: { id: invoice.id, paidAt: null },
+      data: { paidAt }
+    })
     return null
   }
 

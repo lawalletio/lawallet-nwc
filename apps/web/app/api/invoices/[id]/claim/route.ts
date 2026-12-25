@@ -223,7 +223,13 @@ export const POST = withErrorHandling(
             }
           })
           if (claimed.count === 0) {
-            throw new ConflictError('Invoice has already been claimed')
+            const winner = await tx.invoice.findUnique({
+              where: { id },
+              select: { metadata: true }
+            })
+            throw new ConflictError('Invoice has already been claimed', {
+              username: (winner?.metadata as InvoiceMetadata | null)?.username
+            })
           }
 
           if (claimsPrimary) {

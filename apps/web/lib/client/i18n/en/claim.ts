@@ -9,7 +9,7 @@ export const claim = {
   intro:
     'Pick a username — this is where you’ll receive Lightning payments. It’s free.',
   introPaid:
-    'Your payment is saved. Pick a username and it will be used for it, with nothing more to pay.',
+    'Your payment is saved. Pick a username; you don’t have to pay again.',
   cardBonus: (sats: string) =>
     `${sats} sats from this card are already in your balance.`,
   username: 'Username',

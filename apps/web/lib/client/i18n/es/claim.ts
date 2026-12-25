@@ -11,7 +11,7 @@ export const claim: typeof En = {
   intro:
     'Elige un nombre de usuario — ahí recibirás tus pagos Lightning. Es gratis.',
   introPaid:
-    'Tu pago está guardado. Elige un nombre de usuario y se usará para él, sin pagar nada más.',
+    'Tu pago está guardado. Elige un nombre de usuario; no tienes que pagar de nuevo.',
   cardBonus: (sats: string) =>
     `${sats} sats de esta tarjeta ya están en tu saldo.`,
   username: 'Nombre de usuario',

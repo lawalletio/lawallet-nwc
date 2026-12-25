@@ -304,9 +304,9 @@ describe('POST /api/invoices/[id]/claim', () => {
   })
 
   it('returns 409 when a concurrent claim wins the PENDING → PAID race', async () => {
-    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(
-      baseInvoice as any
-    )
+    vi.mocked(prismaMock.invoice.findUnique)
+      .mockResolvedValueOnce(baseInvoice as any)
+      .mockResolvedValue({ metadata: { username: 'winner' } } as any)
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
     vi.mocked(prismaMock.lightningAddress.findFirst).mockResolvedValue(null)
     // The row was still PENDING when read, but a parallel request flipped it
@@ -322,6 +322,10 @@ describe('POST /api/invoices/[id]/claim', () => {
     const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
 
     expect(res.status).toBe(409)
+    // It names the address the payment did buy.
+    expect(await res.json()).toMatchObject({
+      error: { details: { username: 'winner' } }
+    })
     // The losing claim must not create the address either (same transaction).
     expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
   })

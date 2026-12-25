@@ -403,6 +403,11 @@ describe('POST /api/webhooks/nwc', () => {
 
       expect(res.status).toBe(200)
       expect(prismaMock.invoice.update).not.toHaveBeenCalled()
+      // Only that it was paid, so that retention keeps it.
+      expect(prismaMock.invoice.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: pendingInvoice.id, paidAt: null },
+        data: { paidAt: expect.any(Date) }
+      })
     }
   )
 

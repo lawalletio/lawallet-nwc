@@ -9,6 +9,7 @@ import {
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
 import {
+  auth,
   resetHarness,
   respond,
   respondError,
@@ -229,8 +230,117 @@ describe('a paid registration invoice', () => {
     await act(() => flow.current.mintInvoiceAndShowQr())
 
     expect(mints).toHaveLength(0)
-    expect(claims.map(c => c.body)).toEqual([{ preimage: 'aa' }])
+    expect(claims.map(c => c.body)).toEqual([
+      { preimage: 'aa', username: 'satoshi' }
+    ])
     expect(flow.current.claimedAddress).toBe('satoshi@lawallet.io')
+  })
+
+  it.each([
+    [
+      'going back',
+      (f: ReturnType<typeof mount>) =>
+        act(() => f.flow.current.backFromPayment())
+    ],
+    [
+      'closing and opening',
+      (f: ReturnType<typeof mount>) => {
+        f.rerender({ active: false })
+        f.rerender({ active: true })
+      }
+    ]
+  ])('is found after %s before the payment was seen', async (_, leave) => {
+    settled = false
+    respondError('post', CREATE, 402, 'Registration requires payment.')
+    const mints = respond('post', MINT, invoice)
+    const claims = respond('post', CLAIM, { success: true })
+    const view = mount()
+    await view.submit('satoshi')
+    expect(view.flow.current.step).toBe('payment')
+    leave(view)
+    expect(view.flow.current.step).toBe('username')
+
+    settled = true
+    await view.submit('hal')
+
+    expect(mints).toHaveLength(1)
+    expect(claims.map(c => c.body)).toEqual([
+      { preimage: 'aa', username: 'hal' }
+    ])
+    expect(view.flow.current.claimedAddress).toBe('hal@lawallet.io')
+  })
+
+  it.each([
+    [
+      'says it is unpaid',
+      () => HttpResponse.json({ settled: false }, { headers: CORS })
+    ],
+    ['does not answer', () => HttpResponse.error()]
+  ])(
+    'is shown again for the next username when the provider %s',
+    async (_, answer) => {
+      settled = false
+      respondError('post', CREATE, 402, 'Registration requires payment.')
+      const mints = respond('post', MINT, invoice)
+      const { flow, submit } = mount()
+      await submit('satoshi')
+      act(() => flow.current.backFromPayment())
+
+      server.use(http.get(VERIFY, answer))
+      await submit('hal')
+
+      expect(mints).toHaveLength(1)
+      expect(flow.current.step).toBe('payment')
+      expect(flow.current.invoice).toMatchObject({
+        id: 'inv-1',
+        username: 'hal'
+      })
+    }
+  )
+
+  it('is not replaced after it expired while the provider does not answer', async () => {
+    respondError('post', CREATE, 402, 'Registration requires payment.')
+    const mints = respond('post', MINT, { ...invoice, id: 'inv-2' })
+    server.use(http.get(VERIFY, () => HttpResponse.error()))
+    stash({ expiresAt: PAST })
+    const { flow, submit } = mount()
+    await submit('hal')
+
+    expect(flow.current.mintError).toBeTruthy()
+    expect(mints).toHaveLength(0)
+
+    settled = false
+    server.use(
+      http.get(VERIFY, () =>
+        HttpResponse.json({ settled: false }, { headers: CORS })
+      )
+    )
+    await act(() => flow.current.mintInvoiceAndShowQr())
+    expect(mints).toHaveLength(1)
+    expect(stashed()).toMatchObject({ id: 'inv-2', pubkey: auth.pubkey })
+  })
+
+  it('is not shown to another account', () => {
+    stash({ preimage: 'aa', pubkey: 'somebody-else' })
+    const { flow } = mount()
+
+    expect(flow.current.alreadyPaid).toBe(false)
+    expect(flow.current.step).toBe('username')
+  })
+
+  it.each([
+    [404, 'Invoice not found', false],
+    [403, 'Not authorized to claim this invoice', false],
+    [403, 'Registration is disabled', true]
+  ])('after a %i "%s" is kept: %o', async (status, message, kept) => {
+    stash({ preimage: 'aa' })
+    respondError('post', CLAIM, status, message)
+    const { flow, submit } = mount()
+    await submit('hal')
+
+    expect(flow.current.alreadyPaid).toBe(kept)
+    expect(stashed() !== null).toBe(kept)
+    expect(flow.current.step).toBe('username')
   })
 
   it('resumes when the flow mounts closed and is opened later', () => {
