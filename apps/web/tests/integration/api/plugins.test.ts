@@ -296,6 +296,15 @@ describe('PATCH /api/plugins/[plugin]', () => {
     expect(res.status).toBe(500)
     expect(await res.text()).not.toContain('secret_table')
   })
+
+  // The flag is stored before the setup runs, and nothing takes it back.
+  it.fails('leaves a plugin off when its setup fails', async () => {
+    migrate.mockRejectedValue(new Error('no such table'))
+
+    await setEnabled('test-plugin', { enabled: true })
+
+    expect(store.settings.get('plugin.test-plugin.enabled')).not.toBe('true')
+  })
 })
 
 describe('/api/plugins/[plugin]/[...path]', () => {

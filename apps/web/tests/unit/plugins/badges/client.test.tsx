@@ -82,6 +82,9 @@ describe('badges page', () => {
       await screen.findByRole('heading', { name: 'founder' })
     ).closest('[class*="flex-col"]')!.parentElement!
     expect(within(founder).getByText('Day one')).toBeInTheDocument()
+    expect(
+      within(founder).getByText(new Date(AWARDS[0].awardedAt).toLocaleString())
+    ).toBeInTheDocument()
     expect(within(founder).getByText(truncateNpub(ALICE))).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: 'first-payment' })
