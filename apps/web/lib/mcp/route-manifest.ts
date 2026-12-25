@@ -182,6 +182,7 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/settings/lud16-proxy/test/route'),
   '/api/setup/status': () => import('@/app/api/setup/status/route'),
   '/api/users': () => import('@/app/api/users/route'),
+  '/api/users/counts': () => import('@/app/api/users/counts/route'),
   '/api/users/me': () => import('@/app/api/users/me/route'),
   '/api/users/me/account-transfer/dismiss': () =>
     import('@/app/api/users/me/account-transfer/dismiss/route'),
