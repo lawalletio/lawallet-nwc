@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
     nextCursor: null
   }),
   /** What the page after the first is doing instead of arriving. */
-  secondPage: null as null | 'loading' | 'error'
+  secondPage: null as null | 'loading' | 'error',
+  /** What the hook still holds when that page fails. */
+  kept: null as { items: unknown[]; nextCursor: null } | null
 }))
 
 vi.mock('@/lib/client/hooks/use-withdraw-links', () => ({
@@ -19,7 +21,7 @@ vi.mock('@/lib/client/hooks/use-withdraw-links', () => ({
     mocks.pageCalls.push(params)
     const stuck = params.cursor ? mocks.secondPage : null
     return {
-      data: stuck ? null : mocks.page(params),
+      data: stuck ? mocks.kept : mocks.page(params),
       loading: stuck === 'loading',
       error: stuck === 'error' ? new Error('boom') : null,
       refetch: vi.fn()
@@ -71,6 +73,7 @@ const previous = () =>
 beforeEach(() => {
   mocks.pageCalls.length = 0
   mocks.secondPage = null
+  mocks.kept = null
   mocks.page = ({ cursor }) =>
     cursor === 'c1'
       ? { items: [link('second-page')], nextCursor: null }
@@ -148,5 +151,29 @@ describe('WithdrawLinksPage', () => {
     await user.click(previous())
     expect(shown('first-page')).toBe(true)
     expect(screen.queryByText('Couldn’t load your links')).toBeNull()
+  })
+
+  it('keeps the rows on screen when the next page fails', async () => {
+    mocks.secondPage = 'error'
+    mocks.kept = { items: [link('first-page')], nextCursor: null }
+    const user = userEvent.setup()
+    render(<WithdrawLinksPage />)
+
+    await user.click(next())
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t load your links. These are the last ones that loaded.'
+    )
+    expect(shown('first-page')).toBe(true)
+  })
+
+  it('does not call a failed page empty when the one before it was', async () => {
+    mocks.secondPage = 'error'
+    mocks.kept = { items: [], nextCursor: null }
+    const user = userEvent.setup()
+    render(<WithdrawLinksPage />)
+
+    await user.click(next())
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText(/No withdraw links yet|No more links/)).toBeNull()
   })
 })

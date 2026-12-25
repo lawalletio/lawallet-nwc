@@ -1,7 +1,12 @@
 'use client'
 
 import { useCallback } from 'react'
-import { useApi, useMutation, withQuery } from '@/lib/client/hooks/use-api'
+import {
+  useApi,
+  useMutation,
+  usePageApi,
+  withQuery
+} from '@/lib/client/hooks/use-api'
 import type {
   WithdrawLinkDetailDto,
   WithdrawLinkOwnerDto
@@ -18,7 +23,7 @@ export function useWithdrawLinksPage(params: {
   limit: number
   cursor: string | null
 }) {
-  return useApi<{ items: WithdrawLinkData[]; nextCursor: string | null }>(
+  return usePageApi<{ items: WithdrawLinkData[]; nextCursor: string | null }>(
     withQuery(LIST, { limit: params.limit, cursor: params.cursor ?? undefined })
   )
 }

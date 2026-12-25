@@ -70,15 +70,20 @@ export default function WithdrawLinksPage() {
           </div>
         </div>
 
-        {error ? (
-          <EndpointError
-            error={error}
-            label="Couldn’t load your links"
-            onRetry={refetch}
-          />
-        ) : loading && !links ? (
+        {/* Above whatever rows are still on screen, never instead of them. */}
+        <EndpointError
+          error={error}
+          label={
+            links?.length
+              ? 'Couldn’t load your links. These are the last ones that loaded.'
+              : 'Couldn’t load your links'
+          }
+          onRetry={refetch}
+        />
+        {loading && !links ? (
           <TableSkeleton rows={3} columns={5} />
-        ) : !links || (links.length === 0 && pagination.page === 1) ? (
+        ) : error && !links?.length ? null : !links ||
+          (links.length === 0 && pagination.page === 1) ? (
           <EmptyState />
         ) : (
           <LinksTable
