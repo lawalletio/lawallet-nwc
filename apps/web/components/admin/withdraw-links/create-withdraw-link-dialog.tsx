@@ -22,8 +22,10 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
+import { AmountHint, SATS_UNCLEAR } from '@/components/shared/amount-hint'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { parseSats } from '@/lib/client/parse-amount'
 import {
   useRemoteWalletBalance,
   useRemoteWallets
@@ -47,6 +49,14 @@ const PRESETS = [
   { value: 'custom', label: 'Custom', ms: 0 }
 ] as const
 type Preset = (typeof PRESETS)[number]['value']
+
+function expiryOf(preset: Preset, custom: string): string {
+  return (
+    preset === 'custom'
+      ? new Date(custom)
+      : new Date(Date.now() + PRESETS.find(p => p.value === preset)!.ms)
+  ).toISOString()
+}
 
 /** `datetime-local` wants local wall time without an offset. */
 function toLocalInput(date: Date): string {
@@ -83,9 +93,9 @@ export function CreateWithdrawLinkDialog({
     open && selectedId ? selectedId : null
   )
 
-  const sats = Number(amount)
-  const amountValid =
-    Number.isInteger(sats) && sats > 0 && sats <= WITHDRAW_LINK_MAX_SATS
+  const understood = parseSats(amount)
+  const sats = understood ?? 0
+  const amountValid = sats > 0 && sats <= WITHDRAW_LINK_MAX_SATS
   // Presets are always far enough out; only a custom time needs checking,
   // against the clock read when the dialog opened (render stays pure — the
   // server re-checks at submit).
@@ -111,10 +121,7 @@ export function CreateWithdrawLinkDialog({
         remoteWalletId: selectedId,
         amountSats: sats,
         // Recomputed at submit so a dialog left open doesn't shorten a preset.
-        expiresAt: (preset === 'custom'
-          ? new Date(custom)
-          : new Date(Date.now() + PRESETS.find(p => p.value === preset)!.ms)
-        ).toISOString(),
+        expiresAt: expiryOf(preset, custom),
         description: description.trim() || undefined
       })
       toast.success('Withdraw link created')
@@ -199,7 +206,9 @@ export function CreateWithdrawLinkDialog({
                   inputMode="numeric"
                   placeholder="1000"
                   value={amount}
-                  onChange={e => setAmount(e.target.value.replace(/\D/g, ''))}
+                  onChange={e => setAmount(e.target.value)}
+                  aria-invalid={amount.trim() !== '' && understood === null}
+                  aria-describedby="wl-amount-hint"
                   disabled={loading}
                   className="pr-14 text-lg tabular-nums"
                   autoComplete="off"
@@ -208,6 +217,16 @@ export function CreateWithdrawLinkDialog({
                   sats
                 </span>
               </div>
+              <AmountHint
+                id="wl-amount-hint"
+                text={amount}
+                understood={
+                  understood === null
+                    ? null
+                    : `${understood.toLocaleString()} sats`
+                }
+                error={SATS_UNCLEAR}
+              />
               {overBalance && (
                 <p className="flex animate-fade items-start gap-1.5 text-xs leading-relaxed text-warning">
                   <TriangleAlert

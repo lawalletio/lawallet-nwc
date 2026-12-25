@@ -2,6 +2,7 @@
 
 import { ArrowLeftRight, ChevronRight, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { TableSkeleton } from '@/components/admin/skeletons/table-skeleton'
 import {
   Table,
@@ -15,6 +16,7 @@ import { DataTablePagination } from '@/components/admin/data-table-pagination'
 import { useApi } from '@/lib/client/hooks/use-api'
 import { formatDateTime, formatRelativeTime } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import { SwapsUnavailable } from './swaps-unavailable'
 import {
   PROVIDER_NAMES,
   PhaseBadge,
@@ -37,7 +39,8 @@ interface SwapPage {
 /**
  * The caller's swaps, one server page at a time. `useApi` maps
  * `/api/wallet/swaps*` to the `swaps:updated` SSE event, so rows re-render
- * live as providers settle.
+ * live as providers settle. Without `onNew` no provider is on: the caller's
+ * swaps are still listed, but nothing offers a new one.
  */
 export function SwapsTable({
   page,
@@ -48,9 +51,9 @@ export function SwapsTable({
   page: number
   onPageChange: (page: number) => void
   onOpen: (id: string) => void
-  onNew: () => void
+  onNew?: () => void
 }) {
-  const { data, loading } = useApi<SwapPage>(
+  const { data, loading, error, refetch } = useApi<SwapPage>(
     `/api/wallet/swaps?page=${page}&pageSize=${PAGE_SIZE}`
   )
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE))
@@ -60,7 +63,18 @@ export function SwapsTable({
     return <TableSkeleton rows={5} columns={6} />
   }
 
+  if (error && !data) {
+    return (
+      <EndpointError
+        error={error}
+        label="Couldn’t load your swaps"
+        onRetry={refetch}
+      />
+    )
+  }
+
   if (data && data.total === 0) {
+    if (!onNew) return <SwapsUnavailable />
     return (
       <div className="flex animate-fade flex-col items-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
         <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">

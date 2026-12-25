@@ -144,7 +144,9 @@ async function deliverOne(id: string, workerId: string): Promise<boolean> {
     return false
   }
 
-  const attemptNo = delivery.attemptCount + 1
+  // Not `attemptCount`: a manual retry resets it, and a delivery's attempt
+  // numbers are unique.
+  const attemptNo = (previous?.attemptNo ?? 0) + 1
   const requestId = createHash('sha256')
     .update(`remote-wallet-notification:${delivery.id}:${attemptNo}`)
     .digest('hex')

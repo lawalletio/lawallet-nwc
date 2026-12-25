@@ -25,6 +25,7 @@ import {
 import { Prisma, type RemoteWallet } from '@/lib/generated/prisma'
 import {
   getPrimaryRemoteWalletForUser,
+  lockWalletForBinding,
   syncPrimaryRemoteWalletFlag
 } from '@/lib/wallet/primary-wallet'
 import { getActiveProxyConfig, isProxyEnabled } from '@/lib/proxy/config'
@@ -353,6 +354,7 @@ export const PUT = withErrorHandling(
     }
 
     const updated = await prisma.$transaction(async tx => {
+      if (remoteWalletId) await lockWalletForBinding(remoteWalletId, tx)
       const address = await tx.lightningAddress.update({
         where: { username },
         data: {
