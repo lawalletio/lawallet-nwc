@@ -144,7 +144,7 @@ describe('POST /api/invoices/[id]/claim', () => {
     expect(res.status).toBe(409)
   })
 
-  it('rejects expired invoice', async () => {
+  it('rejects an expired invoice without proof of payment', async () => {
     vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
       ...baseInvoice,
       expiresAt: new Date(Date.now() - 60_000)
@@ -152,7 +152,7 @@ describe('POST /api/invoices/[id]/claim', () => {
 
     const req = createNextRequest('/api/invoices/inv-1/claim', {
       method: 'POST',
-      body: { preimage: PREIMAGE }
+      body: { preimage: 'b'.repeat(64) }
     })
     const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
 
@@ -167,7 +167,7 @@ describe('POST /api/invoices/[id]/claim', () => {
 
     const req = createNextRequest('/api/invoices/inv-1/claim', {
       method: 'POST',
-      body: { preimage: PREIMAGE }
+      body: { preimage: 'b'.repeat(64) }
     })
     await POST(req, createParamsPromise({ id: 'inv-1' }))
 
@@ -182,6 +182,44 @@ describe('POST /api/invoices/[id]/claim', () => {
         data: { status: 'EXPIRED' }
       })
     )
+  })
+
+  it.each(['PENDING', 'EXPIRED'])(
+    'accepts a valid preimage after the invoice expired (%s)',
+    async status => {
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+        ...baseInvoice,
+        status,
+        expiresAt: new Date(Date.now() - 60_000)
+      } as any)
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
+      vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 1 })
+
+      const req = createNextRequest('/api/invoices/inv-1/claim', {
+        method: 'POST',
+        body: { preimage: PREIMAGE }
+      })
+      const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+      expect(res.status).toBe(200)
+      expect(prismaMock.lightningAddress.create).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('keeps the expiry of an invoice that does not buy an address', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+      ...baseInvoice,
+      purpose: 'LUD16_PAYMENT',
+      expiresAt: new Date(Date.now() - 60_000)
+    } as any)
+
+    const req = createNextRequest('/api/invoices/inv-1/claim', {
+      method: 'POST',
+      body: { preimage: PREIMAGE }
+    })
+    const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+    expect(res.status).toBe(400)
   })
 
   it('rejects preimage that does not hash to paymentHash', async () => {
@@ -224,7 +262,7 @@ describe('POST /api/invoices/[id]/claim', () => {
     // updateMany — only a still-PENDING row may transition.
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'inv-1', status: 'PENDING' },
+        where: { id: 'inv-1', status: { in: ['PENDING', 'EXPIRED'] } },
         data: expect.objectContaining({
           status: 'PAID',
           preimage: PREIMAGE
@@ -330,7 +368,7 @@ describe('POST /api/invoices/[id]/claim', () => {
     })
     // The invoice says what it paid for.
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
-      where: { id: 'inv-1', status: 'PENDING' },
+      where: { id: 'inv-1', status: { in: ['PENDING', 'EXPIRED'] } },
       data: expect.objectContaining({ metadata: { username: 'hal' } })
     })
   })

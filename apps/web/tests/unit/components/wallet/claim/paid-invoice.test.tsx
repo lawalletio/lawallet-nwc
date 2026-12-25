@@ -54,6 +54,7 @@ const invoice = {
   verify: VERIFY,
   expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString()
 }
+const PAST = new Date(Date.now() - 1000).toISOString()
 const stash = (over: Record<string, unknown> = {}) =>
   sessionStorage.setItem(
     PENDING_KEY,
@@ -169,15 +170,67 @@ describe('a paid registration invoice', () => {
     expect(stashed()).toMatchObject({ id: 'inv-1', preimage: 'aa' })
   })
 
-  it('is let go when the server no longer takes it', async () => {
-    stash()
-    respondError('post', CLAIM, 400, 'Invoice has expired')
-    const { flow } = mount()
+  it('counts as unpaid again when the server refuses the proof', async () => {
+    stash({ preimage: 'bb' })
+    respondError('post', CLAIM, 400, 'Invalid preimage')
+    settled = false
+    const { flow, submit } = mount()
+    await submit('hal')
 
-    await waitFor(() => expect(flow.current.paymentStatus).toBe('expired'))
     expect(flow.current.step).toBe('payment')
+    expect(flow.current.paymentStatus).toBe('waiting')
     expect(flow.current.alreadyPaid).toBe(false)
-    expect(stashed()).toBeNull()
+    expect(stashed()).not.toHaveProperty('preimage')
+  })
+
+  it.each([
+    ['proved before the reload', { preimage: 'aa' }],
+    ['settled at the provider', {}]
+  ])('is claimed after it expired when it was %s', async (_, over) => {
+    stash({ expiresAt: PAST, ...over })
+    respondError('post', CLAIM, 409, TAKEN)
+    const { flow, submit } = mount()
+    await waitFor(() => expect(flow.current.alreadyPaid).toBe(true))
+    await waitFor(() => expect(flow.current.step).toBe('username'))
+
+    const claims = respond('post', CLAIM, { success: true })
+    await submit('hal')
+    expect(claims).toHaveLength(1)
+    expect(flow.current.claimedAddress).toBe('hal@lawallet.io')
+  })
+
+  it('is dropped after it expired only when the provider says it is unpaid', async () => {
+    stash({ expiresAt: PAST })
+    server.use(http.get(VERIFY, () => HttpResponse.error()))
+    const first = mount()
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)))
+    expect(stashed()).toMatchObject({ id: 'inv-1' })
+    first.unmount()
+
+    server.use(
+      http.get(VERIFY, () =>
+        HttpResponse.json({ settled: false }, { headers: CORS })
+      )
+    )
+    const { flow } = mount()
+    await waitFor(() => expect(stashed()).toBeNull())
+    expect(flow.current.step).toBe('username')
+  })
+
+  it('is looked for before a new invoice replaces the expired one', async () => {
+    settled = false
+    stash({ expiresAt: new Date(Date.now() + 300).toISOString() })
+    const { flow } = mount()
+    await waitFor(() => expect(flow.current.paymentStatus).toBe('expired'))
+
+    settled = true
+    const mints = respond('post', MINT, { ...invoice, id: 'inv-2' })
+    const claims = respond('post', CLAIM, { success: true })
+    await act(() => flow.current.mintInvoiceAndShowQr())
+
+    expect(mints).toHaveLength(0)
+    expect(claims.map(c => c.body)).toEqual([{ preimage: 'aa' }])
+    expect(flow.current.claimedAddress).toBe('satoshi@lawallet.io')
   })
 
   it('resumes when the flow mounts closed and is opened later', () => {

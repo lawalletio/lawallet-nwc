@@ -593,20 +593,19 @@ export const createRemoteCardSchema = z.object({
 
 // ── Invoices ───────────────────────────────────────────────────────────────
 
-const invoiceUsername = z
-  .string()
-  .min(1, 'Username is required')
-  .max(16, 'Username must be 16 characters or less')
-  .regex(
-    /^[a-z0-9]+$/,
-    'Username must contain only lowercase letters and numbers'
-  )
-
 export const createInvoiceSchema = z.object({
   purpose: z.enum(['registration', 'wallet-address']),
   metadata: z
     .object({
-      username: invoiceUsername.optional()
+      username: z
+        .string()
+        .min(1, 'Username is required')
+        .max(16, 'Username must be 16 characters or less')
+        .regex(
+          /^[a-z0-9]+$/,
+          'Username must contain only lowercase letters and numbers'
+        )
+        .optional()
     })
     .optional()
 })
@@ -615,9 +614,7 @@ export const claimInvoiceSchema = z.object({
   preimage: z
     .string()
     .min(1, 'Preimage is required')
-    .regex(/^[a-f0-9]+$/i, 'Preimage must be a hex string'),
-  /** Another username for the address, when the paid one was taken meanwhile. */
-  username: invoiceUsername.optional()
+    .regex(/^[a-f0-9]+$/i, 'Preimage must be a hex string')
 })
 
 // ── Remote Wallets ──────────────────────────────────────────────────────────

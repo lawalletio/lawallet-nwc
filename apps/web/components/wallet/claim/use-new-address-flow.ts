@@ -48,6 +48,9 @@ export interface InvoiceData {
   preimage?: string
 }
 
+const isExpired = (invoice: InvoiceData) =>
+  new Date(invoice.expiresAt).getTime() <= Date.now()
+
 function stashInvoice(invoice: InvoiceData) {
   sessionStorage.setItem(PENDING_INVOICE_KEY, JSON.stringify(invoice))
 }
@@ -269,11 +272,12 @@ export function useNewAddressFlow({
           // The payment stays good for another username.
           abortRef.current?.abort()
           setStep('username')
-        } else if (msg.toLowerCase().includes('has expired')) {
-          // The server no longer takes this payment for any username.
-          forgetPayment()
+        } else if (err instanceof ApiClientError && err.status === 400) {
+          // The proof was refused, so the invoice still counts as unpaid.
+          setPaid(null)
+          stashInvoice({ ...invoiceData, preimage: undefined })
           setInvoice(invoiceData)
-          setPaymentStatus('expired')
+          setPaymentStatus(isExpired(invoiceData) ? 'expired' : 'waiting')
           setStep('payment')
         } else {
           // Transient (likely network) claim failure — drop back to waiting so
@@ -331,6 +335,14 @@ export function useNewAddressFlow({
     // had already faded, and no idea the instance wanted money at all.
     setMintError(null)
     setStep('payment')
+    // The expired invoice may have been paid at the last moment.
+    if (invoice?.verify && isExpired(invoice)) {
+      const last = await checkVerifyOnce(invoice.verify).catch(() => null)
+      if (last?.settled && last.preimage) {
+        await claimWithPreimage(invoice, last.preimage)
+        return
+      }
+    }
     try {
       const result = await apiClient.post<InvoiceData | { free: true }>(
         '/api/invoices',
@@ -355,11 +367,20 @@ export function useNewAddressFlow({
         err instanceof Error ? err.message : tc.errors.providerUnreachable
       )
     }
-  }, [apiClient, paid, username, startLud21Polling, tc])
+  }, [
+    apiClient,
+    claimWithPreimage,
+    invoice,
+    paid,
+    username,
+    startLud21Polling,
+    tc
+  ])
 
   // Restore a pending invoice after a page refresh / reconnect. Runs once per
-  // mount: if a non-expired invoice is stashed, drop straight back onto the
-  // payment step and resume polling so a user who already paid isn't stranded.
+  // mount: if a live invoice is stashed, drop straight back onto the payment
+  // step and resume polling so a user who already paid isn't stranded. An
+  // expired one is asked about once, and dropped only when it was not paid.
   const restoreAttemptedRef = useRef(false)
   useEffect(() => {
     if (restoreAttemptedRef.current || !active) return
@@ -369,15 +390,31 @@ export function useNewAddressFlow({
     if (!raw) return
     try {
       const saved = JSON.parse(raw) as InvoiceData
-      if (new Date(saved.expiresAt).getTime() <= Date.now()) {
-        sessionStorage.removeItem(PENDING_INVOICE_KEY)
-        return
-      }
-      if (saved.username) setUsername(saved.username)
       if (saved.preimage) {
+        setUsername(saved.username ?? '')
         setPaid(saved)
         return
       }
+      if (isExpired(saved)) {
+        if (!saved.verify) {
+          sessionStorage.removeItem(PENDING_INVOICE_KEY)
+          return
+        }
+        checkVerifyOnce(saved.verify).then(
+          last => {
+            if (last.settled && last.preimage) {
+              setUsername(saved.username ?? '')
+              void claimWithPreimage(saved, last.preimage)
+            } else if (sessionStorage.getItem(PENDING_INVOICE_KEY) === raw) {
+              sessionStorage.removeItem(PENDING_INVOICE_KEY)
+            }
+          },
+          // Not reachable now: ask again on the next visit.
+          () => {}
+        )
+        return
+      }
+      if (saved.username) setUsername(saved.username)
       setInvoice(saved)
       setPaymentStatus('waiting')
       setStep('payment')
@@ -385,7 +422,7 @@ export function useNewAddressFlow({
     } catch {
       sessionStorage.removeItem(PENDING_INVOICE_KEY)
     }
-  }, [active, startLud21Polling])
+  }, [active, claimWithPreimage, startLud21Polling])
 
   const handleSubmit = useCallback(
     async (e?: FormEvent) => {
