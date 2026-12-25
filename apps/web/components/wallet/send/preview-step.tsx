@@ -28,6 +28,7 @@ import {
   quotePayment,
   type PaymentQuote
 } from '@/lib/client/nwc'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 import { paymentHashFromBolt11 } from '@/lib/client/payment-receipt'
 import { rememberPaymentDestination } from '@/lib/client/payment-destinations'
 import { useActiveCurrencies } from '@/lib/client/currencies-store'
@@ -72,6 +73,8 @@ export function SendPreviewStep() {
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const effectiveNwc = resolveUserNwc(me)
   const [paying, setPaying] = useState(false)
+  // Paid and on the way to the receipt: no other quote is needed.
+  const paidRef = useRef(false)
   const [hydratedContact, setHydratedContact] = useState<Contact | null>(null)
   const [quoteState, setQuoteState] = useState<QuoteState | null>(null)
   const lightningAddress = getLightningAddress(flow.recipient)
@@ -104,7 +107,11 @@ export function SendPreviewStep() {
       ),
     [flow.recipient, hydratedContactForRecipient, savedContact, t]
   )
+  // Its quote stays: the same invoice is how the payment is looked up.
+  const unconfirmed =
+    flow.unconfirmed?.key === quoteKey ? flow.unconfirmed : null
   const currentQuote = useMemo<CurrentQuoteState>(() => {
+    if (unconfirmed) return { status: 'ready', quote: unconfirmed.quote }
     if (!quoteKey || quoteState?.key !== quoteKey) {
       return { status: 'loading' }
     }
@@ -112,7 +119,7 @@ export function SendPreviewStep() {
       return { status: 'ready', quote: quoteState.quote }
     }
     return { status: 'error', message: quoteState.message }
-  }, [quoteKey, quoteState])
+  }, [quoteKey, quoteState, unconfirmed])
 
   useEffect(() => {
     if (!flow.recipient || flow.amountSats === null) {
@@ -157,6 +164,7 @@ export function SendPreviewStep() {
 
   useEffect(() => {
     if (!quoteKey || !flow.recipient || flow.amountSats === null) return
+    if (unconfirmed || paidRef.current) return
 
     let cancelled = false
 
@@ -178,7 +186,7 @@ export function SendPreviewStep() {
     return () => {
       cancelled = true
     }
-  }, [quoteKey, flow.recipient, flow.amountSats, flow.comment, t])
+  }, [quoteKey, flow.recipient, flow.amountSats, flow.comment, t, unconfirmed])
 
   const typedNote = flow.comment.trim()
   const acceptedNote =
@@ -197,12 +205,14 @@ export function SendPreviewStep() {
   const canPay = Boolean(
     effectiveNwc && currentQuote.status === 'ready' && !paying
   )
-  const paymentButtonLabel =
-    currentQuote.status === 'ready'
+  const paymentButtonLabel = unconfirmed
+    ? t.common.checkPayment
+    : currentQuote.status === 'ready'
       ? t.send.preview.pay(currentQuote.quote.amountSats.toLocaleString())
       : currentQuote.status === 'error'
         ? t.send.preview.quoteUnavailable
         : t.send.preview.quotingPayment
+  const paymentError = unconfirmed ? t.errors.nwc.unconfirmed : flow.error
 
   async function confirm() {
     if (paying) return
@@ -238,6 +248,7 @@ export function SendPreviewStep() {
           comment: currentQuote.quote.comment
         })
       }
+      paidRef.current = true
       sendActions.setResult({
         preimage: result.preimage,
         feesPaidSats: result.feesPaidSats,
@@ -252,6 +263,11 @@ export function SendPreviewStep() {
     } catch (err) {
       const message = nwcErrorText(t, err, t.send.preview.paymentFailed)
       sendActions.setError(message)
+      sendActions.setUnconfirmed(
+        quoteKey && err instanceof PaymentUnconfirmedError
+          ? { key: quoteKey, quote: currentQuote.quote }
+          : null
+      )
       toast.error(message)
       setPaying(false)
     }
@@ -337,37 +353,42 @@ export function SendPreviewStep() {
 
         <PaymentQuotePanel amountSats={flow.amountSats} state={currentQuote} />
 
-        {flow.error && (
+        {paymentError && (
           <p
             role="alert"
             className="flex items-start justify-center gap-2 px-2 text-sm text-danger"
           >
             <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>{flow.error}</span>
+            <span>{paymentError}</span>
           </p>
         )}
       </div>
 
       <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline sm:border-t-0">
-        <SwipeButton
-          className="sm:hidden"
-          label={
-            currentQuote.status === 'loading'
-              ? t.send.preview.quotingPayment
-              : t.send.preview.swipeToPay
-          }
-          activeLabel={t.send.preview.releaseToConfirm}
-          loadingLabel={t.send.preview.paying}
-          onConfirm={confirm}
-          disabled={!canPay}
-        />
+        {!unconfirmed && (
+          <SwipeButton
+            className="sm:hidden"
+            label={
+              currentQuote.status === 'loading'
+                ? t.send.preview.quotingPayment
+                : t.send.preview.swipeToPay
+            }
+            activeLabel={t.send.preview.releaseToConfirm}
+            loadingLabel={t.send.preview.paying}
+            onConfirm={confirm}
+            disabled={!canPay}
+          />
+        )}
 
         <Button
           type="button"
           size="lg"
           onClick={confirm}
           disabled={!canPay}
-          className="relative hidden w-full overflow-hidden sm:inline-flex"
+          className={cn(
+            'relative w-full overflow-hidden',
+            !unconfirmed && 'hidden sm:inline-flex'
+          )}
         >
           <span
             className={cn(
@@ -376,7 +397,7 @@ export function SendPreviewStep() {
             )}
           >
             {paymentButtonLabel}
-            {currentQuote.status === 'ready' && <ArrowRight />}
+            {currentQuote.status === 'ready' && !unconfirmed && <ArrowRight />}
           </span>
           <span
             className={cn(
@@ -385,7 +406,7 @@ export function SendPreviewStep() {
             )}
           >
             {paying && <Spinner size={16} className="text-current" />}
-            {t.send.preview.paying}
+            {unconfirmed ? t.common.loading : t.send.preview.paying}
           </span>
         </Button>
       </div>

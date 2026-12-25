@@ -9,6 +9,7 @@ import {
   useSendFlow
 } from '@/lib/client/wallet-flow-store'
 import type { PaymentQuote } from '@/lib/client/nwc/pay'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 
 const replaceMock = vi.hoisted(() => vi.fn())
 const quotePaymentMock = vi.hoisted(() => vi.fn())
@@ -178,5 +179,61 @@ describe('SendPreviewStep payer note', () => {
         'Coffee'
       )
     })
+  })
+
+  it('looks an unconfirmed payment up, also after leaving the screen', async () => {
+    const user = userEvent.setup()
+    quotePaymentMock.mockResolvedValue(quote(null))
+    payQuotedInvoiceMock.mockRejectedValue(
+      new PaymentUnconfirmedError('lnbc1quote')
+    )
+    const { unmount } = render(<SendPreviewStep />)
+    await user.click(
+      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'It may still go through'
+    )
+    expect(screen.queryByRole('button', { name: /Pay 1,000/ })).toBeNull()
+    expect(screen.queryByText('Swipe to pay')).toBeNull()
+    unmount()
+
+    // Back on the same payment: another invoice would be another payment.
+    quotePaymentMock.mockClear()
+    payQuotedInvoiceMock.mockResolvedValue({ preimage: 'ab', feesPaidSats: 2 })
+    render(<SendPreviewStep />)
+    await user.click(
+      await screen.findByRole('button', { name: /Check payment/ })
+    )
+
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith('/wallet/send/summary')
+    )
+    expect(quotePaymentMock).not.toHaveBeenCalled()
+    expect(payQuotedInvoiceMock).toHaveBeenLastCalledWith(
+      'nostr+walletconnect://test',
+      expect.objectContaining({ paymentRequest: 'lnbc1quote' })
+    )
+  })
+
+  it('offers to pay again once the payment is ruled out', async () => {
+    const user = userEvent.setup()
+    quotePaymentMock.mockResolvedValue(quote(null))
+    payQuotedInvoiceMock
+      .mockRejectedValueOnce(new PaymentUnconfirmedError('lnbc1quote'))
+      .mockRejectedValueOnce(new Error('reply timeout: event x'))
+    render(<SendPreviewStep />)
+    await user.click(
+      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
+    )
+    await user.click(
+      await screen.findByRole('button', { name: /Check payment/ })
+    )
+
+    expect(
+      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
+    ).toBeEnabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Please try again')
   })
 })

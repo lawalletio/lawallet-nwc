@@ -25,6 +25,7 @@ import {
   useRemoteWallets
 } from '@/lib/client/hooks/use-remote-wallets'
 import { payInvoice } from '@/lib/client/nwc'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 import { cn } from '@/lib/utils'
 import { formatSats, type Swap } from './swap-shared'
 
@@ -57,6 +58,8 @@ export function useSwapPayment(amountSats: number | null) {
   )
   const hasWebLn = useHasWebLn()
   const [choice, setMethod] = useState<string | null>(null)
+  // The wallet never said whether it paid: `pay` asks it again.
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const valid = (m: string | null) =>
     m === INVOICE || (m === WEBLN && hasWebLn) || payable.some(w => w.id === m)
   const fallback =
@@ -67,6 +70,7 @@ export function useSwapPayment(amountSats: number | null) {
   const selectedWallet = payable.find(w => w.id === method) ?? null
   const { data: balance } = useRemoteWalletBalance(selectedWallet?.id ?? null)
   const insufficient =
+    !unconfirmed &&
     !!selectedWallet &&
     amountSats != null &&
     balance?.reachable !== false &&
@@ -93,7 +97,12 @@ export function useSwapPayment(amountSats: number | null) {
         connectionString: string
       }>(`/api/remote-wallets/${selectedWallet.id}/connection-string`)
       onStep?.(2)
-      ;({ preimage } = await payInvoice(connectionString, bolt11))
+      try {
+        ;({ preimage } = await payInvoice(connectionString, bolt11))
+      } catch (err) {
+        setUnconfirmed(err instanceof PaymentUnconfirmedError)
+        throw err
+      }
     } else {
       throw new Error('Choose a wallet first')
     }
@@ -118,6 +127,7 @@ export function useSwapPayment(amountSats: number | null) {
       method === WEBLN ? 'your extension' : (selectedWallet?.name ?? 'wallet'),
     balance,
     insufficient,
+    unconfirmed,
     /** A pay button can fire (INVOICE never does — the user scans). */
     canPay: method === WEBLN || (!!selectedWallet && !insufficient),
     pay
@@ -147,7 +157,8 @@ export function WalletPicker({
     setMethod,
     selectedWallet,
     balance,
-    insufficient
+    insufficient,
+    unconfirmed
   } = payment
   return (
     <div className="flex flex-col gap-2">
@@ -155,7 +166,11 @@ export function WalletPicker({
       {walletsLoading && !wallets ? (
         <Skeleton className="h-[50px] w-full rounded-xl" />
       ) : (
-        <Select value={method ?? undefined} onValueChange={setMethod}>
+        <Select
+          value={method ?? undefined}
+          onValueChange={setMethod}
+          disabled={unconfirmed}
+        >
           <SelectTrigger>
             <SelectValue placeholder="Choose how to pay" />
           </SelectTrigger>

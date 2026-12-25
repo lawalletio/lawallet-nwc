@@ -1,8 +1,16 @@
 'use client'
 
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
+import { PaymentUnconfirmedError } from './errors'
 import { getNwcClient } from './nwc-client'
 import { parseDestination, type ParsedDestination } from './parse-destination'
 import { requestLnurlInvoice } from '@/lib/client/lnurl-invoice'
+import {
+  isPreFlightCode,
+  TIMED_OUT,
+  waitAtMost
+} from '@/lib/wallet/payment-outcome'
 
 export interface PayResult {
   preimage: string
@@ -38,10 +46,75 @@ export class PaymentInputError extends Error {
 const NWC_FEE_QUOTE_UNAVAILABLE =
   'NWC returns routing fees only after pay_invoice settles.'
 
+/** How long a payment lookup may keep the user waiting. */
+const LOOKUP_WAIT_MS = 10_000
+
+/** Payments without an outcome, by invoice: who was asked and what came back. */
+const unconfirmed = new Map<
+  string,
+  { nwcString: string; error: unknown; rejected: boolean }
+>()
+
+/**
+ * - `not-paid`: the wallet rules the payment out.
+ * - `no-evidence`: the wallet answered, but not about this payment.
+ * - `unknown`: in flight, or the wallet could not be asked.
+ *
+ * The same rules as the server's `lookupOutgoingPayment`.
+ */
+async function lookupPayment(
+  nwcString: string,
+  bolt11: string
+): Promise<PayResult | 'not-paid' | 'no-evidence' | 'unknown'> {
+  const invoice = parseDestination(bolt11)
+  const hash = invoice.kind === 'invoice' ? invoice.paymentHash : null
+  if (!hash) return 'unknown'
+  try {
+    const client = await getNwcClient(nwcString)
+    const tx = await waitAtMost(
+      client.lookupInvoice({ payment_hash: hash }),
+      LOOKUP_WAIT_MS
+    )
+    if (tx === TIMED_OUT) return 'unknown'
+    const state: string | undefined = tx.state
+    if (state === 'failed' || state === 'expired') return 'not-paid'
+    // The invoice itself, when this wallet also issued it.
+    if (tx.type === 'incoming' && state !== 'settled') {
+      return state === 'accepted' ? 'unknown' : 'no-evidence'
+    }
+    if (
+      state === 'pending' ||
+      !tx.preimage ||
+      bytesToHex(sha256(hexToBytes(tx.preimage))) !== hash.toLowerCase()
+    ) {
+      return 'unknown'
+    }
+    return {
+      preimage: tx.preimage,
+      feesPaidSats: Math.floor((tx.fees_paid ?? 0) / 1000)
+    }
+  } catch (err) {
+    const { Nip47WalletError } = await import('@getalby/sdk')
+    if (
+      !(err instanceof Nip47WalletError) ||
+      err.code === 'RATE_LIMITED' ||
+      err.code === 'INTERNAL'
+    ) {
+      return 'unknown'
+    }
+    return err.code === 'NOT_FOUND' ? 'not-paid' : 'no-evidence'
+  }
+}
+
 /**
  * Pays an already-decoded bolt11 invoice through the connected NWC wallet.
  * The caller is responsible for confirming the amount with the user before
  * calling this — `pay_invoice` is irrevocable once broadcast.
+ *
+ * When the wallet does not say what became of the payment, it is looked up by
+ * its hash. Without proof either way this throws `PaymentUnconfirmedError`, and
+ * the next call for that invoice looks the payment up again: it is sent anew
+ * only once the wallet has ruled the earlier attempt out.
  *
  * Note: this resolves only when the wallet returns the `pay_invoice` response,
  * which some wallets (LNCurl/Alby) deliver slowly or drop. Callers that need
@@ -53,15 +126,43 @@ export async function payInvoice(
   bolt11: string,
   amountSats?: number
 ): Promise<PayResult> {
-  const client = await getNwcClient(nwcString)
-  const res = await client.payInvoice({
-    invoice: bolt11,
-    amount: amountSats !== undefined ? amountSats * 1000 : undefined
-  })
-  return {
-    preimage: res.preimage,
-    feesPaidSats: Math.floor((res.fees_paid ?? 0) / 1000)
+  let attempt = unconfirmed.get(bolt11)
+  if (!attempt) {
+    const client = await getNwcClient(nwcString)
+    try {
+      const res = await client.payInvoice({
+        invoice: bolt11,
+        amount: amountSats !== undefined ? amountSats * 1000 : undefined
+      })
+      return {
+        preimage: res.preimage,
+        feesPaidSats: Math.floor((res.fees_paid ?? 0) / 1000)
+      }
+    } catch (error) {
+      const { Nip47NetworkError, Nip47WalletError } =
+        await import('@getalby/sdk')
+      // No relay was reached, or the wallet refused before sending anything.
+      if (error instanceof Nip47NetworkError) throw error
+      const rejected = error instanceof Nip47WalletError
+      if (rejected && isPreFlightCode(error.code)) {
+        throw error
+      }
+      attempt = { nwcString, error, rejected }
+      unconfirmed.set(bolt11, attempt)
+    }
   }
+
+  const found = await lookupPayment(attempt.nwcString, bolt11)
+  if (typeof found === 'object') {
+    unconfirmed.delete(bolt11)
+    return found
+  }
+  // The wallet's own rejection stands unless the lookup contradicts it.
+  if (found === 'not-paid' || (attempt.rejected && found === 'no-evidence')) {
+    unconfirmed.delete(bolt11)
+    throw attempt.error
+  }
+  throw new PaymentUnconfirmedError(bolt11, { cause: attempt.error })
 }
 
 /**

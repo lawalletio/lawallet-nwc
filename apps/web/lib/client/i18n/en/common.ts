@@ -8,6 +8,7 @@ export const common = {
   copied: 'Copied',
   done: 'Done',
   retry: 'Retry',
+  checkPayment: 'Check payment',
   share: 'Share',
   loading: 'Loading…',
   sats: (n: string) => `${n} sats`

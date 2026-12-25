@@ -743,13 +743,18 @@ export function SwapWizard({
           >
             <ErrorMark />
             <h2 className="mt-5 text-2xl font-extrabold tracking-tight">
-              Payment failed.
+              {payment.unconfirmed
+                ? 'Payment not confirmed.'
+                : 'Payment failed.'}
             </h2>
             <p className="mt-3 max-w-sm text-sm text-danger">{failure}</p>
-            <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">
-              Lightning payments can&apos;t go through twice, so it&apos;s safe
-              to retry. If you&apos;re unsure, check the swap status first.
-            </p>
+            {!payment.unconfirmed && (
+              <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">
+                Lightning payments can&apos;t go through twice, so it&apos;s
+                safe to retry. If you&apos;re unsure, check the swap status
+                first.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -814,9 +819,15 @@ export function SwapWizard({
                   Check status
                 </Button>
               )}
-              <Button className="flex-1" onClick={() => go('review', 'back')}>
-                Try again
-              </Button>
+              {payment.unconfirmed ? (
+                <Button className="flex-1" onClick={send}>
+                  Check payment
+                </Button>
+              ) : (
+                <Button className="flex-1" onClick={() => go('review', 'back')}>
+                  Try again
+                </Button>
+              )}
             </>
           )}
         </footer>

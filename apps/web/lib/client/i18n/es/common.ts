@@ -9,6 +9,7 @@ export const common: typeof En = {
   copied: 'Copiado',
   done: 'Listo',
   retry: 'Reintentar',
+  checkPayment: 'Comprobar el pago',
   share: 'Compartir',
   loading: 'Cargando…',
   sats: (n: string) => `${n} sats`

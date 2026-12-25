@@ -13,6 +13,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useT } from '@/lib/client/i18n'
 import {
@@ -120,6 +121,7 @@ export function CashOutScreen() {
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
   const [busy, setBusy] = useState(false)
+  const [unconfirmed, setUnconfirmed] = useState(false)
 
   const amountArs = Number(amount)
   const dest = destination.trim()
@@ -316,6 +318,7 @@ export function CashOutScreen() {
         .catch(() => {})
       setStep('status')
     } catch (err) {
+      setUnconfirmed(err instanceof PaymentUnconfirmedError)
       toast.error(nwcErrorText(t, err, t.cashOut.paymentFailed))
     } finally {
       setBusy(false)
@@ -478,12 +481,23 @@ export function CashOutScreen() {
         </div>
         {!deposit && (
           <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline">
+            {unconfirmed && (
+              <p
+                role="alert"
+                className={cn(FIELD_MESSAGE, 'mb-3 text-warning')}
+              >
+                <CircleAlert className={FIELD_MESSAGE_ICON} aria-hidden />
+                {t.errors.nwc.unconfirmed}
+              </p>
+            )}
             <Button size="lg" className="w-full" disabled={busy} onClick={pay}>
               {busy ? (
                 <>
                   <Spinner size={16} className="text-current" />{' '}
-                  {t.cashOut.paying}
+                  {unconfirmed ? t.common.loading : t.cashOut.paying}
                 </>
+              ) : unconfirmed ? (
+                t.common.checkPayment
               ) : (
                 t.cashOut.pay(swap.amountSats.toLocaleString())
               )}

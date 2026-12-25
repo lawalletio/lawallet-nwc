@@ -599,7 +599,11 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
           onClick={pay}
         >
           {paying ? <Spinner size={16} /> : <Zap />}
-          {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
+          {paying
+            ? PAY_STEP[step]
+            : payment.unconfirmed
+              ? 'Check payment'
+              : `Pay ${formatSats(swap.amountSats)}`}
         </Button>
       )}
       {swap.expiresAt && (

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { QRCodeSVG } from '@/components/ui/qr-code'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -42,6 +43,7 @@ import {
   type MakeInvoiceResult,
   type ParsedDestination
 } from '@/lib/client/nwc'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 import { useAuth } from '@/components/admin/auth-context'
 import { toast } from 'sonner'
 
@@ -388,6 +390,11 @@ export function WalletActions({
   // Amount of the just-settled send, shown on the success screen.
   const [sentAmount, setSentAmount] = useState<number | null>(null)
   const [paying, setPaying] = useState(false)
+  // A send the wallet never confirmed: it is looked up, not sent again.
+  const [unconfirmed, setUnconfirmed] = useState<{
+    bolt11: string
+    amountSats: number
+  } | null>(null)
 
   // Shared
   const [hasWebLn, setHasWebLn] = useState(false)
@@ -423,8 +430,9 @@ export function WalletActions({
       // Require the balance to fall by ~the sent amount (not just any sat) so a
       // stray 1-sat LNCurl maintenance tick can't be mistaken for the send.
       const threshold = Math.max(1, Math.floor(amountSats))
-      const deadline = Date.now() + 120_000
-      while (Date.now() < deadline) {
+      // No deadline of its own: the payment call always ends, and giving up
+      // before it does would offer to pay again while it is in flight.
+      while (true) {
         if (isPayOk()) return true
         if (baseline != null) {
           const now = await fetchServerBalance()
@@ -441,7 +449,6 @@ export function WalletActions({
         }
         await delay(2500)
       }
-      return isPayOk()
     },
     [fetchServerBalance]
   )
@@ -513,6 +520,7 @@ export function WalletActions({
     setSendAmount('')
     setSentAmount(null)
     setPaying(false)
+    setUnconfirmed(null)
   }, [])
 
   // Mutual exclusion: when opening one flow, ensure the other is idle.
@@ -589,8 +597,8 @@ export function WalletActions({
   // Declared first so `handleDestinationSubmit` can capture it cleanly
   // through its `useCallback` deps array (the rendered button always
   // sees the latest closure either way, but the deps are honest).
-  const payDestination = useCallback(
-    async (dest: ParsedDestination, amountSats: number) => {
+  const send = useCallback(
+    async (amountSats: number, start: (nwc: string) => Promise<unknown>) => {
       const nwc = connection.data?.connectionString
       if (!nwc) {
         toast.error('Wallet connection unavailable')
@@ -603,17 +611,7 @@ export function WalletActions({
       const baseline = await fetchServerBalance()
       let payOk = false
       let payError: unknown = null
-      void (
-        dest.kind === 'invoice'
-          ? payInvoice(
-              nwc,
-              dest.bolt11,
-              dest.amountSats ? undefined : amountSats
-            )
-          : dest.kind === 'lnurl-pay'
-            ? payLnurl(nwc, dest, amountSats)
-            : Promise.reject(new Error('Unsupported destination'))
-      )
+      void start(nwc)
         .then(() => {
           payOk = true
         })
@@ -629,16 +627,37 @@ export function WalletActions({
       )
       setPaying(false)
       if (settled) {
+        setUnconfirmed(null)
         setSentAmount(amountSats)
         setSendStep('sent')
         onPaidRef.current?.()
       } else {
+        setUnconfirmed(
+          payError instanceof PaymentUnconfirmedError
+            ? { bolt11: payError.bolt11, amountSats }
+            : null
+        )
         toast.error(
           payError instanceof Error ? payError.message : 'Payment failed'
         )
       }
     },
     [connection.data, fetchServerBalance, waitForSend]
+  )
+
+  const payDestination = useCallback(
+    (dest: ParsedDestination, amountSats: number) =>
+      send(amountSats, async nwc => {
+        if (dest.kind === 'npub') throw new Error('Unsupported destination')
+        return dest.kind === 'invoice'
+          ? payInvoice(
+              nwc,
+              dest.bolt11,
+              dest.amountSats ? undefined : amountSats
+            )
+          : payLnurl(nwc, dest, amountSats)
+      }),
+    [send]
   )
 
   // ── Send: parse destination + dispatch to next step ────────────────
@@ -690,48 +709,15 @@ export function WalletActions({
           toast.error('WebLN unavailable')
           return
         }
-        const nwc = connection.data?.connectionString
-        if (!nwc) {
-          toast.error('Wallet connection unavailable')
-          return
-        }
-        setPaying(true)
-        try {
-          await w.webln.enable()
-          const { paymentRequest } = await w.webln.makeInvoice({
+        const { webln } = w
+        await send(sats, async nwc => {
+          await webln.enable()
+          const { paymentRequest } = await webln.makeInvoice!({
             amount: sats,
             defaultMemo: `From ${walletName}`
           })
-          const baseline = await fetchServerBalance()
-          let payOk = false
-          let payError: unknown = null
-          void payInvoice(nwc, paymentRequest)
-            .then(() => {
-              payOk = true
-            })
-            .catch(err => {
-              payError = err
-            })
-          const settled = await waitForSend(
-            baseline,
-            sats,
-            () => payOk,
-            () => payError
-          )
-          if (settled) {
-            setSentAmount(sats)
-            setSendStep('sent')
-            onPaidRef.current?.()
-          } else {
-            toast.error(
-              payError instanceof Error ? payError.message : 'Send failed'
-            )
-          }
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : 'Send failed')
-        } finally {
-          setPaying(false)
-        }
+          return payInvoice(nwc, paymentRequest)
+        })
         return
       }
 
@@ -742,16 +728,7 @@ export function WalletActions({
       }
       await payDestination(destination, sats)
     },
-    [
-      sendAmount,
-      sendStep,
-      destination,
-      connection.data,
-      walletName,
-      payDestination,
-      fetchServerBalance,
-      waitForSend
-    ]
+    [sendAmount, sendStep, destination, walletName, payDestination, send]
   )
 
   // ── Render: Send SENT state — success animation ────────────────────
@@ -967,6 +944,39 @@ export function WalletActions({
           </Button>
         </div>
       </form>
+    )
+  }
+
+  // ── Render: Send UNCONFIRMED state ─────────────────────────────────
+  if (unconfirmed) {
+    return (
+      <div className="flex animate-fade flex-col gap-3">
+        <StepHeader
+          icon={<ArrowUpRight className="size-3.5 shrink-0" />}
+          onCancel={resetSend}
+          disabled={paying}
+        >
+          {unconfirmed.amountSats.toLocaleString()} sats
+        </StepHeader>
+        <Alert variant="warning">
+          <AlertDescription>
+            Your wallet has not confirmed this payment. It may still go through,
+            so check it before you pay again.
+          </AlertDescription>
+        </Alert>
+        <Button
+          type="button"
+          className="w-full"
+          disabled={paying}
+          onClick={() =>
+            send(unconfirmed.amountSats, nwc =>
+              payInvoice(nwc, unconfirmed.bolt11)
+            )
+          }
+        >
+          {paying ? <Spinner size={16} /> : 'Check payment'}
+        </Button>
+      </div>
     )
   }
 
