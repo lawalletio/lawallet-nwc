@@ -676,8 +676,12 @@ model RemoteWalletReceiveAction {
   enabled           Boolean                             @default(false)
   enabledAt         DateTime?
   pausedAt          DateTime?
-  /// Cursor for the missed-payment capture sweep. Null until the first sweep.
+  /// When a missed-payment capture sweep last took this wallet: its throttle,
+  /// its lease and its place in the queue. Null until the first sweep.
   lastSweepAt       DateTime?
+  /// Where the next sweep reads from: every payment before it was looked at.
+  /// Null on rows last swept before this column existed; use lastSweepAt then.
+  sweptThroughAt    DateTime?
   leaseOwner        String?
   leaseExpiresAt    DateTime?
   currentRevisionId String?                             @unique
@@ -806,8 +810,12 @@ model RemoteWalletForwardLeg {
 
 model RemoteWalletForwardAttempt {
   id                  String                           @id @default(cuid())
+  /// The leg it is filed under: the one that anchors the batch.
   legId               String
   leg                 RemoteWalletForwardLeg           @relation(fields: [legId], references: [id], onDelete: Cascade)
+  /// Every leg it pays, written before it is sent and never changed. Empty on
+  /// older rows: see `lib/remote-wallet-forwarding/coverage.ts`.
+  coveredLegIds       String[]                         @default([])
   attemptNo           Int
   bolt11              String
   paymentHash         String
@@ -820,6 +828,13 @@ model RemoteWalletForwardAttempt {
   routingReserveMsats BigInt                           @default(0)
   errorCode           String?
   errorMessage        String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof         String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt             Boolean                          @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt      DateTime?
   createdAt           DateTime                         @default(now())
   updatedAt           DateTime                         @updatedAt
   resolvedAt          DateTime?
@@ -827,6 +842,7 @@ model RemoteWalletForwardAttempt {
   @@unique([legId, attemptNo])
   @@index([legId, createdAt])
   @@index([paymentHash])
+  @@index([coveredLegIds], type: Gin)
   @@index([status, updatedAt])
 }
 
@@ -1181,6 +1197,13 @@ model ProxyForwardAttempt {
   routingFeeMsats BigInt?
   errorCode       String?
   errorMessage    String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof     String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt         Boolean                   @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt  DateTime?
   createdAt       DateTime                  @default(now())
   updatedAt       DateTime                  @updatedAt
   resolvedAt      DateTime?

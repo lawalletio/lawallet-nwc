@@ -1,5 +1,7 @@
 'use client'
 
+import { decodeInvoiceFields } from '@/lib/decode-invoice'
+
 /**
  * Resolve a LUD-16 / LNURL-pay endpoint to a bolt11 invoice for a given amount,
  * WITHOUT paying it. Split out from the wallet-bound `payLnurl` so callers that
@@ -47,6 +49,24 @@ function commentWithinBudget(
     return null
   }
   return trimmed.slice(0, commentAllowed) || null
+}
+
+/**
+ * LUD-06: the invoice must be for the amount that was asked for. One that is
+ * not, has no amount, or cannot be read never reaches a wallet.
+ */
+function assertInvoiceAmount(paymentRequest: string, amountMsats: number) {
+  let invoiceMsats: string | null = null
+  try {
+    invoiceMsats = decodeInvoiceFields(paymentRequest).amountMsats
+  } catch {
+    // Not a bolt11 invoice.
+  }
+  if (invoiceMsats !== String(amountMsats)) {
+    throw new Error(
+      `Recipient did not return an invoice for ${amountMsats / 1000} sats. Nothing was paid.`
+    )
+  }
 }
 
 async function fetchCallbackInvoice(url: string): Promise<string> {
@@ -101,16 +121,17 @@ export async function requestLnurlInvoice(
   let sentComment = commentWithinBudget(comment, meta.commentAllowed)
   if (sentComment) cbUrl.searchParams.set('comment', sentComment)
 
+  let paymentRequest: string
   try {
-    const paymentRequest = await fetchCallbackInvoice(cbUrl.toString())
-    return { paymentRequest, comment: sentComment }
+    paymentRequest = await fetchCallbackInvoice(cbUrl.toString())
   } catch (err) {
     // A recipient that advertised a comment budget can still refuse the
     // note. Drop it and mint again so the payment itself can proceed.
     if (!sentComment) throw err
     cbUrl.searchParams.delete('comment')
     sentComment = null
-    const paymentRequest = await fetchCallbackInvoice(cbUrl.toString())
-    return { paymentRequest, comment: null }
+    paymentRequest = await fetchCallbackInvoice(cbUrl.toString())
   }
+  assertInvoiceAmount(paymentRequest, amountMsats)
+  return { paymentRequest, comment: sentComment }
 }

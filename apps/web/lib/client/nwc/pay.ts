@@ -124,15 +124,11 @@ export async function quotePayment(
       comment
     )
     const decoded = parseDestination(invoice.paymentRequest)
-    const invoiceAmount =
-      decoded.kind === 'invoice'
-        ? (decoded.amountSats ?? amountSats)
-        : amountSats
     const expiresAt = decoded.kind === 'invoice' ? decoded.expiresAt : null
 
     return {
       paymentRequest: invoice.paymentRequest,
-      amountSats: invoiceAmount,
+      amountSats,
       expiresAt,
       feeSats: null,
       feeQuoteStatus: 'unavailable',

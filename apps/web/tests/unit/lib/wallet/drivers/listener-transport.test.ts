@@ -29,8 +29,8 @@ const BRIDGE: ResolvedListenerConfig = {
 
 const INPUT = {
   connectionString: 'nostr+walletconnect://abc?relay=wss%3A%2F%2Fr&secret=s',
-  method: 'pay_invoice' as const,
-  params: { invoice: 'lnbc1' }
+  method: 'make_invoice' as const,
+  params: { amount: 21_000 }
 }
 
 beforeEach(() => {
@@ -169,15 +169,16 @@ describe('resolveListenerBridge', () => {
 
 describe('listenerNwcRequest', () => {
   it('POSTs to /nwc/request with bearer auth and returns the result', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({ ok: true, result: { preimage: 'p', fees_paid: 1000 } })
-      )
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        ok: true,
+        result: { invoice: 'lnbc1', amount: 21_000 }
+      })
+    )
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await listenerNwcRequest<{ preimage: string }>(BRIDGE, INPUT)
-    expect(result.preimage).toBe('p')
+    const result = await listenerNwcRequest<{ invoice: string }>(BRIDGE, INPUT)
+    expect(result.invoice).toBe('lnbc1')
 
     const [url, init] = fetchMock.mock.calls[0]
     expect(String(url)).toBe('http://listener.test:4100/nwc/request')
@@ -186,8 +187,8 @@ describe('listenerNwcRequest', () => {
     )
     expect(JSON.parse(init.body as string)).toEqual({
       connectionString: INPUT.connectionString,
-      method: 'pay_invoice',
-      params: { invoice: 'lnbc1' },
+      method: 'make_invoice',
+      params: { amount: 21_000 },
       // Ends before our 10s abort so a silent wallet reads as `timeout`.
       timeoutMs: 9000
     })
