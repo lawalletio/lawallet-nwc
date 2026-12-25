@@ -11,7 +11,11 @@ const mocks = vi.hoisted(() => {
     onclose?: () => void
   } = {}
   const decrypt = { plaintext: '' }
-  return { close, state, decrypt }
+  const poolClose = vi.fn()
+  const publish = vi.fn()
+  // Runs inside the encryption, where a request can be overtaken by a close.
+  const encrypt = vi.fn()
+  return { close, state, decrypt, poolClose, publish, encrypt }
 })
 
 vi.mock('nostr-tools', async importOriginal => {
@@ -31,6 +35,14 @@ vi.mock('nostr-tools', async importOriginal => {
         mocks.state.onclose = handlers.onclose
         return { close: mocks.close }
       }
+      // The signer never acknowledges: a connect stays pending.
+      publish() {
+        mocks.publish()
+        return [new Promise(() => {})]
+      }
+      close(relays: string[]) {
+        mocks.poolClose(relays)
+      }
     }
   }
 })
@@ -45,12 +57,19 @@ vi.mock('nostr-tools/nip44', async importOriginal => {
         ...original.v2.utils,
         getConversationKey: () => new Uint8Array(32)
       },
-      decrypt: () => mocks.decrypt.plaintext
+      decrypt: () => mocks.decrypt.plaintext,
+      encrypt: (plaintext: string) => {
+        mocks.encrypt(plaintext)
+        return plaintext
+      }
     }
   }
 })
 
-import { createNostrConnectSigner } from '@/lib/client/nostr-signer'
+import {
+  createBunkerSigner,
+  createNostrConnectSigner
+} from '@/lib/client/nostr-signer'
 
 async function startConnect(opts: { timeout: number; signal: AbortSignal }) {
   let uri = ''
@@ -104,6 +123,25 @@ describe('createNostrConnectSigner', () => {
     await expect(pending).rejects.toThrow('Connection aborted')
     expect(Date.now() - started).toBeLessThan(1_000)
     expect(mocks.close).toHaveBeenCalled()
+  })
+
+  it('does not connect again when aborted while the answer is decrypted', async () => {
+    const controller = new AbortController()
+    const { uri, pending } = await startConnect({
+      timeout: 5_000,
+      signal: controller.signal
+    })
+    const rejected = expect(pending).rejects.toThrow('Connection aborted')
+    const subscribed = mocks.state.onevent
+    const secret = new URL(uri).searchParams.get('secret')
+    mocks.decrypt.plaintext = JSON.stringify({ result: secret })
+
+    const answered = subscribed!({ content: '', pubkey: 'ab'.repeat(32) })
+    controller.abort()
+
+    await rejected
+    await answered
+    expect(mocks.state.onevent).toBe(subscribed)
   })
 
   it('rejects immediately when the signal is already aborted', async () => {
@@ -171,5 +209,96 @@ describe('createNostrConnectSigner', () => {
     await expect(pending).rejects.toThrow(
       'Subscription closed before connection was established'
     )
+  })
+})
+
+describe('createBunkerSigner', () => {
+  const BUNKER_URL = `bunker://${'ab'.repeat(32)}?relay=wss://relay.test`
+
+  beforeEach(() => {
+    mocks.close.mockReset()
+    mocks.poolClose.mockReset()
+    mocks.publish.mockReset()
+    mocks.encrypt.mockReset()
+    mocks.state.onevent = undefined
+  })
+
+  it('stops connecting when aborted, and closes the relay connections', async () => {
+    const controller = new AbortController()
+    const started = Date.now()
+    const pending = createBunkerSigner(BUNKER_URL, {
+      timeout: 5_000,
+      signal: controller.signal
+    })
+    await vi.waitFor(() =>
+      expect(mocks.state.onevent).toEqual(expect.any(Function))
+    )
+
+    controller.abort()
+
+    await expect(pending).rejects.toThrow('Connection aborted')
+    expect(Date.now() - started).toBeLessThan(1_000)
+    expect(mocks.close).toHaveBeenCalled()
+    expect(mocks.poolClose).toHaveBeenCalledWith(['wss://relay.test'])
+  })
+
+  it('opens nothing when it was aborted before the relay client loaded', async () => {
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(
+      createBunkerSigner(BUNKER_URL, { signal: controller.signal })
+    ).rejects.toThrow('Connection aborted')
+    // Let the connect that was already started run on.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mocks.state.onevent).toBeUndefined()
+  })
+
+  it('closes the relay connections when the signer never answers', async () => {
+    await expect(
+      createBunkerSigner(BUNKER_URL, { timeout: 40 })
+    ).rejects.toThrow('Bunker connection timed out')
+    expect(mocks.poolClose).toHaveBeenCalledWith(['wss://relay.test'])
+  })
+
+  it('does not publish a connect that was cancelled while it was encrypted', async () => {
+    const controller = new AbortController()
+    mocks.encrypt.mockImplementation(() => controller.abort())
+
+    await expect(
+      createBunkerSigner(`${BUNKER_URL}&secret=once`, {
+        signal: controller.signal
+      })
+    ).rejects.toThrow('Connection aborted')
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(mocks.encrypt).toHaveBeenCalledTimes(1)
+    expect(mocks.publish).not.toHaveBeenCalled()
+  })
+
+  it('rejects the requests that wait for an answer when it is closed', async () => {
+    mocks.encrypt.mockImplementation(plaintext => {
+      const { id, method } = JSON.parse(plaintext)
+      if (method !== 'connect') return
+      setTimeout(() => {
+        mocks.decrypt.plaintext = JSON.stringify({ id, result: 'ack' })
+        void mocks.state.onevent!({ content: '', pubkey: 'ab'.repeat(32) })
+      })
+    })
+    const signer = await createBunkerSigner(BUNKER_URL)
+    const signing = signer.signEvent({
+      kind: 1,
+      content: '',
+      tags: [],
+      created_at: 0
+    })
+    const rejected = expect(signing).rejects.toThrow('Signer is closed')
+    await vi.waitFor(() => expect(mocks.publish).toHaveBeenCalledTimes(2))
+
+    await signer.close()
+
+    await rejected
+    expect(mocks.poolClose).toHaveBeenCalledWith(['wss://relay.test'])
+    await expect(signer.getPublicKey()).rejects.toThrow()
   })
 })

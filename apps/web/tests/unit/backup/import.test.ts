@@ -429,6 +429,45 @@ describe('applyBackup — atomic transaction rollback counters', () => {
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
     })
 
+    it('reports an unknown outcome, not a rollback, when the client stops waiting for the COMMIT', async () => {
+      seedSettingsReplace()
+      transactionRejectsAfterCallback('Query read timeout')
+
+      const result = await applyBackup(
+        buildParsedBackup(['settings'], { settings: [SETTINGS_ROW] }),
+        atomicReplace
+      )
+
+      expect(result.hadErrors).toBe(true)
+      expect(result.errors).toEqual([
+        {
+          message:
+            'Database operation failed: the commit timed out; outcome unknown: verify the data'
+        }
+      ])
+      // What was staged may have committed: neither zeroed nor marked failed.
+      expect(result.tables.settings!.imported).toBe(1)
+      expect(result.tables.settings!.failed).toBe(0)
+    })
+
+    it('still reports a rollback when a statement before the COMMIT times out', async () => {
+      seedSettingsReplace()
+      ;(prismaMock.$transaction as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error('Query read timeout')
+      )
+
+      const result = await applyBackup(
+        buildParsedBackup(['settings'], { settings: [SETTINGS_ROW] }),
+        atomicReplace
+      )
+
+      expect(result.errors).toEqual([
+        { message: 'Database operation failed: Database transaction timed out' }
+      ])
+      expect(result.tables.settings!.imported).toBe(0)
+      expect(result.tables.settings!.failed).toBe(1)
+    })
+
     it('re-throws non-timeout/non-connection errors instead of swallowing them', async () => {
       seedSettingsReplace()
       transactionRejectsAfterCallback('Some other Prisma error')
@@ -483,6 +522,28 @@ describe('applyBackup — atomic transaction rollback counters', () => {
 
       emitRestoreEvents(result)
       expect(eventBus.emit).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('merge mode (atomic) — COMMIT the client stopped waiting for', () => {
+    it('reports an unknown outcome, not a rollback', async () => {
+      seedSettingsMerge()
+      transactionRejectsAfterCallback('Query read timeout')
+
+      const result = await applyBackup(
+        buildParsedBackup(['settings'], { settings: [SETTINGS_ROW] }),
+        atomicMerge
+      )
+
+      expect(result.hadErrors).toBe(true)
+      expect(result.errors).toEqual([
+        {
+          message:
+            'Database operation failed: the commit timed out; outcome unknown: verify the data'
+        }
+      ])
+      expect(result.tables.settings!.imported).toBe(1)
+      expect(result.tables.settings!.failed).toBe(0)
     })
   })
 

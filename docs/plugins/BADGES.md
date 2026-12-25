@@ -1,8 +1,6 @@
 # Badges Plugin
 
-> ⚠️ **PROPOSAL - NOT IMPLEMENTED**
->
-> This is a **proposed feature** for LaWallet. It is **not yet implemented** and is **not included in the current roadmap**. This document serves as a specification for potential future development.
+> **Proposal: not implemented.** This page specifies a feature that does not exist in LaWallet NWC. The `badges` reference plugin in `apps/web/plugins/badges/` only stores award records; it does not publish NIP-58 events. The plugin system itself is implemented: see [PLUGINS.md](../PLUGINS.md).
 
 ---
 

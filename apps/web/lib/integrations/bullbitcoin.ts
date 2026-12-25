@@ -37,6 +37,12 @@ class BbError extends ServiceUnavailableError {
  */
 const ONCHAIN_SEEN = /in progress|under review|awaiting confirmation|complet/i
 
+/** The only payin states that say nobody has sent anything. */
+const PAYIN_UNTOUCHED = /^(not started|awaiting payment)$/i
+/** Short of completed, but someone has paid. Any other state is unknown. */
+const PAYIN_STARTED =
+  /^(in progress|under review|awaiting confirmation|rejected)$/i
+
 /** `bitcoin:` URI for a plain on-chain payment of `sats`. */
 export function bip21For(address: string, sats: number): string {
   const btc = (sats / 1e8).toFixed(8).replace(/\.?0+$/, '')
@@ -271,7 +277,7 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
       // orderStatus: "In progress" | "Completed" | "Payment deadline
       // expired" | …; payinStatus says whether the sats arrived.
       const raw = String(order.orderStatus ?? 'UNKNOWN')
-      const payin = String(order.payinStatus ?? '')
+      const payin = String(order.payinStatus ?? '').trim()
       // On-chain: a broadcast (even unconfirmed) payin counts — the user has
       // sent, and the deposit QR must go away.
       const paid =
@@ -286,6 +292,12 @@ export function bullBitcoinProvider(apiKey: string): SwapProvider {
         status,
         providerStatus: raw,
         paid,
+        ...(!paid &&
+          !PAYIN_UNTOUCHED.test(payin) && {
+            payin: PAYIN_STARTED.test(payin)
+              ? ('started' as const)
+              : ('unknown' as const)
+          }),
         expiresAt:
           typeof deadline === 'string' && !Number.isNaN(Date.parse(deadline))
             ? new Date(deadline)

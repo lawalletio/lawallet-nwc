@@ -64,6 +64,7 @@ import {
   useAddressMutations
 } from '@/lib/client/hooks/use-wallet-addresses'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 const ROLE_OPTIONS: Role[] = [Role.ADMIN, Role.OPERATOR, Role.VIEWER, Role.USER]
 
@@ -158,34 +159,17 @@ export default function UserDetailPage({
 
   async function handleCopyPubkey() {
     if (!user) return
-    try {
-      await navigator.clipboard.writeText(toNpub(user.pubkey))
+    if (await copyText(toNpub(user.pubkey))) {
       toast.success('npub copied')
-    } catch {
+    } else {
       toast.error('Could not copy')
     }
   }
 
   async function handleCopyAddress(username: string) {
     const full = `${username}@${domain}`
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(full)
-      } else {
-        // execCommand fallback for insecure contexts (http://localhost in dev).
-        const ta = document.createElement('textarea')
-        ta.value = full
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        document.execCommand('copy')
-        ta.remove()
-      }
-      toast.success(`Copied ${full}`)
-    } catch {
-      toast.error('Could not copy to clipboard')
-    }
+    if (await copyText(full)) toast.success(`Copied ${full}`)
+    else toast.error('Could not copy to clipboard')
   }
 
   async function handleSetPrimary(username: string) {
