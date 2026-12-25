@@ -308,6 +308,57 @@ describe('POST /api/invoices/[id]/claim', () => {
     expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
   })
 
+  it('creates the address with another username when the owner sends one', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(
+      baseInvoice as any
+    )
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
+    vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 1 })
+
+    const req = createNextRequest('/api/invoices/inv-1/claim', {
+      method: 'POST',
+      body: { preimage: PREIMAGE, username: 'hal' }
+    })
+    const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+    expect(res.status).toBe(200)
+    expect(prismaMock.lightningAddress.findUnique).toHaveBeenCalledWith({
+      where: { username: 'hal' }
+    })
+    expect(prismaMock.lightningAddress.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ username: 'hal' })
+    })
+    // The invoice says what it paid for.
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'inv-1', status: 'PENDING' },
+      data: expect.objectContaining({ metadata: { username: 'hal' } })
+    })
+  })
+
+  it.each([
+    ['a username that is not valid', { username: 'No Way' }, {}, 400],
+    ['a wrong preimage', { username: 'hal', preimage: 'bb' }, {}, 400],
+    ['an invoice of someone else', { username: 'hal' }, { userId: 'x' }, 403],
+    ['a claimed invoice', { username: 'hal' }, { status: 'PAID' }, 409]
+  ])('refuses another username with %s', async (_, body, over, status) => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+      ...baseInvoice,
+      ...over
+    } as any)
+
+    const req = createNextRequest('/api/invoices/inv-1/claim', {
+      method: 'POST',
+      body: { preimage: PREIMAGE, ...body }
+    })
+    const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+    expect(res.status).toBe(status)
+    if (status === 409) {
+      expect((await res.json()).error.details).toEqual({ username: 'alice' })
+    }
+    expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
+  })
+
   it('deletes the old lightning address before creating the new one', async () => {
     vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(
       baseInvoice as any

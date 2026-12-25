@@ -72,9 +72,13 @@ export const POST = withErrorHandling(
       throw new AuthorizationError('Not authorized to claim this invoice')
     }
 
+    const metadata = invoice.metadata as InvoiceMetadata | null
+
     // Check status
     if (invoice.status === 'PAID') {
-      throw new ConflictError('Invoice has already been claimed')
+      throw new ConflictError('Invoice has already been claimed', {
+        username: metadata?.username
+      })
     }
     if (invoice.status === 'EXPIRED' || invoice.expiresAt < new Date()) {
       // Opportunistic sweeper: if the row is still PENDING but past its
@@ -127,9 +131,10 @@ export const POST = withErrorHandling(
     let result: Record<string, unknown> = { success: true }
 
     if (createsAddress) {
-      const metadata = invoice.metadata as InvoiceMetadata | null
-      const username = metadata?.username
-      if (!username) {
+      // The payment buys one address. When the username it was minted for was
+      // taken meanwhile, the owner claims it with another one.
+      const username = body.username ?? metadata?.username
+      if (!metadata?.username || !username) {
         throw new ValidationError('Invoice metadata missing username')
       }
 
@@ -204,7 +209,8 @@ export const POST = withErrorHandling(
             data: {
               status: 'PAID',
               preimage: body.preimage,
-              paidAt: new Date()
+              paidAt: new Date(),
+              metadata: { ...metadata, username }
             }
           })
           if (claimed.count === 0) {
