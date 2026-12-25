@@ -15,6 +15,7 @@ vi.mock('@/lib/withdraw-links/source-wallet', () => ({
 }))
 
 import {
+  lookUpWithdrawLink,
   reconcileDueWithdrawLinks,
   reconcilePending,
   reconcileWithdrawLink
@@ -47,6 +48,74 @@ beforeEach(() => {
     driver,
     config: {}
   } as never)
+})
+
+describe('lookUpWithdrawLink', () => {
+  const later = new Date(Date.now() + 60_000)
+
+  it.each([
+    ['another lookup has the turn', { nextReconcileAt: later }],
+    ['there is no payment to ask about', { paymentHash: null }]
+  ])('says it was skipped when %s', async (_case, overrides) => {
+    const store = pendingStore(overrides)
+    expect(await lookUpWithdrawLink(store.row)).toEqual({
+      link: store.row,
+      skipped: true
+    })
+    expect(driver.lookupPayment).not.toHaveBeenCalled()
+  })
+
+  it('says it was skipped when the answer could not be recorded', async () => {
+    const store = pendingStore()
+    driver.lookupPayment.mockResolvedValue({
+      state: 'settled',
+      preimage: inv.preimage
+    })
+    vi.mocked(prismaMock.$transaction).mockRejectedValueOnce(new Error('down'))
+    expect((await lookUpWithdrawLink(store.row)).skipped).toBe(true)
+    expect(store.row.status).toBe('PENDING')
+  })
+
+  it.each([
+    ['gives no verdict', async () => ({ state: 'unknown' })],
+    [
+      'cannot be reached',
+      async () => {
+        throw new Error('relay down')
+      }
+    ]
+  ])('was asked when the wallet %s', async (_case, answer) => {
+    const store = pendingStore({ nextReconcileAt: later })
+    driver.lookupPayment.mockImplementation(answer)
+    expect(
+      await lookUpWithdrawLink(store.row, { evenIfNotDue: true })
+    ).toMatchObject({ skipped: false, link: { status: 'PENDING' } })
+    expect(driver.lookupPayment).toHaveBeenCalledOnce()
+  })
+
+  it('counts as asked a wallet whose connection cannot be used, and releases nothing', async () => {
+    // Everything else a release needs is there: only the answer is missing.
+    const dead = signedInvoice({ ageSeconds: 30 * 3600 })
+    const store = pendingStore({
+      paymentHash: dead.paymentHash,
+      bolt11: dead.bolt11,
+      claimedAt: new Date(Date.now() - 31 * 24 * 3_600_000),
+      lastError: 'WALLET_REPORTS_FAILED'
+    })
+    vi.mocked(loadSourceWallet).mockResolvedValue(null)
+
+    const { link, skipped } = await lookUpWithdrawLink(store.row, {
+      evenIfNotDue: true
+    })
+
+    expect(skipped).toBe(false)
+    expect(link.status).toBe('PENDING')
+    expect(store.row).toMatchObject({
+      status: 'PENDING',
+      paymentHash: dead.paymentHash,
+      lastError: 'WALLET_REPORTS_FAILED'
+    })
+  })
 })
 
 describe('reconcileWithdrawLink', () => {

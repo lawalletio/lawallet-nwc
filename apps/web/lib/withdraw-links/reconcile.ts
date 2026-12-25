@@ -85,12 +85,29 @@ function failureIsFinal(
  */
 export async function reconcileWithdrawLink(
   link: WithdrawLink,
-  {
-    lookupWaitMs = LOOKUP_WAIT_MS,
-    evenIfNotDue = false
-  }: { lookupWaitMs?: number; evenIfNotDue?: boolean } = {}
+  options?: LookupOptions
 ): Promise<WithdrawLink> {
-  if (link.status !== 'PENDING' || !link.paymentHash) return link
+  return (await lookUpWithdrawLink(link, options)).link
+}
+
+interface LookupOptions {
+  lookupWaitMs?: number
+  evenIfNotDue?: boolean
+}
+
+/**
+ * As `reconcileWithdrawLink`, and says whether the lookup was `skipped`: it was
+ * not this call's turn, or its result could not be recorded. A wallet that did
+ * not answer in time was asked. So was, for this purpose, one whose connection
+ * cannot be used: no later call would get an answer either.
+ */
+export async function lookUpWithdrawLink(
+  link: WithdrawLink,
+  { lookupWaitMs = LOOKUP_WAIT_MS, evenIfNotDue = false }: LookupOptions = {}
+): Promise<{ link: WithdrawLink; skipped: boolean }> {
+  const asked = { link, skipped: false }
+  const skipped = { link, skipped: true }
+  if (link.status !== 'PENDING' || !link.paymentHash) return skipped
   const now = new Date()
   // Counted from the end of this lookup's wait, so the next one does not start
   // while this one can still answer.
@@ -115,19 +132,22 @@ export async function reconcileWithdrawLink(
       },
       data: { nextReconcileAt: lookupMark }
     })
-    if (count === 0) return link
+    if (count === 0) return skipped
 
     const source = await loadSourceWallet(link.walletId, {
       requireSend: false
     })
-    if (!source) return link
+    if (!source) return asked
     const found = await waitAtMost(
-      source.driver.lookupPayment(source.config, {
-        paymentHash: link.paymentHash
-      }),
+      source.driver
+        .lookupPayment(source.config, { paymentHash: link.paymentHash })
+        .catch(err => {
+          logger.warn({ err, linkId: link.id }, 'withdraw_link.lookup_failed')
+          return { state: 'unknown' as const }
+        }),
       lookupWaitMs
     )
-    if (found === TIMED_OUT || found.state === 'unknown') return link
+    if (found === TIMED_OUT || found.state === 'unknown') return asked
     if (found.state === 'settled' && found.preimage) {
       await markPaid(link, {
         preimage: found.preimage,
@@ -158,12 +178,13 @@ export async function reconcileWithdrawLink(
         replaces: WALLET_REPORTS_FAILED
       })
     }
-    return (
-      (await prisma.withdrawLink.findUnique({ where: { id: link.id } })) ?? link
-    )
+    const fresh = await prisma.withdrawLink.findUnique({
+      where: { id: link.id }
+    })
+    return { link: fresh ?? link, skipped: false }
   } catch (err) {
     logger.warn({ err, linkId: link.id }, 'withdraw_link.reconcile_failed')
-    return link
+    return skipped
   }
 }
 

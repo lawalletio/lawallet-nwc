@@ -122,15 +122,15 @@ tick. These leave the claim PENDING until the wallet says more, or for good:
 - the wallet was offline from the claim until the invoice expired: the same;
 - the wallet does not know the payment, or never gives a verdict;
 - the wallet no longer works (its connection was revoked, its service is gone).
-  This also blocks deleting it permanently;
+  This also blocks removing it for 30 days (see below);
 - the claim is older than this rule: a failure reported before was not noted,
   so it waits for the wallet to report `failed` again.
 
 It runs lazily from the public preview, the owner list/detail, and repeat
 claims. An atomic `nextReconcileAt` marker throttles it, however many tabs are
 polling: the next lookup is due 15 seconds after this one stops waiting. The
-marker also tells lookups apart, because the one after an uncertain error does
-not wait its turn: only the last to start may note a failure or release. The NWC `payment_sent` webhook settles
+marker also tells lookups apart, because the one after an uncertain error, and the one before a wallet
+is removed, do not wait their turn: only the last to start may note a failure or release. The NWC `payment_sent` webhook settles
 it immediately when the listener sees the payment.
 
 With the NWC listener enabled, a claim nobody opens again is still resolved:
@@ -144,8 +144,11 @@ calls it: a claim is then only resolved when somebody reads it.
 
 The lookup also runs against a wallet that is no longer `ACTIVE` (disabled,
 revoked or archived after the claim); only paying requires an active wallet.
-A wallet with a PENDING claim cannot be permanently deleted, because nothing
-else can say what became of the payment.
+A wallet with a PENDING claim cannot be removed, because nothing else can say
+what became of the payment. Once the claim is 30 days old its owner can confirm
+the removal. The wallet is asked once more first, without waiting for
+`nextReconcileAt` and under the same rules; the confirmation does not count while
+a lookup was skipped, and it does not release the claim.
 
 A claim leaves PENDING on proof of payment, or on a reported failure under the
 two conditions above, and on nothing else. While the wallet cannot be reached, or

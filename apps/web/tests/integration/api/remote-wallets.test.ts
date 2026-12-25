@@ -1421,7 +1421,7 @@ describe('DELETE /api/remote-wallets/[id]', () => {
 
     expect(res.status).toBe(409)
     expect(prismaMock.withdrawLink.findFirst).toHaveBeenCalledWith({
-      where: { walletId: 'w1', status: 'PENDING' },
+      where: expect.objectContaining({ walletId: 'w1', status: 'PENDING' }),
       select: { id: true }
     })
     expect(prismaMock.remoteWallet.delete).not.toHaveBeenCalled()
