@@ -62,6 +62,9 @@ const paid = (userId: string) =>
     userId
   })
 
+/** The pubkey of each account: `user-1` → `1111…`. */
+const pubkeyOf = (userId: string) => userId.slice(-1).repeat(64)
+
 /** The award rows the plugin has stored. */
 const awards = () =>
   store.records({ pluginId: 'badges', kind: 'award' }).map(row => row.data)
@@ -72,6 +75,13 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW })
   store = pluginStore()
   store.setEnabled('badges', true)
+  for (const find of ['findUnique', 'findUniqueOrThrow', 'findFirst'] as const)
+    vi.mocked(prismaMock.user[find]).mockImplementation((async (args: {
+      where: { id: string }
+    }) => ({
+      id: args.where.id,
+      pubkey: pubkeyOf(args.where.id)
+    })) as never)
   vi.mocked(authenticate).mockResolvedValue(SESSION as never)
   vi.mocked(authenticateWithPermission).mockResolvedValue(SESSION as never)
 })
@@ -332,7 +342,7 @@ describe('badges invoice:paid hook', () => {
 
       expect(awards()).toEqual([
         expect.objectContaining({
-          pubkey: expect.stringMatching(/^[0-9a-f]{64}$/)
+          pubkey: pubkeyOf('user-1')
         })
       ])
     }
