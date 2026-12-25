@@ -913,7 +913,7 @@ The `error_description` in the 401 body says why:
 - `Device tokens cannot be used here; connect through OAuth or use a session token`
   — a device token was sent. `/api/mcp` refuses device tokens; connect through
   OAuth or use a session JWT. (A device token can also fail an earlier check
-  with ``Device tokens cannot be verified until `endpoint` is configured`` or
+  with ``Device tokens cannot be verified until `endpoint` or PUBLIC_URL is configured`` or
   `Token is not valid for this instance`; the fix is the same.)
 - `Authorization required` — no token reached the instance. A reverse proxy
   may be dropping the `Authorization` header, or the URL redirects to another

@@ -46,10 +46,6 @@ vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
 
-vi.mock('@/lib/public-url', () => ({
-  resolveApiUrl: vi.fn(async () => 'https://app.example.com')
-}))
-
 import {
   authenticate,
   authenticateWithRole,
@@ -60,7 +56,6 @@ import { validateJwtFromRequest } from '@/lib/jwt'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
-import { resolveApiUrl } from '@/lib/public-url'
 
 const PUBKEY = 'a'.repeat(64)
 const ISSUER = 'b'.repeat(64)
@@ -729,9 +724,8 @@ describe('device-token apiUrl enforcement (B.0)', () => {
   })
 
   it('fails closed when endpoint is unset, ignoring the client Host', async () => {
-    // Regression guard for the Host-header spoofing bypass: with `endpoint`
-    // unset, resolveApiUrl() would return the client Host, making the
-    // apiUrl comparison vacuous. The guard now rejects before consulting it.
+    // The Host-header spoofing bypass itself is covered with real requests in
+    // `apiurl-binding.test.ts`.
     vi.mocked(getConfig).mockReturnValue({
       jwt: { enabled: true, secret: 'a'.repeat(32) }
     } as any)
@@ -754,9 +748,6 @@ describe('device-token apiUrl enforcement (B.0)', () => {
     await expect(authenticate(mockBearerRequest())).rejects.toThrow(
       AuthenticationError
     )
-    // Crucially, resolveApiUrl is never reached, so the spoofed Host never
-    // feeds the comparison.
-    expect(resolveApiUrl).not.toHaveBeenCalled()
   })
 
   it('does not enforce apiUrl on a session JWT (no kind claim)', async () => {
@@ -772,6 +763,5 @@ describe('device-token apiUrl enforcement (B.0)', () => {
     const result = await authenticate(mockBearerRequest())
     expect(result.pubkey).toBe(PUBKEY)
     expect(result.role).toBe(Role.USER)
-    expect(resolveApiUrl).not.toHaveBeenCalled()
   })
 })
