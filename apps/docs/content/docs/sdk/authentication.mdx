@@ -116,6 +116,14 @@ const unsubscribe = wallet.events.subscribe((type, data) => {
 })
 ```
 
+<Callout type="warn" title="Events are a hint, not a guarantee">
+  The instance emits events from an in-process bus. On a host that runs several
+  instances of the web app (Vercel, Netlify), an event emitted by one instance
+  does not reach a client connected to another. Use events to refresh sooner,
+  and still fetch on load, after your own writes, and when the user returns to
+  the page. See [Real-time updates](/docs/architecture#real-time-updates).
+</Callout>
+
 ## The endpoint must be the public URL
 
 Signatures commit to the URL **the server believes it is serving**. Always

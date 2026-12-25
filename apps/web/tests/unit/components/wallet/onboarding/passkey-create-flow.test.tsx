@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { getPublicKey } from 'nostr-tools'
+import { hexToBytes } from 'nostr-tools/utils'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -90,6 +92,9 @@ describe('PasskeyCreateFlow', () => {
       secret: SECRET_HEX
     })
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(await mocks.login.mock.calls[0][0].getPublicKey()).toBe(
+      getPublicKey(hexToBytes(SECRET_HEX))
+    )
   })
 
   it('returns to the card being activated instead of the welcome', async () => {

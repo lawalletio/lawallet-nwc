@@ -29,6 +29,7 @@ describe('CommunityNoteCard', () => {
       'href',
       '/wallet'
     )
-    expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull()
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(screen.queryByRole('button')).toBeNull()
   })
 })

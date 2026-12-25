@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { authenticateSettingsReadRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
 
@@ -15,7 +16,7 @@ const STATUSES = [
 ] as const
 
 export const GET = withErrorHandling(async (request: NextRequest) => {
-  await authenticateSettingsReadRequest(request)
+  await authenticateWithPermission(request, Permission.SETTINGS_READ)
   const url = new URL(request.url)
   const status = url.searchParams.get('status')
   if (status && !STATUSES.includes(status as (typeof STATUSES)[number])) {

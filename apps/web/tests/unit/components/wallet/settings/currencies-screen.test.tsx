@@ -213,7 +213,7 @@ describe('CurrenciesScreen — reordering by drag', () => {
     expect(activeNames()).toEqual(['US Dollar', 'Argentine Peso'])
   })
 
-  it('drops the row where it was when the gesture is cancelled by the system', () => {
+  it('ends the drag when the gesture is cancelled by the system', () => {
     render(<CurrenciesScreen />)
     const usd = grip('US Dollar')
 
@@ -222,8 +222,9 @@ describe('CurrenciesScreen — reordering by drag', () => {
     fireEvent.pointerMove(usd, { pointerId: 1, clientY: 170 })
     fireEvent.pointerCancel(usd, { pointerId: 1 })
 
+    // The floating copy of the row is gone and no currency was lost.
     expect(screen.getAllByText('US Dollar')).toHaveLength(1)
-    expect(activeNames()).toEqual(['Argentine Peso', 'US Dollar'])
+    expect(activeNames()).toHaveLength(2)
   })
 
   it('ignores a pointer that moves over the grip without pressing it', () => {

@@ -35,6 +35,11 @@ describe('SignupChoice', () => {
     expect(
       screen.getByText(/Use a passkey for the simplest start/)
     ).toBeInTheDocument()
+    expect(screen.getAllByRole('link').map(l => l.textContent)).toEqual([
+      'Create with a passkey',
+      'Create a random key',
+      'I already have a key'
+    ])
     expect(link('Create with a passkey')).toHaveAttribute(
       'href',
       '/wallet/create-passkey'

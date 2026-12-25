@@ -24,6 +24,10 @@ describe('LandingHero', () => {
     expect(
       screen.getByRole('heading', { name: 'Your keys. Your sats.' })
     ).toBeInTheDocument()
+    expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual([
+      'Create account',
+      'Log in'
+    ])
     expect(
       screen.getByRole('link', { name: 'Create account' })
     ).toHaveAttribute('href', '/wallet/signup')
@@ -53,8 +57,11 @@ describe('LandingHero', () => {
       community_name: 'Sats Club',
       isotypo_url: 'https://cdn.example/iso.png'
     }
-    render(<LandingHero />)
+    const { container } = render(<LandingHero />)
 
+    expect(
+      container.querySelector('img[src="https://cdn.example/iso.png"]')
+    ).not.toBeNull()
     // The LaWallet wordmark would misname the community: it is not drawn.
     expect(screen.queryByRole('img', { name: 'Sats Club' })).toBeNull()
     expect(screen.getAllByText('Sats Club')).toHaveLength(2)
