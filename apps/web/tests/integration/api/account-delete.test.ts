@@ -151,7 +151,8 @@ describe('DELETE /api/account', () => {
         userId: null,
         username: null,
         remoteWalletId: null,
-        kind: 'SIMPLE'
+        kind: 'SIMPLE',
+        otc: null
       }
     })
     expect(
