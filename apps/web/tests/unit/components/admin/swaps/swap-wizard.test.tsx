@@ -666,7 +666,16 @@ describe('SwapWizard payment', () => {
     await waitFor(() =>
       expect(onDone).toHaveBeenCalledExactlyOnceWith('swap-1')
     )
-    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(NWC, BOLT11)
+    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
+      NWC,
+      BOLT11,
+      undefined,
+      expect.objectContaining({
+        walletId: 'w-main',
+        orderId: 'swap-1',
+        again: []
+      })
+    )
     expect(paid.map(p => p.body)).toEqual([{ preimage: 'pre-1' }])
     expect(orders).toHaveLength(1)
   })
@@ -709,7 +718,9 @@ describe('SwapWizard payment', () => {
 
   it('pays the invoice of the order with the browser extension', async () => {
     respond('get', '/api/remote-wallets', [])
-    const sendPayment = vi.fn(async () => ({ preimage: 'pre-ext' }))
+    // The receipt of an invoice without a readable hash is only checked for shape.
+    const preimage = 'ab'.repeat(32)
+    const sendPayment = vi.fn(async () => ({ preimage }))
     vi.stubGlobal('webln', { enable: async () => {}, sendPayment })
     const paid = respond('post', PAID_PATH, swapDto())
     const { user, onDone } = setup()
@@ -721,7 +732,7 @@ describe('SwapWizard payment', () => {
       expect(onDone).toHaveBeenCalledExactlyOnceWith('swap-1')
     )
     expect(sendPayment).toHaveBeenCalledExactlyOnceWith(BOLT11)
-    expect(paid.map(p => p.body)).toEqual([{ preimage: 'pre-ext' }])
+    expect(paid.map(p => p.body)).toEqual([{ preimage }])
   })
 
   it('shows why the wallet refused and retries the same order, not a new one', async () => {
@@ -748,7 +759,17 @@ describe('SwapWizard payment', () => {
       expect(onDone).toHaveBeenCalledExactlyOnceWith('swap-1')
     )
     expect(orders).toHaveLength(1)
-    expect(mocks.payInvoice).toHaveBeenNthCalledWith(2, NWC, BOLT11)
+    expect(mocks.payInvoice).toHaveBeenNthCalledWith(
+      2,
+      NWC,
+      BOLT11,
+      undefined,
+      expect.objectContaining({
+        walletId: 'w-main',
+        orderId: 'swap-1',
+        again: []
+      })
+    )
   })
 
   it('lets the user check the order instead of retrying after a failure', async () => {
