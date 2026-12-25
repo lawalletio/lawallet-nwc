@@ -97,12 +97,13 @@ describe('ConflictList', () => {
   it('reports which conflict was resolved and how', async () => {
     const { onResolutionChange } = mount()
 
-    await userEvent.click(
-      screen.getAllByRole('radio', { name: /^Overwrite/ })[0]
-    )
+    // The second conflict, against its suggestion.
+    await userEvent.click(screen.getAllByRole('radio', { name: /^Skip/ })[1])
 
-    expect(onResolutionChange).toHaveBeenCalledTimes(1)
-    expect(onResolutionChange).toHaveBeenCalledWith('users:u1', 'overwrite')
+    expect(onResolutionChange).toHaveBeenCalledExactlyOnceWith(
+      'users:u2',
+      'skip'
+    )
   })
 
   it('shows the current default strategy and asks to apply it to every conflict', async () => {

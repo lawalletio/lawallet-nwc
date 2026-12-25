@@ -523,6 +523,28 @@ describe('WithdrawScreen · waiting for the sats', () => {
     })
   })
 
+  it('does not show the next voucher as claimed when the previous one settles late', async () => {
+    let settle!: (status: { settled: boolean }) => void
+    mocks.lookupInvoice.mockReturnValue(
+      new Promise(resolve => (settle = resolve))
+    )
+    const first = open()
+    fireEvent.click(withdrawButton())
+    await waitFor(() => expect(mocks.lookupInvoice).toHaveBeenCalled())
+    first.unmount()
+
+    open({ k1: 'k1-next', minWithdrawableSats: 500, maxWithdrawableSats: 500 })
+    await act(async () => {
+      settle({ settled: true })
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+
+    expect(
+      screen.getByRole('button', { name: 'Withdraw 500 sats' })
+    ).toBeEnabled()
+    expect(mocks.submitLnurlWithdraw).toHaveBeenCalledTimes(1)
+  })
+
   it('stays quiet when the user left before the claim failed', async () => {
     useClock()
     let fail: (reason: Error) => void = () => undefined
