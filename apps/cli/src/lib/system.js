@@ -150,8 +150,14 @@ export async function ensureWorkspaceInstalled(repoRoot) {
   })
 }
 
-export async function cloneRepository(repoSource, targetDir) {
-  await runCommand('git', ['clone', repoSource, targetDir])
+/** `ref` is a tag or branch; without one the default branch is cloned. */
+export async function cloneRepository(repoSource, targetDir, ref) {
+  await runCommand('git', [
+    'clone',
+    ...(ref ? ['--depth', '1', '--branch', ref] : []),
+    repoSource,
+    targetDir
+  ])
 }
 
 export function detectRequestedMode(requestedMode, dockerEnvironment) {

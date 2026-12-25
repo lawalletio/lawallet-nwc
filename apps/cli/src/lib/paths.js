@@ -36,7 +36,10 @@ export async function ensureCloneTargetAvailable(targetDir) {
 
   if (entries.length > 0) {
     throw new Error(
-      `The target directory already exists and is not empty: ${targetDir}`
+      `The target directory already exists and is not empty: ${targetDir}
+If it is a LaWallet install, run "lawallet service start --cwd ${targetDir}".
+Do not delete it: its .env files and .lawallet hold the only copy of the
+database password and the vault keys.`
     )
   }
 }

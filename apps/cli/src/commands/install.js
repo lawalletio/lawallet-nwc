@@ -14,6 +14,7 @@ import {
   DEFAULT_OPENAPI_PORT,
   DEFAULT_REPO_URL,
   DEFAULT_WEB_PORT,
+  CLI_VERSION,
   createComposeProjectName,
   createDatabaseName,
   createDatabasePassword,
@@ -22,7 +23,6 @@ import {
   createJwtSecret
 } from '../lib/shared.js'
 import {
-  commandExists,
   findAvailablePort,
   isPortAvailable,
   runCommand
@@ -43,12 +43,16 @@ import {
   ensureWorkspaceInstalled
 } from '../lib/system.js'
 import {
+  assertImagePublished,
+  assertNoDatabaseVolume,
   detectDockerEnvironment,
   printDockerStatus,
   startDockerStack
 } from '../lib/docker.js'
 import {
-  ensureNativePostgresReady,
+  assertNoNativeDatabase,
+  createNativeDatabase,
+  prepareNativePostgres,
   printStatusSummary,
   startNativeRuntime
 } from '../lib/native-service.js'
@@ -137,6 +141,7 @@ function parseInstallArguments(args) {
       dir: { type: 'string', short: 'd' },
       mode: { type: 'string' },
       repo: { type: 'string' },
+      ref: { type: 'string' },
       yes: { type: 'boolean', short: 'y' },
       'app-port': { type: 'string' },
       'docs-port': { type: 'string' },
@@ -168,6 +173,9 @@ function parseInstallArguments(args) {
     dir: values.dir || positionals[0],
     mode,
     repo: values.repo || process.env.LAWALLET_REPO_URL || DEFAULT_REPO_URL,
+    // The release this CLI was cut from, never whatever `main` holds today.
+    // An empty LAWALLET_REPO_REF clones the default branch (CLI development).
+    ref: values.ref ?? process.env.LAWALLET_REPO_REF ?? `v${CLI_VERSION}`,
     yes: values.yes ?? false,
     appPort: values['app-port']
       ? parsePort(values['app-port'], 'The app port')
@@ -191,9 +199,12 @@ function printInstallHelp() {
   console.log(`lawallet install
 
 Usage:
-  lawallet install [--dir <path>] [--mode auto|docker|native] [--repo <url>] [--yes]
+  lawallet install [--dir <path>] [--mode auto|docker|native] [--repo <url>] [--ref <tag|branch>] [--yes]
     [--app-port <port>] [--docs-port <port>] [--openapi-port <port>] [--postgres-port <port>]
     [--public-url <url>]
+
+Installs release v${CLI_VERSION}. Docker mode runs the published images (web and
+PostgreSQL); native mode also builds and runs the docs and OpenAPI servers.
 
 --public-url is the address people will open this instance at. Nostr sign-in is
 only accepted there until an admin sets the endpoint setting. It defaults to
@@ -250,14 +261,6 @@ export async function runInstallCommand(args) {
 
   await ensureGitInstalled({ packageManager, autoApprove: options.yes })
   await ensureCloneTargetAvailable(target.targetDir)
-  await mkdir(target.baseDir, { recursive: true })
-  await cloneRepository(options.repo, target.targetDir)
-
-  await ensurePnpmInstalled()
-
-  if (installMode === 'native') {
-    await ensureWorkspaceInstalled(target.targetDir)
-  }
 
   if (installMode === 'native' && options.mode === 'auto' && !options.yes) {
     const confirmed = await promptConfirm({
@@ -271,7 +274,31 @@ export async function runInstallCommand(args) {
     }
   }
 
+  // The names come from the path, the password and keys are new each time. So a
+  // database that survived an earlier install here must stop this one before
+  // anything is cloned or generated.
   const instanceId = createInstanceId(target.targetDir)
+  const composeProjectName = createComposeProjectName(instanceId)
+
+  if (installMode === 'docker') {
+    await assertImagePublished(CLI_VERSION)
+    await assertNoDatabaseVolume(composeProjectName, target.targetDir)
+  } else {
+    await prepareNativePostgres({ packageManager, autoApprove: options.yes })
+    await assertNoNativeDatabase(
+      createDatabaseName(instanceId),
+      target.targetDir
+    )
+  }
+
+  await mkdir(target.baseDir, { recursive: true })
+  await cloneRepository(options.repo, target.targetDir, options.ref)
+
+  if (installMode === 'native') {
+    await ensurePnpmInstalled()
+    await ensureWorkspaceInstalled(target.targetDir)
+  }
+
   const reservedPorts = new Set([appPort])
   const docsPort =
     options.docsPort ||
@@ -310,8 +337,9 @@ export async function runInstallCommand(args) {
     jwtSecret: createJwtSecret(),
     keyVaultSecret: createJwtSecret(),
     nwcVaultSecret: createJwtSecret(),
+    imageTag: CLI_VERSION,
     publicUrl,
-    composeProjectName: createComposeProjectName(instanceId)
+    composeProjectName
   })
 
   await writeInstallState(target.targetDir, state)
@@ -321,11 +349,7 @@ export async function runInstallCommand(args) {
     await writeRootEnvFile(target.targetDir, state)
     await startDockerStack(state, dockerEnvironment)
   } else {
-    await ensureNativePostgresReady({
-      state,
-      packageManager,
-      autoApprove: options.yes
-    })
+    await createNativeDatabase(state)
 
     await runCommand('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
       cwd: getWebDir(target.targetDir)
@@ -341,9 +365,7 @@ export async function runInstallCommand(args) {
     await printStatusSummary(state)
   }
 
-  if (commandExists('pnpm')) {
-    console.log(`\nNext steps:
+  console.log(`\nNext steps:
   cd ${target.targetDir}
-  cd apps/web && pnpm service status`)
-  }
+  lawallet service status`)
 }
