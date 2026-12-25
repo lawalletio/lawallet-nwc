@@ -97,6 +97,8 @@ function sameAmountMsats(stored: bigint | number, expected: number): boolean {
  * The wallet has to be ACTIVE at this point too: the caller read it earlier.
  * `FOR SHARE` makes the claim and the removal of that wallet wait for each
  * other, so a removal sees this attempt or the claim sees the wallet gone.
+ * It comes before the card's lock because a removal takes them in that order
+ * too; the other way round the two can deadlock.
  *
  * If the insert loses a concurrent race, the follow-up read attaches an exact
  * retry to the winning attempt and classifies every other collision without
@@ -126,8 +128,8 @@ export async function claimCardPaymentAttempt(
         AND n."cid" = ${input.ntag424Cid}
         AND n."ctr" < CAST(${input.counter} AS INTEGER)
         AND w."status" = 'ACTIVE'::"RemoteWalletStatus"
-      FOR UPDATE OF c, n
       FOR SHARE OF w
+      FOR UPDATE OF c, n
     ), inserted AS (
       INSERT INTO "CardPaymentAttempt" (
         "id",
