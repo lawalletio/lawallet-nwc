@@ -133,6 +133,12 @@ describe('/admin/card-designs/[id]', () => {
         await screen.findByText('database unavailable')
       ).toBeInTheDocument()
       expect(screen.queryByText('Design not found')).toBeNull()
+
+      respond('get', DESIGNS, [design()])
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByRole('heading', { name: 'Halving edition' })
+      ).toBeInTheDocument()
     })
 
     it('shows the design with its id and whether it is archived', async () => {

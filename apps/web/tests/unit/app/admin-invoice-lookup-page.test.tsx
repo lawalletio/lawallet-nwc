@@ -421,6 +421,19 @@ describe('/admin/tools/invoice-lookup', () => {
         user: { id: 'u-3', pubkey: SWAPPER, role: 'USER', primaryAddress: null }
       }
       const reader = { ...swap.user, pubkey: SESSION_PUBKEY }
+      const payment = {
+        id: 'cp-1',
+        walletId: 'w-9',
+        amountMsats: '1000000',
+        status: 'SUCCEEDED',
+        transport: 'DIRECT',
+        preimage: null,
+        feesPaidMsats: null,
+        errorCode: null,
+        createdAt: '2026-10-01T10:00:00.000Z',
+        resolvedAt: null,
+        card: { id: 'card-7', title: null, username: null, user: swap.user }
+      }
       respond(
         'get',
         LOOKUP,
@@ -428,7 +441,7 @@ describe('/admin/tools/invoice-lookup', () => {
           isLocal: true,
           local: {
             invoice: received(),
-            cardPayments: [],
+            cardPayments: [payment],
             swaps: [
               swap,
               { ...swap, id: 'swap-4', destination: 'mine.mp', user: reader }
@@ -448,7 +461,11 @@ describe('/admin/tools/invoice-lookup', () => {
         'href',
         '/admin/swaps/swap-4'
       )
-      expect(screen.queryByText('Paid from here')).toBeNull()
+      // Whoever reads cards can open the card, but not the wallet that paid.
+      const paid = section('Paid from here')
+      expect(paid.getByRole('link', { name: /card-7/ })).toBeInTheDocument()
+      expect(paid.getByText('w-9').closest('a')).toBeNull()
+      expect(paid.queryByText(/→/)).toBeNull()
     })
 
     it('shows the public node behind an external invoice', async () => {

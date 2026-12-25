@@ -141,9 +141,10 @@ describe('/admin/tools/polls', () => {
       respondError('get', POLLS, 500, 'database unavailable')
       render(<PollsPage />)
 
-      expect(
-        await screen.findByRole('button', { name: /retry|try again/i })
-      ).toBeInTheDocument()
+      const retry = await screen.findByRole('button', { name: 'Retry' })
+      respond('get', POLLS, [poll()])
+      await userEvent.click(retry)
+      expect(await screen.findByText('What next?')).toBeInTheDocument()
     })
 
     it('invites the admin to create the first poll when there are none', async () => {
