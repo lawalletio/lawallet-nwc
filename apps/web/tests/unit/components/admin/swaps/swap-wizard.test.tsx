@@ -301,19 +301,24 @@ describe('SwapWizard amount and quote', () => {
     expect(button('Review')).toBeDisabled()
   })
 
-  it('drops the letters and symbols typed with the amount', async () => {
+  it('keeps letters typed with the amount in sight and does not go on with it', async () => {
+    respond('get', QUOTE_PATH, QUOTES)
     const { user } = setup()
     await reachAmount(user)
+    await typeAmount(user, '10000')
+    await provider(/Wapu/)
 
-    await user.type(screen.getByLabelText('Amount in ARS'), '$ 1a0x')
+    await user.type(screen.getByLabelText('Amount in ARS'), 'x')
 
-    expect(screen.getByLabelText('Amount in ARS')).toHaveValue('10')
+    const field = screen.getByLabelText('Amount in ARS')
+    expect(field).toHaveValue('10000x')
+    expect(field).toBeInvalid()
+    expect(button('Review')).toBeDisabled()
   })
 
   // Pesos are written with a dot for thousands and a comma for decimals, as on
-  // the chips of this very screen; the field reads the dot as decimals and
-  // drops the comma.
-  it.fails.each([
+  // the chips of this very screen.
+  it.each([
     ['20.000', 20000],
     ['10000,50', 10000.5]
   ])('quotes %s pesos as the person wrote it', async (typed, amountArs) => {
