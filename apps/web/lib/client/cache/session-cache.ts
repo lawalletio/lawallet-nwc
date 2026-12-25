@@ -9,6 +9,7 @@ import { clearContactsCache } from '@/lib/client/contacts-store'
 import { clearSwapRecipients } from '@/lib/client/swap-recipients-store'
 import { clearCurrencyPreferences } from '@/lib/client/currencies-store'
 import { clearNostrProfileCache } from '@/lib/client/cache/nostr-profile-cache'
+import { dismissActivationBonus } from '@/lib/client/activation-bonus-notice'
 import { clearAllAvatars } from '@/lib/client/cache/avatar-cache'
 import { clearPaymentDestinations } from '@/lib/client/payment-destinations'
 import { clearActivityDetailStore } from '@/lib/client/activity-detail-store'
@@ -107,6 +108,7 @@ export function clearSessionCaches(
   clearAllAvatars()
   if (!options.keepPaymentDestinations) clearPaymentDestinations()
   clearActivityDetailStore()
+  dismissActivationBonus()
   resetAllFlows()
   removeSessionStorageData(options.keepPaymentDestinations)
   notifyServiceWorker()
