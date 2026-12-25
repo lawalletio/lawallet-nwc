@@ -269,7 +269,12 @@ export async function putReceiveAction(
         !!existingAction.leaseExpiresAt &&
         existingAction.leaseExpiresAt > new Date()
       const open = await tx.remoteWalletForwardLeg.findMany({
-        where: { receipt: { actionId }, status: { notIn: FINISHED } }
+        where: {
+          receipt: { actionId },
+          // A carried reserve is not re-pointed.
+          residual: false,
+          status: { notIn: FINISHED }
+        }
       })
       // Only what may have paid for a leg that would be replaced: an attempt
       // whose legs are all over is still followed, and holds nothing back.
@@ -327,23 +332,13 @@ export async function putReceiveAction(
         (sum, leg) => sum + (leg.forwardedAmountMsats ?? BigInt(0)),
         BigInt(0)
       )
+      // Residual legs carry the unused routing reserve of a leg that already
+      // counts in full here. They stay live across config edits so the
+      // reconciler can pay them; only non-residual open legs are superseded.
       const fulfilled = succeededLegs.reduce(
-        (sum, leg) => sum + leg.requestedAmountMsats,
+        (sum, leg) => (leg.residual ? sum : sum + leg.requestedAmountMsats),
         BigInt(0)
       )
-      // Residual legs carry unused routing reserve still owed to a
-      // destination. They stay live across config edits so the reconciler
-      // can pay them; only non-residual open legs are superseded.
-      const residualHeld = receipt.legs.reduce((sum, leg) => {
-        if (
-          !leg.residual ||
-          leg.status === 'SUCCEEDED' ||
-          leg.status === 'SUPERSEDED'
-        ) {
-          return sum
-        }
-        return sum + leg.requestedAmountMsats
-      }, BigInt(0))
       if (receipt.grossAmountMsats === BigInt(0)) {
         await tx.remoteWalletForwardLeg.updateMany({
           where: {
@@ -372,8 +367,7 @@ export async function putReceiveAction(
         feeBps,
         baseFeeMsats
       )
-      const committed = fulfilled + residualHeld
-      if (amounts.targetAmountMsats < committed) {
+      if (amounts.targetAmountMsats < fulfilled) {
         throw new ConflictError(
           'The new fee would make an existing receipt owe less than its completed legs'
         )
@@ -388,8 +382,7 @@ export async function putReceiveAction(
       })
       // A destination shortfall (up to 10 sats) is retained and audited; it
       // has already fulfilled that leg and must not be redistributed.
-      // Residual requestedAmountMsats stays parked on those legs.
-      const remaining = amounts.targetAmountMsats - committed
+      const remaining = amounts.targetAmountMsats - fulfilled
       const nextPosition =
         receipt.legs.reduce((max, leg) => Math.max(max, leg.position), -1) + 1
       const allocations = allocateForwardingAmounts(
@@ -422,21 +415,16 @@ export async function putReceiveAction(
             BigInt(0)
           ),
           status:
-            remaining === BigInt(0) && residualHeld === BigInt(0)
+            remaining === BigInt(0)
               ? 'COMPLETED'
-              : remaining === BigInt(0)
+              : paid > BigInt(0)
                 ? 'PARTIAL'
-                : paid > BigInt(0)
-                  ? 'PARTIAL'
-                  : 'RECEIVED',
+                : 'RECEIVED',
           lastError: null,
           nextRetryAt: new Date(),
           leaseOwner: null,
           leaseExpiresAt: null,
-          completedAt:
-            remaining === BigInt(0) && residualHeld === BigInt(0)
-              ? new Date()
-              : null
+          completedAt: remaining === BigInt(0) ? new Date() : null
         }
       })
     }

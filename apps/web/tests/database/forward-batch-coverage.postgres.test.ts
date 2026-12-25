@@ -848,6 +848,93 @@ describe.skipIf(!runDatabaseTests)(
       )
     })
 
+    it('takes a reserve along again when its payment never went out', async () => {
+      const wallet = await openWallet()
+      const a = await wallet.receive()
+      next('failed', 'unknown', 'unknown')
+      says = () => 'failed'
+      await wallet.pass(a)
+      await wallet.expireInvoices()
+      const b = await wallet.receive()
+      await wallet.pass(a)
+      await wallet.settle(hashes()[0])
+      await wallet.expireInvoices()
+      await wallet.pass(b)
+      await wallet.settle(hashes()[1])
+      // The last payment covers a leg that is complete, and a reserve.
+      const reserve = `${(await wallet.receipt(a)).leg.id}-reserve`
+      expect([...payments.values()][2].legs).toContain(reserve)
+      for (const id of [a, b]) {
+        expect(await wallet.receipt(id)).toMatchObject({ status: 'COMPLETED' })
+      }
+
+      await wallet.expireInvoices()
+      says = () => 'not_found'
+      await wallet.passAll()
+      await wallet.pass(await wallet.receive())
+      expect(payments.size).toBe(4)
+      expect([...payments.values()][3]).toMatchObject({
+        settled: true,
+        legs: expect.arrayContaining([reserve])
+      })
+    })
+
+    it('asks for a new invoice when the amount is the same for other legs', async () => {
+      const wallet = await openWallet()
+      const a = await wallet.receive()
+      const b = await wallet.receive()
+      next('not_started')
+      await wallet.pass(a)
+      await prisma.remoteWalletForwardLeg.updateMany({
+        where: { receiptId: b },
+        data: { status: 'SUCCEEDED' }
+      })
+      const c = await wallet.receive()
+      await wallet.pass(a)
+      const [first, second] = await wallet.attempts()
+      expect(second.amountMsats).toBe(first.amountMsats)
+      expect(second.paymentHash).not.toBe(first.paymentHash)
+      expect(await wallet.receipt(c)).toMatchObject({ status: 'COMPLETED' })
+    })
+
+    it('counts a paid reserve once when the owner changes the destination', async () => {
+      const wallet = await openWallet()
+      const id = await wallet.receive()
+      const { leg } = await wallet.receipt(id)
+      const paid = {
+        receiptId: id,
+        destination: leg.destination,
+        allocationBps: 6_000,
+        status: 'SUCCEEDED' as const
+      }
+      await prisma.remoteWalletForwardLeg.update({
+        where: { id: leg.id },
+        data: { allocationBps: 4_000, requestedAmountMsats: BigInt(40_000) }
+      })
+      await prisma.remoteWalletForwardLeg.createMany({
+        data: [
+          {
+            ...paid,
+            position: 1,
+            requestedAmountMsats: BigInt(60_000),
+            forwardedAmountMsats: BigInt(55_000)
+          },
+          {
+            ...paid,
+            position: 2,
+            residual: true,
+            requestedAmountMsats: BigInt(5_000),
+            forwardedAmountMsats: BigInt(5_000)
+          }
+        ]
+      })
+      await wallet.sendTo('carol')
+      expect((await wallet.receipt(id)).leg).toMatchObject({
+        destination: 'carol@destination.example',
+        requestedAmountMsats: BigInt(40_000)
+      })
+    })
+
     it('credits a stored settlement to a leg that left the batch', async () => {
       const wallet = await openWallet()
       const a = await wallet.receive()
@@ -1114,6 +1201,14 @@ describe.skipIf(!runDatabaseTests)(
                 leg.unusedRoutingReserveMsats -
                 leg.routingFeeOverageMsats
             ).toBe(leg.routingReserveMsats)
+            // What the fees did not use goes out with the next payment.
+            if (!leg.residual && leg.unusedRoutingReserveMsats > BigInt(0)) {
+              expect(
+                legs.find(row => row.id === `${leg.id}-reserve`)
+              ).toMatchObject({
+                requestedAmountMsats: leg.unusedRoutingReserveMsats
+              })
+            }
           }
           // It is complete, or its owner can see why it is not.
           const elsewhere = replaced.some(leg => paidFor(leg.id) > 0)
@@ -1130,6 +1225,12 @@ describe.skipIf(!runDatabaseTests)(
         const legs = receipts.flatMap(receipt => receipt.legs)
         const forwarded = sum(legs.map(leg => leg.forwardedAmountMsats))
         const sent = sum(settled.map(row => row.amountMsats))
+        // Nobody waits for a reserve that the next payment cannot take along.
+        expect(
+          legs.filter(
+            leg => leg.residual && ['PENDING', 'UNKNOWN'].includes(leg.status)
+          )
+        ).toEqual([])
         const credited = new Set(
           legs.filter(leg => leg.status === 'SUCCEEDED').map(leg => leg.id)
         )

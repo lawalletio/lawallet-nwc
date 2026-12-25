@@ -213,16 +213,20 @@ async function watchFinished(walletIds: string[] | undefined): Promise<void> {
       data: { updatedAt: new Date() }
     })
     if (claimed.count === 0) continue
-    const waiting = await prisma.remoteWalletForwardLeg.count({
+    const open = await prisma.remoteWalletForwardLeg.findMany({
       where: {
         id: { in: attempt.coveredLegIds },
         status: { notIn: FINISHED }
       }
     })
-    // The pass over that leg asks.
-    if (waiting > 0) continue
-    if ((await resolveUnknownAttempt(leg.receipt, attempt)) === 'SUCCEEDED') {
+    // The pass over that leg asks. There is none over a carried reserve.
+    if (open.some(member => !member.residual)) continue
+    const outcome = await resolveUnknownAttempt(leg.receipt, attempt)
+    if (outcome === 'SUCCEEDED') {
       await completeBatch(await reloadAttempt(attempt.id), null)
+    } else if (outcome === 'RETRY') {
+      // The next batch takes the reserve along.
+      await setLegState(open, 'REJECTED', attempt.errorMessage)
     }
   }
 }
@@ -374,7 +378,15 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   receipt = materialized
 
   for (const leg of receipt.legs.sort((a, b) => a.position - b.position)) {
-    if (leg.status === 'SUCCEEDED' || leg.status === 'SUPERSEDED') continue
+    // A residual leg goes out with the next batch to its destination, never as
+    // a payment of its own that nobody would follow once its receipt is over.
+    if (
+      leg.residual ||
+      leg.status === 'SUCCEEDED' ||
+      leg.status === 'SUPERSEDED'
+    ) {
+      continue
+    }
     const stillActive = await prisma.remoteWalletReceiveAction.findFirst({
       where: { id: receipt.actionId, enabled: true },
       select: { id: true }
@@ -1520,59 +1532,69 @@ async function completeBatch(
   )
   const feeShares = largestRemainderShares(routingFee, weights)
   const completedAt = new Date()
-  const residuals: Array<{
-    receiptId: string
-    destination: string
-    amountMsats: bigint
-  }> = []
-  const changed = await prisma.$transaction(
-    async tx => {
-      // Not while the owner is re-pointing these legs.
-      await tx.$executeRaw`
-        SELECT pg_advisory_xact_lock(hashtextextended("walletId", 0))
-          FROM "RemoteWalletForwardReceipt"
-         WHERE "id" = ${covered[0].receiptId}
-      `
-      const finished: RemoteWalletForwardLeg[] = []
-      for (const [index, member] of covered.entries()) {
-        const reserve = reserveShares[index]
-        const fee = feeShares[index]
-        const forwarded = forwardedShares[index]
-        const planned = member.requestedAmountMsats - reserve
-        const unused = reserve > fee ? reserve - fee : BigInt(0)
-        const completed = await tx.remoteWalletForwardLeg.updateMany({
-          where: { id: member.id, status: { notIn: FINISHED } },
-          data: {
-            status: 'SUCCEEDED',
-            forwardedAmountMsats: forwarded,
-            routingFeeMsats: fee,
-            routingReserveMsats: reserve,
-            unusedRoutingReserveMsats: unused,
-            routingFeeOverageMsats: fee > reserve ? fee - reserve : BigInt(0),
-            destinationShortfallMsats: planned - forwarded,
-            lastError: null,
-            completedAt
+  const settle = (carryReserve: boolean) =>
+    prisma.$transaction(
+      async tx => {
+        // Not while the owner is re-pointing these legs.
+        await tx.$executeRaw`
+          SELECT pg_advisory_xact_lock(hashtextextended("walletId", 0))
+            FROM "RemoteWalletForwardReceipt"
+           WHERE "id" = ${covered[0].receiptId}
+        `
+        const finished: RemoteWalletForwardLeg[] = []
+        const unused: { leg: RemoteWalletForwardLeg; unusedMsats: bigint }[] =
+          []
+        for (const [index, leg] of covered.entries()) {
+          const reserve = reserveShares[index]
+          const fee = feeShares[index]
+          const forwarded = forwardedShares[index]
+          const planned = leg.requestedAmountMsats - reserve
+          const unusedMsats = reserve > fee ? reserve - fee : BigInt(0)
+          const completed = await tx.remoteWalletForwardLeg.updateMany({
+            where: { id: leg.id, status: { notIn: FINISHED } },
+            data: {
+              status: 'SUCCEEDED',
+              // The rounding can leave a leg of a few msats with nothing.
+              forwardedAmountMsats: forwarded > BigInt(0) ? forwarded : null,
+              routingFeeMsats: fee,
+              routingReserveMsats: reserve,
+              unusedRoutingReserveMsats: unusedMsats,
+              routingFeeOverageMsats: fee > reserve ? fee - reserve : BigInt(0),
+              destinationShortfallMsats: planned - forwarded,
+              lastError: null,
+              completedAt
+            }
+          })
+          if (completed.count === 0) {
+            finished.push(leg)
+          } else if (!leg.residual && unusedMsats > BigInt(0)) {
+            unused.push({ leg, unusedMsats })
           }
-        })
-        if (completed.count === 0) {
-          finished.push(member)
-        } else if (unused > BigInt(0) && !member.residual) {
-          residuals.push({
-            receiptId: member.receiptId,
-            destination: member.destination,
-            amountMsats: unused
+        }
+        if (carryReserve && unused.length > 0) {
+          await tx.remoteWalletForwardLeg.createMany({
+            data: await residualLegs(tx, unused)
           })
         }
-      }
-      return (
-        (await markAlsoPaid(tx, attempt.id, finished)) ||
-        finished.length < covered.length
-      )
-    },
-    { timeout: 30_000 }
-  )
+        return (
+          (await markAlsoPaid(tx, attempt.id, finished)) ||
+          finished.length < covered.length
+        )
+      },
+      { timeout: 30_000 }
+    )
+  let changed: boolean
+  try {
+    changed = await settle(true)
+  } catch (error) {
+    // Losing the carry must never undo a settled forwarding batch.
+    logger.warn(
+      { ...log, err: error },
+      'remote_wallet_forwarding.residual_carry_failed'
+    )
+    changed = await settle(false)
+  }
   if (!changed) return
-  await carryUnusedReserve(attempt.legId, residuals)
   await refreshReceipts(covered, currentReceiptId)
 }
 
@@ -1640,79 +1662,36 @@ async function markAlsoPaid(
 /**
  * An unused routing reserve is money the destination is still owed. Park it on
  * a residual leg so the next batch to the same destination picks it up instead
- * of leaving it stranded in the source wallet.
+ * of leaving it stranded in the source wallet. Each leg leaves its own, on its
+ * own receipt, which can then never forward more than its target.
  */
-async function carryUnusedReserve(
-  anchorId: string,
-  residuals: Array<{
-    receiptId: string
-    destination: string
-    amountMsats: bigint
-  }>
-): Promise<void> {
-  if (residuals.length === 0) return
-  const byDestination = new Map<string, { receiptId: string; total: bigint }>()
-  for (const residual of residuals) {
-    const current = byDestination.get(residual.destination)
-    byDestination.set(residual.destination, {
-      receiptId: current?.receiptId ?? residual.receiptId,
-      total: (current?.total ?? BigInt(0)) + residual.amountMsats
-    })
+async function residualLegs(
+  tx: Prisma.TransactionClient,
+  unused: { leg: RemoteWalletForwardLeg; unusedMsats: bigint }[]
+): Promise<Prisma.RemoteWalletForwardLegCreateManyInput[]> {
+  const siblings = await tx.remoteWalletForwardLeg.findMany({
+    where: { receiptId: { in: unused.map(({ leg }) => leg.receiptId) } },
+    select: { receiptId: true, position: true }
+  })
+  const last = new Map<string, number>()
+  for (const { receiptId, position } of siblings) {
+    last.set(receiptId, Math.max(last.get(receiptId) ?? 0, position))
   }
-  for (const [destination, { receiptId, total }] of byDestination) {
-    try {
-      await prisma.$transaction(async tx => {
-        const receipt = await tx.remoteWalletForwardReceipt.findUnique({
-          where: { id: receiptId },
-          select: { actionId: true }
-        })
-        if (!receipt) return
-        // One open residual leg per destination keeps the carry bounded no
-        // matter how many forwards run.
-        const open = await tx.remoteWalletForwardLeg.findFirst({
-          where: {
-            destination,
-            residual: true,
-            status: 'READY',
-            receipt: { actionId: receipt.actionId }
-          },
-          orderBy: { createdAt: 'asc' }
-        })
-        if (open) {
-          await tx.remoteWalletForwardLeg.update({
-            where: { id: open.id },
-            data: {
-              requestedAmountMsats: open.requestedAmountMsats + total,
-              nextRetryAt: new Date()
-            }
-          })
-          return
-        }
-        const last = await tx.remoteWalletForwardLeg.findFirst({
-          where: { receiptId },
-          orderBy: { position: 'desc' },
-          select: { position: true }
-        })
-        await tx.remoteWalletForwardLeg.create({
-          data: {
-            receiptId,
-            position: (last?.position ?? -1) + 1,
-            destination,
-            allocationBps: 0,
-            requestedAmountMsats: total,
-            residual: true,
-            lastError: FORWARDING_AMOUNT_TOO_SMALL_ERROR
-          }
-        })
-      })
-    } catch (error) {
-      // Losing the carry must never undo a settled forwarding batch.
-      logger.warn(
-        { err: error, batchAnchorId: anchorId, destination },
-        'remote_wallet_forwarding.residual_carry_failed'
-      )
+  return unused.map(({ leg, unusedMsats }) => {
+    const position = (last.get(leg.receiptId) ?? 0) + 1
+    last.set(leg.receiptId, position)
+    return {
+      // One per leg, whoever settles it.
+      id: `${leg.id}-reserve`,
+      receiptId: leg.receiptId,
+      position,
+      destination: leg.destination,
+      allocationBps: leg.allocationBps,
+      requestedAmountMsats: unusedMsats,
+      residual: true,
+      lastError: FORWARDING_AMOUNT_TOO_SMALL_ERROR
     }
-  }
+  })
 }
 
 async function finalizeReceipt(
@@ -1794,7 +1773,12 @@ async function finalizeReceipt(
       shortfallMsats: shortfall,
       lastError,
       nextRetryAt: new Date(Date.now() + RETRY_MS),
-      completedAt: complete ? new Date() : null,
+      // Not now: a residual leg paid later refreshes a completed receipt.
+      completedAt: complete
+        ? new Date(
+            Math.max(...settlementLegs.map(leg => Number(leg.completedAt)))
+          )
+        : null,
       leaseOwner: null,
       leaseExpiresAt: null
     }
