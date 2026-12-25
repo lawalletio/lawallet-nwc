@@ -314,14 +314,18 @@ export async function applyBackup(
   }
 
   // Sats a payer already sent sit in the wallet the live proxy configuration
-  // names until they are forwarded. The settings route refuses to change that
-  // wallet meanwhile; a restore must not be the way around it.
+  // names until they are forwarded, and an invoice being issued right now names
+  // that wallet too. The settings route refuses to change it meanwhile; a
+  // restore must not be the way around it.
   const unsettled =
     tablesInScope.includes('proxyServiceConfig') ||
     (resolution.mode === 'replace' && tablesInScope.includes('invoices'))
-      ? await prisma.proxyPayment.count({
+      ? (await prisma.proxyPayment.count({
           where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
-        })
+        })) +
+        (await prisma.proxyInvoiceIntent.count({
+          where: { expiresAt: { gt: new Date() } }
+        }))
       : 0
 
   if (resolution.mode === 'replace') {

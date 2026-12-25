@@ -150,6 +150,9 @@ export function backupDb(initial: Tables = {}) {
     )
   }
 
+  // No proxy payment or invoice in flight unless a test says so.
+  vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(0)
+  vi.mocked(prismaMock.proxyInvoiceIntent.count).mockResolvedValue(0)
   ;(prismaMock.$transaction as unknown as Mock).mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) => {
       db.transactions++

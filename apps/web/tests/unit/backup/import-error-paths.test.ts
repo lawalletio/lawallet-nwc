@@ -719,6 +719,23 @@ describe('applyBackup replace — what it refuses to destroy', () => {
     expect(db.writes).toEqual([])
   })
 
+  it('refuses to replace the proxy configuration while a proxy invoice is being issued', async () => {
+    const db = backupDb({ proxyServiceConfig: [row.proxyConfig()] })
+    vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(0)
+    liveIntents(1)
+
+    await expect(
+      applyBackup(
+        parsedBackup(['settings'], {
+          proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })]
+        }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('1 LUD-16 proxy payment(s) are not settled yet')
+
+    expect(db.writes).toEqual([])
+  })
+
   it('refuses to replace the proxy configuration while proxy payments are unsettled', async () => {
     const db = backupDb({ proxyServiceConfig: [row.proxyConfig()] })
     proxyPayments(1, 1)
@@ -796,30 +813,48 @@ describe('applyBackup replace — what it refuses to destroy', () => {
   })
 })
 
+/** Invoices being issued now; an expired intent is left out of the count. */
+function liveIntents(count: number) {
+  vi.mocked(prismaMock.proxyInvoiceIntent.count).mockImplementation(
+    (async (args?: { where?: { expiresAt?: { gt?: Date } } }) =>
+      args?.where?.expiresAt?.gt ? count : count + 5) as never
+  )
+}
+
 describe('applyBackup merge — the proxy configuration', () => {
-  it('keeps the live configuration while proxy payments are unsettled, and says why', async () => {
-    const db = backupDb({
-      proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
-    })
-    vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(2)
+  it.each([
+    ['proxy payments are unsettled', 2, 0],
+    ['a proxy invoice is being issued', 0, 1]
+  ])(
+    'keeps the live configuration while %s, and says why',
+    async (_label, unsettled, issuing) => {
+      const db = backupDb({
+        proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
+      })
+      vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(unsettled)
+      liveIntents(issuing)
 
-    const result = await applyBackup(
-      parsedBackup(['settings'], {
-        proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })]
-      }),
-      options({}, { 'proxyServiceConfig:default': 'overwrite' })
-    )
+      const result = await applyBackup(
+        parsedBackup(['settings'], {
+          proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })]
+        }),
+        options({}, { 'proxyServiceConfig:default': 'overwrite' })
+      )
 
-    expect(db.rows.proxyServiceConfig[0].feeBps).toBe(50)
-    expect(db.writes).toEqual([])
-    expect(result.tables.proxyServiceConfig).toMatchObject({
-      overwritten: 0,
-      skipped: 1,
-      notes: [
-        { id: 'proxyServiceConfig:default', reason: 'proxy-payments-unsettled' }
-      ]
-    })
-  })
+      expect(db.rows.proxyServiceConfig[0].feeBps).toBe(50)
+      expect(db.writes).toEqual([])
+      expect(result.tables.proxyServiceConfig).toMatchObject({
+        overwritten: 0,
+        skipped: 1,
+        notes: [
+          {
+            id: 'proxyServiceConfig:default',
+            reason: 'proxy-payments-unsettled'
+          }
+        ]
+      })
+    }
+  )
 
   it('overwrites it when asked and nothing is in flight, sealing the secrets under this vault key', async () => {
     const db = backupDb({
