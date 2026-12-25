@@ -33,7 +33,7 @@ import WithdrawLinkPage, {
   metadata as withdrawMetadata
 } from '@/app/w/[token]/page'
 import WalletLayout from '@/app/wallet/layout'
-import { useT } from '@/lib/client/i18n'
+import { I18nProvider, useT } from '@/lib/client/i18n'
 
 const given = (name: string) =>
   JSON.parse(screen.getByRole('status', { name }).textContent ?? '')
@@ -128,6 +128,14 @@ describe('/w/[token]', () => {
     )
 
     expect(given('withdraw link')).toEqual({ token: 'tok_9' })
+  })
+
+  it('gives the landing its dictionary', async () => {
+    const page = await WithdrawLinkPage({
+      params: Promise.resolve({ token: 'tok_9' })
+    })
+
+    expect(page.type).toBe(I18nProvider)
   })
 
   it('keeps the bearer URL out of search indexes and out of the Referer header', () => {
