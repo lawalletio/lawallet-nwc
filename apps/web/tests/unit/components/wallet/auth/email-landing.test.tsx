@@ -138,6 +138,7 @@ describe('EmailLanding — opening the link', () => {
 
     expect(window.location.hash).toBe('')
     expect(window.location.pathname).toBe('/wallet/auth/email')
+    await screen.findByRole('heading', { name: 'Welcome back, Ana' })
   })
 
   it('shows the expired screen for an expired or already used token', async () => {
