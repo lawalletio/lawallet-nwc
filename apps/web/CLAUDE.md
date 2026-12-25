@@ -167,8 +167,9 @@ service worker serves logos and icons cache-first at fixed URLs.
   `PRE_FLIGHT_REJECTIONS` (`lib/wallet/payment-outcome.ts`) or a lookup proving
   failure may release it. A lookup proves failure only if the wallet has
   reported `failed` (`expired` alone proves nothing), at least 24 hours have
-  passed since the claim, and the invoice has expired. Never weaken this: it is
-  the double-spend guard.
+  passed since the claim, and the invoice has expired. A claim the server
+  itself refused before dispatch (nothing was sent) is released the same way as
+  a pre-flight rejection. Never weaken this: it is the double-spend guard.
 
 ## MCP server + OAuth (reference: `docs/MCP.md`)
 

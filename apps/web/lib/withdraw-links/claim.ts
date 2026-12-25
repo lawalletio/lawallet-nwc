@@ -9,7 +9,12 @@ import {
   waitAtMost
 } from '@/lib/wallet/payment-outcome'
 import { ClaimRejection, validateClaimInvoice } from './invoice'
-import { markPaid, noteUnresolved, releaseClaim } from './lifecycle'
+import {
+  GATE_TIMEOUT,
+  markPaid,
+  noteUnresolved,
+  releaseClaim
+} from './lifecycle'
 import { RECONCILE_AFTER_MS, reconcileWithdrawLink } from './reconcile'
 import { loadSourceWallet } from './source-wallet'
 import { effectiveStatus } from './status'
@@ -109,50 +114,52 @@ export async function claimWithdrawLink(
   }
 
   const now = new Date()
-  let won: number
+  const nextReconcileAt = new Date(now.getTime() + RECONCILE_AFTER_MS)
+  let won: { attempt: number }[]
   try {
-    won = await prisma.$transaction(async tx => {
-      // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
-      // a raw `now()` predicate if hosts ever drift meaningfully.
-      const { count } = await tx.withdrawLink.updateMany({
-        where: {
-          id: link.id,
-          status: 'ACTIVE',
-          revokedAt: null,
-          expiresAt: { gt: now },
-          // A released claim whose proof arrived late: the link is paid, even
-          // in the instant before its row says so.
-          attempts: { none: { preimage: { not: null } } }
-        },
-        data: {
-          status: 'PENDING',
-          paymentHash: invoice.paymentHash,
-          bolt11: invoice.bolt11,
-          claimedAt: now,
-          attempt: { increment: 1 },
-          lastError: null,
-          nextReconcileAt: new Date(now.getTime() + RECONCILE_AFTER_MS)
-        }
-      })
-      if (count === 0) return 0
-      // A wallet lookup by hash can't tell attempts apart, so a hash is paid
-      // at most once ever, on any link. A reused one fails this insert and
-      // rolls the gate back.
-      const row = await tx.withdrawLink.findUnique({
-        where: { id: link.id },
-        select: { attempt: true }
-      })
-      await tx.withdrawLinkAttempt.create({
-        data: {
-          paymentHash: invoice.paymentHash,
-          linkId: link.id,
-          attempt: row!.attempt
-        }
-      })
-      return count
-    })
+    // The gate and its ledger row are one statement: they commit or fail
+    // together. A wallet lookup by hash can't tell attempts apart, so a hash
+    // is paid at most once ever, on any link; a reused one violates a unique
+    // index and takes the gate's update down with it.
+    // NOT EXISTS: a released claim whose proof arrived late means the link is
+    // paid, even in the instant before its row says so.
+    // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
+    // a raw `now()` predicate if hosts ever drift meaningfully.
+    // The transaction is for a reply we stop waiting for (pg's `query_timeout`
+    // rejects the call, the statement runs on): no COMMIT follows, so it rolls
+    // back. Sent on its own it would still commit a claim nobody pays, and no
+    // lookup can release a hash the wallet never saw.
+    won = await prisma.$transaction(
+      tx => tx.$queryRaw<{ attempt: number }[]>`
+      WITH gate AS (
+        UPDATE "WithdrawLink"
+           SET "status" = 'PENDING',
+               "paymentHash" = ${invoice.paymentHash},
+               "bolt11" = ${invoice.bolt11},
+               "claimedAt" = ${now},
+               "attempt" = "attempt" + 1,
+               "lastError" = NULL,
+               "nextReconcileAt" = ${nextReconcileAt},
+               "updatedAt" = ${now}
+         WHERE "id" = ${link.id}
+           AND "status" = 'ACTIVE'
+           AND "revokedAt" IS NULL
+           AND "expiresAt" > ${now}
+           AND NOT EXISTS (
+             SELECT 1 FROM "WithdrawLinkAttempt" a
+              WHERE a."linkId" = "WithdrawLink"."id"
+                AND a."preimage" IS NOT NULL
+           )
+        RETURNING "id", "paymentHash", "attempt", "claimedAt"
+      ), ledger AS (
+        INSERT INTO "WithdrawLinkAttempt"
+               ("paymentHash", "linkId", "attempt", "createdAt")
+        SELECT "paymentHash", "id", "attempt", "claimedAt" FROM gate
+      )
+      SELECT "attempt" FROM gate`
+    )
   } catch (err) {
-    if ((err as { code?: string } | null)?.code === 'P2002') {
+    if (isUniqueViolation(err)) {
       throw new ClaimRejection(
         'INVOICE_ALREADY_USED',
         'This invoice was already used. Create a new one.'
@@ -161,14 +168,14 @@ export async function claimWithdrawLink(
     throw err
   }
 
-  const current = await prisma.withdrawLink.findUnique({
-    where: { id: link.id }
-  })
-  if (won === 0) {
+  if (won.length === 0) {
     // Lost the gate. A concurrent request with this same invoice is just a
     // retry of the winner; anything else is told why the link is closed.
+    const current = await prisma.withdrawLink.findUnique({
+      where: { id: link.id }
+    })
     if (current?.paymentHash === invoice.paymentHash) {
-      const repeat = current && repeatOutcome(current)
+      const repeat = repeatOutcome(current)
       if (repeat) return repeat
     }
     assertClaimable(current)
@@ -177,16 +184,54 @@ export async function claimWithdrawLink(
       'This withdraw link has already been claimed.'
     )
   }
-  if (!current || current.paymentHash !== invoice.paymentHash) {
-    // Cannot happen: only the gate winner sets paymentHash while PENDING.
-    throw new Error('withdraw link claim row changed under the gate')
-  }
 
+  // The row as the gate left it, without reading it again.
+  const claim: WithdrawLink = {
+    ...link,
+    status: 'PENDING',
+    paymentHash: invoice.paymentHash,
+    bolt11: invoice.bolt11,
+    claimedAt: now,
+    attempt: won[0].attempt,
+    lastError: null,
+    nextReconcileAt
+  }
   logger.info(
-    { linkId: current.id, attempt: current.attempt },
+    { linkId: claim.id, attempt: claim.attempt },
     'withdraw_link.claimed'
   )
-  return pay(current, source, invoice.bolt11)
+
+  // Nothing has left the server yet and this request alone holds the claim
+  // (this attempt, this hash), so a slow gate reply is refused and the claim
+  // released, like a pre-flight rejection. Reconciliation starts asking the
+  // wallet about this hash RECONCILE_AFTER_MS after `now`, and there is still
+  // work between here and the payment request leaving (settings read, relay
+  // connect, the wallet's info lookup), so the cut-off leaves that work
+  // PAY_WAIT_MS before the first lookup.
+  if (Date.now() - now.getTime() >= RECONCILE_AFTER_MS - PAY_WAIT_MS) {
+    logger.warn(
+      { linkId: claim.id, attempt: claim.attempt },
+      'withdraw_link.gate_reply_too_late'
+    )
+    await releaseClaim(claim, GATE_TIMEOUT)
+    throw nothingSent()
+  }
+  return pay(claim, source, invoice.bolt11)
+}
+
+/** The claim was released before anything left the server. */
+function nothingSent(): ClaimRejection {
+  return new ClaimRejection(
+    'UNAVAILABLE',
+    "This link can't be paid right now. Nothing was sent — try again later."
+  )
+}
+
+/** A raw statement's unique violation: Prisma wraps the driver's 23505. */
+function isUniqueViolation(err: unknown): boolean {
+  const meta = (err as { meta?: unknown } | null)?.meta as
+    { driverAdapterError?: { cause?: { originalCode?: string } } } | undefined
+  return meta?.driverAdapterError?.cause?.originalCode === '23505'
 }
 
 async function pay(
@@ -258,10 +303,7 @@ async function pay(
     return 'PENDING'
   }
   if (settled === 'RELEASED') {
-    throw new ClaimRejection(
-      'UNAVAILABLE',
-      "This link can't be paid right now. Nothing was sent — try again later."
-    )
+    throw nothingSent()
   }
   return settled
 }

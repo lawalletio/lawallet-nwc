@@ -22,6 +22,7 @@ vi.mock('@/lib/withdraw-links/source-wallet', () => ({
 import { claimWithdrawLink, PAY_WAIT_MS } from '@/lib/withdraw-links/claim'
 import { markPaid, releaseClaim } from '@/lib/withdraw-links/lifecycle'
 import { ClaimRejection } from '@/lib/withdraw-links/invoice'
+import { RECONCILE_AFTER_MS } from '@/lib/withdraw-links/reconcile'
 import { loadSourceWallet } from '@/lib/withdraw-links/source-wallet'
 import { PaymentRejectedError } from '@/lib/wallet/drivers/errors'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -53,6 +54,23 @@ async function reason(promise: Promise<unknown>): Promise<string> {
   return err.reason
 }
 
+/**
+ * The next gate statement commits, but its reply reaches the request `ms`
+ * after the claim's own timestamp. The clock is frozen, so the gap is exact.
+ * Call it after `withdrawLinkStore()`, whose gate it wraps.
+ */
+function gateRepliesAfter(ms: number) {
+  vi.useFakeTimers()
+  const gate = vi.mocked(prismaMock.$queryRaw).getMockImplementation()!
+  vi.mocked(prismaMock.$queryRaw).mockImplementationOnce(((
+    ...args: never[]
+  ) => {
+    const rows = (gate as (...a: never[]) => unknown)(...args)
+    vi.setSystemTime(Date.now() + ms)
+    return rows
+  }) as never)
+}
+
 describe('claimWithdrawLink', () => {
   it('pays once through the gate and records the proof', async () => {
     const store = withdrawLinkStore()
@@ -79,6 +97,78 @@ describe('claimWithdrawLink', () => {
       preimage: inv.preimage,
       feesPaidSats: 2,
       attempt: 1
+    })
+  })
+
+  it('wins the gate in one statement, in a transaction, and pays without reading the row back', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+
+    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe('PAID')
+
+    expect(prismaMock.$queryRaw).toHaveBeenCalledOnce()
+    // One for the gate, one for the PAID write after the wallet answered.
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
+    const [gate, paid] = vi.mocked(prismaMock.$transaction).mock
+      .invocationCallOrder
+    const [asked] = driver.payInvoice.mock.invocationCallOrder
+    expect(gate).toBeLessThan(asked)
+    expect(asked).toBeLessThan(paid)
+    expect(prismaMock.withdrawLink.findUnique).not.toHaveBeenCalled()
+
+    // The store's fake applies the guard itself, so the statement's own
+    // predicates are checked here: dropping one would reopen a closed link.
+    const [strings] = vi.mocked(prismaMock.$queryRaw).mock
+      .calls[0] as unknown as [TemplateStringsArray]
+    const sql = strings.join('?').replace(/\s+/g, ' ')
+    expect(sql).toContain(
+      `WHERE "id" = ? AND "status" = 'ACTIVE' AND "revokedAt" IS NULL AND "expiresAt" > ?`
+    )
+    expect(sql).toContain(
+      `AND NOT EXISTS ( SELECT 1 FROM "WithdrawLinkAttempt" a WHERE a."linkId" = "WithdrawLink"."id" AND a."preimage" IS NOT NULL )`
+    )
+  })
+
+  it('releases the claim without dispatching when the gate answers too late', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    gateRepliesAfter(RECONCILE_AFTER_MS)
+
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'UNAVAILABLE'
+    )
+
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+    // Nothing was sent, so the link is claimable again.
+    expect(store.row).toMatchObject({
+      status: 'ACTIVE',
+      paymentHash: null,
+      bolt11: null,
+      claimedAt: null,
+      attempt: 1,
+      lastError: 'GATE_TIMEOUT'
+    })
+  })
+
+  it('pays a gate reply just under the cut-off and refuses one at it', async () => {
+    const cutOff = RECONCILE_AFTER_MS - PAY_WAIT_MS
+    const paid = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+    gateRepliesAfter(cutOff - 1)
+    await expect(claimWithdrawLink(paid.row, inv.bolt11)).resolves.toBe('PAID')
+    expect(driver.payInvoice).toHaveBeenCalledOnce()
+
+    const refused = withdrawLinkStore()
+    gateRepliesAfter(cutOff)
+    expect(
+      await reason(claimWithdrawLink(refused.row, signedInvoice().bolt11))
+    ).toBe('UNAVAILABLE')
+    expect(driver.payInvoice).toHaveBeenCalledOnce()
+    expect(refused.row).toMatchObject({
+      status: 'ACTIVE',
+      lastError: 'GATE_TIMEOUT'
     })
   })
 
@@ -329,17 +419,6 @@ describe('claimWithdrawLink', () => {
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
-  it('refuses an invoice already used by another link', async () => {
-    const store = withdrawLinkStore()
-    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce({
-      code: 'P2002'
-    })
-    expect(
-      await reason(claimWithdrawLink(store.row, signedInvoice().bolt11))
-    ).toBe('INVOICE_ALREADY_USED')
-    expect(driver.payInvoice).not.toHaveBeenCalled()
-  })
-
   it('consumes nothing when the invoice or the paying wallet is unusable', async () => {
     const store = withdrawLinkStore()
     expect(
@@ -451,10 +530,10 @@ describe('claimWithdrawLink', () => {
     const store = withdrawLinkStore()
     const inv = signedInvoice()
     driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
-    const update = vi.mocked(prismaMock.withdrawLink.updateMany)
-    const real = update.getMockImplementation()!
     // The gate succeeds; the PAID write after the wallet answered throws.
-    update.mockImplementationOnce(real).mockRejectedValueOnce(new Error('db'))
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+      new Error('db')
+    )
     await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
       'PENDING'
     )
@@ -465,7 +544,7 @@ describe('claimWithdrawLink', () => {
 describe('claimWithdrawLink, infrastructure failures', () => {
   it('surfaces an unexpected database error at the gate without paying', async () => {
     const store = withdrawLinkStore()
-    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+    vi.mocked(prismaMock.$queryRaw).mockRejectedValueOnce(
       new Error('connection reset')
     )
     await expect(

@@ -39,6 +39,9 @@ async function lockLink(
 /** `lastError` of a claim whose wallet has reported the payment as failed. */
 export const WALLET_REPORTS_FAILED = 'WALLET_REPORTS_FAILED'
 
+/** `lastError` of a claim the server refused itself, before it sent anything. */
+export const GATE_TIMEOUT = 'GATE_TIMEOUT'
+
 export function notifyOwner(userId: string): void {
   eventBus.emit({
     type: 'withdraw-links:updated',
@@ -255,7 +258,7 @@ export async function releaseClaim(
       }
     })
     if (released.count === 1) {
-      if (isPreFlightCode(reason)) {
+      if (reason === GATE_TIMEOUT || isPreFlightCode(reason)) {
         await tx.withdrawLinkAttempt.updateMany({
           where: { paymentHash: link.paymentHash!, linkId: link.id },
           data: { notSent: true }
