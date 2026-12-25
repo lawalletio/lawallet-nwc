@@ -55,18 +55,31 @@ export type ClaimStatus = 'PAID' | 'PENDING'
 /** Rejections that mean the link itself changed: reload it instead of showing an error. */
 const STALE = new Set(['ALREADY_CLAIMED', 'EXPIRED', 'REVOKED', 'NOT_FOUND'])
 
+/**
+ * How long a claim whose answer was lost can take to show on the link: the
+ * server first gets an invoice from the visitor's wallet. A link still ACTIVE
+ * after that was not claimed.
+ */
+const LOST_CLAIM_MS = 90_000
+
 const noopSubscribe = () => () => {}
 
 export function ClaimMethods({
   token,
   amountSats,
   lnurl,
+  activeAt,
+  onSending,
   onClaimed,
   onStale
 }: {
   token: string
   amountSats: number
   lnurl: string
+  /** When the link was last seen ACTIVE (client clock, ms). */
+  activeAt: number
+  /** A claim was sent (true), or its answer came or was lost (false). */
+  onSending: (sending: boolean) => void
   onClaimed: (status: ClaimStatus, toOwnWallet: boolean) => void
   onStale: () => void
 }) {
@@ -74,6 +87,13 @@ export function ClaimMethods({
   const { apiClient } = useAuth()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // When the answer to a claim was lost, until the next claim.
+  const [lostAt, setLostAt] = useState<number | null>(null)
+  const unresolved = lostAt !== null && activeAt < lostAt + LOST_CLAIM_MS
+  const locked = busy || unresolved
+  const notice = unresolved
+    ? t.errors.unknownOutcome
+    : (error ?? (lostAt !== null ? t.errors.notClaimed : null))
   const nfc = useSyncExternalStore(
     noopSubscribe,
     isWebNfcSupported,
@@ -82,9 +102,11 @@ export function ClaimMethods({
   const sats = amountSats.toLocaleString()
 
   async function claim(body: ClaimWithdrawLinkRequest) {
-    if (busy) return
+    if (locked) return
     setBusy(true)
+    onSending(true)
     setError(null)
+    setLostAt(null)
     try {
       const { status } = await apiClient.post<{ status: ClaimStatus }>(
         `/api/withdraw-links/claim/${token}`,
@@ -94,9 +116,13 @@ export function ClaimMethods({
     } catch (err) {
       const code = err instanceof ApiClientError ? err.code : undefined
       if (code && STALE.has(code)) return onStale()
-      setError(errorMessage(t.errors, code, err, sats))
+      const message = errorMessage(t.errors, code, err, sats)
+      if (message) return setError(message)
+      setLostAt(Date.now())
+      onStale()
     } finally {
       setBusy(false)
+      onSending(false)
     }
   }
 
@@ -147,7 +173,7 @@ export function ClaimMethods({
             <Panel value="wallet">
               <WalletMethod
                 sats={sats}
-                busy={busy}
+                busy={locked}
                 onClaim={walletId => void claim({ method: 'wallet', walletId })}
               />
             </Panel>
@@ -155,13 +181,13 @@ export function ClaimMethods({
               <PasteMethod
                 sats={sats}
                 amountSats={amountSats}
-                busy={busy}
+                busy={locked}
                 onClaim={claimTo}
               />
             </Panel>
             {nfc && (
               <Panel value="nfc">
-                <NfcMethod busy={busy} onClaim={claimTo} />
+                <NfcMethod busy={locked} onClaim={claimTo} />
               </Panel>
             )}
             <Panel value="external">
@@ -181,9 +207,9 @@ export function ClaimMethods({
           </div>
         </Tabs>
 
-        {error && (
+        {notice && (
           <div className="mt-5">
-            <ErrorLine>{error}</ErrorLine>
+            <ErrorLine>{notice}</ErrorLine>
           </div>
         )}
       </div>
@@ -203,12 +229,13 @@ export function ClaimMethods({
   )
 }
 
+/** Why the server refused the claim, or null when its answer was lost. */
 function errorMessage(
   errors: ReturnType<typeof useT>['withdrawLink']['errors'],
   code: string | undefined,
   err: unknown,
   sats: string
-): string {
+): string | null {
   if (err instanceof ApiClientError && err.status === 429)
     return errors.RATE_LIMITED
   switch (code) {
@@ -223,7 +250,13 @@ function errorMessage(
     case 'UNAVAILABLE':
       return errors[code]
     default:
-      return errors.generic
+      // No answer, a timeout (408) or a 5xx nobody explained: the claim may be
+      // running.
+      return err instanceof ApiClientError &&
+        err.status < 500 &&
+        err.status !== 408
+        ? errors.generic
+        : null
   }
 }
 

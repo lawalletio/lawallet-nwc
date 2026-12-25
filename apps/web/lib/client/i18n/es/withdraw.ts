@@ -12,6 +12,12 @@ export const withdraw: typeof En = {
   noWalletBody:
     'Conecta una billetera que pueda recibir pagos para reclamar este voucher.',
   manageWallets: 'Administrar billeteras',
+  unknown: {
+    title: 'Todavía no sabemos si se completó.',
+    body: 'El servicio del voucher no respondió. Si tomó tu reclamo, los sats llegarán solos. Volver a verificar usa el mismo reclamo, no uno nuevo.',
+    retry: 'Verificar de nuevo',
+    leave: 'Volver a la billetera'
+  },
   celebration: {
     mute: 'Silenciar sonido del premio',
     unmute: 'Activar sonido del premio',

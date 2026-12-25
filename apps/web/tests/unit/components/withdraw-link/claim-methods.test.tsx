@@ -68,16 +68,22 @@ const WALLETS = [
 function renderMethods() {
   const onClaimed = vi.fn()
   const onStale = vi.fn()
-  render(
+  const onSending = vi.fn()
+  const methods = (activeAt: number) => (
     <ClaimMethods
       token={TOKEN}
       amountSats={1000}
       lnurl={LNURL}
+      activeAt={activeAt}
+      onSending={onSending}
       onClaimed={onClaimed}
       onStale={onStale}
     />
   )
-  return { onClaimed, onStale }
+  const { rerender } = render(methods(Date.now()))
+  /** The page read the link again, still ACTIVE, `ms` from now. */
+  const stillActiveIn = (ms: number) => rerender(methods(Date.now() + ms))
+  return { onClaimed, onStale, stillActiveIn }
 }
 
 async function openPasteTab(user: ReturnType<typeof userEvent.setup>) {
@@ -472,27 +478,66 @@ describe('ClaimMethods · when the server refuses the claim', () => {
     expect(screen.queryByText(message)).toBeNull()
   })
 
-  // Correct: a claim whose answer was lost may have been accepted (and paid),
-  // so the page must say the outcome is unknown, never "Nothing was sent".
-  it.fails(
-    'does not promise that nothing was sent when the answer to a claim is lost',
-    async () => {
+  describe('when the answer to a claim is lost', () => {
+    it.each([
+      ['the connection drops', () => respondNetworkFailure('post', CLAIM_PATH)],
+      [
+        'the server fails without a reason',
+        () => void respondError('post', CLAIM_PATH, 500, 'x', 'INTERNAL_ERROR')
+      ],
+      ['a gateway fails', () => void respondError('post', CLAIM_PATH, 504)],
+      [
+        'the request times out',
+        () => void respondError('post', CLAIM_PATH, 408)
+      ]
+    ])(
+      'says the outcome is not known, and takes no other claim, when %s',
+      async (_label, fail) => {
+        const user = userEvent.setup()
+        fail()
+        const { onClaimed, onStale, stillActiveIn } = renderMethods()
+
+        await user.click(
+          await screen.findByRole('button', { name: 'Claim 1,000 sats' })
+        )
+
+        const unknown = /we don’t know yet if it went through/
+        expect(await screen.findByText(unknown)).toBeInTheDocument()
+        expect(screen.queryByText(/Nothing was sent/)).toBeNull()
+        expect(onStale).toHaveBeenCalledOnce()
+        expect(onClaimed).not.toHaveBeenCalled()
+
+        // The server may still be getting the invoice: ACTIVE proves nothing.
+        const claims = respond('post', CLAIM_PATH, { status: 'PAID' })
+        stillActiveIn(60_000)
+        const button = screen.getByRole('button', { name: 'Claim 1,000 sats' })
+        expect(button).toBeDisabled()
+        expect(screen.getByText(unknown)).toBeInTheDocument()
+        expect(claims).toHaveLength(0)
+      }
+    )
+
+    it('lets the visitor claim again once the link stayed unclaimed long enough', async () => {
       const user = userEvent.setup()
       respondNetworkFailure('post', CLAIM_PATH)
-      renderMethods()
-
+      const { onClaimed, stillActiveIn } = renderMethods()
       await user.click(
         await screen.findByRole('button', { name: 'Claim 1,000 sats' })
       )
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Claim 1,000 sats' })
-        ).toBeEnabled()
-      )
+      await screen.findByText(/we don’t know yet/)
 
-      expect(screen.queryByText(/Nothing was sent/)).toBeNull()
-    }
-  )
+      stillActiveIn(91_000)
+
+      expect(
+        screen.getByText(
+          'Your claim didn’t go through. Nothing was sent. Try again.'
+        )
+      ).toBeInTheDocument()
+      respond('post', CLAIM_PATH, { status: 'PAID' })
+      await user.click(screen.getByRole('button', { name: 'Claim 1,000 sats' }))
+      await waitFor(() => expect(onClaimed).toHaveBeenCalledWith('PAID', true))
+    })
+  })
 })
 
 describe('ClaimMethods · from another wallet', () => {
