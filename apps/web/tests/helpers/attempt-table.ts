@@ -16,6 +16,7 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
     if (!(key in row)) return true
     const value = row[key]
     if (typeof wanted !== 'object' || wanted === null) return value === wanted
+    if (wanted instanceof Date) return Number(value) === Number(wanted)
     const filter = wanted as {
       in?: unknown[]
       notIn?: unknown[]
@@ -70,6 +71,7 @@ export function attemptTable<R extends Row>(delegate: object, rows: R[]): R[] {
         inDoubt: false,
         walletRecordAt: null,
         createdAt: new Date(),
+        updatedAt: new Date(),
         resolvedAt: null,
         ...data
       } as unknown as R

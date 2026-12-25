@@ -80,7 +80,9 @@ batch can change afterwards, so everything is decided by covered leg:
   are all paid or replaced is still looked up, for 30 days.
 - For an attempt from before this column the legs are worked out once: the latest
   one covers its whole batch, and an earlier one is matched by date and amount. If
-  that leaves a doubt, the receipts are held as `UNKNOWN` with a reason.
+  that leaves a doubt, or its first leg has left the batch, it may cover every
+  unpaid leg for the same destination that was there when it was sent. Those are
+  held as `UNKNOWN` with a reason until it is ruled out, and later ones go on.
 
 Legs run sequentially within a receipt; separate
 receipts may run concurrently. Succeeded legs are never reversed.
