@@ -138,13 +138,8 @@ export function splitPaymentDescription(description: string): {
  * was none, or it logged out.
  */
 export function isLocalDataOfAnother(pubkey: string): boolean {
-  try {
-    const owner = window.localStorage.getItem(OWNER_KEY)
-    return !!owner && owner !== pubkey
-  } catch {
-    // Storage can be disabled in private browsing: nothing was kept.
-    return false
-  }
+  const owner = window.localStorage.getItem(OWNER_KEY)
+  return !!owner && owner !== pubkey
 }
 
 /**
