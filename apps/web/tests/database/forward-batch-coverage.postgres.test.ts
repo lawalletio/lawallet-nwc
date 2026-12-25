@@ -792,7 +792,12 @@ describe.skipIf(!runDatabaseTests)(
 
       it('does not go by the amount when its first leg has left', async () => {
         const { leg } = await wallet.receipt(a)
-        await legsOf(later, { batchAnchorId: leg.id, status: 'REJECTED' })
+        // What is left in the batch adds up to what was sent, by chance.
+        await legsOf(later, {
+          batchAnchorId: leg.id,
+          status: 'REJECTED',
+          requestedAmountMsats: BigInt(200_000)
+        })
         for (const id of [b, a, b]) await wallet.pass(id)
         const [, ...others] = payments.values()
         const paid = others.flatMap(row => row.legs)

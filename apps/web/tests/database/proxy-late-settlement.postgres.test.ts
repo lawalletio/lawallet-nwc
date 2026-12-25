@@ -56,6 +56,7 @@ vi.mock('@/lib/listener-config', () => ({
 }))
 
 vi.mock('@/lib/proxy/config', () => ({
+  holdProxyWallet: async () => true,
   getProxySettlementConfig: vi.fn(async () => ({
     row: { walletId: '__lawallet_proxy__' },
     connectionString: 'nwc',

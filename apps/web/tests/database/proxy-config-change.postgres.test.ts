@@ -14,13 +14,23 @@ const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
 const runDatabaseTests = !!databaseUrl && /(?:_e2e|_test)$/.test(databaseName)
 
-const { fetchDestinationMetadata, driverForWallet, makeInvoice } = vi.hoisted(
-  () => ({
-    fetchDestinationMetadata: vi.fn(),
-    driverForWallet: vi.fn(),
-    makeInvoice: vi.fn()
-  })
-)
+const {
+  fetchDestinationMetadata,
+  requestDestinationInvoice,
+  driverForWallet,
+  makeInvoice,
+  listener
+} = vi.hoisted(() => ({
+  fetchDestinationMetadata: vi.fn(),
+  requestDestinationInvoice: vi.fn(),
+  driverForWallet: vi.fn(),
+  makeInvoice: vi.fn(),
+  listener: {
+    getListenerNwcPayment: vi.fn(),
+    listenerNwcPayment: vi.fn(),
+    listenerNwcRequest: vi.fn()
+  }
+}))
 
 // The row locks are the point, so both sides run against a real Postgres: the
 // guarded URL, never whatever DATABASE_URL points at.
@@ -40,7 +50,14 @@ vi.mock('@/lib/listener-config', () => ({
 }))
 vi.mock('@/lib/proxy/lnurl', async importActual => ({
   ...(await importActual<typeof import('@/lib/proxy/lnurl')>()),
-  fetchDestinationMetadata
+  fetchDestinationMetadata,
+  requestDestinationInvoice
+}))
+vi.mock('@/lib/wallet/drivers/listener-transport', async importActual => ({
+  ...(await importActual<
+    typeof import('@/lib/wallet/drivers/listener-transport')
+  >()),
+  ...listener
 }))
 vi.mock('@/lib/wallet/drivers', () => ({ driverForWallet }))
 vi.mock('@/lib/proxy/vault', () => ({
@@ -54,7 +71,9 @@ import type { ProxyServiceConfig } from '@/lib/generated/prisma'
 import { PUT } from '@/app/api/settings/lud16-proxy/route'
 import { holdProxyConfig, lockProxyConfig } from '@/lib/proxy/config'
 import { createProxyPayRequest } from '@/lib/proxy/pay-request'
+import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
+import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 
 const OLD = 'nostr+walletconnect://old'
@@ -105,15 +124,15 @@ describe.skipIf(!runDatabaseTests)(
       destinationAmountMsats: BigInt(99_500),
       expiresAt: new Date(Date.now() + 600_000)
     }
-    /** Resolves once another session waits for a lock in this database. */
-    const someoneWaits = () =>
+    /** Resolves once other sessions wait for a lock in this database. */
+    const someoneWaits = (sessions = 1) =>
       vi.waitFor(
         async () => {
           const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
             SELECT count(*)::int AS waiting FROM pg_stat_activity
              WHERE datname = current_database() AND wait_event_type = 'Lock'
           `
-          expect(waiting).toBeGreaterThan(0)
+          expect(waiting).toBeGreaterThanOrEqual(sessions)
         },
         { timeout: 3_000, interval: 20 }
       )
@@ -245,6 +264,123 @@ describe.skipIf(!runDatabaseTests)(
       await issuing
 
       expect(await changing).toBe(409)
+      expect(await wallet()).toBe(OLD)
+    })
+
+    it('lets a waiting change go before the payers that come after it', async () => {
+      const locked = signal()
+      const release = signal()
+      const config = await row()
+      const first = prisma.$transaction(async tx => {
+        await holdProxyConfig(tx, config)
+        locked.fire()
+        await release.fired
+      })
+      await locked.fired
+      const changing = change()
+      await someoneWaits()
+      const next = prisma.$transaction(tx => holdProxyConfig(tx, config))
+      await someoneWaits(2)
+      release.fire()
+      await first
+
+      expect(await changing).toBe(200)
+      expect(await next).toBe(false)
+    })
+
+    it.each(['PAID', 'EXPIRED'] as const)(
+      'does not go by the old wallet for a payment whose invoice was %s',
+      async status => {
+        await issue()
+        const { id, invoiceId } = await prisma.proxyPayment.findFirstOrThrow({
+          where: { invoice: { userId } }
+        })
+        await prisma.invoice.update({
+          where: { id: invoiceId },
+          data: { status, paidAt: status === 'PAID' ? new Date() : null }
+        })
+        const payment = () =>
+          prisma.proxyPayment.findUniqueOrThrow({
+            where: { id },
+            include: { invoice: true, attempts: true }
+          })
+        // The change has counted and found nothing open when the payment is
+        // taken up again, and is stored while the old wallet is asked.
+        const locked = signal()
+        const release = signal()
+        const changing = prisma.$transaction(async tx => {
+          await lockProxyConfig(tx)
+          locked.fire()
+          await release.fired
+          await tx.proxyServiceConfig.update({
+            where: { id: 'default' },
+            data: { nwcCiphertext: Buffer.from(NEW) }
+          })
+        })
+        await locked.fired
+        listener.listenerNwcRequest.mockImplementationOnce(
+          async (_config, { connectionString }) => {
+            expect(connectionString).toBe(OLD)
+            return { state: 'settled' }
+          }
+        )
+        const pass = reconcileProxyPayments({ ids: [id] })
+        await someoneWaits()
+        release.fire()
+        await changing
+
+        expect(await pass).toMatchObject({ claimed: 1, completed: 0 })
+        expect(await payment()).toMatchObject({
+          status: 'PENDING_INBOUND',
+          sourcePaidAt: null,
+          leaseOwner: null,
+          invoice: { status: 'PAID' }
+        })
+
+        // The wallet configured now does not know it, so nothing leaves it.
+        listener.listenerNwcRequest.mockRejectedValue(
+          new DriverRemoteError('not found', { code: 'NOT_FOUND' })
+        )
+        await prisma.proxyPayment.update({
+          where: { id },
+          data: { nextRetryAt: new Date(0) }
+        })
+        await reconcileProxyPayments({ ids: [id] })
+
+        expect(listener.listenerNwcRequest.mock.calls[1][1]).toMatchObject({
+          connectionString: NEW
+        })
+        expect(await payment()).toMatchObject({
+          status: 'BLOCKED',
+          sourcePaidAt: null,
+          lastError: expect.stringContaining('does not confirm'),
+          attempts: []
+        })
+        expect(requestDestinationInvoice).not.toHaveBeenCalled()
+        expect(listener.listenerNwcPayment).not.toHaveBeenCalled()
+      }
+    )
+
+    it('keeps the wallet that has just confirmed a payment', async () => {
+      await issue()
+      const { id, invoiceId } = await prisma.proxyPayment.findFirstOrThrow({
+        where: { invoice: { userId } }
+      })
+      await prisma.invoice.update({
+        where: { id: invoiceId },
+        data: { status: 'PAID', paidAt: new Date() }
+      })
+      listener.listenerNwcRequest.mockResolvedValue({ state: 'settled' })
+      fetchDestinationMetadata.mockImplementationOnce(async () => {
+        expect(await change()).toBe(409)
+        throw new Error('the destination does not answer')
+      })
+      await reconcileProxyPayments({ ids: [id] })
+
+      expect(
+        await prisma.proxyPayment.findUniqueOrThrow({ where: { id } })
+      ).toMatchObject({ sourcePaidAt: expect.any(Date) })
+      expect(await change()).toBe(409)
       expect(await wallet()).toBe(OLD)
     })
 

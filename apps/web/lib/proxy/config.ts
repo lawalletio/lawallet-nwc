@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import type { TransactionClient } from '@/lib/prisma-transaction'
-import type { Prisma, ProxyServiceConfig } from '@/lib/generated/prisma'
+import { Prisma, type ProxyServiceConfig } from '@/lib/generated/prisma'
 import { decryptProxySecret } from './vault'
 import { PROXY_CONFIG_ID } from './constants'
 
@@ -62,18 +62,45 @@ export async function lockProxyConfig(tx: TransactionClient): Promise<void> {
 
 /**
  * Whether new payments are still taken with the credentials in `row`, which
- * then stay as they are until the transaction ends.
+ * then stay as they are until the transaction ends. Call it before the
+ * transaction locks anything else.
  */
-export async function holdProxyConfig(
+export function holdProxyConfig(
   tx: TransactionClient,
   row: ProxyServiceConfig
 ): Promise<boolean> {
+  return hold(
+    tx,
+    row,
+    Prisma.sql`
+      AND "enabled"
+      AND "receiptNsecCiphertext" IS NOT DISTINCT FROM ${row.receiptNsecCiphertext}`
+  )
+}
+
+/** The same for the wallet alone, with the proxy on or off. */
+export function holdProxyWallet(
+  tx: TransactionClient,
+  row: ProxyServiceConfig
+): Promise<boolean> {
+  return hold(tx, row, Prisma.empty)
+}
+
+async function hold(
+  tx: TransactionClient,
+  row: ProxyServiceConfig,
+  unchanged: Prisma.Sql
+): Promise<boolean> {
+  // Behind a change that is already waiting. Row locks do not queue that way:
+  // payers that overlap would keep the change waiting for as long as they come.
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock_shared(hashtextextended('proxy-service-config', 0))
+  `
   const held = await tx.$executeRaw`
     SELECT 1 FROM "ProxyServiceConfig"
      WHERE "id" = ${row.id}
-       AND "enabled"
        AND "nwcCiphertext" = ${row.nwcCiphertext}
-       AND "receiptNsecCiphertext" IS NOT DISTINCT FROM ${row.receiptNsecCiphertext}
+       ${unchanged}
        FOR SHARE
   `
   return held === 1
@@ -82,7 +109,8 @@ export async function holdProxyConfig(
 /**
  * Payments that hold the credential in place. One the payer paid but the wallet
  * has not confirmed (`sourcePaidAt` empty) does not: the way out may be exactly
- * to configure the wallet that received it.
+ * to configure the wallet that received it. A worker may be asking the wallet
+ * about it right then, so its answer is kept only under `holdProxyWallet`.
  */
 function outstandingWhere(): Prisma.ProxyPaymentWhereInput {
   return {

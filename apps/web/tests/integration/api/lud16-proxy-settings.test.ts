@@ -156,6 +156,10 @@ describe('admin LUD-16 proxy settings', () => {
       })
     )
 
+    // It also says what to do about it.
+    expect(await response.json()).toMatchObject({
+      error: { message: expect.stringMatching(/Turn the proxy off, wait/) }
+    })
     expect(response.status).toBe(409)
     expect(prismaMock.proxyServiceConfig.upsert).not.toHaveBeenCalled()
     expect(authenticateWithPermission).toHaveBeenCalledWith(

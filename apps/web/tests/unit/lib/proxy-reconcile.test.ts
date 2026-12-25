@@ -30,7 +30,10 @@ const {
   reportError: vi.fn()
 }))
 
-vi.mock('@/lib/proxy/config', () => ({ getProxySettlementConfig }))
+vi.mock('@/lib/proxy/config', () => ({
+  getProxySettlementConfig,
+  holdProxyWallet: async () => true
+}))
 vi.mock('@/lib/observability/report', () => ({ reportError }))
 vi.mock('@/lib/listener-config', () => ({ getListenerConfig }))
 vi.mock('@/lib/wallet/drivers/listener-transport', async importActual => ({

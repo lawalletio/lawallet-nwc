@@ -31,7 +31,11 @@ import {
   reviewUnknownAttempt,
   storeUnsent
 } from '@/lib/wallet/outgoing-payment-lookup'
-import { getProxySettlementConfig } from './config'
+import {
+  getProxySettlementConfig,
+  holdProxyWallet,
+  type ActiveProxyConfig
+} from './config'
 import { resolveLocalDestination } from './local-destination'
 import {
   FORWARD_HOP_LIMIT_ERROR,
@@ -194,10 +198,7 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   // BLOCKED can describe an error in any stage. Always prove inbound
   // settlement from the source Invoice snapshot before touching LNURL.
   if (current.invoice.status !== 'PAID' || !current.sourcePaidAt) {
-    const sourceReady = await reconcileSourceInvoice(
-      current,
-      config.connectionString
-    )
+    const sourceReady = await reconcileSourceInvoice(current, config)
     if (!sourceReady) {
       await releaseForRetry(current.id, workerId, 'PENDING_INBOUND')
       return false
@@ -604,7 +605,7 @@ interface SourceLookup {
 
 async function reconcileSourceInvoice(
   payment: PaymentWithAttempts,
-  connectionString: string
+  { row, connectionString }: ActiveProxyConfig
 ): Promise<boolean> {
   // `PAID` here is a payment proven after it had expired. The wallet configured
   // now may not be the one that received it, so it is asked like any other.
@@ -684,24 +685,32 @@ async function reconcileSourceInvoice(
   const paidAt =
     payment.invoice.paidAt ??
     new Date(tx.settled_at ? tx.settled_at * 1000 : Date.now())
-  await prisma.$transaction([
-    prisma.invoice.update({
+  // The payer paid, whatever happens next. The payment goes on only from the
+  // wallet that says so: if another one was configured meanwhile, that one is
+  // asked in the next pass.
+  const confirmed = await prisma.$transaction(async db => {
+    const held = await holdProxyWallet(db, row)
+    await db.invoice.update({
       where: { id: payment.invoice.id },
       data: {
         status: 'PAID',
         ...(tx.preimage ? { preimage: tx.preimage } : {}),
         paidAt
       }
-    }),
-    prisma.proxyPayment.update({
-      where: { id: payment.id },
-      data: {
-        status: 'FORWARDING',
-        sourcePaidAt: paidAt,
-        sourcePreimage: preimage
-      }
     })
-  ])
+    if (held) {
+      await db.proxyPayment.update({
+        where: { id: payment.id },
+        data: {
+          status: 'FORWARDING',
+          sourcePaidAt: paidAt,
+          sourcePreimage: preimage
+        }
+      })
+    }
+    return held
+  })
+  if (!confirmed) return false
   payment.invoice.status = 'PAID'
   payment.invoice.paidAt = paidAt
   payment.invoice.preimage = preimage

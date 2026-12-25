@@ -143,7 +143,7 @@ async function saveConfig(
       (body.receiptNsec !== undefined && nextNsec !== currentNsec))
   ) {
     throw new ConflictError(
-      'Proxy credentials cannot be rotated while settlements are outstanding'
+      'The proxy wallet and the receipt signer cannot change while payments are open. Turn the proxy off, wait until its open invoices expire and the payments in progress finish, and change them then'
     )
   }
   if (nextNwc) {
