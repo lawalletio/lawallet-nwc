@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PrismaClient } from '@/lib/generated/prisma'
 import { createPrismaClient } from '@/lib/create-prisma-client'
@@ -18,6 +18,7 @@ describe.skipIf(!runDatabaseTests)(
     let claimCardPaymentAttempt: (
       input: ClaimCardPaymentAttemptInput
     ) => Promise<ClaimCardPaymentAttemptResult>
+    const logged = vi.fn()
     const suffix = randomUUID()
     const designId = `card-payment-design-${suffix}`
     const cardId = `card-payment-card-${suffix}`
@@ -28,6 +29,10 @@ describe.skipIf(!runDatabaseTests)(
       prisma = createPrismaClient(databaseUrl)
       vi.resetModules()
       vi.doMock('@/lib/prisma', () => ({ prisma }))
+      vi.doMock('@/lib/activity-log', () => ({
+        ActivityEvent: {},
+        logActivity: { fireAndForget: logged }
+      }))
       ;({ claimCardPaymentAttempt } =
         await import('@/lib/card-payments/attempts'))
 
@@ -52,6 +57,20 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.card.create({
         data: { id: cardId, designId, ntag424Cid }
       })
+      await prisma.user.create({
+        data: {
+          id: `user-${suffix}`,
+          pubkey: (randomUUID() + randomUUID()).replaceAll('-', ''),
+          remoteWallets: {
+            create: {
+              id: `wallet-${suffix}`,
+              name: 'Test',
+              type: 'NWC',
+              config: {}
+            }
+          }
+        }
+      })
     })
 
     afterAll(async () => {
@@ -60,8 +79,10 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.card.deleteMany({ where: { id: cardId } })
       await prisma.ntag424.deleteMany({ where: { cid: ntag424Cid } })
       await prisma.cardDesign.deleteMany({ where: { id: designId } })
+      await prisma.user.deleteMany({ where: { id: `user-${suffix}` } })
       await prisma.$disconnect()
       vi.doUnmock('@/lib/prisma')
+      vi.doUnmock('@/lib/activity-log')
     })
 
     const input = (
@@ -142,6 +163,102 @@ describe.skipIf(!runDatabaseTests)(
           })
         ).ctr
       ).toBe(4)
+    })
+
+    it('settles a rejected attempt on proof of payment, once', async () => {
+      const { settleFromPaymentSent, findAttempt } =
+        await import('@/app/api/webhooks/nwc/payment-sent/card-payment')
+      const preimage = 'ab'.repeat(32)
+      const paymentHash = createHash('sha256')
+        .update(Buffer.from(preimage, 'hex'))
+        .digest('hex')
+      await prisma.cardPaymentAttempt.updateMany({
+        where: { cardId },
+        data: { status: 'REJECTED', resolvedAt: new Date() }
+      })
+      const claim = await claimCardPaymentAttempt({
+        ...input(5, 'e'),
+        paymentHash,
+        transport: 'LISTENER'
+      })
+      if (claim.outcome !== 'CREATED') throw new Error(claim.outcome)
+      await prisma.cardPaymentAttempt.update({
+        where: { id: claim.attempt.id },
+        data: { status: 'REJECTED', errorCode: 'PAYMENT_FAILED' }
+      })
+      const event = {
+        type: 'payment_sent',
+        walletId: claim.attempt.walletId,
+        payment: { paymentHash, preimage, feesPaidMsats: 1_500 }
+      } as Parameters<typeof findAttempt>[0]
+      const deliver = async () =>
+        settleFromPaymentSent(event, (await findAttempt(event))!)
+      const row = () =>
+        prisma.cardPaymentAttempt.findUniqueOrThrow({
+          where: { id: claim.attempt.id }
+        })
+
+      // Both deliveries read the row while it is still REJECTED, then settle.
+      const reads = await Promise.all([findAttempt(event), findAttempt(event)])
+      expect(reads.map(read => read?.status)).toEqual(['REJECTED', 'REJECTED'])
+      await Promise.all(reads.map(read => settleFromPaymentSent(event, read!)))
+      const raised = logged.mock.calls.filter(
+        ([entry]) => entry.metadata.rejectedAs === 'PAYMENT_FAILED'
+      )
+      expect(raised).toHaveLength(1)
+      const settled = await row()
+      expect(settled).toMatchObject({
+        status: 'SUCCEEDED',
+        preimage,
+        feesPaidMsats: 1_500,
+        errorCode: 'PAYMENT_FAILED'
+      })
+
+      await deliver()
+      expect(await row()).toEqual(settled)
+    })
+
+    it('keeps the wallet-error marker, and stores proof with an oversized fee', async () => {
+      const {
+        markCardPaymentUnknown,
+        rejectCardPaymentAttempt,
+        succeedCardPaymentAttempt
+      } = await import('@/lib/card-payments/lifecycle')
+      const preimage = 'cd'.repeat(32)
+      const claim = await claimCardPaymentAttempt({
+        ...input(6, 'f'),
+        paymentHash: createHash('sha256')
+          .update(Buffer.from(preimage, 'hex'))
+          .digest('hex')
+      })
+      if (claim.outcome !== 'CREATED') throw new Error(claim.outcome)
+      const mark = (code: string) =>
+        markCardPaymentUnknown(claim.attempt.id, code, 'DIRECT')
+
+      // From no code at all, from another code, and never away from it.
+      expect(await mark('PAYMENT_OUTCOME_UNKNOWN')).toBe(true)
+      expect(await mark('WALLET_ERROR_UNPROVEN')).toBe(true)
+      expect(await mark('LISTENER_PAYMENT_PENDING')).toBe(false)
+      expect(
+        await rejectCardPaymentAttempt(
+          claim.attempt.id,
+          'NOT_STARTED',
+          'DIRECT'
+        )
+      ).toBe(false)
+      expect(
+        await prisma.cardPaymentAttempt.findUniqueOrThrow({
+          where: { id: claim.attempt.id }
+        })
+      ).toMatchObject({ status: 'UNKNOWN', errorCode: 'WALLET_ERROR_UNPROVEN' })
+
+      expect(
+        await succeedCardPaymentAttempt(
+          claim.attempt,
+          { preimage, feesPaidSats: 0, feesPaidMsats: 3_000_000_000 },
+          'DIRECT'
+        )
+      ).toBe(true)
     })
   }
 )

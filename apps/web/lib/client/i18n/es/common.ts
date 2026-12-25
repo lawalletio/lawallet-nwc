@@ -11,5 +11,6 @@ export const common: typeof En = {
   retry: 'Reintentar',
   share: 'Compartir',
   loading: 'Cargando…',
-  sats: (n: string) => `${n} sats`
+  sats: (n: string) => `${n} sats`,
+  satsUnclear: 'Los sats son enteros. Escribilos como 1000 o 1.000.'
 }

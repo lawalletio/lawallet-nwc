@@ -7,6 +7,10 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/admin/auth-context', () => ({
   useAuth: () => ({ status: 'authenticated' })
 }))
+let sseConnected = false
+vi.mock('@/lib/client/hooks/use-sse', () => ({
+  useSSEConnected: () => sseConnected
+}))
 
 import { useDatabaseStatus } from '@/components/admin/admin-layout-shell'
 
@@ -38,6 +42,7 @@ beforeEach(() => {
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
   setOnline(true)
+  sseConnected = false
 })
 
 afterEach(() => {
@@ -71,6 +76,18 @@ describe('useDatabaseStatus', () => {
     expect(latest.error).toBeNull()
   })
 
+  it('plans no other probe when one fails after the screen is gone', async () => {
+    let answer = (_: unknown) => {}
+    fetchMock.mockReturnValue(new Promise(resolve => (answer = resolve)))
+    const { unmount } = render(<Probe />)
+    unmount()
+
+    await act(async () => answer(await down()))
+    await act(async () => vi.advanceTimersByTimeAsync(3_000))
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('does not count failures while the browser is offline', async () => {
     setOnline(false)
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
@@ -78,5 +95,43 @@ describe('useDatabaseStatus', () => {
     await act(async () => {})
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
     expect(latest.error).toBeNull()
+  })
+
+  it('polls only while the event stream is down', async () => {
+    fetchMock.mockImplementation(up)
+    sseConnected = true
+    const { rerender } = render(<Probe />)
+    await act(async () => {})
+    // The probe on mount sets the initial state; the stream covers the rest.
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    sseConnected = false
+    rerender(<Probe />)
+    await act(async () => vi.advanceTimersByTimeAsync(25_000))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    sseConnected = true
+    rerender(<Probe />)
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps polling through an outage even with the stream connected', async () => {
+    fetchMock.mockImplementation(down)
+    sseConnected = true
+    render(<Probe />)
+    await act(async () => {})
+    await act(async () => vi.advanceTimersByTimeAsync(3_000))
+    expect(latest.error?.message).toBe('DB down')
+
+    // Nothing else would clear the banner once the database is back.
+    fetchMock.mockImplementation(up)
+    await act(async () => vi.advanceTimersByTimeAsync(25_000))
+    expect(latest.error).toBeNull()
+
+    const calls = fetchMock.mock.calls.length
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(fetchMock).toHaveBeenCalledTimes(calls)
   })
 })

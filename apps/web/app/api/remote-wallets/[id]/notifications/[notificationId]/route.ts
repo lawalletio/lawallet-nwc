@@ -8,7 +8,6 @@ import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { setRemoteWalletNotificationEnabled } from '@/lib/remote-wallet-notifications/service'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { NotFoundError } from '@/types/server/errors'
 
 export const PATCH = withErrorHandling(
   async (

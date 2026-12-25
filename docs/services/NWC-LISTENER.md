@@ -363,6 +363,15 @@ Disable the whole feature per deployment with
 | `GET /v1/nwc/payments/:requestId` | Bearer | Read/reconcile a durable payment outcome without publishing                                                                               |
 | `POST /nwc/request`               | Bearer | Proxy an NWC call over the pooled connection                                                                                              |
 
+All request and response shapes are Zod schemas in
+`packages/shared/src/listener.ts`, imported by both services. `GET /status`
+answers `listenerStatusResponseSchema`; web proxies it to the dashboard through
+`GET /api/admin/listener/status`.
+
+`GET /health` always answers `200 {"status":"ok","db":<boolean>}`. The `db`
+flag is informational, so an orchestrator does not restart the container for a
+short Postgres outage.
+
 ### Resilience
 
 `GET /status` is built defensively: the relay/connection/counter view is
@@ -439,10 +448,33 @@ Responses use one flat contract:
 | ------------------------- | ---- | ---------------------------------------------------- | --------------------- |
 | `succeeded`               | 200  | Verified preimage, terminal success                  | no                    |
 | `pending` / `unknown`     | 202  | NWC publication may have happened; reconcile this ID | **no**                |
-| `rejected`                | 422  | Wallet rejection, terminal                           | **no**                |
+| `rejected`                | 422  | The wallet answered an error; the journal keeps it   | **no**                |
 | `not_started`             | 503  | Listener definitively did not invoke NWC             | **yes**               |
 | `request_conflict`        | 409  | ID belongs to another payload                        | **no**                |
 | `request_not_found` (GET) | 404  | No durable journal row                               | n/a                   |
+
+`rejected` says what the wallet answered. An ambiguous error is not proof of
+failure, so for a card web closes the attempt only when `walletErrorCode` is one
+that proves nothing was sent (`PRE_FLIGHT_REJECTIONS` in
+`apps/web/lib/wallet/payment-outcome.ts`). Any other error leaves it `UNKNOWN`
+with `errorCode` `WALLET_ERROR_UNPROVEN`, and the card pays nothing else. From
+then on web does not ask the listener about that attempt, because its journal
+row is pruned after 30 days and has nothing to add. Web asks the wallet itself
+with `lookup_invoice`, over its own connection: once in the background right
+after the error, and again when the same payment is retried or the card is
+tapped. The attempt is settled by that lookup or by a `payment_sent` event with
+the preimage, also while the listener is down.
+
+An unresolved attempt whose invoice has expired is never posted again. If the
+listener has no final answer for it, web asks the wallet, unless the journal
+still says `pending`: the listener may be waiting for the wallet's reply.
+
+The journal row is written before anything is sent, so for such an attempt a
+`request_not_found` about that request id proves nothing went out. Web then
+closes it as `NOT_STARTED` when the invoice expired at least five minutes ago,
+the attempt is younger than the journal's retention
+(`NWC_REQUEST_RETENTION_DAYS`, with a day to spare) and the wallet has no record
+of the payment. An unreachable listener or any other `404` closes nothing.
 
 Network timeout/reset after POST, an unparseable response, and any unexpected
 listener response are ambiguous from web's perspective: it must keep the
@@ -516,12 +548,15 @@ it is an internal machine-to-machine contract.
 
 Delivery: up to `WEBHOOK_MAX_ATTEMPTS` (default 5) inline attempts with
 backoff (1s→2min); 2xx = delivered, 4xx≠429 = failed-for-now, 5xx/429/network
-= retry. **Payment webhooks are never dropped.** Anything not delivered inline
+= retry. Anything not delivered inline
 is persisted `failed` with a `webhook_next_attempt_at` gate and picked up by a
 sweep every 5 minutes — one attempt per event per sweep, with exponential
 backoff (2min→1h cap) per event. There is **no attempt cap**: a payment
-webhook keeps retrying until apps/web accepts it, so an arbitrarily long web
-outage heals with zero data loss and no DLQ.
+webhook keeps retrying until apps/web accepts it or the event is pruned.
+`pruneEvents()` (`store.ts`) deletes events older than `EVENT_RETENTION_DAYS`
+(30 by default) whatever their delivery status, so a web outage shorter than
+that heals with no data loss and no DLQ, and a longer one loses the events
+that aged out.
 
 Observability: `/status` `counters.webhooksPending` is a live gauge of
 currently-undelivered webhooks (0 = fully caught up). When the oldest
@@ -585,9 +620,11 @@ resolves the EFFECTIVE config on every use:
 - URL/secret: the DB value wins when set (empty = unset), else the
   `LISTENER_*` env var.
 - The stored secret remains a compatibility shared credential for both
-  directions. When no stored secret overrides it, env-managed deployments may
-  use `LISTENER_REQUEST_AUTH_SECRET` for web→listener HTTP while retaining
-  `LISTENER_AUTH_SECRET` for listener→web webhook HMAC.
+  directions, with one exception to "the DB value wins": when
+  `LISTENER_REQUEST_AUTH_SECRET` is set in the environment, web→listener HTTP
+  uses it even if a secret is stored (`lib/listener-config.ts`). The
+  listener→web webhook HMAC still uses the stored secret, else
+  `LISTENER_AUTH_SECRET`.
 - `listener_enabled` row `'true'` → on (iff url+secret resolve); `'false'`
   → force-off even over env; **no row** → _env-auto_: on iff both env vars
   exist. Docker Compose supplies them only when the optional listener profile
@@ -600,7 +637,10 @@ fast-path bridge, the status proxy, and the "NWC Listener" admin menu item.
 `POST /api/settings/listener-probe` (settings-write gated) implements the
 tab's **Test connection** button — it calls the listener's authenticated
 `/status` and distinguishes `unauthorized` (secret mismatch) from
-`unreachable` (network). When the form leaves the secret blank, the stored/env
+`unreachable` (network). The request is `{ url, secret? }` and the answer is
+`{ ok: true, uptimeSeconds, connections, relays }` or
+`{ ok: false, code, error }` with `code` one of `unreachable`, `unauthorized`,
+`invalid_response` or `no_secret` (`listenerProbeResponseSchema`). When the form leaves the secret blank, the stored/env
 secret is used only if the probed URL is the configured listener URL (same
 origin); for any other URL the secret must be typed in, so the stored one is
 never sent to a server that merely got pasted into the field.
@@ -672,7 +712,8 @@ Three constraints bite on managed platforms:
   together and the schema doesn't exist yet (`waitForSchema` in `src/db.ts`).
 - **Dev**: `pnpm dev:setup` provisions `apps/listener/.env.local` per
   worktree; `pnpm dev:listener` runs it (tsx watch). The admin dashboard at
-  `/admin/listener` shows live state (SSE-refreshed).
+  `/admin/listener` shows live state (it polls the status proxy every 6 seconds
+  while the tab is visible).
 - **Compose**: plain `docker compose up` is web-only. Opt in with
   `LISTENER_URL=http://listener:4100`, an operator-generated
   `LISTENER_AUTH_SECRET`, and `docker compose --profile listener up`. The

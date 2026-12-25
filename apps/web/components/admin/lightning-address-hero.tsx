@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import {
   AlertCircle,
@@ -13,6 +13,8 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { BrandSymbol } from '@/components/ui/brand-symbol'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 /**
  * Centered Lightning Address display: a pill that copies the address on click
@@ -39,16 +41,8 @@ export function LightningAddressHero({
     'idle'
   )
   const [showConfigure, setShowConfigure] = useState(false)
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const configureTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(
-    () => () => {
-      if (copiedTimer.current) clearTimeout(copiedTimer.current)
-      if (configureTimer.current) clearTimeout(configureTimer.current)
-    },
-    []
-  )
+  const resetCopyLater = useTimeout()
+  const hideConfigureLater = useTimeout()
 
   const needsDomainSetup = address.endsWith('@undefined')
   const displayAddress = needsDomainSetup
@@ -65,53 +59,25 @@ export function LightningAddressHero({
   // an alert on failure.
   function markCopyResult(result: 'copied' | 'error') {
     setCopyState(result)
-    if (copiedTimer.current) clearTimeout(copiedTimer.current)
-    copiedTimer.current = setTimeout(() => setCopyState('idle'), 3000)
+    resetCopyLater(() => setCopyState('idle'), 3000)
   }
 
   function handleClick() {
     // Reveal the Configure link for 4s (only when a target is provided).
     if (configureHref) {
       setShowConfigure(true)
-      if (configureTimer.current) clearTimeout(configureTimer.current)
-      configureTimer.current = setTimeout(() => setShowConfigure(false), 4000)
+      hideConfigureLater(() => setShowConfigure(false), 4000)
     }
 
-    const text = address
-    if (!navigator.clipboard?.writeText) {
-      // Fallback for non-secure contexts.
-      try {
-        const ta = document.createElement('textarea')
-        ta.value = text
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        const ok = document.execCommand('copy')
-        document.body.removeChild(ta)
-        if (ok) {
-          toast.success('Copied to clipboard')
-          markCopyResult('copied')
-        } else {
-          toast.error('Copy failed')
-          markCopyResult('error')
-        }
-      } catch {
-        toast.error('Copy failed')
-        markCopyResult('error')
-      }
-      return
-    }
-    navigator.clipboard.writeText(text).then(
-      () => {
+    void copyText(address).then(ok => {
+      if (ok) {
         toast.success('Copied to clipboard')
         markCopyResult('copied')
-      },
-      () => {
+      } else {
         toast.error('Copy failed')
         markCopyResult('error')
       }
-    )
+    })
   }
 
   return (

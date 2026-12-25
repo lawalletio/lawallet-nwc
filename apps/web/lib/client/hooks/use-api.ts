@@ -526,13 +526,18 @@ export function useMutation<TInput, TOutput = void>(invalidates?: string[]) {
     async (
       method: 'post' | 'put' | 'patch' | 'del',
       path: string,
-      body?: TInput
+      body?: TInput,
+      /** Sent with `del` only. */
+      headers?: Record<string, string>
     ): Promise<TOutput> => {
       setLoading(true)
       setError(null)
 
       try {
-        const result = await apiClient[method]<TOutput>(path, body)
+        const result =
+          method === 'del'
+            ? await apiClient.del<TOutput>(path, headers)
+            : await apiClient[method]<TOutput>(path, body)
         for (const target of invalidateKey ? invalidateKey.split('\n') : []) {
           invalidateApiPath(target)
         }

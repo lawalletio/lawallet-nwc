@@ -1,6 +1,6 @@
 ---
 name: integration-author
-description: Add a pluggable integration WITHOUT touching core — wallet drivers today (lib/wallet/drivers), plugins once apps/web/plugins exists. The fork-friendly extension path.
+description: Add a pluggable integration WITHOUT touching core — wallet drivers (lib/wallet/drivers) and plugins (apps/web/plugins). The fork-friendly extension path.
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
@@ -33,6 +33,7 @@ Rules that keep forks merge-clean:
 - Errors propagate as `DriverError` subclasses so the API boundary stays
   uniform.
 
-Once the in-codebase plugin system lands under `apps/web/plugins/`, prefer a
-plugin (nav/settings/API/hook extension points, `PluginRecord` JSON storage,
-zero core edits) for anything bigger than a wallet protocol.
+For anything bigger than a wallet protocol, write a plugin under
+`apps/web/plugins/<id>/` (admin page, nav items, API routes, hooks,
+`PluginRecord` JSON storage, zero core edits): scaffold it with
+`pnpm plugin:new <id>` and follow `docs/PLUGINS.md`.

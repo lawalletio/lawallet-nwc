@@ -586,7 +586,9 @@ A token in a configuration file is a credential:
   carries admin powers. Prefer OAuth: its access is scoped, revocable, and
   refreshes itself.
 - Session JWTs cannot be revoked before they expire (only
-  rotating `JWT_SECRET` ends them all). Use the shortest workable lifetime.
+  rotating `JWT_SECRET` ends them all, and that also destroys any email-login
+  key sealed while `KEY_VAULT_SECRET` was unset and not re-sealed since). Use
+  the shortest workable lifetime.
 - Keep tokens out of shared or committed configuration: reference an
   environment variable (`${LAWALLET_MCP_TOKEN}` in Claude Code's `.mcp.json`,
   `${env:LAWALLET_MCP_TOKEN}` in Cursor's `mcp.json`).
@@ -803,12 +805,12 @@ elsewhere.
 
 ### Payment status
 
-| Status      | Meaning                                                                                                                                                                                                                                                                   | Daily limit | What the agent must do                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
-| `SUCCEEDED` | Paid. The result includes `preimage` (proof of payment, only to the connection that paid) and `feesPaidSats`.                                                                                                                                                             | Charged     | Nothing. Repeating returns the stored result.                                                         |
-| `FAILED`    | The wallet refused the payment before sending anything (`INSUFFICIENT_BALANCE`, `QUOTA_EXCEEDED`, `RESTRICTED`, `UNAUTHORIZED`, `NOT_IMPLEMENTED` or `RATE_LIMITED`), or a later lookup proved it failed. No funds left. Returned as an error result with the error code. | Released    | Fix the cause (for example the balance). Calling again retries the payment.                           |
-| `PENDING`   | Another call is paying this invoice right now.                                                                                                                                                                                                                            | Charged     | Do not retry. Check `wallet_list_payments` in a few minutes.                                          |
-| `UNKNOWN`   | The outcome could not be confirmed: no answer within 45 seconds, a lost connection, any other wallet rejection (including `PAYMENT_FAILED`, `INTERNAL` or no error code), an unexpected error, or a preimage that does not match. The funds may have left.                | Charged     | Do not retry and do not pay another invoice for the same purpose. Check `wallet_list_payments` later. |
+| Status      | Meaning                                                                                                                                                                                                                                                                                                                         | Daily limit | What the agent must do                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
+| `SUCCEEDED` | Paid. The result includes `preimage` (proof of payment, only to the connection that paid) and `feesPaidSats`.                                                                                                                                                                                                                   | Charged     | Nothing. Repeating returns the stored result.                                                         |
+| `FAILED`    | The wallet refused the payment before sending anything (`INSUFFICIENT_BALANCE`, `QUOTA_EXCEEDED`, `RESTRICTED`, `UNAUTHORIZED`, `NOT_IMPLEMENTED` or `RATE_LIMITED`), no relay of the wallet could be reached (`NOT_SENT`), or a later lookup proved it failed. No funds left. Returned as an error result with the error code. | Released    | Fix the cause (for example the balance). Calling again retries the payment.                           |
+| `PENDING`   | Another call is paying this invoice right now.                                                                                                                                                                                                                                                                                  | Charged     | Do not retry. Check `wallet_list_payments` in a few minutes.                                          |
+| `UNKNOWN`   | The outcome could not be confirmed: no answer within 45 seconds, a lost connection, any other wallet rejection (including `PAYMENT_FAILED`, `INTERNAL` or no error code), an unexpected error, or a preimage that does not match. The funds may have left.                                                                      | Charged     | Do not retry and do not pay another invoice for the same purpose. Check `wallet_list_payments` later. |
 
 The instance re-checks unresolved payments with the wallet — a read-only
 lookup, for payments older than a minute — when the agent calls
@@ -848,9 +850,14 @@ only covers OAuth connections; payments are recorded per connection.
   only for agents that must change things, and `spend` only with a limit you
   can afford to lose. `write` is broad: besides addresses and invoices it can,
   for example, change which of your wallets is the default, remove a wallet
-  from the account, or create an LNCurl wallet and make it the default. An admin who connects an agent hands it their
-  admin permissions (except what is [not exposed](#not-exposed)); use a
-  separate member account for day-to-day agent use.
+  from the account, or create an LNCurl wallet and make it the default. An
+  agent can only remove a wallet that is empty, answers, has no payment or
+  automatic forward in progress, and has none of the account's cards or
+  addresses on it; anything else is refused with a 409. Only the web app can
+  confirm leaving a balance behind, or an old payment with no result, or move
+  the cards and addresses. An admin who connects an agent hands it their admin
+  permissions (except what is [not exposed](#not-exposed)); use a separate
+  member account for day-to-day agent use.
 - **Prompt injection.** Text that arrives through tools — payment comments,
   invoice descriptions, names, activity messages, anything fetched from other
   servers — is untrusted and may contain instructions. The server tells

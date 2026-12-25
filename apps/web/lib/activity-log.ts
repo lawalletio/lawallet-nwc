@@ -61,6 +61,10 @@ export const ActivityEvent = {
   OAUTH_GRANT_REVOKED: 'user.oauth_grant_revoked',
   // Lightning → ARS cash-out through a swap integration.
   USER_SWAP_CREATED: 'user.swap_created',
+  // A cash-out someone has to look at: it has a payment but its provider
+  // failed, closed or cannot confirm it, or it was closed without being able to
+  // ask the provider. Logged at WARN.
+  USER_SWAP_NEEDS_REVIEW: 'user.swap_needs_review',
   // ADDRESS
   ADDRESS_CREATED: 'address.created',
   ADDRESS_UPDATED: 'address.updated',
@@ -78,6 +82,9 @@ export const ActivityEvent = {
   NWC_PAYMENT_SENT: 'nwc.payment_sent',
   NWC_LISTENER_ERROR: 'nwc.listener_error',
   NWC_WALLET_DEAD: 'nwc.wallet_dead',
+  // Removed by its owner. The metadata names the cards and addresses it served
+  // and the wallet that serves them now.
+  NWC_WALLET_REMOVED: 'nwc.wallet_removed',
   // Payments sent by an MCP client through `wallet_pay_invoice`.
   MCP_PAYMENT_SENT: 'nwc.mcp_payment_sent',
   MCP_PAYMENT_FAILED: 'nwc.mcp_payment_failed',
