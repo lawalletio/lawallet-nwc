@@ -97,6 +97,7 @@ interface Payment {
   preimage: string
   /** The wallet may have it: every submission but one the listener refused. */
   sent: boolean
+  feesMsats: number
   /** The wallet's last word is that no money left with it. */
   ruledOut: boolean
   settled: boolean
@@ -112,6 +113,7 @@ describe.skipIf(!runDatabaseTests)(
     /** Submissions of a leg that an earlier payment may have paid. */
     let unproven: string[]
     let answer: () => Answer
+    let fees: () => number
     let says: (payment: Payment) => Word
     let maxSendable: number
     let interrupt: () => Promise<unknown>
@@ -148,6 +150,7 @@ describe.skipIf(!runDatabaseTests)(
       payments = new Map()
       unproven = []
       answer = () => 'paid'
+      fees = () => 0
       says = payment => (payment.settled ? 'settled' : 'not_found')
       maxSendable = 100_000_000
       interrupt = async () => {}
@@ -176,6 +179,7 @@ describe.skipIf(!runDatabaseTests)(
           amountMsats,
           preimage: preimages.get(paymentHash)!,
           sent: false,
+          feesMsats: fees(),
           ruledOut: true,
           settled: false
         }
@@ -208,7 +212,7 @@ describe.skipIf(!runDatabaseTests)(
             ? {
                 ok: true,
                 status: 'succeeded',
-                feesPaidMsats: 0,
+                feesPaidMsats: payment.feesMsats,
                 preimage: payment.preimage
               }
             : outcome === 'failed'
@@ -244,6 +248,7 @@ describe.skipIf(!runDatabaseTests)(
             amountMsats: BigInt(0),
             preimage: '',
             sent: false,
+            feesMsats: 0,
             ruledOut: true,
             settled: false
           }
@@ -263,7 +268,7 @@ describe.skipIf(!runDatabaseTests)(
             type: 'outgoing',
             state: word,
             ...(word === 'settled'
-              ? { preimage: payment.preimage, fees_paid: 0 }
+              ? { preimage: payment.preimage, fees_paid: payment.feesMsats }
               : {})
           }
         }
@@ -401,7 +406,11 @@ describe.skipIf(!runDatabaseTests)(
             eventKey: randomUUID(),
             walletId,
             receivedAt: new Date().toISOString(),
-            payment: { paymentHash, preimage: payment.preimage }
+            payment: {
+              paymentHash,
+              preimage: payment.preimage,
+              feesPaidMsats: payment.feesMsats
+            }
           } as never
           const attempt = await webhook.findAttempt(event)
           const id = await webhook.settleFromPaymentSent(event, attempt!)
@@ -593,7 +602,8 @@ describe.skipIf(!runDatabaseTests)(
       await wallet.pass(b)
       expect(await wallet.receipt(b)).toMatchObject({ status: 'COMPLETED' })
       const last = [...payments.values()].at(-1)!
-      expect(last.legs).toEqual([(await wallet.receipt(b)).leg.id])
+      expect(last.legs).toContain((await wallet.receipt(b)).leg.id)
+      expect(last.legs).not.toContain((await wallet.receipt(a)).leg.id)
     })
 
     describe('an attempt as an earlier version left it', () => {
@@ -684,6 +694,27 @@ describe.skipIf(!runDatabaseTests)(
         status: 'UNKNOWN',
         lastError: expect.stringContaining('earlier destination')
       })
+    })
+
+    it('goes on with the batch when an earlier destination was paid after all', async () => {
+      const wallet = await openWallet()
+      const a = await wallet.receive()
+      next('refused', 'lost')
+      await wallet.pass(a)
+      await wallet.sendTo('carol')
+      const b = await wallet.receive()
+      says = () => 'expired'
+      await wallet.pass(a)
+      expect([...payments.values()].map(row => row.legs.length)).toEqual([1, 2])
+
+      await wallet.settle(hashes()[0])
+      await wallet.expireInvoices()
+      says = () => 'not_found'
+      for (const id of [a, b, a]) await wallet.pass(id)
+      expect(await wallet.receipt(b)).toMatchObject({ status: 'COMPLETED' })
+      expect((await wallet.receipt(a)).lastError).toContain(
+        'earlier destination'
+      )
     })
 
     it('credits a stored settlement to a leg that left the batch', async () => {
@@ -837,6 +868,7 @@ describe.skipIf(!runDatabaseTests)(
           )
         }
         answer = () => pick(outcomes)
+        fees = () => pick([0, 1_000, 5_000])
         says = payment =>
           payment.settled && random(3) > 0
             ? 'settled'
@@ -928,29 +960,43 @@ describe.skipIf(!runDatabaseTests)(
             )
           ).toBe(receipt.targetAmountMsats)
           for (const leg of legs) {
-            if (leg.status === 'SUCCEEDED') {
-              expect(paidFor(leg.id)).toBeGreaterThan(0)
-            }
+            if (leg.status !== 'SUCCEEDED') continue
+            // A payment covered it, and all of it is accounted for.
+            expect(paidFor(leg.id)).toBeGreaterThan(0)
+            expect(
+              (leg.forwardedAmountMsats ?? BigInt(0)) +
+                leg.destinationShortfallMsats +
+                leg.routingReserveMsats
+            ).toBe(leg.requestedAmountMsats)
+            expect(
+              leg.routingFeeMsats! +
+                leg.unusedRoutingReserveMsats -
+                leg.routingFeeOverageMsats
+            ).toBe(leg.routingReserveMsats)
           }
           // It is complete, or its owner can see why it is not.
           const elsewhere = replaced.some(leg => paidFor(leg.id) > 0)
           if (receipt.status !== 'COMPLETED') {
             expect(elsewhere).toBe(true)
             expect(receipt.lastError).toContain('earlier destination')
-          } else if (elsewhere || legs.some(leg => paidFor(leg.id) > 1)) {
-            const alsoPaid = legs.filter(leg => !leg.residual)
-            if (elsewhere || alsoPaid.some(leg => paidFor(leg.id) > 1)) {
-              expect(receipt.lastError).toContain('Another payment')
-            }
+          } else if (
+            elsewhere ||
+            legs.some(leg => !leg.residual && paidFor(leg.id) > 1)
+          ) {
+            expect(receipt.lastError).toContain('Another payment')
           }
         }
         const legs = receipts.flatMap(receipt => receipt.legs)
         const forwarded = sum(legs.map(leg => leg.forwardedAmountMsats))
         const sent = sum(settled.map(row => row.amountMsats))
+        const credited = new Set(
+          legs.filter(leg => leg.status === 'SUCCEEDED').map(leg => leg.id)
+        )
         expect(sent).toBeGreaterThanOrEqual(forwarded)
         if (
-          settled.every(row => row.legs.every(id => paidFor(id) === 1)) &&
-          legs.every(leg => leg.status === 'SUCCEEDED')
+          settled.every(row =>
+            row.legs.every(id => credited.has(id) && paidFor(id) === 1)
+          )
         ) {
           expect(sent).toBe(forwarded)
         }
