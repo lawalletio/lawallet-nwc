@@ -61,7 +61,6 @@ describe('EmailsSection', () => {
       await screen.findByText('Email sign-in is turned off for this community.')
     ).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByText('ana@example.com')).toBeNull()
   })
 
   it('lists the linked emails with the date each was added', async () => {

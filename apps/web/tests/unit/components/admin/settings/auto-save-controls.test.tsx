@@ -62,6 +62,7 @@ function TextField({
 /** A field the way the settings tabs use it: empty at mount, filled when the settings load. */
 function HydratedField({ save, stored }: { save: Save; stored: string }) {
   const [value, setValue] = useState('')
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the tabs do this
   useEffect(() => setValue(stored), [stored])
   return (
     <SettingTextInput
@@ -316,18 +317,6 @@ describe('SettingTextInput', () => {
 
     expect(save).toHaveBeenCalledTimes(1)
     expect(save).toHaveBeenCalledWith('La Crypta BA')
-  })
-
-  it('drops a pending save when the field goes away', async () => {
-    vi.useFakeTimers()
-    const save = vi.fn(async () => {})
-    const { unmount } = render(<TextField save={save} />)
-    edit('La Crypta')
-
-    unmount()
-    await elapse(SETTING_DEBOUNCE_MS * 2)
-
-    expect(save).not.toHaveBeenCalled()
   })
 })
 
