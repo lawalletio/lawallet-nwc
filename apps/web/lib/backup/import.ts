@@ -320,11 +320,13 @@ export async function applyBackup(
   const unsettled =
     tablesInScope.includes('proxyServiceConfig') ||
     (resolution.mode === 'replace' && tablesInScope.includes('invoices'))
-      ? (await prisma.proxyPayment.count({
-          where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
-        })) +
+      ? // Intents first: an intent turns into a payment, never the reverse, so
+        // one that does between the two reads is counted at least once.
         (await prisma.proxyInvoiceIntent.count({
           where: { expiresAt: { gt: new Date() } }
+        })) +
+        (await prisma.proxyPayment.count({
+          where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
         }))
       : 0
 

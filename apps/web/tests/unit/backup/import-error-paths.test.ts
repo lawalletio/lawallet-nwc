@@ -856,6 +856,34 @@ describe('applyBackup merge — the proxy configuration', () => {
     }
   )
 
+  it('sees an invoice that stops being issued and becomes a payment between the two reads', async () => {
+    const db = backupDb({
+      proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
+    })
+    // One transaction deletes the intent and creates its payment.
+    let issued = false
+    const readThenIssue = (count: () => number) => async () => {
+      const seen = count()
+      issued = true
+      return seen
+    }
+    vi.mocked(prismaMock.proxyPayment.count).mockImplementation(
+      readThenIssue(() => (issued ? 1 : 0)) as never
+    )
+    vi.mocked(prismaMock.proxyInvoiceIntent.count).mockImplementation(
+      readThenIssue(() => (issued ? 0 : 1)) as never
+    )
+
+    await applyBackup(
+      parsedBackup(['settings'], {
+        proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })]
+      }),
+      options({}, { 'proxyServiceConfig:default': 'overwrite' })
+    )
+
+    expect(db.rows.proxyServiceConfig[0].feeBps).toBe(50)
+  })
+
   it('overwrites it when asked and nothing is in flight, sealing the secrets under this vault key', async () => {
     const db = backupDb({
       proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
