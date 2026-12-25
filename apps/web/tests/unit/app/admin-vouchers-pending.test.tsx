@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 
 const mocks = vi.hoisted(() => ({
   voucher: {} as Record<string, unknown>,
+  others: [] as Record<string, unknown>[],
+  error: null as Error | null,
   refreshVoucher: vi.fn(),
   toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() }
 }))
@@ -28,8 +30,9 @@ vi.mock('@/lib/client/nostr-profile', () => ({
 vi.mock('@/lib/client/hooks/use-vouchers', () => ({
   useVoucher: () => ({ data: mocks.voucher, loading: false, refetch: vi.fn() }),
   useVouchers: () => ({
-    data: [mocks.voucher],
+    data: [mocks.voucher, ...mocks.others],
     loading: false,
+    error: mocks.error,
     refetch: vi.fn()
   }),
   useVoucherMutations: () => ({
@@ -58,6 +61,8 @@ const voucher = (status: string) => ({
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.voucher = voucher('TRANSFER_PENDING')
+  mocks.others = []
+  mocks.error = null
   // The server skips the check while the send may still land.
   mocks.refreshVoucher.mockImplementation(async () => ({
     voucher: mocks.voucher,
@@ -131,6 +136,23 @@ describe('a voucher that can be sent', () => {
     }
   )
 
+  it('is not reported as refreshed by "Refresh all" when its service did not answer', async () => {
+    mocks.others = [{ ...voucher('MINTED'), id: 'voucher-2', name: 'Tea' }]
+    mocks.refreshVoucher.mockImplementation(async (id: string) => {
+      if (id === 'voucher-1') throw new Error('Could not reach the service')
+      return { voucher: mocks.others[0], checked: true }
+    })
+    render(<VouchersPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh all' }))
+
+    // The other one is still asked.
+    expect(mocks.refreshVoucher).toHaveBeenCalledWith('voucher-2')
+    expect(mocks.toast.error).toHaveBeenCalledWith(
+      '1 of 2 could not be checked. Try again later.'
+    )
+    expect(mocks.toast.success).not.toHaveBeenCalled()
+  })
+
   it('is reported as refreshed when the service was asked', async () => {
     mocks.refreshVoucher.mockResolvedValue({
       voucher: mocks.voucher,
@@ -158,4 +180,14 @@ it('offers no refresh once a voucher was sent', () => {
   render(<VouchersPage />)
 
   expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()
+})
+
+it('keeps the vouchers on screen when a later read fails', () => {
+  mocks.error = new Error('Database unavailable')
+  render(<VouchersPage />)
+
+  expect(
+    screen.getByRole('button', { name: 'Refresh status of Coffee' })
+  ).toBeInTheDocument()
+  expect(screen.queryByText('Database unavailable')).toBeNull()
 })

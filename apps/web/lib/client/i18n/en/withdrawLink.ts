@@ -59,8 +59,8 @@ export const withdrawLink = {
   },
   claiming: 'Sending your sats…',
   pending: {
-    title: 'Payment on its way',
-    body: 'Lightning is routing your sats. This page updates by itself, and you can close it: the payment keeps going.'
+    title: 'Payment not confirmed yet',
+    body: 'It usually takes seconds, but it can take a day or more. You don’t need to do anything: this page updates by itself, and you can close it.'
   },
   paid: {
     title: 'Sats received.',
@@ -70,6 +70,10 @@ export const withdrawLink = {
   claimed: {
     title: 'Already claimed',
     body: 'These sats were already claimed. Each link works only once.'
+  },
+  justClaimed: {
+    title: 'Already claimed',
+    body: 'These sats were just claimed. If it was you, they are in the wallet you chose.'
   },
   expired: {
     title: 'This link expired',
@@ -96,6 +100,9 @@ export const withdrawLink = {
     UNAVAILABLE:
       'This link can’t be paid right now. Nothing was sent. Try again later.',
     RATE_LIMITED: 'Too many attempts. Wait a minute and try again.',
-    generic: 'Something went wrong. Nothing was sent. Try again.'
+    generic: 'Something went wrong. Nothing was sent. Try again.',
+    unknownOutcome:
+      'We lost the answer to your claim, so we don’t know yet if it went through. This page keeps checking.',
+    notClaimed: 'Your claim didn’t go through. Nothing was sent. Try again.'
   }
 }

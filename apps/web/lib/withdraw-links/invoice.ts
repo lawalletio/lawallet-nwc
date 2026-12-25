@@ -48,6 +48,21 @@ export class ClaimRejection extends ApiError {
 
 /** An invoice must stay payable while we route it. */
 export const MIN_INVOICE_TTL_MS = 30_000
+/**
+ * …and must not stay payable for much longer than wallets ask by default: a
+ * payment that fails keeps the link from being claimed again until its invoice
+ * has expired. The longest default known is 7 days (Core Lightning).
+ */
+export const MAX_INVOICE_TTL_MS = 8 * 24 * 3_600_000
+
+/**
+ * The longest final timeout an invoice may ask for, in blocks. A reported
+ * failure is believed later the longer it is (`failureIsFinal`), so this bounds
+ * that wait to three days. Known requests, all below it: 18 (BOLT-11's
+ * default, Core Lightning), 30 (Eclair), 42 (LDK), 80 (LND), 144 (Phoenix),
+ * 147 (Electrum).
+ */
+export const MAX_FINAL_CLTV_BLOCKS = 288
 
 export interface ClaimInvoice {
   bolt11: string
@@ -69,11 +84,20 @@ function networkAllowed(bolt11: string): boolean {
  * consumes the link: signature, exact amount, network, remaining lifetime.
  * Hold invoices can't be told apart from ordinary ones; the state machine
  * (PENDING until proven) is what makes them harmless.
+ *
+ * `repeatOf` is the payment hash of the claim already on the row. An invoice
+ * with that hash is a retry: it is answered from the row and never paid, so
+ * how long it has left to live does not matter. Without the exemption a
+ * wallet retrying after the invoice ran out is told `INVOICE_EXPIRED` about a
+ * link that was in fact paid.
  */
 export function validateClaimInvoice(
   raw: string,
   amountSats: number,
-  now: number = Date.now()
+  {
+    now = Date.now(),
+    repeatOf
+  }: { now?: number; repeatOf?: string | null } = {}
 ): ClaimInvoice {
   const bolt11 = raw
     .trim()
@@ -100,10 +124,32 @@ export function validateClaimInvoice(
       `The invoice must be for exactly ${amountSats} sats.`
     )
   }
-  if (invoice.expiresAt - now < MIN_INVOICE_TTL_MS) {
+  if (
+    invoice.paymentHash !== repeatOf &&
+    invoice.expiresAt - now < MIN_INVOICE_TTL_MS
+  ) {
     throw new ClaimRejection(
       'INVOICE_EXPIRED',
       'This invoice has expired or is about to. Create a new one.'
+    )
+  }
+  if (
+    invoice.paymentHash !== repeatOf &&
+    invoice.expiresAt - now > MAX_INVOICE_TTL_MS
+  ) {
+    throw new ClaimRejection(
+      'INVALID_INVOICE',
+      'This invoice stays valid for too long. Create one that expires within a week.'
+    )
+  }
+  if (
+    invoice.paymentHash !== repeatOf &&
+    // Not `>`: a field too long to read as a number is NaN, and has to fail.
+    !(invoice.minFinalCltvBlocks <= MAX_FINAL_CLTV_BLOCKS)
+  ) {
+    throw new ClaimRejection(
+      'INVALID_INVOICE',
+      'This invoice asks for too long a settlement time. Create one with another wallet.'
     )
   }
   return { bolt11, paymentHash: invoice.paymentHash }

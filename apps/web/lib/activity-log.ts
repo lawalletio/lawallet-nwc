@@ -83,6 +83,9 @@ export const ActivityEvent = {
   NWC_PAYMENT_SENT: 'nwc.payment_sent',
   NWC_LISTENER_ERROR: 'nwc.listener_error',
   NWC_WALLET_DEAD: 'nwc.wallet_dead',
+  // Removed by its owner. The metadata names the cards and addresses it served
+  // and the wallet that serves them now.
+  NWC_WALLET_REMOVED: 'nwc.wallet_removed',
   // Payments sent by an MCP client through `wallet_pay_invoice`.
   MCP_PAYMENT_SENT: 'nwc.mcp_payment_sent',
   MCP_PAYMENT_FAILED: 'nwc.mcp_payment_failed',
