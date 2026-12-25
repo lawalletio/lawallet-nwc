@@ -128,6 +128,27 @@ describe('verifyVoucherEvent', () => {
     ).toThrow(/must be kind 20402/)
   })
 
+  it.each([
+    ['tags', { tags: 'nonce' }],
+    ['signature', { sig: undefined }]
+  ])('rejects an event without usable %s', (_, broken) => {
+    expect(() =>
+      verifyVoucherEvent({ ...signVoucher(), ...broken }, expected)
+    ).toThrow(/is malformed/)
+  })
+
+  it.each([
+    ['no merchant', [], /no merchant/],
+    ['a merchant that is no key', [['p', 'shop']], /invalid merchant/]
+  ])('rejects a signed event with %s', (_, tags, message) => {
+    expect(() =>
+      verifyVoucherEvent(
+        signVoucher({ tags: [['nonce', NONCE], ...tags] }),
+        expected
+      )
+    ).toThrow(message)
+  })
+
   it('rejects non-object input', () => {
     expect(() => verifyVoucherEvent(null, expected)).toThrow(ValidationError)
     expect(() => verifyVoucherEvent('nope', expected)).toThrow(ValidationError)
