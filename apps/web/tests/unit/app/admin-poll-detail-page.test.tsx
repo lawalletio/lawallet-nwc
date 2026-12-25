@@ -612,8 +612,10 @@ describe('/admin/tools/polls/[id]', () => {
       // `waitFor` polls on an interval of its own.
       vi.useRealTimers()
 
-      await waitFor(() => expect(tallies).toHaveLength(2))
-      expect(polls).toHaveLength(2)
+      await waitFor(() => {
+        expect(tallies).toHaveLength(2)
+        expect(polls).toHaveLength(2)
+      })
     })
   })
 })
