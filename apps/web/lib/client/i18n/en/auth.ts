@@ -120,6 +120,10 @@ export const auth = {
     uncheckedBody:
       'The link itself may be fine. Check your connection, wait a moment and try again.',
     checkAgain: 'Try again',
+    disabledTitle: 'Email sign-in is turned off.',
+    disabledBody:
+      'This community no longer uses sign-in links. Choose another way to sign in.',
+    goToSignIn: 'Go to sign in',
     poweredBy: 'Powered by'
   }
 }

@@ -60,6 +60,8 @@ function WalletActivity({ nwcString }: { nwcString: string | null }) {
   // already in flight — `loadingMore` state isn't enough on its own
   // because state updates are async.
   const fetchingRef = useRef(false)
+  // Whether the first page was already asked for again since it last failed.
+  const retriedRef = useRef(false)
 
   // Initial / refresh fetch — hydrate from the IDB cache first so the
   // list paints instantly, then fire the live fetch in parallel and
@@ -97,6 +99,7 @@ function WalletActivity({ nwcString }: { nwcString: string | null }) {
         if (cancelled || id !== fetchIdRef.current) return
         setTransactions(prev => mergeNewerFirst(prev, list))
         setHasMore(list.length >= PAGE_SIZE)
+        retriedRef.current = false
         upsertMany(cacheKey, list)
       })
       .catch(err => {
@@ -150,6 +153,13 @@ function WalletActivity({ nwcString }: { nwcString: string | null }) {
       // Persist deeper history so a reload paints with everything the
       // user has paged through (capped per-wallet inside the cache).
       upsertMany(nwcCacheKey(nwcString), next)
+      // The wallet answers again, so get the newest page that failed before.
+      // Once: if that keeps failing, each retry would reopen the list and page
+      // it to the end again.
+      if (error && !retriedRef.current) {
+        retriedRef.current = true
+        setRefreshKey(k => k + 1)
+      }
     } catch (err) {
       if (id !== fetchIdRef.current) return
       setError(
@@ -162,7 +172,7 @@ function WalletActivity({ nwcString }: { nwcString: string | null }) {
       }
       fetchingRef.current = false
     }
-  }, [nwcString, hasMore, transactions, t])
+  }, [nwcString, hasMore, transactions, error, t])
 
   const [previewTxs, setPreviewTxs] = useState<NwcTransaction[]>([])
   useEffect(() => {

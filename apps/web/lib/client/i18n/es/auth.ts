@@ -119,6 +119,10 @@ export const auth: typeof En = {
     uncheckedBody:
       'Puede que el enlace esté bien. Revisa tu conexión, espera un momento e inténtalo de nuevo.',
     checkAgain: 'Intentar de nuevo',
+    disabledTitle: 'El acceso por correo está desactivado.',
+    disabledBody:
+      'Esta comunidad ya no usa enlaces de acceso. Elige otra forma de iniciar sesión.',
+    goToSignIn: 'Ir a iniciar sesión',
     poweredBy: 'Impulsado por'
   }
 }

@@ -372,6 +372,61 @@ describe('ActivityScreen offline cache', () => {
     }
   )
 
+  it('gets the newest payments too once the wallet answers again', async () => {
+    await upsertMany(nwcCacheKey(NWC), [tx(5)])
+    mocks.listTransactions.mockRejectedValueOnce(new Error('Relay unreachable'))
+    renderScreen()
+    await row(5)
+    await screen.findByText('Relay unreachable')
+
+    mocks.listTransactions
+      .mockResolvedValueOnce([tx(6)])
+      .mockResolvedValueOnce([tx(1), tx(5), tx(6)])
+    await scrollToEnd()
+
+    expect(await row(1)).toBeInTheDocument()
+    expect(rows()).toHaveLength(3)
+    expect(screen.queryByText('Relay unreachable')).toBeNull()
+    expect(screen.getByText('You’ve reached the end.')).toBeInTheDocument()
+
+    // The same after it fails another time.
+    mocks.listTransactions.mockRejectedValueOnce(new Error('Relay unreachable'))
+    await act(async () =>
+      mocks.emitPayment?.({
+        type: 'incoming',
+        amountSats: 100,
+        feesPaidSats: 0,
+        description: 'Payment 0',
+        paymentHash: 'hash-0',
+        settledAt: NOW
+      })
+    )
+    await screen.findByText('Relay unreachable')
+    mocks.listTransactions
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([tx(0)])
+    await scrollToEnd()
+
+    expect(await row(0)).toBeInTheDocument()
+    expect(screen.queryByText('Relay unreachable')).toBeNull()
+  })
+
+  it('does not go round when only the newest page keeps failing', async () => {
+    await upsertMany(nwcCacheKey(NWC), [tx(5)])
+    mocks.listTransactions.mockImplementation(async (_nwc, { until }) => {
+      if (until) return []
+      throw new Error('Relay unreachable')
+    })
+    renderScreen()
+    await row(5)
+
+    for (let i = 0; i < 6; i++) await scrollToEnd()
+
+    // First page, next page, one retry, and the next page it reopened.
+    expect(mocks.listTransactions).toHaveBeenCalledTimes(4)
+    expect(screen.getByText('Relay unreachable')).toBeInTheDocument()
+  })
+
   it('stores the loaded page for the next cold start', async () => {
     mocks.listTransactions.mockResolvedValue([tx(1), tx(2)])
 

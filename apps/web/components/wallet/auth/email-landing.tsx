@@ -43,6 +43,8 @@ type Phase =
   | { kind: 'invalid' }
   // The link could not be checked; it may still be good.
   | { kind: 'unchecked' }
+  // The operator turned email sign-in off: no link works, new or old.
+  | { kind: 'disabled' }
   | { kind: 'preview'; token: string; preview: EmailLoginPreviewResponse }
   | { kind: 'signing'; token: string; preview: EmailLoginPreviewResponse }
   | { kind: 'success'; preview: EmailLoginPreviewResponse; dest: string }
@@ -112,9 +114,10 @@ export function EmailLanding() {
       })
       .catch(err => {
         if (cancelled) return
+        const status = err instanceof EmailLoginError ? err.status : undefined
+        if (status === 404) return setPhase({ kind: 'disabled' })
         // Only these two are about the link: malformed, or expired and used.
-        const badLink =
-          err instanceof EmailLoginError && [400, 401].includes(err.status)
+        const badLink = status === 400 || status === 401
         setPhase({ kind: badLink ? 'invalid' : 'unchecked' })
       })
     return () => {
@@ -203,6 +206,7 @@ export function EmailLanding() {
         {phase.kind === 'loading' && <LoadingState label={t.checking} />}
         {phase.kind === 'invalid' && <InvalidState />}
         {phase.kind === 'unchecked' && <UncheckedState onRetry={checkAgain} />}
+        {phase.kind === 'disabled' && <DisabledState />}
         {(phase.kind === 'preview' || phase.kind === 'signing') && (
           <PreviewState
             preview={phase.preview}
@@ -619,6 +623,26 @@ function InvalidState() {
         <Button asChild size="lg" className="w-full">
           <Link href="/wallet/login">
             {t.requestNew}
+            <ArrowRight />
+          </Link>
+        </Button>
+      }
+    />
+  )
+}
+
+function DisabledState() {
+  const t = useT().auth.emailLanding
+  return (
+    <ProblemState
+      icon={<Link2Off />}
+      eyebrow={t.invalidEyebrow}
+      title={t.disabledTitle}
+      body={t.disabledBody}
+      action={
+        <Button asChild size="lg" className="w-full">
+          <Link href="/wallet/login">
+            {t.goToSignIn}
             <ArrowRight />
           </Link>
         </Button>

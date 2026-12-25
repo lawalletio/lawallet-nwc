@@ -185,6 +185,22 @@ describe('EmailLanding — opening the link', () => {
     expect(previews.map(r => r.body)).toEqual([{ token: 'tok-1' }])
   })
 
+  it('leads to the sign-in page when email sign-in was turned off', async () => {
+    respondError('post', PREVIEW, 404, 'Email login is not enabled')
+    openLink('/wallet/auth/email', '#token=tok-1')
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Email sign-in is turned off.'
+      })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to sign in' })).toHaveAttribute(
+      'href',
+      '/wallet/login'
+    )
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
   it('treats a malformed token as a dead link', async () => {
     respondError('post', PREVIEW, 400, 'Validation failed')
     openLink('/wallet/auth/email', '#token=x')
