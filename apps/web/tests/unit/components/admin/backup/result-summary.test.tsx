@@ -163,6 +163,29 @@ describe('ResultSummary', () => {
     expect(screen.queryByText('Deleted')).toBeNull()
   })
 
+  // The screen always asks for an all-or-nothing restore, so a failed one
+  // leaves the data as it was; the subtitle looks at the mode alone.
+  it.fails(
+    'does not say the data was replaced when nothing was restored',
+    () => {
+      render(
+        <ResultSummary
+          onDone={vi.fn()}
+          result={result({
+            mode: 'replace',
+            hadErrors: true,
+            tables: { users: table({ failed: 1 }) },
+            errors: [{ message: 'The restore was rolled back' }]
+          })}
+        />
+      )
+
+      expect(
+        screen.queryByText('Data was replaced from the backup.')
+      ).toBeNull()
+    }
+  )
+
   it('leaves untouched tables out of the breakdown', () => {
     render(
       <ResultSummary

@@ -11,7 +11,7 @@ const counts = (
 ) => ({ total, new: fresh, identical, conflicting, invalid })
 
 describe('TableSummaryGrid', () => {
-  it('says so when the backup holds no records', () => {
+  it('says so when a merge finds no records in the backup', () => {
     render(
       <TableSummaryGrid
         tables={{ users: { counts: counts(0, 0, 0, 0, 0), conflicts: [] } }}
@@ -67,7 +67,7 @@ describe('TableSummaryGrid', () => {
     expect(screen.queryByText(/new/)).toBeNull()
   })
 
-  it('lists only the tables that hold records', () => {
+  it('lists only the tables that hold records when merging', () => {
     render(
       <TableSummaryGrid
         tables={{

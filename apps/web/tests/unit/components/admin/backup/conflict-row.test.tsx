@@ -7,9 +7,9 @@ import type { BackupConflict } from '@/lib/client/backup-types'
 const conflict = (overrides: Partial<BackupConflict> = {}): BackupConflict => ({
   id: 'users:u1',
   table: 'users',
-  kind: 'secondary-unique',
+  kind: 'pk',
   rowKey: 'u1',
-  message: 'User alice already exists with a different id.',
+  message: 'User alice already exists with different details.',
   suggestedStrategy: 'skip',
   allowedStrategies: ['skip', 'overwrite', 'rename'],
   ...overrides
@@ -26,7 +26,7 @@ describe('ConflictRow', () => {
     )
 
     expect(
-      screen.getByText('User alice already exists with a different id.')
+      screen.getByText('User alice already exists with different details.')
     ).toBeInTheDocument()
     expect(screen.getAllByRole('radio')).toHaveLength(2)
     expect(screen.getByRole('radio', { name: /^Skip/ })).toBeChecked()
