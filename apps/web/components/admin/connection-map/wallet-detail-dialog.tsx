@@ -22,9 +22,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
+import { AmountHint, SATS_UNCLEAR } from '@/components/shared/amount-hint'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import { formatRelativeTime } from '@/lib/client/format'
+import { parseSats } from '@/lib/client/parse-amount'
 import {
   useLiveRemoteWalletBalance,
   useRemoteWalletConnectionString,
@@ -559,8 +561,8 @@ export function WalletActions({
   const handleReceiveSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      const sats = Number(receiveAmount)
-      if (!Number.isFinite(sats) || sats <= 0) {
+      const sats = parseSats(receiveAmount)
+      if (!sats) {
         toast.error('Enter a positive amount')
         return
       }
@@ -728,8 +730,8 @@ export function WalletActions({
   const handleSendAmountSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      const sats = Number(sendAmount)
-      if (!Number.isFinite(sats) || sats <= 0) {
+      const sats = parseSats(sendAmount)
+      if (!sats) {
         toast.error('Enter a positive amount')
         return
       }
@@ -1012,27 +1014,29 @@ export function WalletActions({
         </StepHeader>
         <div className="flex items-center gap-2">
           <Input
-            type="number"
             inputMode="numeric"
-            min={1}
-            step={1}
             autoFocus
             placeholder="sats"
             value={receiveAmount}
             onChange={e => setReceiveAmount(e.target.value)}
             disabled={busy}
-            className="min-w-0 flex-1 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            aria-invalid={
+              receiveAmount.trim() !== '' && !parseSats(receiveAmount)
+            }
+            aria-describedby="receive-amount-hint"
+            className="min-w-0 flex-1 tabular-nums"
           />
           <Button
             type="submit"
             size="icon"
             className="shrink-0"
-            disabled={busy || !receiveAmount}
+            disabled={busy || !parseSats(receiveAmount)}
             aria-label="Generate invoice"
           >
             {busy ? <Spinner size={16} /> : <ArrowRight />}
           </Button>
         </div>
+        <SatsHint id="receive-amount-hint" text={receiveAmount} />
       </form>
     )
   }
@@ -1088,27 +1092,27 @@ export function WalletActions({
         </StepHeader>
         <div className="flex items-center gap-2">
           <Input
-            type="number"
             inputMode="numeric"
-            min={1}
-            step={1}
             autoFocus
             placeholder="sats"
             value={sendAmount}
             onChange={e => setSendAmount(e.target.value)}
             disabled={busy}
-            className="min-w-0 flex-1 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            aria-invalid={sendAmount.trim() !== '' && !parseSats(sendAmount)}
+            aria-describedby="send-amount-hint"
+            className="min-w-0 flex-1 tabular-nums"
           />
           <Button
             type="submit"
             size="icon"
             className="shrink-0"
-            disabled={busy || !sendAmount}
+            disabled={busy || !parseSats(sendAmount)}
             aria-label="Send"
           >
             {busy ? <Spinner size={16} /> : <ArrowUpRight />}
           </Button>
         </div>
+        <SatsHint id="send-amount-hint" text={sendAmount} />
       </form>
     )
   }
@@ -1194,5 +1198,17 @@ export function WalletActions({
         Send
       </Button>
     </div>
+  )
+}
+
+function SatsHint({ id, text }: { id: string; text: string }) {
+  const sats = parseSats(text)
+  return (
+    <AmountHint
+      id={id}
+      text={text}
+      understood={sats === null ? null : `${sats.toLocaleString()} sats`}
+      error={SATS_UNCLEAR}
+    />
   )
 }

@@ -175,12 +175,13 @@ describe('CashOutScreen form', () => {
     ])
   })
 
-  it('keeps only digits and dots of what is typed as the amount', async () => {
+  it('keeps what was typed and asks to write the amount again when it is not one', async () => {
     const user = setup()
 
     await user.type(screen.getByLabelText('Amount in pesos'), '$ 1a0.5x')
 
-    expect(screen.getByLabelText('Amount in pesos')).toHaveValue('10.5')
+    expect(screen.getByLabelText('Amount in pesos')).toHaveValue('$ 1a0.5x')
+    expect(screen.getByText(/That amount is not clear/)).toBeInTheDocument()
   })
 
   it('shows no provider list before an amount is typed', () => {
@@ -229,7 +230,7 @@ describe('CashOutScreen form', () => {
 
     const bull = await screen.findByRole('button', { name: /Bull Bitcoin/ })
     expect(bull).toBeDisabled()
-    expect(bull).toHaveTextContent(`Minimum ARS ${n(5000)}`)
+    expect(bull).toHaveTextContent('Minimum 5.000 ARS')
     expect(screen.getByRole('button', { name: /Wapu/ })).toBeEnabled()
   })
 
@@ -351,7 +352,7 @@ describe('CashOutScreen order', () => {
     ])
     expect(screen.getByText('You pay')).toBeInTheDocument()
     expect(screen.getByText(n(12500))).toBeInTheDocument()
-    expect(screen.getByText(`ARS ${n(10000)}`)).toBeInTheDocument()
+    expect(screen.getByText('10.000 ARS')).toBeInTheDocument()
     expect(screen.getByText(`Juan Perez · ${ALIAS}`)).toBeInTheDocument()
     expect(screen.getByText('Wapu · Lightning')).toBeInTheDocument()
     expect(mocks.payInvoice).not.toHaveBeenCalled()
@@ -428,6 +429,22 @@ describe('CashOutScreen payment', () => {
         'Your sats were sent. The bank transfer usually lands within minutes.'
       )
     ).toBeInTheDocument()
+  })
+
+  it('pays from the wallet the account has now, not the one it had when the screen opened', async () => {
+    mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
+    respond('post', '/api/wallet/swaps/swap-1/paid', SWAP)
+    const user = setup()
+    const pay = await reachConfirm(user)
+    const replacement = 'nostr+walletconnect://replacement-wallet'
+    me = { effectiveNwcString: replacement, nwcString: '' }
+
+    await user.click(pay)
+
+    await screen.findByRole('heading', { name: 'Transfer in progress' })
+    expect(
+      mocks.payInvoice.mock.calls.map(([wallet, invoice]) => [wallet, invoice])
+    ).toEqual([[replacement, BOLT11]])
   })
 
   it('pays once when Pay is tapped again while the wallet is still answering', async () => {
