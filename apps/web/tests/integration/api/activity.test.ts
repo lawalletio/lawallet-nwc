@@ -41,11 +41,12 @@ interface FindManyArgs {
   take?: number
   cursor?: { id: string }
   skip?: number
+  orderBy?: Array<Partial<Record<'createdAt' | 'id', 'asc' | 'desc'>>>
 }
 
 /**
- * An in-memory ActivityLog behind prismaMock: newest first, honouring the
- * filters, the cursor and the page size, so a test asserts on the page the
+ * An in-memory ActivityLog behind prismaMock, honouring the order, the
+ * filters, the cursor and the page size it is asked for, so a test asserts on the page the
  * route answers and not on the query it built.
  */
 function activityLog(entries: Entry[]) {
@@ -53,15 +54,20 @@ function activityLog(entries: Entry[]) {
     where = {},
     take,
     cursor,
-    skip = 0
+    skip = 0,
+    orderBy = []
   }: FindManyArgs = {}) => {
     const needle = where.message?.contains.toLowerCase()
     const matching = [...entries]
-      .sort(
-        (a, b) =>
-          b.createdAt.getTime() - a.createdAt.getTime() ||
-          b.id.localeCompare(a.id)
-      )
+      .sort((a, b) => {
+        for (const [key, direction] of orderBy.flatMap(Object.entries)) {
+          const [x, y] = [a, b].map(e =>
+            key === 'createdAt' ? e.createdAt.getTime() : e.id
+          )
+          if (x !== y) return x < y === (direction === 'asc') ? -1 : 1
+        }
+        return 0
+      })
       .filter(
         e =>
           (!where.category || e.category === where.category) &&
@@ -106,6 +112,48 @@ beforeEach(() => {
     role: Role.ADMIN,
     method: 'jwt'
   } as never)
+})
+
+const TOKEN = 'ab'.repeat(16)
+
+describe('GET /api/activity content', () => {
+  it.each([Role.VIEWER, Role.OPERATOR, Role.ADMIN])(
+    'returns entries to %s without credentials',
+    async role => {
+      vi.mocked(authenticateWithPermission).mockResolvedValue({
+        pubkey: 'a'.repeat(64),
+        role,
+        method: 'jwt'
+      })
+      vi.mocked(prismaMock.activityLog.findMany).mockResolvedValue([
+        {
+          id: 'log1',
+          event: 'card.rescued',
+          message: 'Card card1 rescued',
+          createdAt: new Date('2026-12-01T00:00:00Z'),
+          metadata: { cardId: 'card1', tokenId: TOKEN, qrKind: 'ONE_TIME' }
+        },
+        {
+          id: 'log2',
+          event: 'user.created',
+          message: 'User created',
+          createdAt: new Date('2026-12-01T00:00:00Z'),
+          metadata: null
+        }
+      ] as any)
+
+      const res = await GET(createNextRequest('/api/activity'))
+      const body: any = await assertResponse(res, 200)
+
+      expect(JSON.stringify(body)).not.toContain(TOKEN)
+      expect(body.items[0]).toMatchObject({
+        id: 'log1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        metadata: { cardId: 'card1', qrKind: 'ONE_TIME' }
+      })
+      expect(body.items[1].metadata).toBeNull()
+    }
+  )
 })
 
 describe('GET /api/activity access', () => {
