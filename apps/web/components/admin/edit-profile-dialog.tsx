@@ -20,6 +20,7 @@ import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import type { NostrProfile } from '@/lib/client/nostr-profile'
 import {
   fetchIdentityClaims,
@@ -226,6 +227,10 @@ export function EditProfileDialog({
     reader.readAsDataURL(file)
   }
 
+  const endUploadLater = useTimeout()
+  const preloadTimerRef = useRef<ReturnType<typeof setInterval>>(undefined)
+  useEffect(() => () => clearInterval(preloadTimerRef.current), [])
+
   async function handleCropped(blob: Blob) {
     const kind = cropKind
     setSourceImage(null)
@@ -238,7 +243,6 @@ export function EditProfileDialog({
     else setPicture(objectUrl)
     setUploadingKind(kind)
     setPhaseProgress(0)
-    let preloadTimer: ReturnType<typeof setInterval> | null = null
     try {
       const filename = `${kind}-${Date.now()}.jpg`
       const file = new File([blob], filename, { type: 'image/jpeg' })
@@ -253,7 +257,7 @@ export function EditProfileDialog({
       // (and the returned blob would still need to be re-decoded), so we
       // approximate with a linear tick that the transition smooths into
       // something that feels like a progress bar rather than a jump.
-      preloadTimer = setInterval(() => {
+      preloadTimerRef.current = setInterval(() => {
         setPhaseProgress(p => (p < 97 ? Math.min(97, p + 2) : p))
       }, 80)
 
@@ -267,10 +271,7 @@ export function EditProfileDialog({
         // loader will take over and the user at worst sees a blank frame.
       })
 
-      if (preloadTimer) {
-        clearInterval(preloadTimer)
-        preloadTimer = null
-      }
+      clearInterval(preloadTimerRef.current)
       setPhaseProgress(100)
 
       if (kind === 'banner') setBanner(url)
@@ -280,11 +281,11 @@ export function EditProfileDialog({
       const msg = err instanceof Error ? err.message : 'Upload failed'
       toast.error(msg)
     } finally {
-      if (preloadTimer) clearInterval(preloadTimer)
+      clearInterval(preloadTimerRef.current)
       // Let the 100% frame paint for a beat so users see the bar hit the
       // end before the overlay disappears — 250ms is long enough to read,
       // short enough not to feel like lag.
-      setTimeout(() => {
+      endUploadLater(() => {
         setUploadingKind(null)
         setPhaseProgress(0)
       }, 250)
