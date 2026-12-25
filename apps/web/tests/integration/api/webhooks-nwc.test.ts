@@ -391,6 +391,26 @@ describe('POST /api/webhooks/nwc', () => {
     )
   })
 
+  it.each(['REGISTRATION', 'WALLET_ADDRESS'])(
+    'leaves a %s invoice to its claim, which creates the address',
+    async purpose => {
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+        ...pendingInvoice,
+        purpose
+      } as any)
+
+      const res = await POST(signedRequest(paymentReceived))
+
+      expect(res.status).toBe(200)
+      expect(prismaMock.invoice.update).not.toHaveBeenCalled()
+      // Only that it was paid, so that retention keeps it.
+      expect(prismaMock.invoice.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: pendingInvoice.id, paidAt: null },
+        data: { paidAt: expect.any(Date) }
+      })
+    }
+  )
+
   it('is idempotent: an already-PAID invoice is not updated, still 200', async () => {
     vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
       ...pendingInvoice,
