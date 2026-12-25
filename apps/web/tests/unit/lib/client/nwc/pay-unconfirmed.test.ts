@@ -315,13 +315,18 @@ describe('payInvoice', () => {
     }
   )
 
-  it('does not take the same failure for the end of an unanswered one', async () => {
-    stored({ attempts: ['1'], failures: [1] })
-    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
-    await expect(
-      checkPayment(unresolvedPayments('ana')[0], async () => NWC)
-    ).rejects.toMatchObject(UNCONFIRMED)
-  })
+  it.each([1, undefined])(
+    'does not take a failure with the date %s, after one with a date, for the end of an unanswered one',
+    async created_at => {
+      stored({ attempts: ['1'], failures: [1] })
+      wallet.lookupInvoice.mockResolvedValue(
+        lookedUp({ state: 'failed', created_at })
+      )
+      await expect(
+        checkPayment(unresolvedPayments('ana')[0], async () => NWC)
+      ).rejects.toMatchObject(UNCONFIRMED)
+    }
+  )
 
   it('stops waiting for a lookup that never ends', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
