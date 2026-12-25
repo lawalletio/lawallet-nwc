@@ -1,10 +1,7 @@
 import { test as base, type Page } from '@playwright/test'
 import { createJwtToken } from '../../lib/jwt'
 import { Role, getRolePermissions } from '../../lib/auth/permissions'
-import {
-  DEV_ADMIN_PUBKEY,
-  DEV_ADMIN_USER_ID
-} from '../../lib/dev-identity'
+import { DEV_ADMIN_PUBKEY, DEV_ADMIN_USER_ID } from '../../lib/dev-identity'
 import { E2E_JWT_SECRET } from '../env'
 
 /**
@@ -30,8 +27,7 @@ export const SEEDED_USER_PUBKEY =
 export function mintSessionToken(
   pubkey: string,
   role: Role,
-  userId =
-    pubkey === SEEDED_ADMIN_PUBKEY ? SEEDED_ADMIN_USER_ID : pubkey
+  userId = pubkey === SEEDED_ADMIN_PUBKEY ? SEEDED_ADMIN_USER_ID : pubkey
 ): string {
   return createJwtToken(
     {
@@ -56,15 +52,12 @@ async function loginAs(
   userId = pubkey
 ) {
   const token = mintSessionToken(pubkey, role, userId)
-  await page.addInitScript(
-    token => {
-      localStorage.setItem('lawallet-jwt', token)
-      // The auto-opening What's New dialog (components/admin/whats-new-dialog.tsx)
-      // would cover every admin page and aria-hide what the specs look for.
-      localStorage.setItem('lawallet-whats-new-never', '1')
-    },
-    token
-  )
+  await page.addInitScript(token => {
+    localStorage.setItem('lawallet-jwt', token)
+    // The auto-opening What's New dialog (components/admin/whats-new-dialog.tsx)
+    // would cover every admin page and aria-hide what the specs look for.
+    localStorage.setItem('lawallet-whats-new-never', '1')
+  }, token)
 }
 
 interface AuthFixtures {
@@ -78,12 +71,7 @@ export const test = base.extend<AuthFixtures>({
   // The fixture callback's second argument is conventionally named `use`,
   // but that trips eslint's react-hooks rule — `provide` is the same thing.
   adminPage: async ({ page }, provide) => {
-    await loginAs(
-      page,
-      SEEDED_ADMIN_PUBKEY,
-      Role.ADMIN,
-      SEEDED_ADMIN_USER_ID
-    )
+    await loginAs(page, SEEDED_ADMIN_PUBKEY, Role.ADMIN, SEEDED_ADMIN_USER_ID)
     await provide(page)
   },
   userPage: async ({ page }, provide) => {

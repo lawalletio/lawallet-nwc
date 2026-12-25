@@ -606,22 +606,19 @@ describe('PATCH /api/wallet/cards/[id] — bind a specific wallet', () => {
     expect(prismaMock.card.update).not.toHaveBeenCalled()
   })
 
-  it.each(['REVOKED', 'DEAD'] as const)(
-    'rejects a %s wallet',
-    async status => {
-      mockOwnerCard()
-      vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
-        id: 'wallet-2',
-        userId: 'user-1',
-        status
-      } as any)
+  it.each(['REVOKED', 'DEAD'] as const)('rejects a %s wallet', async status => {
+    mockOwnerCard()
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+      id: 'wallet-2',
+      userId: 'user-1',
+      status
+    } as any)
 
-      const res = await patchWallet({ remoteWalletId: 'wallet-2' })
+    const res = await patchWallet({ remoteWalletId: 'wallet-2' })
 
-      expect(res.status).toBe(400)
-      expect(prismaMock.card.update).not.toHaveBeenCalled()
-    }
-  )
+    expect(res.status).toBe(400)
+    expect(prismaMock.card.update).not.toHaveBeenCalled()
+  })
 
   it('rejects a wallet owned by someone else', async () => {
     mockOwnerCard()

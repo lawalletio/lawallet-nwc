@@ -62,6 +62,25 @@ describe('wrapTransactionError', () => {
     expect(wrapped.cause).toBe(original)
   })
 
+  it("wraps the pool's client-side statement timeout", () => {
+    const original = new Error('Query read timeout')
+
+    const wrapped = wrapTransactionError(original)
+
+    expect(wrapped).toBeInstanceOf(TransactionTimeoutError)
+    expect(wrapped.cause).toBe(original)
+    // The statement may still complete on the server.
+    expect((wrapped as TransactionTimeoutError).clientSide).toBe(true)
+    // An expired transaction was rolled back: nothing is left running.
+    expect(
+      (
+        wrapTransactionError(
+          new Error('Transaction already closed')
+        ) as TransactionTimeoutError
+      ).clientSide
+    ).toBe(false)
+  })
+
   it('wraps commit on expired transaction error', () => {
     const original = new Error(
       'Transaction API error: Transaction already closed: A commit cannot be executed on an expired transaction. ' +
@@ -146,22 +165,23 @@ describe('safeTransaction', () => {
       $transaction: vi.fn().mockResolvedValue({ success: true })
     }
 
-    const result = await safeTransaction(
-      mockPrisma as any,
-      async () => ({ success: true })
-    )
+    const result = await safeTransaction(mockPrisma as any, async () => ({
+      success: true
+    }))
 
     expect(result).toEqual({ success: true })
   })
 
   it('wraps timeout errors', async () => {
     const mockPrisma = {
-      $transaction: vi.fn().mockRejectedValue(
-        new Error(
-          'Transaction already closed: A query cannot be executed on an expired transaction. ' +
-            'The timeout for this transaction was 120000 ms, however 150000 ms passed since the start of the transaction.'
+      $transaction: vi
+        .fn()
+        .mockRejectedValue(
+          new Error(
+            'Transaction already closed: A query cannot be executed on an expired transaction. ' +
+              'The timeout for this transaction was 120000 ms, however 150000 ms passed since the start of the transaction.'
+          )
         )
-      )
     }
 
     await expect(
@@ -171,9 +191,11 @@ describe('safeTransaction', () => {
 
   it('wraps connection errors', async () => {
     const mockPrisma = {
-      $transaction: vi.fn().mockRejectedValue(
-        new Error("Can't reach database server at `localhost:5432`")
-      )
+      $transaction: vi
+        .fn()
+        .mockRejectedValue(
+          new Error("Can't reach database server at `localhost:5432`")
+        )
     }
 
     await expect(
@@ -197,15 +219,14 @@ describe('safeTransaction', () => {
       $transaction: vi.fn().mockResolvedValue({})
     }
 
-    await safeTransaction(
-      mockPrisma as any,
-      async () => ({}),
-      { timeout: 30000, maxWait: 5000 }
-    )
+    await safeTransaction(mockPrisma as any, async () => ({}), {
+      timeout: 30000,
+      maxWait: 5000
+    })
 
-    expect(mockPrisma.$transaction).toHaveBeenCalledWith(
-      expect.any(Function),
-      { timeout: 30000, maxWait: 5000 }
-    )
+    expect(mockPrisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30000,
+      maxWait: 5000
+    })
   })
 })

@@ -32,9 +32,9 @@ describe('LoginOptions', () => {
     )
     render(<LoginOptions />)
 
-    await userEvent.setup().click(
-      screen.getByRole('button', { name: /passkey/i })
-    )
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: /passkey/i }))
 
     expect(
       await screen.findByText(/passkey prompt was closed/i)

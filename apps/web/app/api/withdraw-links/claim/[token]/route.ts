@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { resolveApiUrl } from '@/lib/public-url'
 import { validateBody } from '@/lib/validation/middleware'
@@ -14,7 +13,7 @@ import {
   invoiceFromOwnWallet
 } from '@/lib/withdraw-links/destinations'
 import { ClaimRejection } from '@/lib/withdraw-links/invoice'
-import { requireAccountId } from '@/lib/withdraw-links/owner'
+import { requireUserId } from '@/lib/auth/account'
 import { reconcileWithdrawLink } from '@/lib/withdraw-links/reconcile'
 import { toPublicDto } from '@/lib/withdraw-links/status'
 import { linkUrls } from '@/lib/withdraw-links/token'
@@ -52,7 +51,6 @@ export const GET = withErrorHandling(async (request: Request, ctx: Ctx) => {
  */
 export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
   await rateLimit(request, RateLimitPresets.withdrawLinkClaim)
-  await checkRequestLimits(request, 'json')
   const { token } = await ctx.params
   const body = await validateBody(request, claimWithdrawLinkSchema)
   const link = await findLinkByToken(token)
@@ -70,7 +68,7 @@ export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
         ? await invoiceFromAddress(link, body.address)
         : await invoiceFromOwnWallet(
             link,
-            await requireAccountId(request),
+            await requireUserId(request),
             body.walletId
           )
   const status = await claimWithdrawLink(link, invoice)

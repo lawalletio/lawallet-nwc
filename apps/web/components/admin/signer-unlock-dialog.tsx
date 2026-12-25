@@ -65,7 +65,9 @@ export function SignerUnlockDialog({
           submitLabel="Unlock"
           loadingLabel="Unlocking…"
           showExtension={false}
-          handleSigner={async (signer, method, credentials) => {
+          persistSecret
+          handleSigner={async (signer, method, credentials, proceed) => {
+            proceed?.()
             onUnlock(signer, method, credentials)
           }}
         />

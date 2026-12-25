@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/components/admin/auth-context', () => ({
@@ -7,6 +7,7 @@ vi.mock('@/components/admin/auth-context', () => ({
 
 import {
   SSEProvider,
+  SSE_SILENCE_TIMEOUT_MS,
   bumpSSEVersions,
   reconnectDelay,
   useSSEConnected,
@@ -62,6 +63,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Unmount first: a provider left waiting to reconnect would open a stream
+  // on the `visibilitychange` below, after the EventSource stub is gone.
+  cleanup()
   vi.unstubAllGlobals()
   vi.useRealTimers()
   setHidden(false)
@@ -164,6 +168,72 @@ describe('SSEProvider', () => {
     expect(FakeEventSource.instances).toHaveLength(2)
     act(() => FakeEventSource.instances[1].emit('connected'))
     expect(Number(getByTestId('vouchers:updated').textContent)).toBe(before + 1)
+  })
+})
+
+describe('SSEProvider silence watchdog', () => {
+  it('treats a silent stream as dropped and reconnects', () => {
+    vi.useFakeTimers()
+    const { getByTestId } = render(
+      <SSEProvider>
+        <Probe type="cards:updated" />
+        <Connected />
+      </SSEProvider>
+    )
+    act(() => FakeEventSource.instances[0].emit('connected'))
+    const before = Number(getByTestId('cards:updated').textContent)
+
+    act(() => vi.advanceTimersByTime(SSE_SILENCE_TIMEOUT_MS - 1))
+    expect(getByTestId('connected').textContent).toBe('true')
+
+    act(() => vi.advanceTimersByTime(1))
+    expect(getByTestId('connected').textContent).toBe('false')
+    expect(FakeEventSource.instances[0].closed).toBe(true)
+
+    // Same backoff as an errored stream: at most 1.5s for the first retry.
+    act(() => vi.advanceTimersByTime(1_500))
+    expect(FakeEventSource.instances).toHaveLength(2)
+    act(() => FakeEventSource.instances[1].emit('connected'))
+    expect(getByTestId('connected').textContent).toBe('true')
+    // Whatever changed while the stream was dead is refetched.
+    expect(Number(getByTestId('cards:updated').textContent)).toBe(before + 1)
+  })
+
+  it('stays connected while heartbeats or events keep arriving', () => {
+    vi.useFakeTimers()
+    const { getByTestId } = render(
+      <SSEProvider>
+        <Connected />
+      </SSEProvider>
+    )
+    const es = FakeEventSource.instances[0]
+    act(() => es.emit('connected'))
+
+    act(() => vi.advanceTimersByTime(60_000))
+    act(() => es.emit('heartbeat'))
+    act(() => vi.advanceTimersByTime(60_000))
+    act(() => es.emit('cards:updated'))
+    act(() => vi.advanceTimersByTime(60_000))
+
+    expect(getByTestId('connected').textContent).toBe('true')
+    expect(es.closed).toBe(false)
+    expect(FakeEventSource.instances).toHaveLength(1)
+
+    // The window counts from the last sign of life.
+    act(() => vi.advanceTimersByTime(15_000))
+    expect(getByTestId('connected').textContent).toBe('false')
+  })
+
+  it('drops a handshake that never answers', () => {
+    vi.useFakeTimers()
+    render(
+      <SSEProvider>
+        <Connected />
+      </SSEProvider>
+    )
+    act(() => vi.advanceTimersByTime(SSE_SILENCE_TIMEOUT_MS + 1_500))
+    expect(FakeEventSource.instances[0].closed).toBe(true)
+    expect(FakeEventSource.instances).toHaveLength(2)
   })
 })
 

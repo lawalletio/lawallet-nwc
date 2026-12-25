@@ -14,6 +14,7 @@ import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import { reviveDeadCourtesyWallet } from '@/lib/wallet/lncurl-wallet'
 import { currencyPrefsSchema } from '@/lib/validation/schemas'
 import { getAccountTransferNotice } from '@/lib/account/recover'
+import { loadMe, type Me, type MeWallet } from './load-me'
 import { revealableConnectionString } from '@/lib/remote-wallets/custody'
 
 export const dynamic = 'force-dynamic'
@@ -23,36 +24,27 @@ function publishedCurrencyPrefs(value: unknown) {
   return parsed.success ? parsed.data : null
 }
 
+/** A first sign-in: the account is created, in the shape `loadMe` reads. */
+async function newMe(pubkey: string): Promise<Me> {
+  const user = await createNewUser(pubkey)
+  return {
+    id: user.id,
+    currencyPrefs: user.currencyPrefs,
+    cardRecoveryEnabled: user.cardRecoveryEnabled,
+    cardBalanceShared: user.cardBalanceShared,
+    primaryAddress: user.lightningAddresses[0] ?? null,
+    transferNotice: await getAccountTransferNotice(user.id)
+  }
+}
+
 export const GET = withErrorHandling(async (request: Request) => {
   const { pubkey: authenticatedPubkey } = await authenticate(request)
 
   // Any linked pubkey (primary or secondary identity) resolves to the same
   // account; a truly unknown pubkey materialises a fresh one below.
   const account = await resolveAccountByPubkey(authenticatedPubkey)
-  // The transfer notice only needs the account id, so it shares the user
-  // read's round-trip instead of waiting behind its nested include.
-  const [existingUser, accountTransferNotice] = account
-    ? await Promise.all([
-        prisma.user.findUnique({
-          where: { id: account.id },
-          include: {
-            // The user's "primary" address (at most one). Pull its bound
-            // RemoteWallet so we can run `resolveWalletRoute` on it below — the
-            // dashboard needs the same resolution an address-detail page does,
-            // since balance is only meaningful when the primary address is
-            // actually routable (CUSTOM_NWC / DEFAULT_NWC with a wallet).
-            lightningAddresses: {
-              where: { isPrimary: true },
-              take: 1,
-              include: { remoteWallet: true }
-            }
-          }
-        }),
-        getAccountTransferNotice(account.id)
-      ])
-    : [null, null]
-
-  const user = existingUser || (await createNewUser(authenticatedPubkey))
+  const existing = account ? await loadMe(account.id) : null
+  const user: Me = existing ?? (await newMe(authenticatedPubkey))
 
   // Lightning addresses resolve as `username@<domain>`. The `endpoint`
   // setting (where the instance is publicly reachable) may differ from
@@ -65,16 +57,14 @@ export const GET = withErrorHandling(async (request: Request) => {
   // before send or receive read this connection string. Non-LNCurl wallets
   // are left alone. `reviveDeadCourtesyWallet` re-points the primary address
   // at the replacement, so mirror that onto the row already in hand.
-  //
-  // The transfer notice is set when a card recovery moved this account's
-  // resources to another account; the wallet shows it until dismissed. It was
-  // read above unless the account was only just created.
-  const [addressDomain, revived, transferNotice] = await Promise.all([
+  const [addressDomain, revived] = await Promise.all([
     resolveAddressDomain(request),
-    reviveDeadCourtesyWallet(user.id, user.lightningAddresses[0] ?? null),
-    existingUser ? accountTransferNotice : getAccountTransferNotice(user.id)
+    reviveDeadCourtesyWallet(user.id, user.primaryAddress)
   ])
-  let primaryAddress = user.lightningAddresses[0]
+  // Set when a card recovery moved this account's resources to another
+  // account; the wallet shows it until dismissed.
+  const transferNotice = user.transferNotice
+  let primaryAddress = user.primaryAddress
   if (revived && primaryAddress) {
     primaryAddress = {
       ...primaryAddress,
@@ -99,7 +89,7 @@ export const GET = withErrorHandling(async (request: Request) => {
         where: { username: stray.username },
         data: { isPrimary: true }
       })
-      primaryAddress = { ...stray, isPrimary: true }
+      primaryAddress = stray
     }
   }
 
@@ -112,9 +102,9 @@ export const GET = withErrorHandling(async (request: Request) => {
   // that link, but is no longer the source of truth. An account with no
   // address yet uses its ACTIVE NWC wallet (the courtesy LNCurl one), so it
   // can receive before claiming a name and the wallet UI stops minting more.
-  // `primaryAddress` already carries its wallet (same `isPrimary` row the
-  // include loaded, or the stray just promoted), so no second lookup.
-  const primaryWallet =
+  // `primaryAddress` already carries its wallet (the `isPrimary` row `loadMe`
+  // joined, or the stray just promoted), so no second lookup.
+  const primaryWallet: MeWallet | null =
     revived ??
     (primaryAddress
       ? derivePrimaryWallet(primaryAddress)

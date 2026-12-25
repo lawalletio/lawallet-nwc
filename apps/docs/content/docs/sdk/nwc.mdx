@@ -101,7 +101,9 @@ function ConnectWallet({ username }: { username: string }) {
 
 Both hooks invalidate their caches after mutations, so every mounted list and
 detail view refreshes on its own — and the instance also broadcasts
-`addresses:updated` over SSE, which keeps _other_ tabs in sync too.
+`addresses:updated` over SSE, which keeps _other_ tabs in sync too (when the
+event reaches them: see
+[Real-time updates](/docs/architecture#real-time-updates)).
 
 ## Watching payments land
 

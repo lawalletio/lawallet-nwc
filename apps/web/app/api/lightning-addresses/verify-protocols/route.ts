@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { Role } from '@/lib/auth/permissions'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody } from '@/lib/validation/middleware'
 import { verifyAddressProtocolsSchema } from '@/lib/validation/schemas'
 import { verifyAddressProtocols } from '@/lib/wallet/verify-address-protocols'
@@ -20,7 +19,6 @@ export const revalidate = 0
  */
 export const POST = withErrorHandling(async (request: Request) => {
   await authenticateWithRole(request, Role.ADMIN)
-  await checkRequestLimits(request, 'json')
   const { username } = await validateBody(request, verifyAddressProtocolsSchema)
   const result = await verifyAddressProtocols(username)
   return NextResponse.json(result)

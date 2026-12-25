@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { createBrowserSigner } from '@/lib/client/nostr-signer'
 import { createNip98Token } from '@/lib/nip98-client'
+import { copyText } from '@/components/ui/copy-text'
 
 export interface Nip98ModalProps {
   method: string
@@ -135,7 +136,7 @@ export function Nip98Modal({
 
   async function copy() {
     if (!authHeader) return
-    await navigator.clipboard.writeText(authHeader)
+    await copyText(authHeader)
   }
 
   // The kit's dialog, hand-rolled (portal + scrim) because it opens from a

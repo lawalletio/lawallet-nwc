@@ -41,6 +41,7 @@ function mockHttpsResponse(status: number, body: string) {
       end() {
         const res = {
           statusCode: status,
+          headers: {},
           on(event: string, handler: (chunk: Buffer) => void) {
             if (event === 'data') handler(Buffer.from(body))
             return res

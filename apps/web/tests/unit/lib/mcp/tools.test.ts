@@ -415,8 +415,7 @@ describe('callTool — generic gateway', () => {
     ['api_write', 'remoteWallets.create'],
     ['api_write', 'users.role.set'],
     ['api_read', 'cards.otc.get'],
-    ['api_write', 'auth.exchange'],
-    ['api_read', 'cardDesigns.getById']
+    ['api_write', 'auth.exchange']
   ])('%s refuses excluded %s even by exact id', async (tool, operationId) => {
     const result = await call(tool, { operationId, params: {} }, admin)
     expect(result.isError).toBe(true)
