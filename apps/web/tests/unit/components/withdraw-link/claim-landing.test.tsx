@@ -170,13 +170,15 @@ describe('ClaimLanding · opening a link', () => {
     expect(screen.queryByRole('button', { name: /Claim/ })).toBeNull()
   })
 
-  it('shows a claim that is still being paid as on its way, with nothing to submit again', async () => {
+  it('shows a claim that is still being paid as not confirmed, with nothing to submit again', async () => {
     serveLink({ status: 'PENDING' })
     render(<ClaimLanding token={TOKEN} />)
 
-    expect(await screen.findByText('Payment on its way')).toBeInTheDocument()
     expect(
-      screen.getByText(/This page updates by itself, and you can close it/)
+      await screen.findByText('Payment not confirmed yet')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/this page updates by itself, and you can close it/)
     ).toBeInTheDocument()
     expect(screen.getByText('2,100')).toBeInTheDocument()
     expect(screen.queryByRole('timer')).toBeNull()
@@ -241,9 +243,11 @@ describe('ClaimLanding · claiming', () => {
       await screen.findByRole('button', { name: 'Claim 2,100 sats' })
     )
 
-    expect(await screen.findByText('Payment on its way')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Payment not confirmed yet')
+    ).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Lightning is routing your sats.'
+      'You don’t need to do anything'
     )
     // Nothing left to press: the claim cannot be submitted a second time.
     expect(screen.queryByRole('button', { name: /Claim/ })).toBeNull()
@@ -331,10 +335,12 @@ describe('ClaimLanding · watching the link', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Claim 2,100 sats' })
     )
-    expect(await screen.findByText('Payment on its way')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Payment not confirmed yet')
+    ).toBeInTheDocument()
 
     await nextPoll()
-    expect(screen.getByText('Payment on its way')).toBeInTheDocument()
+    expect(screen.getByText('Payment not confirmed yet')).toBeInTheDocument()
 
     await nextPoll()
     expect(
