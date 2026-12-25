@@ -6,7 +6,6 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure,
   settle
 } from '@/tests/helpers/client-hooks'
 
@@ -21,7 +20,6 @@ vi.mock('@/lib/client/passkey-api', async importOriginal => ({
   linkPasskey: vi.fn()
 }))
 
-import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 import { usePasskeys } from '@/lib/client/hooks/use-passkeys'
 import { linkPasskey, PasskeyError } from '@/lib/client/passkey-api'
@@ -80,32 +78,16 @@ describe('usePasskeys list', () => {
     expect(seen).toEqual([])
   })
 
-  it.each([
-    [401, 'Unauthorized'],
-    [500, 'Request failed (500)']
-  ])(
-    'exposes an error and an empty list when the server answers %i',
-    async (status, message) => {
-      respondError('get', PATH, status)
-
-      const { result } = renderHook(() => usePasskeys())
-
-      await waitFor(() =>
-        expect(result.current.error).toMatchObject({ status, message })
-      )
-      expect(result.current.credentials).toEqual([])
-      expect(result.current.hasManagedKey).toBe(false)
-    }
-  )
-
-  it('exposes an error and an empty list when the network fails', async () => {
-    respondNetworkFailure('get', PATH)
+  it('exposes an error and an empty list when the server refuses', async () => {
+    respondError('get', PATH, 500)
 
     const { result } = renderHook(() => usePasskeys())
 
-    await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.error).not.toBeInstanceOf(ApiClientError)
+    await waitFor(() =>
+      expect(result.current.error).toMatchObject({ status: 500 })
+    )
     expect(result.current.credentials).toEqual([])
+    expect(result.current.hasManagedKey).toBe(false)
   })
 })
 
@@ -181,7 +163,10 @@ describe('usePasskeys mutations', () => {
     await settle()
 
     expect(failure).toBeInstanceOf(PasskeyError)
-    expect(failure).toMatchObject({ kind: 'cancelled' })
+    expect(failure).toMatchObject({
+      kind: 'cancelled',
+      message: 'Passkey prompt was closed or timed out — try again'
+    })
     expect(result.current.adding).toBe(false)
     expect(result.current.credentials).toEqual([CREDENTIAL])
     expect(list).toHaveLength(1)

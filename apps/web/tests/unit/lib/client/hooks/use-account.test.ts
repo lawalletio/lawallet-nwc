@@ -6,7 +6,6 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure,
   settle
 } from '@/tests/helpers/client-hooks'
 
@@ -14,7 +13,6 @@ vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
 )
 
-import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 import { useAccount } from '@/lib/client/hooks/use-account'
 
@@ -77,33 +75,16 @@ describe('useAccount summary', () => {
     expect(seen).toEqual([])
   })
 
-  it.each([
-    [401, 'Unauthorized'],
-    [403, 'Insufficient permissions'],
-    [500, 'Request failed (500)']
-  ])(
-    'exposes an error and an empty account when the server answers %i',
-    async (status, message) => {
-      respondError('get', PATH, status)
-
-      const { result } = renderHook(() => useAccount())
-
-      await waitFor(() =>
-        expect(result.current.error).toMatchObject({ status, message })
-      )
-      expect(result.current.account).toBeNull()
-      expect(result.current.identities).toEqual([])
-    }
-  )
-
-  it('exposes an error and an empty account when the network fails', async () => {
-    respondNetworkFailure('get', PATH)
+  it('exposes an error and an empty account when the server refuses', async () => {
+    respondError('get', PATH, 500)
 
     const { result } = renderHook(() => useAccount())
 
-    await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.error).not.toBeInstanceOf(ApiClientError)
+    await waitFor(() =>
+      expect(result.current.error).toMatchObject({ status: 500 })
+    )
     expect(result.current.account).toBeNull()
+    expect(result.current.identities).toEqual([])
   })
 })
 

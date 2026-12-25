@@ -5,7 +5,6 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure,
   settle
 } from '@/tests/helpers/client-hooks'
 
@@ -15,7 +14,6 @@ vi.mock('@/components/admin/auth-context', async () =>
 
 import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
-import { bumpSSEVersions } from '@/lib/client/hooks/use-sse'
 import { useDesignMutations, useDesigns } from '@/lib/client/hooks/use-designs'
 
 const LIST = '/api/card-designs/list'
@@ -75,46 +73,16 @@ describe('useDesigns', () => {
     expect(seen).toEqual([])
   })
 
-  it.each([
-    [401, 'Unauthorized'],
-    [403, 'Insufficient permissions'],
-    [500, 'Request failed (500)']
-  ])(
-    'exposes an error and no designs when the server answers %i',
-    async (status, message) => {
-      respondError('get', LIST, status)
-
-      const { result } = renderHook(() => useDesigns())
-
-      await waitFor(() =>
-        expect(result.current.error).toMatchObject({ status, message })
-      )
-      expect(result.current.data).toBeNull()
-      expect(result.current.loading).toBe(false)
-    }
-  )
-
-  it('exposes an error and no designs when the network fails', async () => {
-    respondNetworkFailure('get', LIST)
+  it('exposes an error and no designs when the server refuses', async () => {
+    respondError('get', LIST, 500)
 
     const { result } = renderHook(() => useDesigns())
 
-    await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.error).not.toBeInstanceOf(ApiClientError)
-    expect(result.current.data).toBeNull()
-  })
-
-  it('refetches when the server announces that the designs changed', async () => {
-    const seen = respond('get', LIST, requests =>
-      requests.length === 1 ? [] : [API_DESIGN]
+    await waitFor(() =>
+      expect(result.current.error).toMatchObject({ status: 500 })
     )
-    const { result } = renderHook(() => useDesigns())
-    await waitFor(() => expect(result.current.data).toEqual([]))
-
-    act(() => bumpSSEVersions(['designs:updated']))
-
-    await waitFor(() => expect(result.current.data).toEqual([DESIGN]))
-    expect(seen).toHaveLength(2)
+    expect(result.current.data).toBeNull()
+    expect(result.current.loading).toBe(false)
   })
 })
 

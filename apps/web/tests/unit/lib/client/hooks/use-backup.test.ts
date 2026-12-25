@@ -208,9 +208,10 @@ describe('exportBackup', () => {
     server.use(http.post(EXPORT, () => HttpResponse.error()))
     const { result } = renderHook(() => useBackup())
 
-    await expect(result.current.exportBackup(['core'])).rejects.toBeInstanceOf(
-      Error
-    )
+    const failure = await result.current.exportBackup(['core']).catch(e => e)
+
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toBeInstanceOf(BackupRequestError)
   })
 })
 
