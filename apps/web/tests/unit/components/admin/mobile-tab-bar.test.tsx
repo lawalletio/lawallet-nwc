@@ -8,7 +8,7 @@ vi.mock('@/components/admin/auth-context', () => ({ useAuth: vi.fn() }))
 
 import { MobileTabBar } from '@/components/admin/mobile-tab-bar'
 import { useAuth } from '@/components/admin/auth-context'
-import { Role } from '@/lib/auth/permissions'
+import { Permission, Role } from '@/lib/auth/permissions'
 import { sessionOf } from '@/tests/helpers/admin-session'
 
 function renderBar(role: Role, props: { disabled?: boolean } = {}) {
@@ -47,6 +47,17 @@ describe('MobileTabBar', () => {
       expect.arrayContaining(['Home', 'Users', 'Cards'])
     )
     expect(bar.queryByRole('link', { name: 'Settings' })).toBeNull()
+  })
+
+  it('leaves out the Cards tab when the session may not read cards', () => {
+    vi.mocked(useAuth).mockReturnValue({
+      ...sessionOf(Role.OPERATOR),
+      isAuthorized: permission => permission !== Permission.CARDS_READ
+    })
+    render(<MobileTabBar />)
+
+    expect(screen.getByRole('link', { name: 'Users' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Cards' })).toBeNull()
   })
 
   it('shows Activity to an operator, who may read it', () => {

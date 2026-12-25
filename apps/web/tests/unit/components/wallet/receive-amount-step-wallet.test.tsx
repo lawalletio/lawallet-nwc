@@ -375,6 +375,17 @@ describe('ReceiveAmountStep · without a wallet', () => {
     expect(mocks.makeInvoice).toHaveBeenCalledWith(minted, 21, '')
   })
 
+  it('does not create a wallet for somebody who has one', async () => {
+    const user = userEvent.setup()
+    mocks.autoCreate = 'true'
+
+    await user.click(await enter21(user))
+
+    await waitFor(() => expect(mocks.makeInvoice).toHaveBeenCalled())
+    expect(mocks.makeInvoice).toHaveBeenCalledWith(NWC, 21, '')
+    expect(mocks.api.post).not.toHaveBeenCalled()
+  })
+
   it('says there is no wallet when the one created on demand does not show up', async () => {
     const user = userEvent.setup()
     mocks.me = NO_WALLET

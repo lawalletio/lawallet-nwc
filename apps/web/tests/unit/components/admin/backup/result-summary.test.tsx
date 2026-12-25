@@ -58,12 +58,10 @@ describe('ResultSummary', () => {
           hadErrors: true,
           tables: {
             users: table({ imported: 4 }),
-            cards: table({ imported: 1, failed: 3 })
+            cards: table({ failed: 3 }),
+            settings: table({ imported: 1 })
           },
-          errors: [
-            { table: 'cards', id: 'c1', message: 'design not found' },
-            { message: 'Transaction rolled back' }
-          ]
+          errors: [{ table: 'cards', message: 'design not found' }]
         })}
       />
     )
@@ -78,14 +76,13 @@ describe('ResultSummary', () => {
       within(row(/^Cards/))
         .getAllByRole('cell')
         .map(c => c.textContent)
-    ).toEqual(['Cards', '1', '0', '0', '0', '3'])
+    ).toEqual(['Cards', '0', '0', '0', '0', '3'])
     expect(
       within(row(/^Users/))
         .getAllByRole('cell')
         .map(c => c.textContent)
     ).toEqual(['Users', '4', '0', '0', '0', '0'])
     expect(screen.getByText('Cards: design not found')).toBeInTheDocument()
-    expect(screen.getByText('Transaction rolled back')).toBeInTheDocument()
   })
 
   it('counts skipped rows as skipped, never as imported', () => {

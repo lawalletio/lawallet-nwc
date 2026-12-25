@@ -123,6 +123,23 @@ describe('CreateWithdrawLinkDialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it('starts the next link from an empty form', async () => {
+    const user = userEvent.setup()
+    respond('post', '/api/withdraw-links', CREATED)
+    const { onCreated } = await openDialog(user)
+    await user.click(screen.getByRole('radio', { name: '7 days' }))
+    await user.type(screen.getByLabelText('Amount'), '2100')
+    await user.type(screen.getByLabelText(/Note/), 'Happy birthday')
+    await user.click(screen.getByRole('button', { name: 'Create link' }))
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+
+    await user.click(await screen.findByRole('button', { name: 'New link' }))
+
+    expect(await screen.findByLabelText('Amount')).toHaveValue('')
+    expect(screen.getByLabelText(/Note/)).toHaveValue('')
+    expect(screen.getByRole('radio', { name: '1 day' })).toBeChecked()
+  })
+
   it('pays from the wallet picked instead of the primary one', async () => {
     const user = userEvent.setup()
     respond('get', '/api/remote-wallets/w-second/balance', { balanceSats: 700 })
