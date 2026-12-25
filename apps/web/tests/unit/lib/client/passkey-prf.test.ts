@@ -49,4 +49,16 @@ describe('passkey PRF derivation', () => {
       expect(getPublicKeyFromPrivate(hex)).toMatch(/^[0-9a-f]{64}$/)
     }
   })
+
+  it.each([0, 31, 33, 64])(
+    'refuses a PRF output of %i bytes, as an unsupported passkey',
+    async length => {
+      const refused = { name: 'PrfUnsupportedError' }
+      const bytes = new Uint8Array(length)
+      await expect(derivePrfNsecHex(bytes)).rejects.toMatchObject(refused)
+      await expect(derivePrfNsecHex(bytes.buffer)).rejects.toMatchObject(
+        refused
+      )
+    }
+  )
 })
