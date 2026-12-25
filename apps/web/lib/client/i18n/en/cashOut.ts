@@ -3,6 +3,7 @@ export const cashOut = {
   homeCta: 'Cash out to a bank account (ARS)',
   amountLabel: 'Amount in pesos',
   amountPlaceholder: '10000',
+  amountUnclear: 'That amount is not clear. Write it like 20000 or 20.000,50.',
   destinationLabel: 'CBU, CVU or alias',
   destinationPlaceholder: 'mi.alias.mp or 22 digits',
   destinationInvalid: 'Enter a 22-digit CBU/CVU or a 6–20 character alias',

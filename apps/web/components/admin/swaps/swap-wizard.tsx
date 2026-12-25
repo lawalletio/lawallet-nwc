@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { ARS_UNCLEAR, AmountHint } from '@/components/shared/amount-hint'
+import { parseArs } from '@/lib/client/parse-amount'
 import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { cn } from '@/lib/utils'
@@ -146,7 +148,8 @@ export function SwapWizard({
 
   /* ------------------------------- amount ------------------------------ */
   const [amount, setAmount] = useState('')
-  const amountArs = Number(amount) || 0
+  const understood = parseArs(amount)
+  const amountArs = understood ?? 0
   const quoteKey = useDebouncedValue(amountArs, 500)
   const [quoteResult, setQuoteResult] = useState<{
     amount: number
@@ -455,13 +458,21 @@ export function SwapWizard({
                 placeholder="0"
                 aria-label="Amount in ARS"
                 value={amount}
-                onChange={e => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
+                onChange={e => setAmount(e.target.value)}
+                aria-invalid={amount.trim() !== '' && understood === null}
+                aria-describedby="swap-amount-hint"
                 className="lw-balance h-[72px] px-16 text-center text-4xl font-semibold"
               />
               <span className="pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground">
                 ARS
               </span>
             </div>
+            <AmountHint
+              id="swap-amount-hint"
+              text={amount}
+              understood={understood === null ? null : formatArs(understood)}
+              error={ARS_UNCLEAR}
+            />
             <div className="-mt-2 grid grid-cols-3 gap-2">
               {ROUND_AMOUNTS.map(n => (
                 <button

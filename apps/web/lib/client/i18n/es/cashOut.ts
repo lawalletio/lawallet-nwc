@@ -5,6 +5,8 @@ export const cashOut: typeof En = {
   homeCta: 'Retirar a una cuenta bancaria (ARS)',
   amountLabel: 'Monto en pesos',
   amountPlaceholder: '10000',
+  amountUnclear:
+    'No queda claro qué monto es. Escribilo como 20000 o 20.000,50.',
   destinationLabel: 'CBU, CVU o alias',
   destinationPlaceholder: 'mi.alias.mp o 22 dígitos',
   destinationInvalid:

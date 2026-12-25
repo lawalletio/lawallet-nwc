@@ -10,6 +10,10 @@ vi.mock('@/lib/client/hooks/use-remote-wallet-forwarding', () => ({
   useRemoteWalletForwardingMutations: vi.fn()
 }))
 
+vi.mock('@/components/admin/auth-context', async () =>
+  (await import('@/tests/helpers/client-hooks')).authContextMock()
+)
+
 import { RemoteWalletForwardingPanel } from '@/components/wallet/remote-wallet-forwarding-panel'
 import {
   useRemoteWalletForwardingMutations,
@@ -115,6 +119,34 @@ describe('RemoteWalletForwardingPanel', () => {
     render(<RemoteWalletForwardingPanel walletId="wallet-1" />)
 
     expect(screen.getByRole('button', { name: 'Edit plan' })).not.toBeDisabled()
+  })
+
+  it('saves a plan only with a base fee in whole sats', async () => {
+    const user = userEvent.setup()
+    const configure = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(useRemoteWalletForwardingMutations).mockReturnValue({
+      ...useRemoteWalletForwardingMutations('wallet-1'),
+      configure
+    })
+    render(<RemoteWalletForwardingPanel walletId="wallet-1" />)
+    await user.click(screen.getByRole('button', { name: 'Edit plan' }))
+    const field = await screen.findByLabelText(/Base fee/)
+    const save = screen.getByRole('button', { name: 'Save changes' })
+
+    await user.clear(field)
+    expect(save).toBeDisabled()
+    await user.type(field, '1.5')
+    expect(screen.getByText(/Sats are whole/)).toBeInTheDocument()
+    expect(save).toBeDisabled()
+
+    await user.type(field, '00')
+    expect(screen.getByText('1,500 sats')).toBeInTheDocument()
+    await user.click(save)
+    await waitFor(() =>
+      expect(configure).toHaveBeenCalledWith(
+        expect.objectContaining({ baseFeeSats: 1500 })
+      )
+    )
   })
 
   it('forces all pending receipts immediately', async () => {

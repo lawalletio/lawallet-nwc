@@ -175,12 +175,13 @@ describe('CashOutScreen form', () => {
     ])
   })
 
-  it('keeps only digits and dots of what is typed as the amount', async () => {
+  it('keeps what was typed and asks to write the amount again when it is not one', async () => {
     const user = setup()
 
     await user.type(screen.getByLabelText('Amount in pesos'), '$ 1a0.5x')
 
-    expect(screen.getByLabelText('Amount in pesos')).toHaveValue('10.5')
+    expect(screen.getByLabelText('Amount in pesos')).toHaveValue('$ 1a0.5x')
+    expect(screen.getByText(/That amount is not clear/)).toBeInTheDocument()
   })
 
   it('shows no provider list before an amount is typed', () => {
