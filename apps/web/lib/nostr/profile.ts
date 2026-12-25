@@ -28,6 +28,15 @@ export interface NostrProfile {
   stale?: boolean
 }
 
+/** The relays could not tell whether the user has a profile. */
+export class ProfileUnreadableError extends Error {
+  constructor() {
+    super(
+      'Could not read the published profile, so nothing was changed. Try again.'
+    )
+  }
+}
+
 export interface ParsedKind0Profile {
   profile: NostrProfile
   rawMetadata: Record<string, unknown>

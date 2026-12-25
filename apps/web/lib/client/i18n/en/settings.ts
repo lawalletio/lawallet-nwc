@@ -18,6 +18,8 @@ export const settings = {
     saving: 'Saving…',
     saved: 'Profile saved',
     saveFailed: 'Could not save your profile',
+    unreadable:
+      'We could not read your current profile, so nothing was changed. Try saving again.',
     uploading: (pct: number) => `Uploading… ${pct}%`,
     uploadFailed: 'Upload failed',
     notImage: 'Please pick an image file',

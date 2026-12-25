@@ -15,6 +15,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import { publishProfile } from '@/lib/client/nostr-publish'
+import { ProfileUnreadableError } from '@/lib/nostr/profile'
 import { npubInitials } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
 
@@ -36,16 +37,16 @@ export function ProfileScreen() {
   const [saving, setSaving] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
 
-  // Hydrate once when the profile first resolves; later refetches must not
-  // clobber what the user is typing.
+  // Hydrate once when the profile first arrives, which can be after the form
+  // shows; neither it nor a later refetch may clobber what the user is typing.
   const hydrated = useRef(false)
   useEffect(() => {
-    if (hydrated.current || loading) return
+    if (hydrated.current || !profile) return
     hydrated.current = true
-    setName(profile?.displayName || profile?.name || '')
-    setAbout(profile?.about || '')
-    setPicture(profile?.picture || '')
-  }, [profile, loading])
+    setName(typed => typed || profile.displayName || profile.name || '')
+    setAbout(typed => typed || profile.about || '')
+    setPicture(picked => picked || profile.picture || '')
+  }, [profile])
 
   const isSetup = !loading && !(profile?.displayName || profile?.name)
 
@@ -76,7 +77,8 @@ export function ProfileScreen() {
       const trimmed = name.trim()
       const next = await publishProfile(activeSigner, profile, {
         displayName: trimmed || undefined,
-        name: trimmed || profile?.name,
+        // The handle follows the name only when the name was edited.
+        name: trimmed === profile?.displayName ? profile.name : trimmed,
         about: about.trim(),
         picture: picture.trim() || undefined
       })
@@ -84,7 +86,13 @@ export function ProfileScreen() {
       toast.success(p.saved)
       router.replace(isSetup ? '/wallet' : '/wallet/settings')
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : p.saveFailed)
+      toast.error(
+        err instanceof ProfileUnreadableError
+          ? p.unreadable
+          : err instanceof Error
+            ? err.message
+            : p.saveFailed
+      )
     } finally {
       setSaving(false)
     }

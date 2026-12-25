@@ -302,10 +302,14 @@ export function EditProfileDialog({
       // NIP-01 kind-0 convention: `name` is the short username, `display_name`
       // is the longer human label. Keep `name` in sync with displayName when
       // the caller only edits one field, but let the source of truth stay on
-      // display_name so zap clients/etc pick up the edit.
+      // display_name so zap clients/etc pick up the edit. An unedited
+      // displayName leaves the user's own `name` alone.
       const next = await publishProfile(activeSigner, profile, {
         displayName: displayName.trim() || undefined,
-        name: displayName.trim() || profile?.name,
+        name:
+          displayName.trim() === profile?.displayName
+            ? profile.name
+            : displayName.trim() || profile?.name,
         about: about.trim(),
         picture: picture.trim() || undefined,
         banner: banner.trim() || undefined

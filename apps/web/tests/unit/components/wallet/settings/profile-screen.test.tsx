@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { NostrProfile } from '@/lib/nostr/profile'
+import { ProfileUnreadableError, type NostrProfile } from '@/lib/nostr/profile'
 
 const mocks = vi.hoisted(() => ({
   back: vi.fn(),
@@ -170,6 +170,19 @@ describe('ProfileScreen — what it shows', () => {
     expect(nameField()).toHaveValue('Ana Maria')
   })
 
+  it('fills in a profile that arrives late around what was already typed', async () => {
+    mocks.profile = null
+    const user = userEvent.setup()
+    const { rerender } = render(<ProfileScreen />)
+
+    await user.type(nameField(), 'Ana Maria')
+    mocks.profile = ANA
+    rerender(<ProfileScreen />)
+
+    expect(nameField()).toHaveValue('Ana Maria')
+    expect(aboutField()).toHaveValue('Bitcoiner')
+  })
+
   it('goes back to the previous screen', async () => {
     render(<ProfileScreen />)
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
@@ -214,6 +227,40 @@ describe('ProfileScreen — saving', () => {
     // The new profile shows at once, without waiting for a relay to echo it.
     expect(mocks.updateProfile).toHaveBeenCalledWith(PUBLISHED)
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Profile saved')
+  })
+
+  it('leaves the handle alone when only the bio was edited', async () => {
+    const user = userEvent.setup()
+    render(<ProfileScreen />)
+
+    await user.type(aboutField(), '!')
+    await user.click(save())
+
+    await waitFor(() => expect(mocks.publishProfile).toHaveBeenCalled())
+    expect(mocks.publishProfile.mock.calls[0][2]).toMatchObject({
+      name: 'ana',
+      displayName: 'Ana',
+      about: 'Bitcoiner!'
+    })
+  })
+
+  it('says nothing was changed and can try again when the profile cannot be read', async () => {
+    mocks.publishProfile.mockRejectedValueOnce(new ProfileUnreadableError())
+    const user = userEvent.setup()
+    render(<ProfileScreen />)
+
+    await user.click(save())
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        'We could not read your current profile, so nothing was changed. Try saving again.'
+      )
+    )
+    expect(mocks.replace).not.toHaveBeenCalled()
+
+    await user.click(save())
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith('/wallet/settings')
+    )
   })
 
   it('opens the wallet after a first-time setup', async () => {

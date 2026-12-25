@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NSecSigner } from '@nostrify/nostrify'
 import { generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
-import { DEFAULT_NOSTR_RELAYS } from '@/lib/nostr/profile'
+import {
+  DEFAULT_NOSTR_RELAYS,
+  ProfileUnreadableError
+} from '@/lib/nostr/profile'
 
 type CloseReason = { url: string; reason: string }
 type Outcome = 'ok' | Error | string
@@ -13,7 +16,9 @@ const relay = vi.hoisted(() => ({
   closed: [] as string[][],
   closeThrows: false,
   claims: [] as any[],
-  reasons: [] as { url: string; reason: string }[]
+  reasons: [] as { url: string; reason: string }[],
+  /** Relays that connect and then never answer. */
+  silent: [] as string[]
 }))
 
 vi.mock('nostr-tools/pool', () => ({
@@ -28,13 +33,23 @@ vi.mock('nostr-tools/pool', () => ({
       })
     }
     subscribeEose(
-      _relays: string[],
+      relays: string[],
       _filter: unknown,
       params: {
+        maxWait: number
         onevent: (e: unknown) => void
         onclose: (r: CloseReason[]) => void
       }
     ) {
+      if (relay.silent.includes(relays[0])) {
+        // What nostr-tools does when a relay says nothing for `maxWait`.
+        const reason = 'closed automatically on eose'
+        setTimeout(
+          () => params.onclose([{ url: relays[0], reason }]),
+          params.maxWait
+        )
+        return
+      }
       relay.claims.forEach(e => params.onevent(e))
       params.onclose(relay.reasons)
     }
@@ -68,6 +83,11 @@ beforeEach(() => {
   relay.closeThrows = false
   relay.claims = []
   relay.reasons = [{ url: 'wss://a', reason: EOSE }]
+  relay.silent = []
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 describe('publishProfile', () => {
@@ -171,10 +191,128 @@ describe('publishProfile', () => {
     )
   })
 
+  const onRelays = (content: object, created_at = 1) => {
+    relay.claims = [{ created_at, content: JSON.stringify(content) }]
+  }
+  const sent = () => JSON.parse(relay.published[0].event.content)
+
+  it('keeps what is published when the form never got the profile', async () => {
+    onRelays({
+      name: 'alice',
+      about: 'old bio',
+      banner: 'https://img.test/banner.png',
+      nip05: 'alice@old.test',
+      lud16: 'alice@old.test',
+      pronouns: 'she/her'
+    })
+
+    await publishProfile(signer, null, {
+      name: 'Alice',
+      displayName: 'Alice',
+      about: ''
+    })
+
+    expect(sent()).toEqual({
+      name: 'Alice',
+      display_name: 'Alice',
+      about: 'old bio',
+      banner: 'https://img.test/banner.png',
+      nip05: 'alice@old.test',
+      lud16: 'alice@old.test',
+      pronouns: 'she/her'
+    })
+  })
+
+  it('writes only what was edited over the newest published profile', async () => {
+    onRelays({ name: 'alice', about: 'changed elsewhere', lud16: 'new@a.test' })
+
+    await publishProfile(
+      signer,
+      {
+        pubkey,
+        npub: 'npub1x',
+        name: 'alice',
+        about: 'old bio',
+        lud16: 'old@a.test',
+        website: 'https://removed.test',
+        fetchedAt: 1
+      },
+      { name: 'bob', about: 'old bio' }
+    )
+
+    expect(sent()).toEqual({
+      name: 'bob',
+      about: 'changed elsewhere',
+      lud16: 'new@a.test'
+    })
+  })
+
+  it('clears a field the user emptied', async () => {
+    onRelays({ name: 'alice', about: 'old bio' })
+
+    await publishProfile(
+      signer,
+      { pubkey, npub: 'npub1x', about: 'old bio', fetchedAt: 1 },
+      { about: '' }
+    )
+
+    expect(sent()).toEqual({ name: 'alice', about: '' })
+  })
+
+  it('signs after the published event, so relays take it as the newer one', async () => {
+    const later = Math.floor(Date.now() / 1000) + 1000
+    onRelays({ name: 'alice' }, later)
+
+    await publishProfile(signer, null, { name: 'bob' })
+
+    expect(relay.published[0].event.created_at).toBe(later + 1)
+  })
+
+  it('publishes nothing when most relays did not say whether a profile exists', async () => {
+    vi.useFakeTimers()
+    relay.silent = DEFAULT_NOSTR_RELAYS.slice(0, 3)
+
+    const outcome = expect(
+      publishProfile(signer, null, { name: 'bob' })
+    ).rejects.toThrow(ProfileUnreadableError)
+    await vi.runAllTimersAsync()
+    await outcome
+
+    expect(relay.published).toEqual([])
+  })
+
+  it('lets a new user publish when a minority of relays is silent', async () => {
+    vi.useFakeTimers()
+    relay.silent = DEFAULT_NOSTR_RELAYS.slice(0, 2)
+
+    const publishing = publishProfile(signer, null, { name: 'bob' })
+    await vi.runAllTimersAsync()
+
+    await expect(publishing).resolves.toMatchObject({ name: 'bob' })
+  })
+
+  it('publishes nothing when a known profile is missing and a relay is silent', async () => {
+    vi.useFakeTimers()
+    relay.silent = DEFAULT_NOSTR_RELAYS.slice(0, 1)
+
+    const outcome = expect(
+      publishProfile(
+        signer,
+        { pubkey, npub: 'npub1x', name: 'alice', fetchedAt: 1 },
+        { about: 'new bio' }
+      )
+    ).rejects.toThrow(ProfileUnreadableError)
+    await vi.runAllTimersAsync()
+    await outcome
+
+    expect(relay.published).toEqual([])
+  })
+
   it('closes the relay sockets after a successful publish', async () => {
     await publishProfile(signer, null, { name: 'bob' })
 
-    expect(relay.closed).toEqual([DEFAULT_NOSTR_RELAYS])
+    // One pool to read the current profile, one to publish: both closed.
+    expect(relay.closed).toEqual([DEFAULT_NOSTR_RELAYS, DEFAULT_NOSTR_RELAYS])
   })
 
   it('closes the relay sockets when every relay refused', async () => {
@@ -184,7 +322,8 @@ describe('publishProfile', () => {
       'No Nostr relay accepted the profile'
     )
 
-    expect(relay.closed).toEqual([DEFAULT_NOSTR_RELAYS])
+    // One pool to read the current profile, one to publish: both closed.
+    expect(relay.closed).toEqual([DEFAULT_NOSTR_RELAYS, DEFAULT_NOSTR_RELAYS])
   })
 
   it('does not turn a published profile into a failure when closing the sockets throws', async () => {
@@ -195,8 +334,9 @@ describe('publishProfile', () => {
     ).resolves.toMatchObject({ name: 'bob' })
   })
 
-  it('opens no relay connection when the signer refuses to sign', async () => {
+  it('publishes nothing when the signer refuses to sign', async () => {
     const refusing = {
+      getPublicKey: async () => pubkey,
       signEvent: async () => {
         throw new Error('User rejected the request')
       }
@@ -207,11 +347,11 @@ describe('publishProfile', () => {
     ).rejects.toThrow('User rejected the request')
 
     expect(relay.published).toEqual([])
-    expect(relay.closed).toEqual([])
   })
 
   it('fails loudly when the signer hands back content that is not the profile', async () => {
     const tampering = {
+      getPublicKey: async () => pubkey,
       signEvent: async (template: object) => ({
         ...template,
         pubkey,
@@ -268,6 +408,17 @@ describe('fetchIdentityClaims', () => {
     )
 
     expect(relay.closed).toEqual([DEFAULT_NOSTR_RELAYS, DEFAULT_NOSTR_RELAYS])
+  })
+
+  it('does not take relays that stayed silent for an empty answer', async () => {
+    vi.useFakeTimers()
+    relay.silent = DEFAULT_NOSTR_RELAYS
+
+    const outcome = expect(fetchIdentityClaims(pubkey)).rejects.toThrow(
+      'No Nostr relay answered'
+    )
+    await vi.runAllTimersAsync()
+    await outcome
   })
 
   it('returns an event a relay delivered even if that relay then timed out', async () => {

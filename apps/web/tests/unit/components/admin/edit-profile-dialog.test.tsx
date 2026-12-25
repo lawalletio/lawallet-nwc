@@ -35,6 +35,7 @@ vi.mock('@/components/admin/image-crop-dialog', async () => {
 })
 
 import { EditProfileDialog } from '@/components/admin/edit-profile-dialog'
+import { publishProfile } from '@/lib/client/nostr-publish'
 
 it('shows a spinner while the image cropper downloads', async () => {
   render(
@@ -62,4 +63,31 @@ it('shows a spinner while the image cropper downloads', async () => {
   cropper.arrive()
   expect((await screen.findByTestId('cropper')).textContent).toBe('Crop avatar')
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+})
+
+it('leaves the short name alone when the display name was not edited', async () => {
+  vi.mocked(publishProfile).mockResolvedValue({} as never)
+  render(
+    <EditProfileDialog
+      open
+      onOpenChange={() => {}}
+      profile={{
+        pubkey: 'ab'.repeat(32),
+        npub: 'npub1x',
+        name: 'ana',
+        displayName: 'Ana',
+        fetchedAt: 1
+      }}
+      pubkey={'ab'.repeat(32)}
+      onPublished={() => {}}
+    />
+  )
+
+  await userEvent.click(screen.getByRole('button', { name: /save|publish/i }))
+
+  await waitFor(() => expect(publishProfile).toHaveBeenCalled())
+  expect(vi.mocked(publishProfile).mock.calls[0][2]).toMatchObject({
+    name: 'ana',
+    displayName: 'Ana'
+  })
 })
