@@ -273,6 +273,7 @@ describe('NwcPool — warmup-stuck wallets reach the archive path', () => {
 describe('NwcPool — relay check', () => {
   beforeEach(() => {
     control.warmupError = null
+    control.connected = true
     control.connects = 0
   })
 
@@ -314,17 +315,46 @@ describe('NwcPool — relay check', () => {
 
   it('redials a wallet that waits out its own reconnect delay', async () => {
     const pool = new NwcPool({ log, onNotification: vi.fn() })
+    control.warmupError = WARMUP_FAILURE
+    await pool.reconcile([wallet])
+    await vi.waitFor(() =>
+      expect(pool.livenessSnapshot()[0].state).toBe('error')
+    )
+    control.warmupError = null
+    pool.prioritizeWallet('wallet-1')
+    await vi.waitFor(() => expect(pool.isReady('wallet-1')).toBe(true))
+    control.connected = false
+    expect(pool.isReady('wallet-1')).toBe(false)
+
+    // The failure from before it was ready does not count.
+    control.warmupError = WARMUP_FAILURE
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('untried')
+    await vi.waitFor(() => expect(control.connects).toBe(3))
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('failed')
+
+    await pool.closeAll()
+  })
+
+  it("takes another wallet's failed connection to the same relay for its own", async () => {
+    const pool = new NwcPool({ log, onNotification: vi.fn() })
     await pool.reconcile([wallet])
     await vi.waitFor(() => expect(pool.isReady('wallet-1')).toBe(true))
     control.connected = false
     expect(pool.isReady('wallet-1')).toBe(false)
 
-    control.warmupError = WARMUP_FAILURE
-    await expect(pool.relayVerdict(wallet)).resolves.toBe('untried')
-    await vi.waitFor(() => expect(control.connects).toBe(2))
+    control.warmupError = new Error('Failed to connect to wss://relay.test')
+    const other = {
+      ...wallet,
+      id: 'wallet-2',
+      connectionString: wallet.connectionString.replace('pk?', 'pk2?')
+    }
+    await pool.reconcile([wallet, other])
+    await vi.waitFor(() =>
+      expect(pool.isRelayCoolingDown('wallet-1')).toBe(true)
+    )
+    expect(control.connects).toBe(2) // it waits out the cooldown
     await expect(pool.relayVerdict(wallet)).resolves.toBe('failed')
 
-    control.connected = true
     await pool.closeAll()
   })
 

@@ -250,6 +250,24 @@ describe('assertPublicRelays', () => {
     expect(await Promise.all(checks)).toEqual(Array(12).fill('passed'))
   })
 
+  it('gives a place back when the name was looked up meanwhile', async () => {
+    vi.useFakeTimers()
+    dns.resolve.mockReturnValue('silent')
+    const check = (host: string, userId: string) =>
+      outcomeOf(assertPublicRelays(wallet([`wss://${host}`], userId)))
+    for (let i = 0; i < 5; i++) void check(`slow${i}.test`, 'user-1')
+    const waits = check('relay.test', 'user-1')
+    // Waiting, so another owner asks by itself.
+    dns.resolve.mockReturnValue([PUBLIC])
+    expect(await check('relay.test', 'user-2')).toBe('passed')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await waits).toBe('passed')
+
+    dns.resolve.mockClear().mockReturnValue('silent')
+    for (let i = 0; i < 5; i++) void check(`again${i}.test`, 'user-1')
+    expect(dns.resolve).toHaveBeenCalledTimes(10)
+  })
+
   it('refuses the ones that wait after two seconds, and past 32 at once', async () => {
     vi.useFakeTimers()
     dns.resolve.mockReturnValue('silent')
