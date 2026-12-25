@@ -3,6 +3,7 @@ import type { CardPaymentAttempt } from '@/lib/generated/prisma'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import {
   claimCardPaymentAttempt,
+  claimCardTap,
   createCardPaymentRequestId,
   type ClaimCardPaymentAttemptInput
 } from '@/lib/card-payments/attempts'
@@ -158,6 +159,33 @@ describe('atomic card payment attempt claim', () => {
     })
   })
 
+  it('refuses an invoice that the wallet is already paying for another card', async () => {
+    vi.mocked(prismaMock.$queryRaw).mockResolvedValue([] as never)
+    const elsewhere = attempt({
+      cardId: 'card-2',
+      requestId: 'claimed-before-this-id-existed',
+      status: 'SUCCEEDED'
+    })
+    vi.mocked(prismaMock.cardPaymentAttempt.findMany).mockResolvedValue([
+      elsewhere
+    ] as never)
+
+    await expect(claimCardPaymentAttempt(input)).resolves.toEqual({
+      outcome: 'CONFLICT',
+      attempt: elsewhere
+    })
+  })
+
+  it('says when the card does not carry the chip that was read', async () => {
+    vi.mocked(prismaMock.$queryRaw).mockResolvedValue([] as never)
+    vi.mocked(prismaMock.cardPaymentAttempt.findMany).mockResolvedValue([])
+    vi.mocked(prismaMock.card.findFirst).mockResolvedValue(null)
+
+    await expect(claimCardPaymentAttempt(input)).resolves.toEqual({
+      outcome: 'CARD_NOT_FOUND'
+    })
+  })
+
   it('classifies a lower or equal counter as stale when there is no matching attempt', async () => {
     vi.mocked(prismaMock.$queryRaw).mockResolvedValue([] as never)
     vi.mocked(prismaMock.cardPaymentAttempt.findMany).mockResolvedValue([])
@@ -169,5 +197,62 @@ describe('atomic card payment attempt claim', () => {
       outcome: 'STALE_COUNTER',
       storedCounter: 12
     })
+  })
+})
+
+describe('what a claim refuses before it reaches the database', () => {
+  it.each([
+    ['no card', { cardId: '' }],
+    ['no chip', { ntag424Cid: '' }],
+    ['no invoice', { bolt11: '' }],
+    ['a negative counter', { counter: -1 }],
+    ['a counter over 24 bits', { counter: 0x1000000 }],
+    ['a counter that is not whole', { counter: 1.5 }]
+  ])('%s', async (_, wrong) => {
+    await expect(
+      claimCardPaymentAttempt({ ...input, ...wrong })
+    ).rejects.toBeInstanceOf(TypeError)
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled()
+  })
+})
+
+describe('createCardPaymentRequestId', () => {
+  it('is the same for a payment hash in either case, and changes with the wallet', () => {
+    const id = createCardPaymentRequestId('wallet-1', 'ab'.repeat(32))
+
+    expect(createCardPaymentRequestId('wallet-1', 'AB'.repeat(32))).toBe(id)
+    expect(createCardPaymentRequestId('wallet-2', 'ab'.repeat(32))).not.toBe(id)
+  })
+
+  it.each([
+    ['', 'ab'.repeat(32)],
+    ['wallet-1', 'ab'.repeat(31)],
+    ['wallet-1', 'zz'.repeat(32)]
+  ])('refuses wallet "%s" with hash %s', (wallet, hash) => {
+    expect(() => createCardPaymentRequestId(wallet, hash)).toThrow(TypeError)
+  })
+})
+
+describe('claimCardTap', () => {
+  it('says whether this tap moved the counter', async () => {
+    vi.mocked(prismaMock.$queryRaw).mockResolvedValueOnce([
+      { id: 'card-1' }
+    ] as never)
+    await expect(claimCardTap('card-1', input.ntag424Cid, 9)).resolves.toBe(
+      true
+    )
+
+    // The counter was already there: a replayed tap.
+    vi.mocked(prismaMock.$queryRaw).mockResolvedValueOnce([] as never)
+    await expect(claimCardTap('card-1', input.ntag424Cid, 9)).resolves.toBe(
+      false
+    )
+  })
+
+  it.each([-1, 0x1000000, 1.5])('refuses the counter %s', async counter => {
+    await expect(
+      claimCardTap('card-1', input.ntag424Cid, counter)
+    ).rejects.toBeInstanceOf(TypeError)
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled()
   })
 })
