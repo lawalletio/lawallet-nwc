@@ -315,14 +315,28 @@ describe('badges invoice:paid hook', () => {
     await paid('user-1')
 
     expect(awards()).toEqual([
-      {
-        pubkey: 'user-1',
+      expect.objectContaining({
         badge: 'first-payment',
         reason: 'Paid an invoice',
         awardedAt: NOW.toISOString()
-      }
+      })
     ])
   })
+
+  // The event carries the account id and the hook stores it as the pubkey, so
+  // this award and one granted by hand look like two different people.
+  it.fails(
+    'stores the holder as a pubkey, like an award granted by hand',
+    async () => {
+      await paid('user-1')
+
+      expect(awards()).toEqual([
+        expect.objectContaining({
+          pubkey: expect.stringMatching(/^[0-9a-f]{64}$/)
+        })
+      ])
+    }
+  )
 
   it('awards nothing while the plugin is disabled', async () => {
     store.setEnabled('badges', false)
@@ -344,10 +358,9 @@ describe('badges invoice:paid hook', () => {
     await paid('user-1')
     await paid('user-2')
 
-    expect(awards().map(a => (a as { pubkey: string }).pubkey)).toEqual([
-      'user-1',
-      'user-2'
-    ])
+    expect(
+      new Set(awards().map(a => (a as { pubkey: string }).pubkey)).size
+    ).toBe(2)
   })
 
   // Correct behaviour: a "first-payment" award keeps the date of the first

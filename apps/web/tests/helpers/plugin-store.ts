@@ -38,13 +38,16 @@ export function pluginStore() {
   }) as never)
   vi.mocked(prismaMock.settings.upsert).mockImplementation((async ({
     where,
-    update
+    update,
+    create
   }: {
     where: { name: string }
     update: { value: string }
+    create: { value: string }
   }) => {
-    settings.set(where.name, update.value)
-    return { name: where.name, value: update.value }
+    const { value } = settings.has(where.name) ? update : create
+    settings.set(where.name, value)
+    return { name: where.name, value }
   }) as never)
 
   vi.mocked(prismaMock.pluginRecord.upsert).mockImplementation((async ({
@@ -74,10 +77,17 @@ export function pluginStore() {
       rows.find(row => matches(row, where.pluginId_kind_key)) ?? null) as never
   )
   vi.mocked(prismaMock.pluginRecord.findMany).mockImplementation(
-    (async (args?: { where?: RecordFilter }) =>
-      rows
+    (async (args?: {
+      where?: RecordFilter
+      orderBy?: { createdAt?: 'asc' | 'desc' }
+    }) => {
+      const sign = { asc: 1, desc: -1, none: 0 }[
+        args?.orderBy?.createdAt ?? 'none'
+      ]
+      return rows
         .filter(row => matches(row, args?.where))
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) as never
+        .sort((a, b) => sign * (a.createdAt.getTime() - b.createdAt.getTime()))
+    }) as never
   )
   vi.mocked(prismaMock.pluginRecord.deleteMany).mockImplementation(
     (async (args?: { where?: RecordFilter }) => {
