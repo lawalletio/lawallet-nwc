@@ -35,6 +35,10 @@ export const auth: typeof En = {
   bunkerBadPubkey:
     'URL de bunker inválida: falta la clave pública o no es válida',
   bunkerNoRelay: 'URL de bunker inválida: falta el parámetro relay',
+  bunkerBadRelay:
+    'URL de bunker inválida: los relays deben usar wss://, salvo en tu red local o .onion',
+  storedBunkerRefused:
+    'Tu bunker guardado se conecta a un relay sin cifrado, así que no se usó. Vuelve a conectarte con un relay que use wss://.',
   bunkerBadFormat: 'Formato de URL de bunker inválido',
   showQr: 'Mostrar QR',
   pasteUrl: 'Pegar URL',
@@ -111,6 +115,14 @@ export const auth: typeof En = {
     invalidBody:
       'Los enlaces de acceso funcionan una sola vez y vencen a los 15 minutos. Pide uno nuevo para continuar.',
     requestNew: 'Pedir un enlace nuevo',
+    uncheckedTitle: 'No pudimos verificar tu enlace.',
+    uncheckedBody:
+      'Puede que el enlace esté bien. Revisa tu conexión, espera un momento e inténtalo de nuevo.',
+    checkAgain: 'Intentar de nuevo',
+    disabledTitle: 'El acceso por correo está desactivado.',
+    disabledBody:
+      'Esta comunidad ya no usa enlaces de acceso. Elige otra forma de iniciar sesión.',
+    goToSignIn: 'Ir a iniciar sesión',
     poweredBy: 'Impulsado por'
   }
 }

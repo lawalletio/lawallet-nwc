@@ -10,8 +10,8 @@ import { ValidationError } from '@/types/server/errors'
 /**
  * Fixed, signed invoices with the values a full BOLT 11 decode gives for them.
  * They pin what the money path reads from an invoice (amount, payment hash,
- * expiry, description hash) and the node key recovered from its signature,
- * independently of the library that does the decoding.
+ * expiry, description hash, final timeout) and the node key recovered from its
+ * signature, independently of the library that does the decoding.
  *
  * `SPEC` is the BOLT 11 specification's own 2500 µBTC test vector. The others
  * are signed with the specification's published test key, so every one
@@ -76,7 +76,8 @@ describe('parseExactPaymentInvoice on fixed invoices', () => {
           '0001020304050607080900010203040506070809000102030405060708090102',
         amountMsats: 250_000_000,
         expiresAt: 1_496_314_718_000,
-        descriptionHash: null
+        descriptionHash: null,
+        minFinalCltvBlocks: 18
       }
     ],
     [
@@ -86,7 +87,8 @@ describe('parseExactPaymentInvoice on fixed invoices', () => {
         paymentHash: '11'.repeat(32),
         amountMsats: 21_000,
         expiresAt: 1_765_000_600_000,
-        descriptionHash: null
+        descriptionHash: null,
+        minFinalCltvBlocks: 18
       }
     ],
     [
@@ -96,7 +98,8 @@ describe('parseExactPaymentInvoice on fixed invoices', () => {
         paymentHash: '33'.repeat(32),
         amountMsats: 123_456_789,
         expiresAt: 1_765_086_400_000,
-        descriptionHash: '55'.repeat(32)
+        descriptionHash: '55'.repeat(32),
+        minFinalCltvBlocks: 18
       }
     ],
     [
@@ -106,7 +109,8 @@ describe('parseExactPaymentInvoice on fixed invoices', () => {
         paymentHash: '66'.repeat(32),
         amountMsats: 5_000_000,
         expiresAt: 1_765_003_600_000,
-        descriptionHash: null
+        descriptionHash: null,
+        minFinalCltvBlocks: 18
       }
     ]
   ])('reads %s', (_name, invoice, expected) => {
@@ -161,7 +165,8 @@ describe('parseExactPaymentInvoice on fixed invoices', () => {
       paymentHash: 'aa'.repeat(32),
       amountMsats: 21_000,
       expiresAt: 1_765_000_600_000,
-      descriptionHash: null
+      descriptionHash: null,
+      minFinalCltvBlocks: 18
     })
   })
 
@@ -174,7 +179,8 @@ describe('parseExactPaymentInvoice on fixed invoices', () => {
       paymentHash: 'aa'.repeat(32),
       amountMsats: 21_000,
       expiresAt: 1_765_000_600_000,
-      descriptionHash: null
+      descriptionHash: null,
+      minFinalCltvBlocks: 18
     })
   })
 

@@ -41,13 +41,14 @@ const tabs: Tab[] = [
     title: 'Activity',
     href: '/admin/activity',
     icon: Activity,
-    permission: Permission.SETTINGS_READ
+    permission: Permission.ACTIVITY_READ
   },
   {
     title: 'Settings',
     href: '/admin/settings',
     icon: Settings,
-    permission: Permission.SETTINGS_READ
+    // ADMIN only, as in the sidebar: a viewer reads settings through the API.
+    permission: Permission.SETTINGS_WRITE
   }
 ]
 

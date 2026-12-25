@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { KeyRound } from 'lucide-react'
 import type { NostrSigner } from '@nostrify/nostrify'
 import {
@@ -66,7 +65,8 @@ export function SignerUnlockDialog({
           loadingLabel="Unlocking…"
           showExtension={false}
           persistSecret
-          handleSigner={async (signer, method, credentials) => {
+          handleSigner={async (signer, method, credentials, proceed) => {
+            proceed?.()
             onUnlock(signer, method, credentials)
           }}
         />

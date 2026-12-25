@@ -52,6 +52,11 @@ export function parseExactPaymentInvoice(bolt11: string): {
   amountMsats: number
   expiresAt: number
   descriptionHash: string | null
+  /**
+   * Blocks the last hop may take to settle. BOLT-11's default is 18. When the
+   * invoice names several, wallets disagree on which counts: the longest.
+   */
+  minFinalCltvBlocks: number
 } {
   let decoded: ReturnType<typeof decode>
   try {
@@ -88,7 +93,18 @@ export function parseExactPaymentInvoice(bolt11: string): {
   if (!Number.isFinite(expiresAt) || expiresAt > 8.64e15) {
     throw new Error('Lightning invoice expiry is missing or invalid')
   }
-  return { paymentHash, amountMsats, expiresAt, descriptionHash }
+  return {
+    paymentHash,
+    amountMsats,
+    expiresAt,
+    descriptionHash,
+    minFinalCltvBlocks: Math.max(
+      18,
+      ...decoded.sections
+        .filter(s => s.name === 'min_final_cltv_expiry')
+        .map(s => Number(s.value))
+    )
+  }
 }
 
 export interface CardPaymentInvoice {

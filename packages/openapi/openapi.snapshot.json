@@ -1322,6 +1322,12 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-f0-9]+$"
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "pattern": "^[a-z0-9]+$"
           }
         },
         "required": [
@@ -5502,6 +5508,10 @@
                             ],
                             "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                           },
+                          "otc": {
+                            "type": "string",
+                            "description": "Activation code. Present only for callers with `cards:write`."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -5632,6 +5642,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -5865,6 +5879,10 @@
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                     },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -6010,6 +6028,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -11477,6 +11499,16 @@
           },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21159,6 +21191,7 @@
           "Remote Wallets"
         ],
         "summary": "Update a remote wallet (rename, flip default, change status).",
+        "description": "Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.update",
         "security": [
           {
@@ -21177,6 +21210,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -21367,6 +21422,7 @@
           "Remote Wallets"
         ],
         "summary": "Revoke a remote wallet (soft delete — status flips to REVOKED).",
+        "description": "Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.delete",
         "security": [
           {
@@ -21385,6 +21441,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "responses": {
@@ -21423,6 +21501,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23909,7 +23997,7 @@
           "Vouchers"
         ],
         "summary": "Remove a voucher from the caller’s stash.",
-        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours.",
+        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours. Refused with 409 while the voucher is being sent.",
         "operationId": "wallet.vouchers.delete",
         "security": [
           {
@@ -23988,6 +24076,16 @@
               }
             }
           },
+          "409": {
+            "description": "Request conflicts with current resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unhandled server error.",
             "content": {
@@ -24008,7 +24106,7 @@
           "Vouchers"
         ],
         "summary": "Re-read a voucher’s status from its coupon service.",
-        "description": "Polls `GET {claimUrl}?nonce=`. Status is monotonic: a voucher already CLAIMED or VOIDED is never walked back, and is not polled at all. `checked: false` means the poll was skipped (terminal status, or a recent check still within the cooldown).",
+        "description": "Polls `GET {claimUrl}?nonce=`. Status is monotonic: a voucher already CLAIMED or VOIDED is never walked back, and is not polled at all. `checked: false` means the poll was skipped (terminal status, or a recent check still within the cooldown: 30 seconds, or 90 for a voucher that is being sent).",
         "operationId": "wallet.vouchers.refresh",
         "security": [
           {
@@ -24508,7 +24606,7 @@
           "Vouchers"
         ],
         "summary": "Hand a voucher to a lightning address.",
-        "description": "Resolves the recipient’s LUD-16 payRequest, requires `allowVouchers`, and POSTs the signed voucher to their callback. The recipient swaps the nonce at the coupon service to take it, so this is **irreversible** once accepted.\n\nThe claim is a conditional `MINTED → TRANSFER_PENDING` update, so a double send cannot start two deliveries of one nonce. On refusal the coupon service — not the recipient’s answer — decides the final status: a recipient can swap the nonce and then reply with an error.",
+        "description": "Resolves the recipient’s LUD-16 payRequest, requires `allowVouchers`, and POSTs the signed voucher to their callback. The recipient swaps the nonce at the coupon service to take it, so this is **irreversible** once accepted.\n\nThe claim is a conditional `MINTED → TRANSFER_PENDING` update, so a double send cannot start two deliveries of one nonce. On refusal the coupon service — not the recipient’s answer — decides the final status: a recipient can swap the nonce and then reply with an error. If the service still reports it as minted, the voucher stays `TRANSFER_PENDING` and a status refresh makes it sendable again after 90 seconds.",
         "operationId": "wallet.vouchers.send",
         "security": [
           {
@@ -27296,7 +27394,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -27878,7 +27976,7 @@
                           },
                           "externalId": {
                             "type": "string",
-                            "description": "Provider order (or matched transfer) id."
+                            "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                           },
                           "destination": {
                             "type": "string"
@@ -28156,7 +28254,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28448,7 +28546,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28741,7 +28839,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29022,7 +29120,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29245,7 +29343,7 @@
           "Cash-out"
         ],
         "summary": "Cancel an unpaid cash-out order.",
-        "description": "Local cancel (the providers have no cancel call): the provider is checked first, and 409 is returned once the order is paid or settled. A later valid payment proof reopens the order. Idempotent.",
+        "description": "Local cancel (the providers have no cancel call): the provider is checked first, and the chain for a USDT order. 409 once the order is settled, paid or has a payment on its way; 503 when that cannot be checked, and the order stays open. A later valid payment proof reopens the order. Idempotent.",
         "operationId": "wallet.swaps.cancel",
         "security": [
           {
@@ -29285,7 +29383,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29498,8 +29596,28 @@
               }
             }
           },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
             "content": {
               "application/json": {
                 "schema": {

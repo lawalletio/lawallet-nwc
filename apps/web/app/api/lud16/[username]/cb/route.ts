@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
 import { lud16CallbackActionSchema } from '@/lib/validation/schemas'
@@ -34,7 +34,7 @@ export const GET = withSelfCallDepth(
       const { username } = await params
       return pay(req, username.trim().toLowerCase())
     }),
-    { headers: PUBLIC_ACTION_CORS_HEADERS }
+    { headers: PUBLIC_ACTION_CORS_HEADERS, lnurl: true }
   )
 )
 
@@ -64,5 +64,5 @@ export const POST = withErrorHandling(
 
     return actionHandlers[action.data](req, username.trim().toLowerCase())
   }),
-  { headers: PUBLIC_ACTION_CORS_HEADERS }
+  { headers: PUBLIC_ACTION_CORS_HEADERS, lnurl: true }
 )

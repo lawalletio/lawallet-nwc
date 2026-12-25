@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, CircleAlert, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { isServerUrl } from '@/lib/api-server-url'
 import { cn } from '@/lib/utils'
 
 export interface ServerOption {
@@ -25,7 +26,7 @@ const CUSTOM_KEY = 'lawallet-nwc.api-docs.custom-servers'
 const DEFAULTS: ServerOption[] = []
 
 interface Props {
-  /** URL of this docs site, used as the default "Local" entry. */
+  /** The default server: this docs site, or the one the operator pinned. */
   localUrl: string
   /** Currently selected URL. */
   value: string
@@ -51,7 +52,8 @@ function loadCustomServers(): CustomServer[] {
         e &&
         typeof e.id === 'string' &&
         typeof e.label === 'string' &&
-        typeof e.url === 'string'
+        typeof e.url === 'string' &&
+        isServerUrl(e.url)
     )
   } catch {
     return []
@@ -64,15 +66,6 @@ function saveCustomServers(list: CustomServer[]) {
     window.localStorage.setItem(CUSTOM_KEY, JSON.stringify(list))
   } catch {
     /* ignore quota errors */
-  }
-}
-
-function isHttpUrl(value: string): boolean {
-  try {
-    const u = new URL(value)
-    return u.protocol === 'http:' || u.protocol === 'https:'
-  } catch {
-    return false
   }
 }
 
@@ -135,8 +128,8 @@ export function ServerSelector({ localUrl, value, onChange }: Props) {
     setError(null)
     const url = draftUrl.trim()
     const label = draftLabel.trim() || url
-    if (!isHttpUrl(url)) {
-      setError('Enter a valid http(s) URL.')
+    if (!isServerUrl(url)) {
+      setError('Enter a valid http(s) URL, without a username or password.')
       return
     }
     if (allOptions.some(o => o.url === url)) {
@@ -316,12 +309,13 @@ export function ServerSelector({ localUrl, value, onChange }: Props) {
 
 /**
  * Look up the user's last picked server URL from localStorage. Returns null
- * if none / SSR / parse error.
+ * if none / SSR / not a usable server URL.
  */
 export function loadStoredServer(): string | null {
   if (typeof window === 'undefined') return null
   try {
-    return window.localStorage.getItem(STORAGE_KEY)
+    const stored = window.localStorage.getItem(STORAGE_KEY)
+    return stored && isServerUrl(stored) ? stored : null
   } catch {
     return null
   }

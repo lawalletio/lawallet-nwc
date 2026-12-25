@@ -40,6 +40,7 @@ import {
   unlinkIdentity
 } from '@/lib/account/merge'
 import { logActivity } from '@/lib/activity-log'
+import { resolveProfiles } from '@/lib/nostr/profile-cache'
 import { decryptNsec, encryptNsec } from '@/lib/auth/key-vault'
 import { getPublicKeyFromPrivate } from '@/lib/nostr'
 import { requestContext } from '@/lib/request-context'
@@ -604,6 +605,55 @@ describe('previewMerge', () => {
     const preview = await previewMerge(A, B)
     expect(preview.blocked).toBe(false)
     expect(preview.collisions[0].kind).toBe('managed-key-moved')
+  })
+
+  it('refuses to preview a merge of an account with itself', async () => {
+    await expect(previewMerge(A, A)).rejects.toBeInstanceOf(ValidationError)
+  })
+
+  it('says which primary address and default wallet stay when both accounts have one', async () => {
+    seedSummaries(null, null)
+    const seeded = vi
+      .mocked(prismaMock.user.findUnique)
+      .getMockImplementation()!
+    const holding = async (args: any) => ({
+      ...(await (seeded as any)(args)),
+      lightningAddresses: [{ username: args.where.id, isPrimary: true }],
+      remoteWallets: [
+        { id: `w-${args.where.id}`, name: 'Main', isDefault: true }
+      ]
+    })
+    vi.mocked(prismaMock.user.findUnique).mockImplementation(holding as any)
+
+    const preview = await previewMerge(A, B)
+
+    expect(preview.collisions.map(c => c.kind)).toEqual([
+      'primary-address-kept',
+      'default-wallet-kept'
+    ])
+    expect(preview.survivor.primaryAddress).toBe(A)
+
+    // Only one side has them: nothing to choose between.
+    vi.mocked(prismaMock.user.findUnique).mockImplementation(((args: any) =>
+      args.where.id === A ? holding(args) : (seeded as any)(args)) as any)
+    expect((await previewMerge(A, B)).collisions).toEqual([])
+  })
+
+  it('shows the profile of each account, and still works when the relays do not answer', async () => {
+    seedSummaries(null, null)
+    vi.mocked(resolveProfiles).mockResolvedValueOnce([
+      { name: 'ana', displayName: 'Ana', picture: 'https://cdn.example/a.png' }
+    ] as any)
+    vi.mocked(resolveProfiles).mockRejectedValueOnce(new Error('relay down'))
+
+    const { survivor, absorbed } = await previewMerge(A, B)
+
+    expect(survivor.profile).toEqual({
+      name: 'ana',
+      displayName: 'Ana',
+      picture: 'https://cdn.example/a.png'
+    })
+    expect(absorbed).toMatchObject({ userId: B, profile: null })
   })
 
   it('404s on a missing account', async () => {

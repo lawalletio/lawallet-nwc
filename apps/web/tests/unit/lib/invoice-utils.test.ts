@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import crypto from 'node:crypto'
-import { signedInvoice } from '@/tests/helpers/bolt11'
+import { decode } from 'light-bolt11-decoder'
 import {
   ExpiredCardPaymentInvoiceError,
   parseCardPaymentInvoice,
   parseExactPaymentInvoice
 } from '@/lib/invoice-utils'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 
 /**
  * Builds a real signed bolt11 invoice. `expirySeconds` is the BOLT-11 `x` tag
@@ -131,15 +132,32 @@ describe('parseExactPaymentInvoice', () => {
     const { bolt11: paymentRequest, paymentHash } = signedInvoice({
       msats: '1001',
       expirySeconds: 600,
-      descriptionHash
+      descriptionHash,
+      finalCltvBlocks: 9
     })
 
     expect(parseExactPaymentInvoice(paymentRequest)).toEqual({
       paymentHash,
       amountMsats: 1001,
       expiresAt: expect.any(Number),
-      descriptionHash
+      descriptionHash,
+      // The invoice says 9, below what BOLT-11 asks for.
+      minFinalCltvBlocks: 18
     })
+  })
+
+  it.each([
+    ['is 18 when the invoice does not say', null, 18],
+    ['is what the invoice says', 144, 144],
+    ['is the longest of several, whichever comes first', [2016, 18], 2016],
+    ['is the longest of several, whichever comes last', [18, 2016], 2016]
+  ])('the final timeout %s', (_what, finalCltvBlocks, blocks) => {
+    const { bolt11 } = signedInvoice({ finalCltvBlocks })
+    const written = decode(bolt11).sections.filter(
+      s => s.name === 'min_final_cltv_expiry'
+    )
+    expect(written).toHaveLength([finalCltvBlocks ?? []].flat().length)
+    expect(parseExactPaymentInvoice(bolt11).minFinalCltvBlocks).toBe(blocks)
   })
 
   it('rejects an invoice with a corrupted signature/checksum', () => {

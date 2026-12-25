@@ -80,6 +80,7 @@ export function ClaimPending() {
 // warning), and it always sits next to the words that name it.
 const TERMINAL = {
   claimed: { Icon: Ban, tint: 'text-muted-foreground' },
+  justClaimed: { Icon: Ban, tint: 'text-muted-foreground' },
   expired: { Icon: Clock, tint: 'text-warning' },
   revoked: { Icon: Undo2, tint: 'text-muted-foreground' },
   notFound: { Icon: SearchX, tint: 'text-muted-foreground' }

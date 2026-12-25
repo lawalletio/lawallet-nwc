@@ -13,6 +13,7 @@ const TAGS = {
   expiry: 6,
   description: 13,
   payment_secret: 16,
+  min_final_cltv_expiry: 24,
   description_hash: 23
 } as const
 
@@ -35,6 +36,7 @@ export function signedInvoice({
   msats,
   expirySeconds = 3600,
   ageSeconds = 0,
+  finalCltvBlocks,
   network = 'bitcoin',
   description = 'withdraw link test',
   descriptionHash
@@ -43,6 +45,8 @@ export function signedInvoice({
   msats?: string
   expirySeconds?: number | null
   ageSeconds?: number
+  /** `min_final_cltv_expiry`, one tag per value; left out when absent. */
+  finalCltvBlocks?: number | number[] | null
   network?: keyof typeof NETWORKS
   description?: string
   /** Replaces the description, as BOLT 11 allows only one of the two. */
@@ -72,7 +76,10 @@ export function signedInvoice({
     ...(descriptionHash
       ? tag('description_hash', hexWords(descriptionHash))
       : tag('description', bech32.toWords(Buffer.from(description, 'utf8')))),
-    ...(expirySeconds === null ? [] : tag('expiry', intWords(expirySeconds)))
+    ...(expirySeconds === null ? [] : tag('expiry', intWords(expirySeconds))),
+    ...[finalCltvBlocks ?? []]
+      .flat()
+      .flatMap(blocks => tag('min_final_cltv_expiry', intWords(blocks)))
   ]
 
   // Signed over the prefix and the data zero-padded to a whole byte; the
@@ -95,7 +102,7 @@ export function signedInvoice({
         )
       ],
       false
-    ),
+    ) as string,
     paymentHash,
     preimage: preimage.toString('hex')
   }
