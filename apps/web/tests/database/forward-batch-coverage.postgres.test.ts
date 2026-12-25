@@ -616,12 +616,17 @@ describe.skipIf(!runDatabaseTests)(
       it('covers its whole batch when it is the last one', async () => {
         const wallet = await openWallet()
         setClock(5_000)
-        const a = await wallet.receive()
-        const b = await wallet.receive()
+        const a = await wallet.receive(10_000)
+        const b = await wallet.receive(10_000)
         setClock(0)
         next('unknown')
         await wallet.pass(a)
         await forget()
+        // The destination's invoice could be 10 sats below any amount.
+        await prisma.remoteWalletForwardAttempt.updateMany({
+          where: { paymentHash: hashes()[0] },
+          data: { amountMsats: { decrement: 9_000 } }
+        })
         await wallet.settle(hashes()[0])
         for (const id of [a, b]) {
           expect(await wallet.receipt(id)).toMatchObject({
