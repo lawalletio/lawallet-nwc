@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
-import { useSettings, type SettingsData } from '@/lib/client/hooks/use-settings'
+import { useSettings } from '@/lib/client/hooks/use-settings'
 import { isLightningAddress } from '@/lib/ln-address'
 import {
   useSettingSaver,
@@ -29,12 +29,6 @@ import {
   SelectValue
 } from '@/components/ui/select'
 
-/** The stored bonus, or the default when none was ever set or it is 0. */
-const storedBonusAmount = (settings: SettingsData | null) =>
-  Number(settings?.card_sats_bonus_amount) > 0
-    ? settings!.card_sats_bonus_amount!
-    : '1000'
-
 export function WalletTab() {
   const { data: settings, loading: settingsLoading } = useSettings()
   const saveSetting = useSettingSaver()
@@ -57,6 +51,9 @@ export function WalletTab() {
   const [cardSatsWalletId, setCardSatsWalletId] = useState('')
   const [satsToggleSaving, setSatsToggleSaving] = useState(false)
   const { data: adminWallets } = useRemoteWallets({ status: 'ACTIVE' })
+  // The default stands in for a bonus that was never set, or is stored as 0.
+  const storedBonus = settings?.card_sats_bonus_amount ?? ''
+  const bonusAmount = Number(storedBonus) > 0 ? storedBonus : '1000'
 
   // Restore local form state from the currently stored settings. With per-field
   // auto-save there's no Cancel/reset path, so we hydrate exactly once — re-running
@@ -80,9 +77,9 @@ export function WalletTab() {
     setLncurlAutoRecreate(settings.lncurl_auto_recreate === 'true')
     setCardFreeLnEnabled((settings.card_free_ln_enabled ?? 'true') === 'true')
     setCardSatsEnabled(settings.card_sats_bonus_enabled === 'true')
-    setCardSatsAmount(storedBonusAmount(settings))
+    setCardSatsAmount(bonusAmount)
     setCardSatsWalletId(settings.card_sats_bonus_wallet_id ?? '')
-  }, [settings])
+  }, [settings, bonusAmount])
 
   const hydratedRef = useRef(false)
   useEffect(() => {
@@ -148,7 +145,7 @@ export function WalletTab() {
         // for the next time. Without a wallet the hint asks for one instead.
         if (walletId) {
           setCardSatsEnabled(false)
-          setCardSatsAmount(storedBonusAmount(settings))
+          setCardSatsAmount(bonusAmount)
         }
         return
       }
@@ -158,7 +155,13 @@ export function WalletTab() {
         card_sats_bonus_wallet_id: walletId
       })
     },
-    [saveSetting, settings, cardSatsEnabled, cardSatsAmount, cardSatsWalletId]
+    [
+      saveSetting,
+      bonusAmount,
+      cardSatsEnabled,
+      cardSatsAmount,
+      cardSatsWalletId
+    ]
   )
 
   async function handleSatsToggle(next: boolean) {
