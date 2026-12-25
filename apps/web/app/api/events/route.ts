@@ -52,7 +52,9 @@ export async function GET(request: NextRequest) {
 
     // Same rules as every REST route: only session/device JWTs, role
     // re-resolved from the DB, device scopes honoured. The role claim baked
-    // into the token is never trusted on its own.
+    // into the token is never trusted on its own. This runs once, at
+    // connect: a device token revoked afterwards keeps this stream until it
+    // is recycled (`STREAM_LIFETIME_MS`) and is refused on the reconnect.
     try {
       const { payload } = verifyJwtToken(token, config.jwt.secret, {
         issuer: 'lawallet-nwc',

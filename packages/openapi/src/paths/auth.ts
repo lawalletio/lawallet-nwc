@@ -6,11 +6,17 @@ import {
   withRole
 } from '../helpers'
 import { registry } from '../registry'
-import { responses } from '../responses'
+import { errorResponse, responses } from '../responses'
 import { schemas } from '../schemas'
 import { NIP98 } from '../security'
 
 const TAG = 'Auth'
+
+// A valid token whose account role (or, for a device token, endpoint or
+// revocation) cannot be read is an outage, not a credential problem.
+const authUnavailable = errorResponse(
+  'The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.'
+)
 
 registry.registerPath({
   ...withRole('PUBLIC'),
@@ -42,7 +48,7 @@ registry.registerPath({
   tags: [TAG],
   summary: 'Mint a scoped device token (QR login)',
   description:
-    "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a stateless JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. No session record, no revocation — validation is signature + exp + apiUrl only. Lifetimes have a 1-minute floor but no maximum, so prefer short expirations. Granted permissions must be a subset of the caller's RBAC.",
+    "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. Lifetimes run from 1 minute to 30 days. Granted permissions must be a subset of the caller's RBAC, and on every request the token keeps only the scopes its issuer still holds. The returned `jti` revokes the token through `/api/auth/qr-jwt/revoke`; it is written to the activity log before the token is returned, and the mint fails if that write does. Tokens minted before `jti` existed are refused and must be issued again.",
   operationId: 'auth.qrJwt.generate',
   security: protectedSecurity,
   request: {
@@ -55,6 +61,9 @@ registry.registerPath({
       'Device token minted.',
       z.object({
         jwt: z.string(),
+        jti: z.string().openapi({
+          description: 'Token id; pass it to the revoke endpoint.'
+        }),
         expiresIn: z.union([z.string(), z.number()]),
         scopes: z.array(z.string()),
         apiUrl: z.string().openapi({
@@ -74,7 +83,37 @@ registry.registerPath({
     403: responses.forbidden,
     404: responses.notFound,
     429: responses.rateLimited,
-    500: responses.internalError
+    500: responses.internalError,
+    503: authUnavailable
+  }
+})
+
+registry.registerPath({
+  ...withRole('ADMIN'),
+  method: 'post',
+  path: '/api/auth/qr-jwt/revoke',
+  tags: [TAG],
+  summary: 'Revoke a device token',
+  description:
+    "Revokes a device token by the `jti` its mint returned (also in the mint's activity-log entry). The token is refused from its next REST request on; an event stream (`/api/events`) already open with it lasts until it reconnects, about 290 seconds at most. The id is matched in lowercase. Idempotent: issued tokens are not recorded, so an unknown `jti` answers the same as a known one.",
+  operationId: 'auth.qrJwt.revoke',
+  security: protectedSecurity,
+  request: {
+    body: {
+      content: { 'application/json': { schema: schemas.QrJwtRevokeRequest } }
+    }
+  },
+  responses: {
+    200: inlineJsonResponse(
+      'Device token revoked.',
+      z.object({ revoked: z.literal(true), jti: z.string() })
+    ),
+    400: responses.validation,
+    401: responses.unauthenticated,
+    403: responses.forbidden,
+    429: responses.rateLimited,
+    500: responses.internalError,
+    503: authUnavailable
   }
 })
 

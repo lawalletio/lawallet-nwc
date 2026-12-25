@@ -183,9 +183,11 @@ few more.
 | `sub`    | string     | Target user's DB id (for auditing)                                                                                                                     |
 | `scopes` | string[]   | Delegated permission subset — **authoritative** for permission-gated routes (see [Scopes](#scopes-and-how-they-are-enforced))                          |
 | `apiUrl` | string     | Platform base URL the token is bound to, e.g. `https://app.example.com` — enforced on every request (see [Instance scoping](#instance-scoping-apiurl)) |
+| `jti`    | string     | Token id — what [revocation](#post-apiauthqr-jwtrevoke) names                                                                                          |
+| `issuer` | string     | Hex pubkey of the account that minted the token — its current permissions cap `scopes` on every request                                                |
 
-Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `kind`, `sub`, `scopes`, or
-`apiUrl`.
+Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `kind`, `sub`, `scopes`,
+`apiUrl`, `jti`, or `issuer`.
 
 ## How tokens expire
 
@@ -207,11 +209,13 @@ request → verify signature → now < exp ? → allow : 401
 ### Expiry is not revocation
 
 Because validation is signature + `exp` only and nothing is stored server-side, there is no way to
-invalidate **one specific** token early. To cut access before `exp` you either let the token lapse
-on its own (so keep lifetimes short) or rotate `JWT_SECRET`, which invalidates **every** token at
-once. Rotating it also destroys any email-login key that was sealed while `KEY_VAULT_SECRET` was
-unset and not re-sealed since: read
+invalidate **one specific** session token early. To cut access before `exp` you either let the
+token lapse on its own (so keep lifetimes short) or rotate `JWT_SECRET`, which invalidates **every**
+token at once. Rotating it also destroys any email-login key that was sealed while
+`KEY_VAULT_SECRET` was unset and not re-sealed since: read
 [Environment variables](/docs/deploy/environment#vault-secrets-are-not-rotatable) first.
+[Device tokens](#device-tokens-qr-login) are the exception: each carries a `jti` that an admin can
+[revoke](#post-apiauthqr-jwtrevoke).
 
 The `role` claim is not trusted on its own, though. `lib/auth/unified-auth.ts` reads the account's
 role from the database on every request, so demoting an account or deleting it takes effect at once
@@ -227,13 +231,20 @@ generates a new QR.
 
 ## Device tokens (QR login)
 
-Device tokens are **stateless, scoped JWTs** an admin mints for the third-party card apps
+Device tokens are **scoped JWTs** an admin mints for the third-party card apps
 (`card-installer`, `card-manager`). The admin generates one from the dashboard, renders it
 as a QR, and the card app scans it to authenticate — no shared password, no per-device account.
 
-They follow the [stateless expiry model above](#how-tokens-expire): validation is signature + `exp`
-only, with **no revocation**. Lifetimes have a **1-minute floor but no maximum** — prefer short
-expirations, and to cut a device off early let the token lapse and mint a fresh one.
+They expire like any other token ([expiry model above](#how-tokens-expire)), and on top of that
+every request checks that the token's `jti` has not been [revoked](#post-apiauthqr-jwtrevoke) and
+drops any scope its issuer no longer holds. Lifetimes run from **1 minute to 30 days** — prefer
+short expirations.
+
+<Callout type="warn">
+  Device tokens minted before `jti` and `issuer` existed carry neither claim, so
+  they can be neither revoked nor capped. They are refused with `401` — mint a
+  new one from the dashboard.
+</Callout>
 
 ### Generating a token (admin UI)
 
@@ -244,7 +255,11 @@ expirations, and to cut a device off early let the token lapse and mint a fresh 
 2. Tick the **permissions** to grant — a subset of your own RBAC. The _Card provisioning_ preset
    selects the card / design / NTAG / address scopes the card apps need.
 3. Choose an **expiration** (`1h` · `8h` · `24h` · `7d` · custom).
-4. **Generate** → the JWT is rendered as a QR with a copy-to-clipboard fallback.
+4. **Generate** → the JWT is rendered as a QR with a copy-to-clipboard fallback, next to its
+   **token ID**.
+
+Admins also get a **Revoke a token** field on the same tab: paste a token ID and confirm. The ID is
+shown when the token is generated and is in its "Device token issued" entry in the activity log.
 
 ### POST /api/auth/qr-jwt/generate
 
@@ -272,13 +287,14 @@ Authorization: Bearer <admin-jwt>      # or: Nostr <base64-encoded-nip98-event>
 - `permissions` — scopes to grant. Must be a **subset of the calling admin's** permissions; unknown
   strings return `400`, and granting a permission the caller lacks returns `403`.
 - `expiresIn` — a `ms`-style duration (`8h`, `7d`) or a plain number of **seconds**. Anything below
-  the **1-minute** floor is rejected; there is no upper bound.
+  the **1-minute** floor or above **30 days** is rejected.
 
 **Response:**
 
 ```json
 {
   "jwt": "eyJhbGciOiJIUzI1NiIs...",
+  "jti": "3f2b1c9e-8a47-4d5e-9b61-0c2d4e6f8a10",
   "expiresIn": "8h",
   "scopes": ["cards:read", "cards:write", "ntags:write"],
   "apiUrl": "https://app.example.com",
@@ -286,6 +302,8 @@ Authorization: Bearer <admin-jwt>      # or: Nostr <base64-encoded-nip98-event>
 }
 ```
 
+- `jti` — the token id. The mint records it in the activity log before answering, and fails
+  without handing out a token if that entry cannot be written.
 - `apiUrl` — the platform base URL this token is bound to: the instance's `endpoint` setting, or
   the request host the mint came in on when `endpoint` is unset (e.g. `http://localhost:55067` in
   local dev). It is deliberately **not** the lightning-address `domain` — a token must point at the
@@ -335,8 +353,14 @@ do**:
 - On **permission-gated** routes (`authenticateWithPermission`), the effective permission set is the
   `scopes` array — it **overrides** the role→permission map. A token scoped to `cards:read` cannot
   write cards even if the target user's role normally could; conversely the admin can delegate a
-  capability beyond the user's base role, because `scopes` is a subset of the **admin's** RBAC, not
+  capability beyond the user's base role, because `scopes` is a subset of the **issuer's** RBAC, not
   the user's.
+- That subset is re-checked on **every request** against the issuer's current role: a scope the
+  issuer no longer holds is dropped, so demoting an operator shrinks the tokens they minted, and a
+  token whose issuer account was deleted keeps no scope.
+- A token whose **target user** no longer exists is refused with `401`. A target user who is only
+  **demoted** keeps the delegated `scopes`, because they stand on the issuer's permissions, not on
+  the user's role.
 - The check is **fail-closed**: a malformed `scopes` claim, or one containing only unknown strings,
   resolves to an empty set and denies all permission-gated access.
 - **Role-gated** routes (`authenticateWithRole`) refuse a device token with `403`, whatever the
@@ -344,6 +368,11 @@ do**:
   example, needs the `cards:write` scope and nothing else.
 - Session JWTs (from `POST /api/jwt`) and NIP-98 requests carry **no** `scopes` claim and are
   unaffected — they resolve permissions from the full role→permission map as before.
+
+<Callout type="warn">
+  When you demote or remove a user, revoke the tokens minted for them. Removing
+  the user stops their tokens on its own; a demotion does not.
+</Callout>
 
 ### Instance scoping (`apiUrl`)
 
@@ -372,10 +401,30 @@ this check entirely.
   afterwards. Clearing it makes every device token fail until it is set again.
 </Callout>
 
+### POST /api/auth/qr-jwt/revoke
+
+Revoke a device token before it expires. **Admin only**. The body is the `jti` the mint returned
+(it is also in the mint's activity-log entry):
+
+```json
+{ "jti": "3f2b1c9e-8a47-4d5e-9b61-0c2d4e6f8a10" }
+```
+
+The token is refused from its next REST request on. The call is idempotent, and since issued tokens
+are not recorded an unknown `jti` answers the same as a known one: `{ "revoked": true, "jti": "…" }`.
+The id is matched in lowercase, as minted, so an id typed in uppercase revokes the same token.
+
+- **Open event streams outlive a revocation.** `GET /api/events` authenticates only when the stream
+  connects, so a stream opened with the token keeps receiving events until it reconnects — the
+  server recycles each stream after about 290 seconds — and is refused then.
+- **`503` is not `401`.** A request carrying a device token answers `503` when the instance
+  endpoint, the account roles or the revocation cannot be read. The token is still valid: retry
+  instead of asking for a new one.
+
 <Callout type="warn">
-  Device tokens cannot be revoked before `exp`. Grant only the scopes the device
-  needs, prefer the shortest workable expiration, and regenerate to change
-  access — previously issued tokens stay valid until they expire.
+  Grant only the scopes the device needs and prefer the shortest workable
+  expiration. Regenerating a token does not cancel the previous one — revoke it
+  by its `jti`, or it stays valid until it expires.
 </Callout>
 
 ## Frontend note

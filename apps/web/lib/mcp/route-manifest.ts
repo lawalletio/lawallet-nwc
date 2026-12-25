@@ -63,6 +63,7 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/auth/passkey/registration/verify/route'),
   '/api/auth/qr-jwt/generate': () =>
     import('@/app/api/auth/qr-jwt/generate/route'),
+  '/api/auth/qr-jwt/revoke': () => import('@/app/api/auth/qr-jwt/revoke/route'),
   '/api/card-designs': () => import('@/app/api/card-designs/route'),
   '/api/card-designs/count': () => import('@/app/api/card-designs/count/route'),
   '/api/card-designs/import': () =>
