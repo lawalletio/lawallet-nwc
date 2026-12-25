@@ -7,6 +7,7 @@ import {
 } from '@/lib/auth/unified-auth'
 import { resolveAccountId } from '@/lib/auth/account'
 import { Permission, Role } from '@/lib/auth/permissions'
+import { lockWalletForBinding } from '@/lib/wallet/primary-wallet'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
   AuthorizationError,
@@ -218,37 +219,40 @@ export const PATCH = withErrorHandling(
       })
     }
 
-    const updated = await prisma.card.update({
-      where: { id },
-      data: rebinding ? { remoteWalletId: nextWalletId } : {},
-      select: {
-        id: true,
-        createdAt: true,
-        title: true,
-        lastUsedAt: true,
-        username: true,
-        otc: true,
-        remoteWalletId: true,
-        kind: true,
-        blockedAt: true,
-        disabledAt: true,
-        design: {
-          select: {
-            id: true,
-            imageUrl: true,
-            description: true,
-            createdAt: true
-          }
-        },
-        ntag424: {
-          select: {
-            cid: true,
-            ctr: true,
-            createdAt: true
-          }
-        },
-        user: { select: { pubkey: true } }
-      }
+    const updated = await prisma.$transaction(async tx => {
+      if (nextWalletId) await lockWalletForBinding(nextWalletId, tx)
+      return tx.card.update({
+        where: { id },
+        data: rebinding ? { remoteWalletId: nextWalletId } : {},
+        select: {
+          id: true,
+          createdAt: true,
+          title: true,
+          lastUsedAt: true,
+          username: true,
+          otc: true,
+          remoteWalletId: true,
+          kind: true,
+          blockedAt: true,
+          disabledAt: true,
+          design: {
+            select: {
+              id: true,
+              imageUrl: true,
+              description: true,
+              createdAt: true
+            }
+          },
+          ntag424: {
+            select: {
+              cid: true,
+              ctr: true,
+              createdAt: true
+            }
+          },
+          user: { select: { pubkey: true } }
+        }
+      })
     })
 
     eventBus.emit({ type: 'cards:updated', timestamp: Date.now() })

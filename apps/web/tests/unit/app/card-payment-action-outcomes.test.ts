@@ -716,7 +716,11 @@ describe('a tap the claim refuses', () => {
       reason: 'Payment was already claimed by another card tap'
     },
     { outcome: 'STALE_COUNTER', reason: 'Card tap counter is stale' },
-    { outcome: 'CARD_NOT_FOUND', reason: 'Card is not paired' }
+    { outcome: 'CARD_NOT_FOUND', reason: 'Card is not paired' },
+    {
+      outcome: 'NOT_CLAIMED',
+      reason: 'The payment could not start. Tap the card again'
+    }
   ])('answers "$reason" on $outcome and pays nothing', async testCase => {
     const other = storeAttempt({ status: 'SUCCEEDED' })
     mocks.claim.mockResolvedValue({

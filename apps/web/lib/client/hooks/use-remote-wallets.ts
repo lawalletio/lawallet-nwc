@@ -1,5 +1,6 @@
 'use client'
 
+import { ApiClientError } from '@/lib/client/api-client'
 import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 import {
   invalidateApiPath,
@@ -174,6 +175,25 @@ export interface UpdateRemoteWalletInput {
 }
 
 /**
+ * The balance a refused removal asks the owner to confirm: sats, or null when
+ * the wallet did not answer. Undefined for any other error.
+ */
+export function unconfirmedBalance(err: unknown): number | null | undefined {
+  if (!(err instanceof ApiClientError)) return undefined
+  const details = err.details as
+    { reason?: string; balanceSats?: number | null } | undefined
+  return details?.reason === 'BALANCE_NOT_CONFIRMED'
+    ? details.balanceSats
+    : undefined
+}
+
+function confirmBalance(balance: number | null | undefined) {
+  return balance === undefined
+    ? undefined
+    : { 'x-confirm-balance': String(balance ?? 'unknown') }
+}
+
+/**
  * Mutations for Remote Wallets. Each helper hits the matching REST verb
  * and then invalidates the cached list path so any mounted
  * `useRemoteWallets` refetches on the next render. The invalidation
@@ -279,14 +299,22 @@ export function useRemoteWalletMutations() {
     },
 
     /**
-     * Soft-delete. Server flips `status → REVOKED`; if this wallet backs the
-     * primary address, that address becomes unconfigured. The wallet vanishes
-     * from the default list (which excludes REVOKED) but the row stays for audit.
+     * Soft-delete. Server flips `status → REVOKED` and moves the cards and
+     * addresses on it to the primary wallet; if this wallet backs the primary
+     * address, that address becomes unconfigured. The wallet vanishes from the default list (which excludes REVOKED) but the row stays for audit.
+     * `confirmed` repeats what {@link unconfirmedBalance} found in a refusal.
      */
-    deleteWallet: async (id: string) => {
-      await remove.mutate('del', `/api/remote-wallets/${id}`)
+    deleteWallet: async (id: string, confirmed?: number | null) => {
+      await remove.mutate(
+        'del',
+        `/api/remote-wallets/${id}`,
+        undefined,
+        confirmBalance(confirmed)
+      )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
+      invalidateApiPath('/api/wallet/cards')
+      invalidateApiPath('/api/cards')
       invalidateApiPath('/api/users/me')
     },
 
@@ -296,13 +324,17 @@ export function useRemoteWalletMutations() {
      * dead disposable wallet for good. The server refuses this for ACTIVE
      * wallets.
      */
-    permanentlyDeleteWallet: async (id: string) => {
+    permanentlyDeleteWallet: async (id: string, confirmed?: number | null) => {
       await removePermanent.mutate(
         'del',
-        `/api/remote-wallets/${id}?permanent=true`
+        `/api/remote-wallets/${id}?permanent=true`,
+        undefined,
+        confirmBalance(confirmed)
       )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
+      invalidateApiPath('/api/wallet/cards')
+      invalidateApiPath('/api/cards')
       invalidateApiPath('/api/users/me')
     },
 

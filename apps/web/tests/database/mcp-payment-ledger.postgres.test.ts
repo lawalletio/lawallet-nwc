@@ -295,6 +295,45 @@ describe.skipIf(!runDatabaseTests)(
       })
     })
 
+    it('sends nothing from a wallet that is being removed', async () => {
+      const { grantId, caller } = await connection(1000)
+      const removal = inFlight()
+      let removing: Promise<unknown> | undefined
+      // The send probe is the last thing before the claim.
+      mocks.canSend.mockImplementation(async () => {
+        const written = inFlight()
+        removing = prisma.$transaction(async tx => {
+          await tx.remoteWallet.update({
+            where: { id: walletId },
+            data: { status: 'REVOKED' }
+          })
+          written.release()
+          await removal.released
+        })
+        await written.released
+        return true
+      })
+
+      const paying = refused(pay(caller, invoice(100).bolt11))
+      // Long enough for it to finish, if nothing made it wait.
+      await Promise.race([
+        paying.catch(() => null),
+        new Promise(resolve => setTimeout(resolve, 1000))
+      ])
+      removal.release()
+      await removing
+      const error = await paying.finally(() =>
+        prisma.remoteWallet.update({
+          where: { id: walletId },
+          data: { status: 'ACTIVE' }
+        })
+      )
+
+      expect(error.message).toMatch(/Nothing was sent/)
+      expect(mocks.payInvoice).not.toHaveBeenCalled()
+      expect(await ledger({ grantId })).toEqual([])
+    })
+
     it('pays an invoice sent twice at the same moment exactly once', async () => {
       const { grantId, caller } = await connection(1000)
       const inv = invoice(100)

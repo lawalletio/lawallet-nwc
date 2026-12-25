@@ -379,6 +379,20 @@ async function claimPayment(
       })
       if (prior) return { kind: 'existing', payment: prior }
 
+      // The wallet was read before this transaction. The lock makes this and
+      // its removal wait for each other: either the removal sees the payment
+      // recorded below, or this sees the wallet gone.
+      const active = await tx.$queryRaw<unknown[]>`
+        SELECT "id" FROM "RemoteWallet"
+        WHERE "id" = ${walletId} AND "status" = 'ACTIVE'::"RemoteWalletStatus"
+        FOR SHARE
+      `
+      if (active.length === 0) {
+        throw new McpToolError(
+          'This wallet was removed or disabled a moment ago. Nothing was sent. Call list_wallets and pick an active wallet.'
+        )
+      }
+
       const budget = await readSpendBudget(grant.id, locked.spendLimitSats, tx)
       if (
         invoice.amountSats + feeReserveSats(invoice.amountSats) >

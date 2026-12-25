@@ -903,6 +903,20 @@ describe('wallet_pay_invoice preconditions', () => {
 })
 
 describe('wallet_pay_invoice', () => {
+  it('claims nothing when the wallet stopped being active meanwhile', async () => {
+    ledger()
+    vi.mocked(prismaMock.$queryRaw)
+      .mockResolvedValueOnce([{ id: GRANT_ID }] as never)
+      .mockResolvedValueOnce([])
+
+    await expect(
+      call('wallet_pay_invoice', { bolt11: invoice({ sats: 100 }).bolt11 })
+    ).rejects.toThrow(/removed or disabled a moment ago. Nothing was sent/)
+
+    expect(prismaMock.mcpPayment.create).not.toHaveBeenCalled()
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
   it('claims, pays once and records the verified result', async () => {
     ledger({ spent: 200, fees: 2 })
     const inv = invoice({ sats: 100 })

@@ -21191,6 +21191,7 @@
           "Remote Wallets"
         ],
         "summary": "Update a remote wallet (rename, flip default, change status).",
+        "description": "Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.update",
         "security": [
           {
@@ -21209,6 +21210,17 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -21399,6 +21411,7 @@
           "Remote Wallets"
         ],
         "summary": "Revoke a remote wallet (soft delete — status flips to REVOKED).",
+        "description": "Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.delete",
         "security": [
           {
@@ -21417,6 +21430,17 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
           }
         ],
         "responses": {
@@ -21455,6 +21479,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {

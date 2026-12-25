@@ -154,6 +154,10 @@ describe('GET /api/activation-tokens/[id] (preview)', () => {
 
 describe('POST /api/activation-tokens/[id]/claim', () => {
   function mockPendingToken(overrides: Record<string, unknown> = {}) {
+    // The claim reads the wallet again before linking the card to it.
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+      status: 'ACTIVE'
+    } as any)
     vi.mocked(prismaMock.cardActivationToken.findUnique).mockResolvedValue({
       id: 'tok1',
       cardId: 'card1',

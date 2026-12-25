@@ -303,6 +303,8 @@ async function claimError(
       return ludError('Card tap counter is stale')
     case 'CARD_NOT_FOUND':
       return ludError('Card is not paired')
+    case 'NOT_CLAIMED':
+      return ludError('The payment could not start. Tap the card again')
   }
 }
 

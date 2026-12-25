@@ -708,16 +708,29 @@ registry.registerPath({
   }
 })
 
+// Header parameters stay out of the MCP tools (`lib/mcp/catalog.ts` in web), so
+// an agent never sees this one.
+const confirmBalanceHeader = z.object({
+  'x-confirm-balance': z.string().optional().openapi({
+    description:
+      'Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.',
+    example: '1234'
+  })
+})
+
 registry.registerPath({
   ...withRole('USER'),
   method: 'patch',
   path: '/api/remote-wallets/{id}',
   tags: [TAG],
   summary: 'Update a remote wallet (rename, flip default, change status).',
+  description:
+    'Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.',
   operationId: 'remoteWallets.update',
   security: protectedSecurity,
   request: {
     params: schemas.IdParam,
+    headers: confirmBalanceHeader,
     body: {
       content: {
         'application/json': { schema: schemas.RemoteWalletUpdateRequest }
@@ -738,12 +751,15 @@ registry.registerPath({
   path: '/api/remote-wallets/{id}',
   tags: [TAG],
   summary: 'Revoke a remote wallet (soft delete — status flips to REVOKED).',
+  description:
+    'Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.',
   operationId: 'remoteWallets.delete',
   security: protectedSecurity,
-  request: { params: schemas.IdParam },
+  request: { params: schemas.IdParam, headers: confirmBalanceHeader },
   responses: {
     204: noContent('Wallet revoked.'),
     ...commonErrorResponses,
-    404: responses.notFound
+    404: responses.notFound,
+    409: responses.conflict
   }
 })

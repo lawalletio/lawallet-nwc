@@ -122,6 +122,20 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.card.create({
         data: { id: cardId, designId, ntag424Cid: cid }
       })
+      await prisma.user.create({
+        data: {
+          id: `race-user-${suffix}`,
+          pubkey: (randomUUID() + randomUUID()).replaceAll('-', ''),
+          remoteWallets: {
+            create: {
+              id: `race-wallet-${suffix}`,
+              name: 'Test',
+              type: 'NWC',
+              config: {}
+            }
+          }
+        }
+      })
     })
 
     beforeEach(async () => {
@@ -159,6 +173,7 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.card.deleteMany({ where: { id: cardId } })
       await prisma.ntag424.deleteMany({ where: { cid } })
       await prisma.cardDesign.deleteMany({ where: { id: designId } })
+      await prisma.user.deleteMany({ where: { id: `race-user-${suffix}` } })
       await prisma.$disconnect()
     })
 
