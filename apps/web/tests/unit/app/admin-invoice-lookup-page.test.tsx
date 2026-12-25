@@ -33,6 +33,7 @@ const LOOKUP = '/api/admin/tools/invoice'
 const NODE_KEY = `02${'ab'.repeat(32)}`
 const PUBKEY =
   'b889ff5b1513b641e2a139f661a661364979c5beee91842f8f0ef42ab558e9d4'
+const SWAPPER = 'cd'.repeat(32)
 /** The lookup waits 250 ms after the last keystroke. */
 const SLOW = { timeout: 3000 }
 
@@ -259,7 +260,7 @@ describe('/admin/tools/invoice-lookup', () => {
       expect(section('Received here').queryByText('Wallet')).toBeNull()
     })
 
-    it('shows the card and the swap that paid an invoice from here', async () => {
+    it('shows each card attempt and swap for an invoice with its outcome', async () => {
       const invoice = signedInvoice()
       respond(
         'get',
@@ -319,7 +320,12 @@ describe('/admin/tools/invoice-lookup', () => {
                 destination: 'alias.mp',
                 paidAt: '2026-10-01T10:00:00.000Z',
                 createdAt: '2026-10-01T09:00:00.000Z',
-                user: null
+                user: {
+                  id: 'u-3',
+                  pubkey: SWAPPER,
+                  role: 'USER',
+                  primaryAddress: 'bob'
+                }
               }
             ]
           }
@@ -348,10 +354,57 @@ describe('/admin/tools/invoice-lookup', () => {
       expect(paid.getByText('1.5 sats')).toBeInTheDocument()
       expect(paid.getByText('bb'.repeat(32))).toBeInTheDocument()
       expect(
-        paid.getByRole('link', { name: 'WAPU · Paid · ARS 15000 → alias.mp' })
-      ).toHaveAttribute('href', '/admin/swaps/swap-3')
+        paid.getByText('WAPU · Paid · ARS 15000 → alias.mp')
+      ).toBeInTheDocument()
+      expect(paid.getByRole('link', { name: 'bob · User' })).toHaveAttribute(
+        'href',
+        `/admin/users/${SWAPPER}`
+      )
       expect(screen.queryByText('Received here')).toBeNull()
     })
+
+    // The server returns every attempt, whatever its outcome, and the page
+    // puts them all under "Local cards or swaps that paid this invoice."
+    it.fails(
+      'does not say a card paid the invoice when its only attempt failed',
+      async () => {
+        const invoice = signedInvoice()
+        respond(
+          'get',
+          LOOKUP,
+          found(invoice, {
+            local: {
+              invoice: null,
+              cardPayments: [
+                {
+                  id: 'cp-1',
+                  walletId: 'w-9',
+                  amountMsats: '1000000',
+                  status: 'FAILED',
+                  transport: 'DIRECT',
+                  preimage: null,
+                  feesPaidMsats: null,
+                  errorCode: 'NO_ROUTE',
+                  createdAt: '2026-10-01T10:00:00.000Z',
+                  resolvedAt: '2026-10-01T10:00:01.000Z',
+                  card: {
+                    id: 'card-7',
+                    title: null,
+                    username: null,
+                    user: null
+                  }
+                }
+              ],
+              swaps: []
+            }
+          })
+        )
+        await paste(invoice.bolt11)
+        await screen.findByText('External', undefined, SLOW)
+
+        expect(screen.queryByText(/that paid this invoice/)).toBeNull()
+      }
+    )
 
     it('shows the public node behind an external invoice', async () => {
       const invoice = signedInvoice()

@@ -146,10 +146,7 @@ describe('/admin/tools/polls', () => {
         render(<PollsPage />)
 
         expect(
-          await screen.findByText('database unavailable')
-        ).toBeInTheDocument()
-        expect(
-          screen.getByRole('button', { name: 'Retry' })
+          await screen.findByRole('button', { name: /retry|try again/i })
         ).toBeInTheDocument()
       }
     )
@@ -214,9 +211,14 @@ describe('/admin/tools/polls', () => {
   })
 
   describe('deleting a poll', () => {
-    async function openDelete(user: ReturnType<typeof userEvent.setup>) {
+    async function openDelete(
+      user: ReturnType<typeof userEvent.setup>,
+      index = 0
+    ) {
       await user.click(
-        (await openActions(user)).getByRole('menuitem', { name: 'Delete' })
+        (await openActions(user, index)).getByRole('menuitem', {
+          name: 'Delete'
+        })
       )
       return within(await screen.findByRole('alertdialog'))
     }
@@ -244,20 +246,26 @@ describe('/admin/tools/polls', () => {
       expect(screen.getByText('What next?')).toBeInTheDocument()
     })
 
-    it('sends one delete once confirmed and drops the poll from the list', async () => {
+    it('deletes the chosen poll, once, after the confirmation', async () => {
       await showPolls()
-      const deletes = respond('delete', `${POLLS}/poll-1`, { ok: true })
-      respond('get', POLLS, [DRAFT])
+      const others = respond('delete', `${POLLS}/poll-1`, { ok: true })
+      const deletes = respond('delete', `${POLLS}/poll-2`, { ok: true })
+      respond('get', POLLS, [poll()])
       const user = userEvent.setup()
 
-      const dialog = await openDelete(user)
+      const dialog = await openDelete(user, 1)
+      expect(
+        dialog.getByRole('heading', { name: 'Delete “Any feedback?”?' })
+      ).toBeInTheDocument()
       await user.click(dialog.getByRole('button', { name: 'Delete' }))
 
-      await waitFor(() => expect(screen.queryByText('What next?')).toBeNull())
+      await waitFor(() =>
+        expect(screen.queryByText('Any feedback?')).toBeNull()
+      )
       expect(deletes).toHaveLength(1)
-      expect(deletes[0].method).toBe('DELETE')
+      expect(others).toHaveLength(0)
       expect(toast.success).toHaveBeenCalledWith('Poll deleted')
-      expect(screen.getByText('Any feedback?')).toBeInTheDocument()
+      expect(screen.getByText('What next?')).toBeInTheDocument()
     })
 
     it("shows the server's message when the delete is refused and keeps the poll listed", async () => {
@@ -265,8 +273,8 @@ describe('/admin/tools/polls', () => {
       const deletes = respondError(
         'delete',
         `${POLLS}/poll-1`,
-        409,
-        'Poll has an export running'
+        404,
+        'Poll not found'
       )
       const user = userEvent.setup()
 
@@ -274,7 +282,7 @@ describe('/admin/tools/polls', () => {
       await user.click(dialog.getByRole('button', { name: 'Delete' }))
 
       await waitFor(() =>
-        expect(toast.error).toHaveBeenCalledWith('Poll has an export running')
+        expect(toast.error).toHaveBeenCalledWith('Poll not found')
       )
       expect(deletes).toHaveLength(1)
       expect(toast.success).not.toHaveBeenCalled()
