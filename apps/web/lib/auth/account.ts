@@ -73,20 +73,23 @@ export function forgetResolvedAccounts(): void {
   if (scope) accountMemo.delete(scope)
 }
 
+/**
+ * One statement for both lookups: the linked identity wins, `User.pubkey` is
+ * only the fallback (COALESCE stops at the first hit). Every authenticated
+ * request runs this, so it must not cost two round-trips.
+ */
 async function lookupAccount(pubkey: string): Promise<ResolvedAccount | null> {
-  const identity = await prisma.nostrIdentity.findUnique({
-    where: { pubkey },
-    select: {
-      user: { select: { id: true, pubkey: true, role: true } }
-    }
-  })
-
-  const user =
-    identity?.user ??
-    (await prisma.user.findUnique({
-      where: { pubkey },
-      select: { id: true, pubkey: true, role: true }
-    }))
+  const [user] = await prisma.$queryRaw<
+    { id: string; pubkey: string; role: UserRole }[]
+  >`
+    SELECT u."id", u."pubkey", u."role"::text AS "role"
+      FROM "User" u
+     WHERE u."id" = COALESCE(
+             (SELECT i."userId" FROM "NostrIdentity" i
+               WHERE i."pubkey" = ${pubkey}),
+             (SELECT f."id" FROM "User" f WHERE f."pubkey" = ${pubkey})
+           )
+  `
 
   if (!user) return null
 

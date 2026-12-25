@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { bech32 } from 'bech32'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -13,9 +13,14 @@ vi.mock('@/lib/client/hooks/use-api', () => ({
   useApi: () => ({ data: { lightningAddress: 'me@lawallet.io' } })
 }))
 
+import { parseDestination } from '@/lib/client/nwc/parse-destination'
 import { RecipientInput } from '@/components/wallet/send/recipient-input'
 import { __resetContactsCacheForTests } from '@/lib/client/contacts-store'
-import { resetAllFlows, useSendFlow } from '@/lib/client/wallet-flow-store'
+import {
+  resetAllFlows,
+  sendActions,
+  useSendFlow
+} from '@/lib/client/wallet-flow-store'
 
 const ADDRESS = 'satoshi@pay.example'
 const LNURLP = 'https://pay.example/.well-known/lnurlp/satoshi'
@@ -184,7 +189,7 @@ describe('RecipientInput · resolving what was entered', () => {
 })
 
 describe('RecipientInput · a lightning address', () => {
-  it('carries the name and picture the recipient publishes into the next step and remembers the contact', async () => {
+  it('carries the first name and the picture the recipient publishes into the next step and remembers the contact', async () => {
     const user = userEvent.setup()
     const fetchMock = network(() =>
       Response.json({
@@ -219,6 +224,40 @@ describe('RecipientInput · a lightning address', () => {
       expect.objectContaining({ lightningAddress: ADDRESS, name: ADDRESS })
     ])
   })
+
+  // recipient-input.tsx never drops a lookup the user walked away from: when it
+  // answers late, its recipient replaces the one chosen since.
+  it.fails(
+    'keeps the recipient chosen after leaving a lookup that was still running',
+    async () => {
+      let answer: (response: Response) => void = () => undefined
+      network(() => new Promise<Response>(resolve => (answer = resolve)))
+      const { rerender } = render(
+        <>
+          <Flow />
+          <RecipientInput />
+        </>
+      )
+      await userEvent.click(screen.getByRole('combobox'))
+      await userEvent.paste(ADDRESS)
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+      rerender(<Flow />)
+      act(() =>
+        sendActions.setRecipient({
+          raw: 'bob@other.example',
+          destination: parseDestination('bob@other.example')
+        })
+      )
+      await act(async () => {
+        answer(new Response(null, { status: 404 }))
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+
+      expect(flow().recipient.raw).toBe('bob@other.example')
+      expect(push).not.toHaveBeenCalled()
+    }
+  )
 
   it('uses the plain-text name when the recipient publishes no identifier, and no picture when there is none', async () => {
     const user = userEvent.setup()

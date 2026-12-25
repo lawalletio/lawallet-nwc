@@ -47,29 +47,18 @@ describe('CursorPagination', () => {
     expect(props.onPrevious).toHaveBeenCalledTimes(1)
   })
 
-  it('cannot go back from the first page', () => {
-    show({ page: 1 })
+  it.each([
+    ['go back from the first page', { page: 1 }, [0, 1]],
+    ['go past the last page', { hasNext: false }, [1, 0]],
+    ['move while a page is loading', { loading: true }, [0, 0]]
+  ])('cannot %s', async (_, overrides, [back, forward]) => {
+    const props = show(overrides)
 
-    expect(previous()).toBeDisabled()
-    expect(next()).toBeEnabled()
-  })
+    await userEvent.click(previous())
+    await userEvent.click(next())
 
-  it('cannot go past the last page', () => {
-    show({ hasNext: false })
-
-    expect(previous()).toBeEnabled()
-    expect(next()).toBeDisabled()
-  })
-
-  it('locks both directions while a page is loading', async () => {
-    const user = userEvent.setup()
-    const props = show({ loading: true })
-
-    expect(previous()).toBeDisabled()
-    expect(next()).toBeDisabled()
-    await user.click(next())
-
-    expect(props.onNext).not.toHaveBeenCalled()
+    expect(props.onPrevious).toHaveBeenCalledTimes(back)
+    expect(props.onNext).toHaveBeenCalledTimes(forward)
   })
 })
 

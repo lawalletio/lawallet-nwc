@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { TransactionRow } from '@/components/wallet/shared/transaction-row'
-import { __resetActivityDetailStoreForTests } from '@/lib/client/activity-detail-store'
+import { clearActivityDetailStore } from '@/lib/client/activity-detail-store'
 import type { NwcTransaction } from '@/lib/client/nwc/transactions'
 import {
   rememberPaymentDestination,
-  __resetPaymentDestinationsForTests
+  clearPaymentDestinations
 } from '@/lib/client/payment-destinations'
 
 const HASH = 'b591a6d40bf420404a011733cfb7b190d62c65bf0bcda32b57b277d9ad9f146e'
@@ -31,9 +31,9 @@ function tx(overrides: Partial<NwcTransaction> = {}): NwcTransaction {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
-  __resetActivityDetailStoreForTests()
+  clearActivityDetailStore()
   window.localStorage.clear()
-  __resetPaymentDestinationsForTests()
+  clearPaymentDestinations()
 })
 
 afterEach(() => {

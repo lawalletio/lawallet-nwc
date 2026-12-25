@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { promises as dns } from 'node:dns'
+import { lookup } from 'node:dns/promises'
 import { promises as fs } from 'node:fs'
 import { isIP } from 'node:net'
 import path from 'node:path'
@@ -7,9 +7,21 @@ import path from 'node:path'
 import { prisma } from '@/lib/prisma'
 import { getConfig } from '@/lib/config'
 import type { NostrProfile } from '@/lib/nostr/profile'
+import {
+  isEncoded,
+  isPrivateNetworkAddress,
+  pinnedRequest,
+  type SafeAddress
+} from '@/lib/proxy/lnurl'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+// One budget for the whole fetch: every DNS lookup, hop and body.
 const IMAGE_TIMEOUT_MS = 10_000
+// Image hosts redirect to a CDN; a chain longer than this is not one.
+const MAX_REDIRECTS = 3
+// Across every request of this process: each load can hold MAX_IMAGE_BYTES.
+const MAX_PARALLEL_IMAGES = 6
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -35,9 +47,38 @@ interface PrecacheImageInput {
 }
 
 interface PrecacheOptions {
-  fetchImpl?: typeof fetch
   cacheDir?: string
   db?: typeof prisma
+}
+
+let running = 0
+const waiting: (() => void)[] = []
+const underway = new Set<string>()
+
+/**
+ * Loads an image once one of the {@link MAX_PARALLEL_IMAGES} slots is free,
+ * unless the same one is already waiting or loading.
+ */
+// ponytail: first come first served, and the queue has no limit of its own
+// (it holds URLs only); share it out per caller if one ever holds up others.
+async function loadInSlot(
+  input: PrecacheImageInput,
+  options: PrecacheOptions
+): Promise<void> {
+  const key = JSON.stringify([input.npub, input.kind, input.remoteUrl])
+  if (underway.has(key)) return
+  underway.add(key)
+  if (running < MAX_PARALLEL_IMAGES) running++
+  else await new Promise<void>(resolve => waiting.push(resolve))
+  try {
+    await precacheProfileImage(input, options)
+  } finally {
+    underway.delete(key)
+    // Hand the slot over, or give it back when nobody waits.
+    const next = waiting.shift()
+    if (next) next()
+    else running--
+  }
 }
 
 export async function precacheProfileImages(
@@ -47,24 +88,16 @@ export async function precacheProfileImages(
   const tasks: Promise<void>[] = []
   if (profile.picture) {
     tasks.push(
-      precacheProfileImage(
-        {
-          npub: profile.npub,
-          kind: 'AVATAR',
-          remoteUrl: profile.picture
-        },
+      loadInSlot(
+        { npub: profile.npub, kind: 'AVATAR', remoteUrl: profile.picture },
         options
       )
     )
   }
   if (profile.banner) {
     tasks.push(
-      precacheProfileImage(
-        {
-          npub: profile.npub,
-          kind: 'COVER',
-          remoteUrl: profile.banner
-        },
+      loadInSlot(
+        { npub: profile.npub, kind: 'COVER', remoteUrl: profile.banner },
         options
       )
     )
@@ -81,26 +114,15 @@ export async function precacheProfileImage(
   const now = new Date()
 
   try {
-    await assertSafeImageUrl(input.remoteUrl)
-
-    const fetchImpl = options.fetchImpl ?? fetch
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), IMAGE_TIMEOUT_MS)
-    let response: Response
-    try {
-      response = await fetchImpl(input.remoteUrl, {
-        signal: controller.signal,
-        redirect: 'follow'
-      })
-    } finally {
-      clearTimeout(timeout)
-    }
-
-    if (!response.ok) {
+    const response = await fetchImage(input.remoteUrl)
+    if (response.status < 200 || response.status >= 300) {
       throw new Error(`Image fetch failed with ${response.status}`)
     }
+    if (isEncoded(response.headers)) {
+      throw new Error('Image was sent with a content-encoding')
+    }
 
-    const contentType = (response.headers.get('content-type') ?? '')
+    const contentType = (response.headers['content-type'] ?? '')
       .split(';')[0]
       .trim()
       .toLowerCase()
@@ -109,16 +131,7 @@ export async function precacheProfileImage(
         `Unsupported image content type: ${contentType || 'unknown'}`
       )
     }
-
-    const contentLength = Number(response.headers.get('content-length') ?? '0')
-    if (contentLength > MAX_IMAGE_BYTES) {
-      throw new Error('Image exceeds 5MB limit')
-    }
-
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (bytes.byteLength > MAX_IMAGE_BYTES) {
-      throw new Error('Image exceeds 5MB limit')
-    }
+    const bytes = response.body
 
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     const ext = EXT_BY_TYPE[contentType] ?? 'img'
@@ -187,16 +200,48 @@ export function resolveProfileCacheDir(override?: string): string {
   return path.resolve(process.cwd(), '.cache/nostr-profiles')
 }
 
-async function assertSafeImageUrl(rawUrl: string) {
+/**
+ * The URL comes from a user's Nostr profile. Each hop is resolved once, refused
+ * if any answer is private, and requested on a socket pinned to the address
+ * that passed; redirects are followed here, never by the client, so the next
+ * hop gets the same treatment.
+ */
+async function fetchImage(remoteUrl: string) {
+  const deadline = Date.now() + IMAGE_TIMEOUT_MS
+  const remaining = () => Math.max(1, deadline - Date.now())
+
+  let url = parseImageUrl(remoteUrl)
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const pinned = await resolveImageHost(url.hostname, remaining())
+    const response = await pinnedRequest(url, pinned, {
+      method: 'GET',
+      headers: { accept: 'image/*', 'user-agent': 'LaWallet-Profile-Cache/1' },
+      timeoutMs: remaining(),
+      maxBytes: MAX_IMAGE_BYTES,
+      label: 'Image'
+    })
+    const { location } = response.headers
+    if (response.status < 300 || response.status >= 400 || !location) {
+      return response
+    }
+    url = parseImageUrl(location, url)
+  }
+  throw new Error('Image redirected too many times')
+}
+
+function parseImageUrl(rawUrl: string, base?: URL): URL {
   let parsed: URL
   try {
-    parsed = new URL(rawUrl)
+    parsed = new URL(rawUrl, base)
   } catch {
     throw new Error('Invalid image URL')
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Only http(s) image URLs can be cached')
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Image URLs must not contain credentials')
   }
 
   const hostname = parsed.hostname.toLowerCase()
@@ -207,44 +252,34 @@ async function assertSafeImageUrl(rawUrl: string) {
   ) {
     throw new Error('Local image hostnames are not cacheable')
   }
-
-  const literalIp = isIP(hostname)
-  if (literalIp && isPrivateAddress(hostname)) {
-    throw new Error('Private image hosts are not cacheable')
-  }
-
-  if (!literalIp) {
-    const records = await dns.lookup(hostname, { all: true })
-    if (records.some(record => isPrivateAddress(record.address))) {
-      throw new Error('Private image hosts are not cacheable')
-    }
-  }
+  return parsed
 }
 
-function isPrivateAddress(address: string): boolean {
-  if (address.startsWith('::ffff:')) {
-    return isPrivateAddress(address.slice(7))
+async function resolveImageHost(
+  rawHostname: string,
+  timeoutMs: number
+): Promise<SafeAddress[]> {
+  const hostname = rawHostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const family = isIP(hostname)
+  const addresses: SafeAddress[] = family
+    ? [{ address: hostname, family: family as 4 | 6 }]
+    : (
+        await withTimeout(
+          lookup(hostname, { all: true, verbatim: true }),
+          timeoutMs,
+          'Image DNS lookup timed out'
+        )
+      ).map(item => ({
+        address: item.address,
+        family: item.family as 4 | 6
+      }))
+  if (
+    addresses.length === 0 ||
+    addresses.some(item => isPrivateNetworkAddress(item.address))
+  ) {
+    throw new Error('Private image hosts are not cacheable')
   }
-
-  if (isIP(address) === 4) {
-    const [a, b] = address.split('.').map(part => Number(part))
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    )
-  }
-
-  const lower = address.toLowerCase()
-  return (
-    lower === '::1' ||
-    lower.startsWith('fc') ||
-    lower.startsWith('fd') ||
-    lower.startsWith('fe80:')
-  )
+  return addresses
 }
 
 function errorMessage(err: unknown): string {

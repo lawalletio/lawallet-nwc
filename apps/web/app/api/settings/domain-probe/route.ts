@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import {
   normalizeDomainProbeInput,
   probeDomainRouting
@@ -20,7 +21,7 @@ const domainProbeBodySchema = z.object({
 
 export const POST = withErrorHandling(async (request: NextRequest) => {
   await checkRequestLimits(request, 'json')
-  await authenticateSettingsWriteRequest(request)
+  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
 
   const rawBody = await request.json().catch(() => null)
   const parsed = domainProbeBodySchema.safeParse(rawBody)

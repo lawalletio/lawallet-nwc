@@ -94,6 +94,17 @@ function markAtomicRollback(
   }
 }
 
+/**
+ * Every statement was staged and the client then stopped waiting for the
+ * COMMIT: Postgres may still have committed, so this is not a rollback.
+ */
+function commitOutcomeUnknown(staged: boolean, err: unknown): boolean {
+  return staged && err instanceof TransactionTimeoutError && err.clientSide
+}
+
+const COMMIT_OUTCOME_UNKNOWN =
+  'Database operation failed: the commit timed out; outcome unknown: verify the data'
+
 function pkWhere(desc: TableDescriptor, row: Row): Record<string, unknown> {
   if (desc.pk.length === 1) return { [desc.pk[0]]: row[desc.pk[0]] }
   const compound = desc.pk.join('_')
@@ -370,15 +381,21 @@ async function runReplace(
   }
 
   if (atomic) {
+    let staged = false
     try {
       await safeTransaction(
         prisma,
-        async tx => apply(tx as unknown as WriteClient),
+        async tx => {
+          await apply(tx as unknown as WriteClient)
+          staged = true
+        },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
       )
     } catch (err) {
       const wrapped = wrapTransactionError(err)
-      if (
+      if (commitOutcomeUnknown(staged, wrapped)) {
+        result.errors.push({ message: COMMIT_OUTCOME_UNKNOWN })
+      } else if (
         wrapped instanceof TransactionTimeoutError ||
         wrapped instanceof TransactionConnectionError
       ) {
@@ -552,18 +569,22 @@ async function runMerge(
   }
 
   if (resolution.atomic) {
+    let staged = false
     try {
       await safeTransaction(
         prisma,
         async tx => {
           for (const table of tables)
             await processTable(tx as unknown as WriteClient, table)
+          staged = true
         },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
       )
     } catch (err) {
       const wrapped = wrapTransactionError(err)
-      if (
+      if (commitOutcomeUnknown(staged, wrapped)) {
+        result.errors.push({ message: COMMIT_OUTCOME_UNKNOWN })
+      } else if (
         wrapped instanceof TransactionTimeoutError ||
         wrapped instanceof TransactionConnectionError
       ) {
