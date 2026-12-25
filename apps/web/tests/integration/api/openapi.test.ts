@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { createNextRequest, getResponseJson } from '@/tests/helpers/api-helpers'
 
 vi.mock('@/lib/config', () => ({
@@ -20,6 +20,10 @@ vi.mock('@/lib/middleware/maintenance', () => ({
 }))
 
 describe('GET /api/openapi.json', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('returns the generated OpenAPI 3.1 document', async () => {
     const { GET } = await import('@/app/api/openapi.json/route')
     const res = await GET(createNextRequest('/api/openapi.json'))
@@ -54,5 +58,19 @@ describe('GET /api/openapi.json', () => {
       )
     )) as { servers: { url: string }[] }
     expect(other.servers[0].url).toBe('https://b.example')
+  })
+
+  it.each([
+    ['https://pinned.example', 'https://pinned.example'],
+    ['https://admin:hunter2@pinned.example', 'https://a.example'],
+    ['https:pinned.example', 'https://a.example']
+  ])('with %s pinned, publishes %s', async (pinned, published) => {
+    vi.stubEnv('OPENAPI_SERVER_URL', pinned)
+    const { GET } = await import('@/app/api/openapi.json/route')
+    const res = await GET(
+      createNextRequest('/api/openapi.json?serverUrl=https://a.example')
+    )
+    const body = (await getResponseJson(res)) as { servers: { url: string }[] }
+    expect(body.servers[0].url).toBe(published)
   })
 })

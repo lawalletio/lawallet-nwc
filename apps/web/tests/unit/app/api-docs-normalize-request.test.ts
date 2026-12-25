@@ -7,6 +7,7 @@ import {
   shouldAutoSign
 } from '@/app/api-docs/normalize-request'
 
+const SERVER = 'http://localhost:3000'
 const JSON_BODY = '{"username":"alice","role":"USER"}'
 
 function jsonRequest(url = 'http://localhost:3000/api/users') {
@@ -97,7 +98,9 @@ describe('normalizeRequest', () => {
 describe('shouldAutoSign', () => {
   it('matches an exact NIP-98 route', async () => {
     const req = await normalizeRequest(jsonRequest())
-    expect(shouldAutoSign(req!, new Set(['POST /api/users']))).toBe(true)
+    expect(shouldAutoSign(req!, new Set(['POST /api/users']), SERVER)).toBe(
+      true
+    )
   })
 
   it('matches parameterized paths', async () => {
@@ -107,12 +110,40 @@ describe('shouldAutoSign', () => {
         body: '{}'
       })
     )
-    expect(shouldAutoSign(req!, new Set(['PUT /api/cards/{id}']))).toBe(true)
+    expect(shouldAutoSign(req!, new Set(['PUT /api/cards/{id}']), SERVER)).toBe(
+      true
+    )
+  })
+
+  it.each([
+    ['another host', 'https://api.other.test'],
+    ['another port', 'http://localhost:3001'],
+    ['another path of the same host', 'http://localhost:3000/v2']
+  ])('does not sign for %s', async (_, server) => {
+    const req = await normalizeRequest(jsonRequest())
+    expect(shouldAutoSign(req!, new Set(['POST /api/users']), server)).toBe(
+      false
+    )
+  })
+
+  it('matches the routes of a server that lives under a path', async () => {
+    const req = await normalizeRequest(
+      jsonRequest('https://community.test/lawallet/api/users')
+    )
+    expect(
+      shouldAutoSign(
+        req!,
+        new Set(['POST /api/users']),
+        'https://community.test/lawallet/'
+      )
+    ).toBe(true)
   })
 
   it('does not sign routes that are not in the NIP-98 set', async () => {
     const req = await normalizeRequest(jsonRequest())
-    expect(shouldAutoSign(req!, new Set(['GET /api/users']))).toBe(false)
+    expect(shouldAutoSign(req!, new Set(['GET /api/users']), SERVER)).toBe(
+      false
+    )
   })
 })
 
@@ -188,7 +219,8 @@ describe('interceptor end-to-end (patched window.fetch)', () => {
     const intercept = createAutoSignFetch(
       originalFetch,
       new Set(['POST /api/cards']),
-      signer
+      signer,
+      SERVER
     )
 
     await intercept(
@@ -229,7 +261,8 @@ describe('interceptor end-to-end (patched window.fetch)', () => {
     const intercept = createAutoSignFetch(
       originalFetch,
       new Set(['POST /api/cards']),
-      signer
+      signer,
+      SERVER
     )
 
     await intercept('http://localhost:3000/api/health', { method: 'GET' })
@@ -258,7 +291,8 @@ describe('interceptor end-to-end (patched window.fetch)', () => {
     const intercept = createAutoSignFetch(
       originalFetch,
       new Set(['POST /api/cards']),
-      signer
+      signer,
+      SERVER
     )
     const input = new Request('http://localhost:3000/api/cards', {
       method: 'POST',
