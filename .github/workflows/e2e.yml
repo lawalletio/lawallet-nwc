@@ -10,8 +10,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A docs-only pull request skips both jobs (see changes.yml).
+  changes:
+    name: Changes
+    uses: ./.github/workflows/changes.yml
+
   e2e:
     name: Playwright (chromium)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -72,6 +79,8 @@ jobs:
 
   bench:
     name: Benchmarks (observational)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # Never gates the PR — numbers are machine-dependent trends, uploaded as
     # an artifact for comparison.

@@ -12,8 +12,8 @@ vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   withRequestLogging: (fn: unknown) => fn
 }))
-vi.mock('@/lib/settings-auth', () => ({
-  authenticateSettingsWriteRequest: vi.fn()
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
 }))
 vi.mock('@/lib/listener-config', () => ({
   getListenerConfig: vi.fn(async () => ({
@@ -41,6 +41,8 @@ vi.mock('@/lib/wallet/drivers/listener-transport', () => ({
 }))
 
 import { POST } from '@/app/api/settings/lud16-proxy/test/route'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import {
   listenerNwcRequest,
   resetListenerRequestCircuit
@@ -77,6 +79,10 @@ describe('POST /api/settings/lud16-proxy/test via the listener', () => {
 
     expect(await res.json()).toMatchObject({ ok: true, balanceMsats: 5000 })
     expect(order[0]).toBe('reset')
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
     expect(order).toHaveLength(3)
     expect(prismaMock.proxyServiceConfig.update).toHaveBeenCalledOnce()
   })
