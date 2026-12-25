@@ -36,6 +36,12 @@ const continueButton = () => screen.getByRole('button', { name: 'Continue' })
 const savedIt = () => screen.getByRole('checkbox')
 const shownKey = () => screen.getByText(/^nsec1[a-z0-9]+$/).textContent ?? ''
 
+/** The key is hidden until asked for. */
+async function revealKey(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Reveal private key' }))
+  return shownKey()
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(res => {
@@ -71,7 +77,7 @@ describe('CreateAccountFlow', () => {
   it('signs in with the very key it showed, then opens the welcome', async () => {
     const user = userEvent.setup()
     render(<CreateAccountFlow />)
-    const nsec = shownKey()
+    const nsec = await revealKey(user)
 
     await user.click(savedIt())
     await user.click(continueButton())
@@ -94,11 +100,21 @@ describe('CreateAccountFlow', () => {
     )
   })
 
-  it('keeps the same key for the whole visit', async () => {
-    const { rerender } = render(<CreateAccountFlow />)
-    const nsec = shownKey()
+  it('keeps the key out of the page until the user asks to see it', async () => {
+    const user = userEvent.setup()
+    const { container } = render(<CreateAccountFlow />)
 
-    await userEvent.click(savedIt())
+    expect(container.innerHTML).not.toContain('nsec1')
+
+    expect(await revealKey(user)).toMatch(/^nsec1/)
+  })
+
+  it('keeps the same key for the whole visit', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<CreateAccountFlow />)
+    const nsec = await revealKey(user)
+
+    await user.click(savedIt())
     rerender(<CreateAccountFlow />)
 
     expect(shownKey()).toBe(nsec)
@@ -143,7 +159,7 @@ describe('CreateAccountFlow', () => {
     mocks.login.mockRejectedValueOnce(new Error('Signups are closed'))
     const user = userEvent.setup()
     render(<CreateAccountFlow />)
-    const nsec = shownKey()
+    const nsec = await revealKey(user)
 
     await user.click(savedIt())
     await user.click(continueButton())
