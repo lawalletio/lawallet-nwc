@@ -272,6 +272,19 @@ describe('EmailLanding — signing in', () => {
     expect(mocks.replace).toHaveBeenCalledWith('/wallet')
   })
 
+  it('takes nobody anywhere once they left the screen', async () => {
+    respond('post', PREVIEW, RETURNING)
+    respond('post', VERIFY, { secretHex: SECRET_HEX, isNew: false })
+    const { unmount } = openLink('/wallet/auth/email', '#token=tok-1')
+    await continueAs()
+    await screen.findByRole('status')
+
+    unmount()
+    finishRedirect()
+
+    expect(mocks.replace).not.toHaveBeenCalled()
+  })
+
   it('sends a brand-new signup to profile setup first', async () => {
     respond('post', PREVIEW, NEW_USER)
     respond('post', VERIFY, { secretHex: SECRET_HEX, isNew: true })
@@ -483,6 +496,18 @@ describe('EmailLanding — linking an email to an account', () => {
 
     finishRedirect()
     expect(mocks.replace).toHaveBeenCalledWith('/admin/account?tab=login')
+  })
+
+  it('stays put after linking when the screen was left', async () => {
+    respond('post', LINK_VERIFY, { linked: true })
+    const { unmount } = openLink('/admin/auth/email', '#token=link-1&ctx=link')
+    await setupUser().click(await confirm())
+    await screen.findByRole('status')
+
+    unmount()
+    finishRedirect()
+
+    expect(mocks.replace).not.toHaveBeenCalled()
   })
 
   it('carries the merge ticket to the account page when the email already has an account', async () => {
