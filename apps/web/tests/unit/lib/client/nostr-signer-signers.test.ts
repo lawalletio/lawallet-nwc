@@ -222,12 +222,12 @@ describe('createNsecSigner', () => {
   })
 
   it('keeps the key in memory only: nothing is written to browser storage or cookies', () => {
-    window.localStorage.clear()
-    window.sessionStorage.clear()
+    // A key no earlier test used, so a stored copy always shows as a change.
+    const key = bytesToHex(generateSecretKey())
     const before = browserState()
 
-    createNsecSigner(hex)
-    createNsecSigner(hexToNsec(hex))
+    createNsecSigner(key)
+    createNsecSigner(hexToNsec(key))
 
     expect(browserState()).toEqual(before)
   })
