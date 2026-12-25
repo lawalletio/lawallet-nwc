@@ -259,7 +259,7 @@ function parseWithdrawParams(
  * Posts a minted bolt11 invoice to a withdraw callback (LUD-03). Resolves when
  * the service accepts the request (`{status:"OK"}`) — settlement is
  * asynchronous, so callers should watch the invoice for the incoming payment.
- * Throws {@link LnurlError} on `{status:"ERROR"}` or a transport failure.
+ * Throws {@link LnurlError} on any other answer or a transport failure.
  */
 export async function submitLnurlWithdraw(
   callback: string,
@@ -304,6 +304,13 @@ export async function submitLnurlWithdraw(
     throw json.reason
       ? new LnurlError(json.reason)
       : new LnurlError('The withdraw request was rejected', 'rejected')
+  }
+  // Neither accepted nor refused, so it is not reported as a refusal.
+  if (json?.status !== 'OK') {
+    throw new LnurlError(
+      'LNURL endpoint returned an invalid response',
+      'invalidResponse'
+    )
   }
 }
 
