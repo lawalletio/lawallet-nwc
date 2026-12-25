@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import { server } from '@/tests/mocks/server'
-import { respond } from '@/tests/helpers/client-hooks'
+import { respond, respondError } from '@/tests/helpers/client-hooks'
 import { nav, resetPage } from '@/tests/helpers/admin-page'
 
 vi.mock('next/navigation', async () =>
@@ -28,14 +28,14 @@ vi.mock('@/components/admin/swaps/swaps-table', () => ({
     page: number
     onPageChange: (page: number) => void
     onOpen: (id: string) => void
-    onNew: () => void
+    onNew?: () => void
   }) => (
     <section aria-label="Swaps table">
       Page {page}
       <button onClick={() => onPageChange(page + 1)}>Next page</button>
       <button onClick={() => onPageChange(1)}>First page</button>
       <button onClick={() => onOpen('swap/1')}>Open a swap</button>
-      <button onClick={onNew}>Start a swap</button>
+      {onNew && <button onClick={onNew}>Start a swap</button>}
     </section>
   )
 }))
@@ -86,20 +86,36 @@ describe('/admin/swaps', () => {
       expect(screen.queryByRole('button', { name: 'New swap' })).toBeNull()
     })
 
-    it('offers no way to start a swap when no provider is enabled', async () => {
-      nav.search = 'new=1'
-      respond('get', SETTINGS, {
-        integration_wapu: 'false',
-        integration_bullbitcoin: 'false'
-      })
-      render(<SwapsPage />)
+    it.each([
+      [
+        'no provider is enabled',
+        () =>
+          respond('get', SETTINGS, {
+            integration_wapu: 'false',
+            integration_bullbitcoin: 'false'
+          })
+      ],
+      [
+        'the settings fail to load',
+        () => respondError('get', SETTINGS, 500, 'database unavailable')
+      ]
+    ])(
+      'lists the swaps already made but starts none when %s',
+      async (_, settings) => {
+        nav.search = 'new=1'
+        settings()
+        render(<SwapsPage />)
 
-      expect(
-        await screen.findByText('Swaps are not available.')
-      ).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: 'New swap' })).toBeNull()
-      expect(screen.queryByRole('dialog')).toBeNull()
-    })
+        expect(
+          await screen.findByRole('region', { name: 'Swaps table' })
+        ).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'New swap' })).toBeNull()
+        expect(
+          screen.queryByRole('button', { name: 'Start a swap' })
+        ).toBeNull()
+        expect(screen.queryByRole('dialog')).toBeNull()
+      }
+    )
 
     it('offers swaps when only Bull Bitcoin is enabled', async () => {
       respond('get', SETTINGS, { integration_bullbitcoin: 'true' })

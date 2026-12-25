@@ -367,14 +367,11 @@ describe('/admin/vouchers/[id]', () => {
 
     // While a send is in flight this row is the only copy of the code: if the
     // send turns out to have failed, the coupon would be gone.
-    it.fails(
-      'does not offer to remove a coupon that is still being sent',
-      async () => {
-        await showVoucher({ status: 'TRANSFER_PENDING' })
+    it('does not offer to remove a coupon that is still being sent', async () => {
+      await showVoucher({ status: 'TRANSFER_PENDING' })
 
-        expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
-      }
-    )
+      expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
+    })
 
     it("shows the server's message when the removal is refused and stays on the voucher", async () => {
       await showVoucher()
