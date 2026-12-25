@@ -329,7 +329,7 @@ describe('refreshSwap', () => {
     expect(provider.status).not.toHaveBeenCalled()
   })
 
-  it('persists the provider status and the matched transfer id', async () => {
+  it('persists the provider status and the id of the transfer it names', async () => {
     vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
     provider.status.mockResolvedValue({
       status: 'COMPLETED',
@@ -360,6 +360,29 @@ describe('refreshSwap', () => {
       expiresAt: new Date(Date.now() + 86_400_000)
     })
     expect(row).toMatchObject({ paidAt: expect.any(Date), expiresAt: sooner })
+  })
+
+  // Wapu needs it to tell when a transfer is late.
+  it('tells the provider when the order was paid', async () => {
+    vi.mocked(getIntegrationConfig).mockResolvedValue(on as any)
+    provider.status.mockResolvedValue({
+      status: 'PENDING',
+      providerStatus: 'Transfer to be reviewed',
+      paid: true
+    })
+    const paidAt = new Date(Date.now() - 5 * 3600_000)
+    expect(await refreshed({ ...swap, paidAt })).toMatchObject({
+      status: 'PENDING',
+      paidAt,
+      externalId: 'dep',
+      receiptUrl: null
+    })
+    expect(provider.status).toHaveBeenCalledWith(
+      expect.objectContaining({ externalId: 'dep', paidAt })
+    )
+    expect(logActivity).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ event: 'user.swap_needs_review' })
+    )
   })
 
   it('expires an unpaid order whose invoice lapsed', async () => {
@@ -926,27 +949,6 @@ describe('a transfer already recorded on another order', () => {
     await refreshSwap(next)
     expect(store.get().status).toBe('PENDING')
     expect(logActivity).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not count as paid an order that only had that transfer by its amount', async () => {
-    provider.status.mockResolvedValue({
-      status: 'COMPLETED',
-      providerStatus: 'Completed',
-      externalId: 'fiat-1',
-      paid: true,
-      paidByMatch: true
-    })
-    const store = swapStore(swap)
-    vi.mocked(prismaMock.swap.update).mockRejectedValueOnce(taken)
-
-    await refreshSwap(swap)
-
-    expect(store.get()).toMatchObject({
-      status: 'PENDING',
-      paidAt: null,
-      externalId: 'dep'
-    })
-    expect(logActivity).not.toHaveBeenCalled()
   })
 
   it('refuses to cancel it', async () => {
