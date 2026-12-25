@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { nip19 } from 'nostr-tools'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signedInvoice } from '@/tests/helpers/bolt11'
-import { resetHarness, respond } from '@/tests/helpers/client-hooks'
+import {
+  resetHarness,
+  respond,
+  respondError
+} from '@/tests/helpers/client-hooks'
 
 vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
@@ -94,6 +98,49 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   delete (window as { webln?: unknown }).webln
+})
+
+describe('when the connection of the wallet cannot be read', () => {
+  beforeEach(() =>
+    respondError('get', '/api/remote-wallets/w1/connection-string', 500, 'Down')
+  )
+  const refused = () =>
+    waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('Wallet connection unavailable')
+    )
+
+  it('makes no invoice', async () => {
+    const user = mount()
+    await user.click(button('Receive'))
+    await fill(user, 'sats', '1500')
+    await user.click(button('Generate invoice'))
+
+    await refused()
+    expect(makeInvoice).not.toHaveBeenCalled()
+  })
+
+  it('pays nothing, and does not call it sent', async () => {
+    const user = mount()
+    await user.click(button('Send'))
+    await fill(user, DESTINATION, INVOICE.bolt11)
+    await user.click(button('Continue'))
+
+    await refused()
+    expect(payInvoice).not.toHaveBeenCalled()
+    expect(screen.queryByText('Payment sent')).toBeNull()
+  })
+
+  it('does not ask the extension for an invoice', async () => {
+    withWebLn()
+    const user = mount()
+    await user.click(button('Send'))
+    await user.click(await screen.findByRole('button', { name: /alby/i }))
+    await fill(user, 'sats', '210')
+    await user.click(button('Send'))
+
+    await refused()
+    expect(webln.makeInvoice).not.toHaveBeenCalled()
+  })
 })
 
 describe('receiving into a wallet from the map', () => {

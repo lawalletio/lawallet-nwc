@@ -89,6 +89,10 @@ function renderDialog() {
   )
   return {
     ...props,
+    open: () =>
+      view.rerender(
+        <VerifyProtocolsDialog open domain="lawallet.io" {...props} />
+      ),
     close: () =>
       view.rerender(
         <VerifyProtocolsDialog open={false} domain="lawallet.io" {...props} />
@@ -282,5 +286,44 @@ describe('VerifyProtocolsDialog — outcomes', () => {
       expect(asked).toEqual(['alice'])
       expect(toast.success).not.toHaveBeenCalled()
     })
+
+    /** The list of addresses waits until released. */
+    function slowList() {
+      let release!: () => void
+      const gate = new Promise<void>(resolve => (release = resolve))
+      server.use(
+        http.get(`*${ADDRESSES}`, async () => {
+          await gate
+          return HttpResponse.json([{ username: 'alice' }])
+        })
+      )
+      const asked = verifyWith({ alice: result('alice', ALL_ON, ALL_ON) })
+      return { asked, release }
+    }
+
+    it('verifies nothing when it was closed before the list arrived', async () => {
+      const { asked, release } = slowList()
+      const { close } = renderDialog()
+      close()
+      release()
+      await settle(60)
+      expect(asked).toEqual([])
+    })
+
+    // The scan left behind goes on as well: both share one "cancelled" flag.
+    it.fails(
+      'verifies each address once when it is opened again before the list arrived',
+      async () => {
+        const { asked, release } = slowList()
+        const { close, open } = renderDialog()
+        await settle(30)
+        close()
+        open()
+        release()
+        await screen.findByText('Done')
+        await settle(60)
+        expect(asked).toEqual(['alice'])
+      }
+    )
   })
 })
