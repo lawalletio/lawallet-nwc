@@ -24,6 +24,7 @@ type Patch = Record<string, string>
 
 const WALLETS = [
   { id: 'w-treasury', name: 'Treasury', type: 'NWC', status: 'ACTIVE' },
+  { id: 'w-personal', name: 'Personal', type: 'NWC', status: 'ACTIVE' },
   { id: 'w-old', name: 'Retired', type: 'NWC', status: 'DISABLED' }
 ]
 
@@ -107,15 +108,13 @@ describe('WalletTab', () => {
   })
 
   it("puts maintenance back and shows the server's error when the save is refused", async () => {
-    serveSettings({}, 'Only the root admin can enable maintenance')
+    serveSettings({}, 'Setting refused')
     const user = await mount()
 
     await user.click(switchFor('General maintenance'))
 
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        'Only the root admin can enable maintenance'
-      )
+      expect(toast.error).toHaveBeenCalledWith('Setting refused')
     )
     expect(switchFor('General maintenance')).not.toBeChecked()
     expect(toast.success).not.toHaveBeenCalled()
@@ -315,7 +314,7 @@ describe('WalletTab', () => {
   })
 
   it("shows the server's error when the treasury wallet is refused", async () => {
-    serveSettings({}, 'Treasury wallet has no funds')
+    serveSettings({}, 'Setting refused')
     const user = await mount()
     await user.click(switchFor('Sats bonus'))
 
@@ -323,9 +322,32 @@ describe('WalletTab', () => {
     await user.click(await screen.findByRole('option', { name: 'Treasury' }))
 
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('Treasury wallet has no funds')
+      expect(toast.error).toHaveBeenCalledWith('Setting refused')
     )
   })
+
+  // The refused wallet stays selected, as if it were the one that pays.
+  it.fails(
+    'goes back to the stored treasury wallet when the change is refused',
+    async () => {
+      serveSettings(
+        {
+          card_sats_bonus_enabled: 'true',
+          card_sats_bonus_amount: '1000',
+          card_sats_bonus_wallet_id: 'w-treasury'
+        },
+        'Setting refused'
+      )
+      const user = await mount()
+      const wallet = () =>
+        screen.getByRole('combobox', { name: 'Treasury wallet' })
+      await user.click(wallet())
+      await user.click(await screen.findByRole('option', { name: 'Personal' }))
+      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+
+      expect(wallet()).toHaveTextContent('Treasury')
+    }
+  )
 
   it('saves a new bonus amount with the wallet that pays it', async () => {
     const { patches } = serveSettings({
@@ -363,20 +385,41 @@ describe('WalletTab', () => {
     expect(patches[0]).toEqual({ card_sats_bonus_enabled: 'false' })
   })
 
+  // The bonus is saved as off while its switch still says on.
+  it.fails(
+    'shows the bonus off after an amount of zero turned it off',
+    async () => {
+      const { patches } = serveSettings({
+        card_sats_bonus_enabled: 'true',
+        card_sats_bonus_amount: '1000',
+        card_sats_bonus_wallet_id: 'w-treasury'
+      })
+      const user = await mount()
+
+      await user.clear(screen.getByLabelText('Amount'))
+      await user.type(screen.getByLabelText('Amount'), '0')
+      await user.tab()
+      await waitFor(() => expect(patches).toHaveLength(1))
+      await settle()
+
+      expect(switchFor('Sats bonus')).not.toBeChecked()
+    }
+  )
+
   it("keeps the sats bonus off and shows the server's error when enabling is refused", async () => {
     serveSettings(
       {
         card_sats_bonus_enabled: 'false',
         card_sats_bonus_wallet_id: 'w-treasury'
       },
-      'Treasury wallet is archived'
+      'Setting refused'
     )
     const user = await mount()
 
     await user.click(switchFor('Sats bonus'))
 
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('Treasury wallet is archived')
+      expect(toast.error).toHaveBeenCalledWith('Setting refused')
     )
     expect(switchFor('Sats bonus')).not.toBeChecked()
   })

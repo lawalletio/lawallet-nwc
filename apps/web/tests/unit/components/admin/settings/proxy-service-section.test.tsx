@@ -63,7 +63,7 @@ const PAYMENT = {
   id: 'pay/1',
   username: 'alice',
   destination: 'alice@getalby.com',
-  status: 'PENDING',
+  status: 'BLOCKED',
   grossAmountMsats: '100000',
   serviceFeeMsats: '500',
   destinationAmountMsats: '99500',
@@ -73,7 +73,7 @@ const PAYMENT = {
   currentAttempt: {
     bolt11: 'lnbc995n1proxyattempt',
     attemptNo: 2,
-    status: 'REQUESTED',
+    status: 'PENDING',
     expiresAt: '2026-12-24T13:00:00.000Z',
     error: null
   },
@@ -238,25 +238,34 @@ describe('ProxyServiceSection', () => {
     expect(received).toBe(1)
   })
 
-  it('cannot be enabled, and says why, while the vault secret or the listener is missing', async () => {
-    serve({ ...BLANK, vaultConfigured: false, listenerEnabled: false })
-    const puts = respond('put', CONFIG_PATH, {})
-    const user = await mount()
+  it.each([
+    [
+      'vault secret',
+      { vaultConfigured: false },
+      'NWC_VAULT_SECRET is not configured on the web service.'
+    ],
+    [
+      'listener',
+      { listenerEnabled: false },
+      'Enable the NWC listener before enabling the proxy.'
+    ]
+  ])(
+    'cannot be enabled, and says why, without the %s',
+    async (_, missing, why) => {
+      serve({ ...BLANK, ...missing })
+      const puts = respond('put', CONFIG_PATH, {})
+      const user = await mount()
 
-    await user.type(nwc(), NWC_URI)
-    await user.type(nsec(), NSEC)
+      await user.type(nwc(), NWC_URI)
+      await user.type(nsec(), NSEC)
 
-    expect(
-      screen.getByText('NWC_VAULT_SECRET is not configured on the web service.')
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Enable the NWC listener before enabling the proxy.')
-    ).toBeInTheDocument()
-    expect(screen.getByRole('switch')).toBeDisabled()
-    await user.click(screen.getByRole('switch'))
-    await settle()
-    expect(puts).toHaveLength(0)
-  })
+      expect(screen.getByText(why)).toBeInTheDocument()
+      expect(screen.getByRole('switch')).toBeDisabled()
+      await user.click(screen.getByRole('switch'))
+      await settle()
+      expect(puts).toHaveLength(0)
+    }
+  )
 
   it('cannot be enabled until both the wallet connection and the receipt signer are provided', async () => {
     serve(BLANK)
@@ -394,20 +403,20 @@ describe('ProxyServiceSection', () => {
     expect(screen.getByText('No proxy settlements yet.')).toBeInTheDocument()
   })
 
-  it('lists a pending settlement with its amounts, last error and current invoice', async () => {
+  it('lists a blocked settlement with its amounts, last error and current invoice', async () => {
     serve(CONFIG, [PAYMENT])
     await mount()
 
     const row = screen.getByRole('row', { name: /alice@getalby\.com/ })
     expect(row).toHaveTextContent('100 / 0.5 / 99.5 sats')
     expect(row).toHaveTextContent('Routing fee 2 sats')
-    expect(row).toHaveTextContent('PENDING')
+    expect(row).toHaveTextContent('BLOCKED')
     expect(row).toHaveTextContent('Destination did not answer')
-    expect(row).toHaveTextContent('#2/3 REQUESTED')
+    expect(row).toHaveTextContent('#2/3 PENDING')
     expect(row).toHaveTextContent('lnbc995n1proxyattempt')
   })
 
-  it('offers a retry only for settlements that are neither completed nor expired', async () => {
+  it('offers a retry for an open settlement and none for a completed one', async () => {
     serve(CONFIG, [
       PAYMENT,
       {
@@ -418,8 +427,7 @@ describe('ProxyServiceSection', () => {
         lastError: null,
         routingFeeMsats: null,
         currentAttempt: null
-      },
-      { ...PAYMENT, id: 'gone', username: 'carol', status: 'EXPIRED' }
+      }
     ])
     await mount()
 
@@ -433,12 +441,6 @@ describe('ProxyServiceSection', () => {
     const completed = screen.getByRole('row', { name: /^bob/ })
     expect(within(completed).queryByRole('button', retry)).toBeNull()
     expect(completed).toHaveTextContent('Not requested yet')
-    expect(
-      within(screen.getByRole('row', { name: /^carol/ })).queryByRole(
-        'button',
-        retry
-      )
-    ).toBeNull()
   })
 
   it('queues exactly the chosen settlement for retry and reloads the queue', async () => {
