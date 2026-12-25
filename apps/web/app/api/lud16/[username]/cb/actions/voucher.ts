@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
@@ -10,7 +9,7 @@ import { voucherTransferSchema } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
 import { verifyVoucherEvent } from '@/lib/vouchers/event'
 import { refreshVoucherAtService } from '@/lib/vouchers/status'
-import { resolveTransferService } from '@/lib/vouchers/transfer'
+import { claimTransfer, resolveTransferService } from '@/lib/vouchers/transfer'
 import { voucherSelect } from '@/lib/vouchers/dto'
 import type { Prisma } from '@/lib/generated/prisma'
 
@@ -105,7 +104,11 @@ export default async function voucher(
     }
   })
   if (existing?.completedAt) {
-    return NextResponse.json({ status: 'ACCEPTED' })
+    // Somebody else on this instance took it: accepting would tell the sender
+    // that this recipient has a coupon they never got.
+    return existing.userId === recipient.id
+      ? NextResponse.json({ status: 'ACCEPTED' })
+      : refuse('Voucher is not available')
   }
 
   const outstanding = await prisma.voucher.count({
@@ -119,17 +122,14 @@ export default async function voucher(
   // call refresh, so a database outage costs nobody their coupon; a row left
   // without `newNonce` is a burn we can replay, because refresh is idempotent
   // on this key.
-  const idempotencyKey = existing?.idempotencyKey ?? randomUUID()
-  const intent =
-    existing ??
-    (await prisma.voucherTransfer.create({
-      data: {
-        userId: recipient.id,
-        servicePubkey: verified.servicePubkey,
-        oldNonce: body.nonce,
-        idempotencyKey
-      }
-    }))
+  const intent = await claimTransfer({
+    existing,
+    userId: recipient.id,
+    servicePubkey: verified.servicePubkey,
+    oldNonce: body.nonce,
+    claimUrl: service.claimUrl
+  })
+  if (!intent) return refuse('Voucher is not available')
 
   let refreshed
   try {
@@ -140,7 +140,12 @@ export default async function voucher(
     })
   } catch (err) {
     logger.warn(
-      { username, servicePubkey: verified.servicePubkey, err: String(err) },
+      {
+        username,
+        servicePubkey: verified.servicePubkey,
+        transferId: intent.id,
+        err: String(err)
+      },
       'Voucher transfer refresh failed'
     )
     return refuse('Coupon service refused the transfer')
@@ -183,6 +188,7 @@ export default async function voucher(
       await tx.voucherTransfer.update({
         where: { id: intent.id },
         data: {
+          userId: recipient.id,
           newNonce: refreshed.nonce,
           voucherId: created.id,
           completedAt: new Date()

@@ -29,7 +29,8 @@ vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
 
-vi.mock('@/lib/auth/unified-auth', () => ({
+vi.mock('@/lib/auth/unified-auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/auth/unified-auth')>()),
   authenticateWithPermission: vi.fn()
 }))
 

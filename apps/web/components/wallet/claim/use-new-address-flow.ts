@@ -9,6 +9,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { pollVerifyUrl, checkVerifyOnce } from '@/lib/client/lnurl'
 import { ApiClientError } from '@/lib/client/api-client'
 import { useT } from '@/lib/client/i18n'
+import { copyText } from '@/components/ui/copy-text'
 
 export const USERNAME_RE = /^[a-z0-9]+$/
 
@@ -380,12 +381,11 @@ export function useNewAddressFlow({
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     }
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).then(onCopied, onCopied)
-    } else {
-      onCopied()
-    }
-  }, [invoice])
+    void copyText(text).then(ok => {
+      if (ok) onCopied()
+      else toast.error(t.shared.qr.copyFailed)
+    })
+  }, [invoice, t])
 
   /**
    * Pay the current invoice via a WebLN provider (Alby / similar). The

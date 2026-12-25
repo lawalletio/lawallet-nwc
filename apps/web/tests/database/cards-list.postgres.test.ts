@@ -23,7 +23,8 @@ vi.mock('@/lib/logger', () => ({
 }))
 vi.mock('@/lib/middleware/maintenance', () => ({ checkMaintenance: vi.fn() }))
 vi.mock('@/lib/auth/unified-auth', () => ({
-  authenticateWithPermission: vi.fn()
+  authenticateWithPermission: vi.fn(),
+  authHasPermission: () => false
 }))
 
 /** Marks this run's rows: the table is shared with the other tier tests. */
