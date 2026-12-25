@@ -60,9 +60,9 @@ const CLAIM_PATH = `/api/withdraw-links/claim/${TOKEN}`
 const LNURL = 'lnurl1dp68gurn8ghj7testwithdraw'
 
 const WALLETS = [
-  { id: 'w-main', name: 'Main wallet', status: 'ACTIVE', isDefault: true },
+  { id: 'w-old', name: 'Old wallet', status: 'DISABLED', isDefault: false },
   { id: 'w-savings', name: 'Savings', status: 'ACTIVE', isDefault: false },
-  { id: 'w-old', name: 'Old wallet', status: 'DISABLED', isDefault: false }
+  { id: 'w-main', name: 'Main wallet', status: 'ACTIVE', isDefault: true }
 ]
 
 function renderMethods() {
