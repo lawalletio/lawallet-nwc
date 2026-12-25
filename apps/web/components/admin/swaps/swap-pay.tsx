@@ -25,6 +25,7 @@ import {
   useRemoteWallets
 } from '@/lib/client/hooks/use-remote-wallets'
 import { payInvoice } from '@/lib/client/nwc'
+import { payWithWebLn } from '@/lib/client/nwc/pay'
 import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
 import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { cn } from '@/lib/utils'
@@ -86,24 +87,27 @@ export function useSwapPayment(swap: Swap | null) {
     const bolt11 = swap.bolt11
     if (!bolt11) throw new Error('This order is paid on-chain')
     let preimage: string
+    const options = {
+      account,
+      destination: swap.destination,
+      orderId: swap.id,
+      again
+    }
     onStep?.(1)
     if (method === WEBLN) {
       const webln = window.webln
       if (!webln) throw new Error('No browser extension found')
       await webln.enable()
       onStep?.(2)
-      ;({ preimage } = await webln.sendPayment(bolt11))
+      ;({ preimage } = await payWithWebLn(webln, bolt11, options))
     } else if (selectedWallet) {
       const { connectionString } = await apiClient.get<{
         connectionString: string
       }>(`/api/remote-wallets/${selectedWallet.id}/connection-string`)
       onStep?.(2)
       ;({ preimage } = await payInvoice(connectionString, bolt11, undefined, {
-        account,
-        destination: swap.destination,
-        walletId: selectedWallet.id,
-        orderId: swap.id,
-        again
+        ...options,
+        walletId: selectedWallet.id
       }))
     } else {
       throw new Error('Choose a wallet first')

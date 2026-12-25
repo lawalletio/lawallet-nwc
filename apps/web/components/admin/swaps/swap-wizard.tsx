@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
+import { useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { cn } from '@/lib/utils'
 import en from '@/lib/client/i18n/en'
@@ -109,11 +110,14 @@ export function SwapWizard({
       })
       .catch(err => {
         if (!cancelled) {
-          setLookup({
-            key: lookupKey,
-            account: null,
-            error: errMessage(err, 'Account not found')
-          })
+          const error = errMessage(err, 'Account not found')
+          // A saved account stays, with a warning: dropping it would leave the
+          // order without a holder on screen.
+          setLookup(known =>
+            known?.key === lookupKey && known.account
+              ? { ...known, error }
+              : { key: lookupKey, account: null, error }
+          )
         }
       })
     return () => {
@@ -241,17 +245,13 @@ export function SwapWizard({
     swap: Swap | null
     error?: string
   } | null>(null)
-  const [orderAttempt, setOrderAttempt] = useState(0)
-  const orderRef = useRef(order)
+  const ordering = useRef(false)
   useEffect(() => {
-    orderRef.current = order
-  })
-  useEffect(() => {
-    if (step !== 'review' || !provider) return
-    // Back-and-forth with unchanged inputs reuses the frozen order.
-    const frozen = orderRef.current
-    if (frozen?.key === orderKey && frozen.swap) return
-    let cancelled = false
+    // Back-and-forth with unchanged inputs reuses the frozen order, also while
+    // it is on its way. One for other inputs waits for that answer.
+    if (step !== 'review' || !provider || ordering.current) return
+    if (order?.key === orderKey) return
+    ordering.current = true
     const base = {
       amountArs,
       destination,
@@ -266,27 +266,29 @@ export function SwapWizard({
           })
         : apiClient.post<Swap>('/api/wallet/swaps', { ...base, provider })
     )
-      .then(swap => {
-        if (!cancelled) setOrder({ key: orderKey, swap })
+      .then(
+        swap => ({ key: orderKey, swap }),
+        err => ({
+          key: orderKey,
+          swap: null,
+          error: errMessage(err, 'Could not create the order')
+        })
+      )
+      .then(answer => {
+        ordering.current = false
+        setOrder(answer)
       })
-      .catch(err => {
-        if (!cancelled) {
-          setOrder({
-            key: orderKey,
-            swap: null,
-            error: errMessage(err, 'Could not create the order')
-          })
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-    // The order is frozen once per (provider, amount, destination); a retry
-    // bumps `orderAttempt`.
+    // The order is frozen once per (provider, amount, destination); clearing
+    // it asks for a new one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, orderKey, orderAttempt])
+  }, [step, orderKey, order])
   const currentOrder = order?.key === orderKey ? order : null
   const swap = currentOrder?.swap ?? null
+  const expired = useExpired(swap?.expiresAt)
+  const review = (dir?: 'back') => {
+    if (expired) setOrder(null)
+    go('review', dir)
+  }
 
   // Only a Lightning order is paid from a wallet here.
   const payment = useSwapPayment(deposit ? null : swap)
@@ -331,6 +333,15 @@ export function SwapWizard({
   }
 
   /* -------------------------------- view ------------------------------- */
+  const holderWarning = account && lookup?.error && (
+    <Alert variant="warning" className="animate-fade text-sm">
+      <AlertCircle className="size-4" aria-hidden />
+      <p>
+        We could not check who holds this account now ({lookup.error}). The
+        holder shown is the one saved on this device.
+      </p>
+    </Alert>
+  )
   const flowIndex = FLOW.indexOf(step)
   // A step slides in from the side it comes from: transform and opacity.
   const stepAnim = cn(
@@ -421,6 +432,7 @@ export function SwapWizard({
             {lookupState === 'found' && account && (
               <BankAccountCard account={account} />
             )}
+            {holderWarning}
             {lookupState === 'missing' && (
               <Alert variant="destructive" className="animate-fade text-sm">
                 <AlertCircle className="size-4" aria-hidden />
@@ -453,6 +465,7 @@ export function SwapWizard({
                 · <span className="font-mono">{destination}</span>
               </p>
             )}
+            {holderWarning}
             <div className="flex flex-col gap-1.5">
               <h2 className="text-2xl font-extrabold tracking-tight">
                 How many pesos?
@@ -621,10 +634,7 @@ export function SwapWizard({
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => {
-                    setOrder(null)
-                    setOrderAttempt(n => n + 1)
-                  }}
+                  onClick={() => setOrder(null)}
                 >
                   Try again
                 </Button>
@@ -676,7 +686,7 @@ export function SwapWizard({
                     )}
                   </dl>
                 </div>
-                {swap.expiresAt && (
+                {swap.expiresAt && !expired && (
                   <p className="mt-3 flex items-center gap-1.5 text-xs tabular-nums text-subtle">
                     <Lock className="size-3" aria-hidden /> Rate locked until{' '}
                     {new Date(swap.expiresAt).toLocaleTimeString([], {
@@ -688,7 +698,27 @@ export function SwapWizard({
               </div>
             )}
 
-            {deposit ? (
+            {holderWarning}
+
+            {expired ? (
+              <Alert
+                variant="warning"
+                className="flex animate-fade flex-col items-start gap-3 p-4 text-sm"
+              >
+                <p className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  This order has expired. Get a new one to pay at the current
+                  rate.
+                </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setOrder(null)}
+                >
+                  New order
+                </Button>
+              </Alert>
+            ) : deposit ? (
               swap && <SwapDeposit swap={swap} />
             ) : (
               <WalletPicker payment={payment} bolt11={swap?.bolt11} />
@@ -767,7 +797,8 @@ export function SwapWizard({
                 <UnresolvedPaymentNotice
                   payment={payment.unresolved}
                   onCheck={() => checkUnresolved(payment.unresolved!)}
-                  onPayAgain={() => send(true)}
+                  // An expired order cannot be paid: "New order" goes on.
+                  onPayAgain={expired ? undefined : () => send(true)}
                   payAgainDisabled={!payment.canPay}
                 />
               </div>
@@ -802,7 +833,7 @@ export function SwapWizard({
               <Button
                 className="flex-1"
                 disabled={!amountReady}
-                onClick={() => go('review')}
+                onClick={() => review()}
               >
                 Review
               </Button>
@@ -825,7 +856,7 @@ export function SwapWizard({
               ) : (
                 <Button
                   className="flex-1"
-                  disabled={!swap || !payment.canPay}
+                  disabled={!swap || expired || !payment.canPay}
                   onClick={() => send()}
                 >
                   <Zap />
@@ -845,9 +876,9 @@ export function SwapWizard({
                   Check status
                 </Button>
               )}
-              {!payment.unresolved && (
-                <Button className="flex-1" onClick={() => go('review', 'back')}>
-                  Try again
+              {(expired || !payment.unresolved) && (
+                <Button className="flex-1" onClick={() => review('back')}>
+                  {expired ? 'New order' : 'Try again'}
                 </Button>
               )}
             </>

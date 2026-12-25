@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
+import { useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
 import { resolvePayingWallet } from '@/lib/client/wallet-nwc'
@@ -123,7 +124,8 @@ export function CashOutScreen() {
   const usdt = isUsdtNetwork(network)
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'order' | 'pay' | null>(null)
+  const expired = useExpired(swap?.expiresAt)
   const { account, payments, to, check } = useUnresolvedPayments()
 
   const amountArs = Number(amount)
@@ -270,7 +272,7 @@ export function CashOutScreen() {
 
   async function createOrder() {
     if (!canContinue || !provider) return
-    setBusy(true)
+    setBusy('order')
     try {
       const base = {
         amountArs,
@@ -296,7 +298,7 @@ export function CashOutScreen() {
     } catch (err) {
       toast.error(errorText(t, err, t.cashOut.createFailed))
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
@@ -323,7 +325,7 @@ export function CashOutScreen() {
 
   async function pay(again = false) {
     if (!swap?.bolt11 || busy) return
-    setBusy(true)
+    setBusy('pay')
     try {
       const { nwc, walletId } = await resolvePayingWallet(
         () => apiClient.get<UserMeResponse>('/api/users/me'),
@@ -350,7 +352,7 @@ export function CashOutScreen() {
     } catch (err) {
       toast.error(nwcErrorText(t, err, t.cashOut.paymentFailed))
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
@@ -457,7 +459,7 @@ export function CashOutScreen() {
       ]
     ]
     const deposit = swap.network !== 'lightning' && !!swap.payinAddress
-    const unresolved = busy ? null : to(swap.destination)
+    const unresolved = busy === 'pay' ? null : to(swap.destination)
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
         <div className="min-h-0 flex-1 animate-fade space-y-4 overflow-y-auto overscroll-y-contain pb-4">
@@ -511,18 +513,35 @@ export function CashOutScreen() {
         </div>
         {!deposit && (
           <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline">
-            {unresolved ? (
+            {unresolved && (
               <UnresolvedPaymentNotice
                 payment={unresolved}
                 labels={t.shared.unresolvedPayment}
                 onCheck={() => checkUnresolved(unresolved)}
-                onPayAgain={() => pay(true)}
+                onPayAgain={expired ? undefined : () => pay(true)}
               />
-            ) : (
+            )}
+            {expired && busy !== 'pay' ? (
+              <div className={cn('space-y-3', unresolved && 'mt-3')}>
+                <p className={cn(FIELD_MESSAGE, 'text-muted-foreground')}>
+                  <Clock className={FIELD_MESSAGE_ICON} aria-hidden />
+                  {t.cashOut.orderExpired}
+                </p>
+                <Button
+                  size="lg"
+                  className="w-full"
+                  disabled={!!busy}
+                  onClick={createOrder}
+                >
+                  {busy && <Spinner size={16} className="text-current" />}
+                  {busy ? t.cashOut.creating : t.cashOut.newOrder}
+                </Button>
+              </div>
+            ) : unresolved ? null : (
               <Button
                 size="lg"
                 className="w-full"
-                disabled={busy}
+                disabled={!!busy}
                 onClick={() => pay()}
               >
                 {busy ? (
@@ -720,7 +739,7 @@ export function CashOutScreen() {
         <Button
           size="lg"
           className="w-full"
-          disabled={!canContinue || busy}
+          disabled={!canContinue || !!busy}
           onClick={createOrder}
         >
           {busy ? (

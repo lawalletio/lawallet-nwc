@@ -180,3 +180,33 @@ it('offers to pay once the wallet rules the payment out', async () => {
     await screen.findByRole('button', { name: 'Pay 1,000 sats' })
   ).toBeEnabled()
 })
+
+it('asks for a new order once the one on screen expired', async () => {
+  const second = signedInvoice()
+  const orders = respond('post', '/api/wallet/swaps', seen =>
+    seen.length > 1
+      ? swap({ id: 'swap-2', bolt11: second.bolt11 })
+      : swap({ expiresAt: new Date(Date.now() + 400).toISOString() })
+  )
+  await openOrder()
+  expect(await screen.findByText(/order has expired/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
+
+  await click('New order')
+  expect(
+    await screen.findByRole('button', { name: 'Pay 1,000 sats' })
+  ).toBeEnabled()
+  expect(orders).toHaveLength(2)
+  expect(wallet.payInvoice).not.toHaveBeenCalled()
+})
+
+it('checks the payment of an expired order, which cannot be paid again', async () => {
+  respond('post', '/api/wallet/swaps', () =>
+    swap({ expiresAt: new Date(Date.now() + 1500).toISOString() })
+  )
+  await openOrder()
+  await click('Pay 1,000 sats')
+  await screen.findByRole('button', { name: 'New order' }, { timeout: 3000 })
+  expect(screen.getByRole('button', { name: 'Check payment' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Pay again' })).toBeNull()
+})

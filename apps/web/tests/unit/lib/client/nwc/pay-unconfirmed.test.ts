@@ -15,7 +15,7 @@ const getNwcClient = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/client/nwc/nwc-client', () => ({ getNwcClient }))
 
 import { clearSessionCaches } from '@/lib/client/cache/session-cache'
-import { checkPayment, payInvoice } from '@/lib/client/nwc/pay'
+import { checkPayment, payInvoice, payWithWebLn } from '@/lib/client/nwc/pay'
 import {
   saveUnresolvedPayment,
   unresolvedPayments,
@@ -383,6 +383,83 @@ describe('a payment to a destination with one that has no outcome', () => {
     } finally {
       setItem.mockRestore()
     }
+  })
+})
+
+describe('payWithWebLn', () => {
+  const extension = { sendPayment: vi.fn() }
+  const paid = { preimage: 'ab' }
+  const order = {
+    account: 'ana',
+    destination: 'bob@example.com',
+    orderId: 'swap-1'
+  }
+  const push = (again = false, made = invoice) =>
+    payWithWebLn(extension, made.bolt11, { ...order, again })
+  beforeEach(() => {
+    extension.sendPayment.mockReset()
+  })
+
+  it('returns the preimage and leaves nothing on record', async () => {
+    extension.sendPayment.mockImplementation(async () => {
+      expect(unresolvedPayments('ana')).toMatchObject([
+        { id: invoice.paymentHash, walletId: null, orderId: 'swap-1' }
+      ])
+      return paid
+    })
+    await expect(push()).resolves.toEqual({ ...paid, feesPaidSats: 0 })
+    expect(unresolvedPayments('ana')).toEqual([])
+  })
+
+  it.each([
+    ['times out', async () => Promise.reject(new Error('timeout'))],
+    [
+      'had its prompt closed',
+      async () => Promise.reject(new Error('Prompt was closed'))
+    ],
+    ['gives no preimage', async () => ({})],
+    ['gives nothing', async () => undefined]
+  ])('stays unconfirmed when the extension %s', async (_, answer) => {
+    extension.sendPayment.mockImplementation(answer)
+    await expect(push()).rejects.toMatchObject(UNCONFIRMED)
+    await expect(push(false, signedInvoice())).rejects.toMatchObject(
+      UNCONFIRMED
+    )
+    expect(extension.sendPayment).toHaveBeenCalledOnce()
+
+    // Nor from a wallet, and nobody can be asked about it.
+    await expect(
+      payInvoice(NWC, invoice.bolt11, undefined, { ...order, walletId: 'w1' })
+    ).rejects.toMatchObject(UNCONFIRMED)
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+    await expect(
+      checkPayment(unresolvedPayments('ana')[0], async () => NWC)
+    ).rejects.toMatchObject(UNCONFIRMED)
+  })
+
+  it.each([
+    new Error('User rejected'),
+    Object.assign(new Error('no'), { name: 'RejectionError' })
+  ])('is ruled out when the user rejects it: %s', async rejection => {
+    extension.sendPayment.mockRejectedValueOnce(rejection)
+    await expect(push()).rejects.toBe(rejection)
+    expect(unresolvedPayments('ana')).toEqual([])
+  })
+
+  it('keeps an earlier attempt on record when the next is rejected', async () => {
+    extension.sendPayment.mockRejectedValueOnce(new Error('timeout'))
+    await expect(push()).rejects.toMatchObject(UNCONFIRMED)
+    const [first] = unresolvedPayments('ana')
+
+    extension.sendPayment.mockRejectedValueOnce(new Error('User rejected'))
+    await expect(push(true)).rejects.toThrow('User rejected')
+    expect(unresolvedPayments('ana')).toEqual([first])
+  })
+
+  it('is one payment for two calls at once', async () => {
+    extension.sendPayment.mockResolvedValue(paid)
+    await Promise.all([push(), push()])
+    expect(extension.sendPayment).toHaveBeenCalledOnce()
   })
 })
 

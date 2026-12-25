@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { http, HttpResponse } from 'msw'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   cleanup,
   fireEvent,
@@ -9,8 +10,13 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Nip47ReplyTimeoutError, Nip47WalletError } from '@getalby/sdk'
-import { resetHarness, respond } from '@/tests/helpers/client-hooks'
+import {
+  resetHarness,
+  respond,
+  respondError
+} from '@/tests/helpers/client-hooks'
 import { signedInvoice } from '@/tests/helpers/bolt11'
+import { server } from '@/tests/mocks/server'
 
 // The payers of the admin, against a wallet that does not answer pay_invoice.
 const wallet = vi.hoisted(() => ({
@@ -23,8 +29,9 @@ vi.mock('@/lib/client/nwc/nwc-client', () => ({
 vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
 )
+const settings = vi.hoisted(() => ({ data: {} as Record<string, string> }))
 vi.mock('@/lib/client/hooks/use-settings', () => ({
-  useSettings: () => ({ data: {} })
+  useSettings: () => settings
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -37,12 +44,13 @@ import { WalletActions } from '@/components/admin/connection-map/wallet-detail-d
 import { SwapTracker } from '@/components/admin/swaps/swap-tracker'
 import { SwapWizard } from '@/components/admin/swaps/swap-wizard'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
+import { swapRecipients } from '@/lib/client/swap-recipients-store'
 
 const NWC = 'nostr+walletconnect://payer'
 const CBU = '0'.repeat(22)
 let invoice: ReturnType<typeof signedInvoice>
 
-const swap = () => ({
+const swap = (over = {}) => ({
   id: 'swap-1',
   provider: 'wapu',
   externalId: 'dep-1',
@@ -63,7 +71,8 @@ const swap = () => ({
   expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   paidAt: null,
   createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString()
+  updatedAt: new Date().toISOString(),
+  ...over
 })
 
 const settled = () => ({
@@ -76,6 +85,7 @@ const click = async (name: string | RegExp) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  settings.data = {}
   window.localStorage.clear()
   clearApiCache()
   resetHarness()
@@ -97,11 +107,19 @@ beforeEach(() => {
   }))
 })
 
-async function openWizardToSend(onDone = vi.fn()) {
+const quote = () =>
   respond('get', '/api/wallet/swaps/quote', [
     { provider: 'wapu', sats: 1000, arsPerBtc: 1e9, minArs: null }
   ])
-  respond('post', '/api/wallet/swaps', swap())
+const typeAmount = async () => {
+  await userEvent.type(screen.getByLabelText('Amount in ARS'), '10000')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled()
+  )
+}
+
+async function openWizardToReview(onDone = vi.fn()) {
+  quote()
   respond('post', '/api/wallet/swaps/swap-1/paid', {})
   render(<SwapWizard onDone={onDone} />)
 
@@ -109,11 +127,13 @@ async function openWizardToSend(onDone = vi.fn()) {
   await userEvent.type(account, CBU)
   await userEvent.type(screen.getByLabelText('Account holder'), 'Ana')
   await click('Continue')
-  await userEvent.type(screen.getByLabelText('Amount in ARS'), '10000')
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled()
-  )
+  await typeAmount()
   await click('Review')
+}
+
+async function openWizardToSend(onDone = vi.fn()) {
+  respond('post', '/api/wallet/swaps', swap())
+  await openWizardToReview(onDone)
   await waitFor(() =>
     expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
   )
@@ -383,6 +403,186 @@ describe('paying again in the admin', () => {
     } finally {
       vi.useRealTimers()
       vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('a payment by the browser extension', () => {
+  const sendPayment = vi.fn()
+  beforeEach(() => {
+    respond('get', '/api/remote-wallets', [])
+    vi.stubGlobal('webln', {
+      enable: vi.fn(async () => undefined),
+      sendPayment
+    })
+    sendPayment.mockRejectedValue(new Error('timeout'))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('without an answer is unconfirmed in the wizard', async () => {
+    const onDone = vi.fn()
+    await openWizardToSend(onDone)
+    expect(
+      await screen.findByRole('heading', { name: 'Payment not confirmed.' })
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/safe to retry/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+
+    // Only the provider can tell.
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    await click('Check payment')
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+    respond(
+      'get',
+      '/api/wallet/swaps/swap-1',
+      swap({ paidAt: new Date().toISOString() })
+    )
+    await click('Check payment')
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('swap-1'))
+    expect(sendPayment).toHaveBeenCalledOnce()
+  })
+
+  it('without an answer is unconfirmed in the tracker', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'may still go through'
+    )
+    expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
+  })
+
+  it('that the user rejected can be tried again', async () => {
+    sendPayment.mockRejectedValue(new Error('User rejected'))
+    await openWizardToSend()
+    expect(
+      await screen.findByRole('heading', { name: 'Payment failed.' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+  })
+})
+
+describe('the order of the swap wizard', () => {
+  const past = () => new Date(Date.now() - 1000).toISOString()
+
+  it('is not paid once expired: a new one is asked for', async () => {
+    const orders = respond('post', '/api/wallet/swaps', seen =>
+      seen.length > 1
+        ? swap({ id: 'swap-2' })
+        : swap({ expiresAt: new Date(Date.now() + 700).toISOString() })
+    )
+    await openWizardToReview()
+    expect(await screen.findByText(/order has expired/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Send/ })).toBeDisabled()
+    expect(orders).toHaveLength(1)
+
+    await click('New order')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
+    )
+    expect(orders).toHaveLength(2)
+  })
+
+  it('is replaced on coming back to it expired', async () => {
+    const orders = respond('post', '/api/wallet/swaps', seen =>
+      seen.length > 1 ? swap({ id: 'swap-2' }) : swap({ expiresAt: past() })
+    )
+    await openWizardToReview()
+    await screen.findByText(/order has expired/)
+    await click('Back')
+    await click('Review')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
+    )
+    expect(orders).toHaveLength(2)
+  })
+
+  it('that expired with an unconfirmed payment gives way to a new one', async () => {
+    const orders = respond('post', '/api/wallet/swaps', () =>
+      swap({ expiresAt: new Date(Date.now() + 1500).toISOString() })
+    )
+    await openWizardToReview()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
+    )
+    await click(/^Send/)
+    await screen.findByRole('heading', { name: 'Payment not confirmed.' })
+    await userEvent.click(
+      await screen.findByRole(
+        'button',
+        { name: 'New order' },
+        { timeout: 3000 }
+      )
+    )
+    await waitFor(() => expect(orders).toHaveLength(2))
+    expect(screen.queryByRole('button', { name: 'Pay again' })).toBeNull()
+  })
+
+  it('is asked for once, also when leaving before it arrives', async () => {
+    let arrive!: () => void
+    const gate = new Promise<void>(resolve => (arrive = resolve))
+    const seen: unknown[] = []
+    server.use(
+      http.post('*/api/wallet/swaps', async ({ request }) => {
+        const body = (await request.json()) as { amountArs: number }
+        seen.push(body.amountArs)
+        await gate
+        return HttpResponse.json(swap({ amountArs: body.amountArs }))
+      })
+    )
+    await openWizardToReview()
+    await waitFor(() => expect(seen).toHaveLength(1))
+    await click('Back')
+    await click('Review')
+    await click('Back')
+    await click('20.000')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled()
+    )
+    await click('Review')
+    expect(seen).toEqual([10_000])
+
+    // The one for the new amount waits for that answer.
+    arrive()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
+    )
+    expect(seen).toEqual([10_000, 20_000])
+  })
+
+  it('names the saved holder, and says when it could not be checked', async () => {
+    settings.data = { integration_alias: 'true' }
+    respondError('get', '/api/wallet/alias/ana.banco', 502, 'Lookup is down')
+    const orders = respond('post', '/api/wallet/swaps', swap())
+    quote()
+    swapRecipients.remember({
+      cvu: CBU,
+      alias: 'ana.banco',
+      bank: 'Banco',
+      icon: null,
+      owners: [{ type: 'F', cuit: '20123456783', name: 'Ana Gomez' }]
+    })
+    try {
+      render(<SwapWizard onDone={vi.fn()} />)
+      await userEvent.click(screen.getByLabelText('Alias, CBU or CVU'))
+      await userEvent.click(await screen.findByRole('option'))
+
+      expect(
+        await screen.findByText(/could not check who holds this account/)
+      ).toHaveTextContent('Lookup is down')
+      expect(screen.getByText('Ana Gomez')).toBeInTheDocument()
+      await typeAmount()
+      await click('Review')
+      await waitFor(() => expect(orders).toHaveLength(1))
+      expect(orders[0].body).toMatchObject({
+        destination: CBU,
+        holderName: 'Ana Gomez'
+      })
+      expect(
+        screen.getByText(/could not check who holds this account/)
+      ).toBeInTheDocument()
+    } finally {
+      swapRecipients.forget(CBU)
     }
   })
 })

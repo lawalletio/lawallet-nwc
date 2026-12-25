@@ -219,6 +219,69 @@ export function payInvoice(
   amountSats?: number,
   options: PayOptions = {}
 ): Promise<PayResult> {
+  return startPayment(bolt11, amountSats, options, payment =>
+    sendPayment(
+      nwcString,
+      { invoice: bolt11, amount: amountSats && amountSats * 1000 },
+      payment,
+      options.again
+    )
+  )
+}
+
+/**
+ * Pays an invoice through a WebLN browser extension that is already enabled,
+ * under the same record as `payInvoice`. An extension offers no lookup, so
+ * without a preimage only the user's own rejection rules the payment out.
+ */
+export function payWithWebLn(
+  webln: { sendPayment(bolt11: string): Promise<{ preimage: string }> },
+  bolt11: string,
+  options: Omit<PayOptions, 'walletId'>
+): Promise<PayResult> {
+  return startPayment(bolt11, undefined, options, async payment => {
+    const earlier = openPayments(payment)
+    if (!options.again && earlier.length > 0) {
+      throw new PaymentUnconfirmedError(payment.id)
+    }
+    const key = recordKey(payment)
+    const repeats = earlier.find(p => recordKey(p) === key)
+    saveUnresolvedPayment(repeats ? { ...repeats, repeated: true } : payment)
+    let cause: unknown
+    try {
+      const preimage = (await webln.sendPayment(bolt11))?.preimage
+      if (preimage) {
+        resolvePayment(payment)
+        return { preimage, feesPaidSats: 0 }
+      }
+    } catch (error) {
+      if (isWebLnRejection(error)) {
+        // It says nothing about the attempts before it.
+        if (repeats) saveUnresolvedPayment(repeats)
+        else resolvePayment(payment)
+        throw error
+      }
+      cause = error
+    }
+    throw new PaymentUnconfirmedError(payment.id, { cause })
+  })
+}
+
+/**
+ * The user said no in the extension: its text in Alby, its name in the WebLN
+ * libraries. A prompt that was closed is not one: it may have been paying.
+ */
+const isWebLnRejection = (error: unknown) =>
+  error instanceof Error &&
+  (error.name === 'RejectionError' || /^user rejected\b/i.test(error.message))
+
+/** Joins the running payment of an invoice, or starts one. */
+function startPayment(
+  bolt11: string,
+  amountSats: number | undefined,
+  options: PayOptions,
+  send: (payment: UnresolvedPayment) => Promise<PayResult>
+): Promise<PayResult> {
   const invoice = readInvoice(bolt11)
   const id = invoiceId(bolt11)
   const payment: UnresolvedPayment = {
@@ -241,15 +304,14 @@ export function payInvoice(
       ? current.result
       : Promise.reject(new PaymentUnconfirmedError(id))
   }
-  const result = sendPayment(
-    nwcString,
-    { invoice: bolt11, amount: amountSats && amountSats * 1000 },
-    payment,
-    options.again
-  ).finally(() => running.delete(key))
+  const result = send(payment).finally(() => running.delete(key))
   running.set(key, { amountSats: payment.amountSats, result })
   return result
 }
+
+/** The account's payments without an outcome that a new one could repeat. */
+const openPayments = ({ account, id, to }: UnresolvedPayment) =>
+  unresolvedPayments(account).filter(p => p.id === id || p.to === to)
 
 async function sendPayment(
   nwcString: string,
@@ -257,10 +319,9 @@ async function sendPayment(
   payment: UnresolvedPayment,
   again = false
 ): Promise<PayResult> {
-  const { id, account } = payment
+  const { id } = payment
   const key = recordKey(payment)
-  const open = () =>
-    unresolvedPayments(account).filter(p => p.id === id || p.to === payment.to)
+  const open = () => openPayments(payment)
 
   for (const earlier of again ? [] : open().filter(p => p.id === id)) {
     if (earlier.amountSats !== payment.amountSats) break
