@@ -10,10 +10,10 @@ import {
 } from '@/lib/wallet/payment-outcome'
 import { ClaimRejection, validateClaimInvoice } from './invoice'
 import {
+  GATE_TIMEOUT,
   markPaid,
   noteUnresolved,
-  releaseClaim,
-  type Claimed
+  releaseClaim
 } from './lifecycle'
 import { RECONCILE_AFTER_MS, reconcileWithdrawLink } from './reconcile'
 import { loadSourceWallet } from './source-wallet'
@@ -74,8 +74,9 @@ function repeatOutcome(link: WithdrawLink): ClaimOutcome | null {
 /**
  * Pays `rawInvoice` from the link's wallet, at most once per link.
  *
- * Order: validate the invoice (nothing consumed on failure) → answer a repeat
- * of the current claim from the row → check the paying wallet → the gate (one
+ * Order: validate the invoice (nothing consumed on failure; a repeat of the
+ * current claim is exempt from the lifetime check) → answer a repeat of the
+ * current claim from the row → check the paying wallet → the gate (one
  * conditional update: ACTIVE, not revoked, not expired → PENDING) → pay with a
  * per-attempt requestId → resolve exactly once. Nothing before the gate can
  * dispatch, and only the single gate winner ever does.
@@ -84,7 +85,14 @@ export async function claimWithdrawLink(
   initial: WithdrawLink,
   rawInvoice: string
 ): Promise<ClaimOutcome> {
-  const invoice = validateClaimInvoice(rawInvoice, initial.amountSats)
+  const invoice = validateClaimInvoice(rawInvoice, initial.amountSats, {
+    // Only a claim still on the row can be repeated. A released claim's
+    // invoice gets the full check, and the attempt table refuses its hash.
+    repeatOf:
+      initial.status === 'PENDING' || initial.status === 'PAID'
+        ? initial.paymentHash
+        : null
+  })
   let link = initial
 
   if (link.paymentHash === invoice.paymentHash) {
@@ -94,7 +102,10 @@ export async function claimWithdrawLink(
   }
   assertClaimable(link)
 
-  const source = await loadSourceWallet(link.walletId, { requireSend: true })
+  const source = await loadSourceWallet(link.walletId, {
+    requireSend: true,
+    ownerId: link.userId
+  })
   if (!source) {
     throw new ClaimRejection(
       'UNAVAILABLE',
@@ -103,12 +114,15 @@ export async function claimWithdrawLink(
   }
 
   const now = new Date()
+  const nextReconcileAt = new Date(now.getTime() + RECONCILE_AFTER_MS)
   let won: { attempt: number }[]
   try {
     // The gate and its ledger row are one statement: they commit or fail
     // together. A wallet lookup by hash can't tell attempts apart, so a hash
     // is paid at most once ever, on any link; a reused one violates a unique
     // index and takes the gate's update down with it.
+    // NOT EXISTS: a released claim whose proof arrived late means the link is
+    // paid, even in the instant before its row says so.
     // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
     // a raw `now()` predicate if hosts ever drift meaningfully.
     won = await prisma.$queryRaw<{ attempt: number }[]>`
@@ -120,12 +134,17 @@ export async function claimWithdrawLink(
                "claimedAt" = ${now},
                "attempt" = "attempt" + 1,
                "lastError" = NULL,
-               "nextReconcileAt" = ${new Date(now.getTime() + RECONCILE_AFTER_MS)},
+               "nextReconcileAt" = ${nextReconcileAt},
                "updatedAt" = ${now}
          WHERE "id" = ${link.id}
            AND "status" = 'ACTIVE'
            AND "revokedAt" IS NULL
            AND "expiresAt" > ${now}
+           AND NOT EXISTS (
+             SELECT 1 FROM "WithdrawLinkAttempt" a
+              WHERE a."linkId" = "WithdrawLink"."id"
+                AND a."preimage" IS NOT NULL
+           )
         RETURNING "id", "paymentHash", "attempt", "claimedAt"
       ), ledger AS (
         INSERT INTO "WithdrawLinkAttempt"
@@ -160,11 +179,16 @@ export async function claimWithdrawLink(
     )
   }
 
-  const claim = {
-    id: link.id,
-    userId: link.userId,
+  // The row as the gate left it, without reading it again.
+  const claim: WithdrawLink = {
+    ...link,
+    status: 'PENDING',
     paymentHash: invoice.paymentHash,
-    attempt: won[0].attempt
+    bolt11: invoice.bolt11,
+    claimedAt: now,
+    attempt: won[0].attempt,
+    lastError: null,
+    nextReconcileAt
   }
   logger.info(
     { linkId: claim.id, attempt: claim.attempt },
@@ -173,17 +197,17 @@ export async function claimWithdrawLink(
 
   // Nothing has left the server yet and this request alone holds the claim
   // (this attempt, this hash), so a slow gate reply is refused and the claim
-  // released, like a pre-flight rejection. Reconciliation takes over
-  // RECONCILE_AFTER_MS after `now` and may hand the link to another claim, and
-  // there is still work between here and the payment request leaving (settings
-  // read, relay connect, the wallet's info lookup), so the cut-off leaves that
-  // work PAY_WAIT_MS before reconciliation starts.
+  // released, like a pre-flight rejection. Reconciliation starts asking the
+  // wallet about this hash RECONCILE_AFTER_MS after `now`, and there is still
+  // work between here and the payment request leaving (settings read, relay
+  // connect, the wallet's info lookup), so the cut-off leaves that work
+  // PAY_WAIT_MS before the first lookup.
   if (Date.now() - now.getTime() >= RECONCILE_AFTER_MS - PAY_WAIT_MS) {
     logger.warn(
       { linkId: claim.id, attempt: claim.attempt },
       'withdraw_link.gate_reply_too_late'
     )
-    await releaseClaim(claim, 'GATE_TIMEOUT')
+    await releaseClaim(claim, GATE_TIMEOUT)
     throw nothingSent()
   }
   return pay(claim, source, invoice.bolt11)
@@ -205,7 +229,7 @@ function isUniqueViolation(err: unknown): boolean {
 }
 
 async function pay(
-  link: Claimed,
+  link: WithdrawLink,
   source: NonNullable<Awaited<ReturnType<typeof loadSourceWallet>>>,
   bolt11: string
 ): Promise<ClaimOutcome> {
@@ -246,8 +270,14 @@ async function pay(
           'withdraw_link.payment_outcome_unknown'
         )
         reportError(error, 'withdraw-link', 'warning')
-        await noteUnresolved(link, 'OUTCOME_UNKNOWN')
-        return 'PENDING'
+        await noteUnresolved(link, {
+          reason: 'OUTCOME_UNKNOWN',
+          replaces: null
+        })
+        // Ask now: with a short invoice the next lookup may come too late to
+        // see a failure reported.
+        const asked = await reconcileWithdrawLink(link, { evenIfNotDue: true })
+        return asked.status === 'PAID' ? 'PAID' : 'PENDING'
       }
     )
     .catch(err => {

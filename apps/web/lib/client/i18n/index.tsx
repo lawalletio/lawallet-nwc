@@ -28,7 +28,7 @@ const dicts: Partial<Record<Locale, Dict>> = { en }
 const pending = new Map<Locale, Promise<void>>()
 
 function isLocale(value: unknown): value is Locale {
-  return typeof value === 'string' && value in LOCALES
+  return typeof value === 'string' && Object.hasOwn(LOCALES, value)
 }
 
 /** First of the browser's preferred languages we support, by base subtag. */

@@ -194,6 +194,29 @@ describe('Sentry tags leak — SDK contract (real @sentry/nextjs pipeline)', () 
     expect(JSON.stringify(event)).not.toContain(NSEC)
   })
 
+  it('scrubs nested records on copies, whatever the app attached', async () => {
+    // scrubEvent walks these records in place. That is safe because the SDK
+    // hands it normalized copies: no cycles, and nothing the app still holds.
+    const state: Record<string, unknown> = {
+      args: [`opening /api/cards/otc/${OTC}`, { key: NSEC }]
+    }
+    state.self = state
+    Sentry.withScope(scope => {
+      scope.addBreadcrumb({ category: 'console', data: { arguments: [state] } })
+      scope.setContext('state', state)
+      scope.setExtra('state', state)
+      Sentry.captureException(new Error('boom'))
+    })
+    await Sentry.flush(2000)
+
+    const event = extractEvent(transportBody!)
+    const wire = JSON.stringify(event)
+    expect(wire).toContain(`opening ${OTC_ROUTE_PATTERN}`)
+    expect(wire).not.toContain(OTC)
+    expect(wire).not.toContain(NSEC)
+    expect(state.args).toEqual([`opening /api/cards/otc/${OTC}`, { key: NSEC }])
+  })
+
   it('does not redact a benign 32-hex card id placed in tags.path (kept actionable for debugging)', async () => {
     // Card IDs are 32-hex (same shape as an OTC) but NOT bearer tokens — they
     // surface in /api/cards/[id] routes that require auth. scrubPii's regex

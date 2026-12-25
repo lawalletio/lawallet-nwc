@@ -65,17 +65,27 @@ export async function createWithdrawLink(
 
   const id = randomUUID()
   const token = generateToken()
-  const link = await prisma.withdrawLink.create({
-    data: {
-      id,
-      userId,
-      walletId: wallet.id,
-      amountSats: input.amountSats,
-      description: input.description ?? null,
-      expiresAt,
-      tokenHash: hashToken(token),
-      tokenEnc: sealToken(id, token)
-    }
+  const link = await prisma.$transaction(async tx => {
+    // Held until the link commits, so an account merge or recovery moves the
+    // wallet either before (refused here) or after (the link goes with it).
+    const owned = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "RemoteWallet"
+       WHERE "id" = ${wallet.id} AND "userId" = ${userId}
+         FOR SHARE
+    `
+    if (owned.length === 0) throw new NotFoundError('Wallet not found')
+    return tx.withdrawLink.create({
+      data: {
+        id,
+        userId,
+        walletId: wallet.id,
+        amountSats: input.amountSats,
+        description: input.description ?? null,
+        expiresAt,
+        tokenHash: hashToken(token),
+        tokenEnc: sealToken(id, token)
+      }
+    })
   })
   logActivity.fireAndForget({
     category: 'NWC',

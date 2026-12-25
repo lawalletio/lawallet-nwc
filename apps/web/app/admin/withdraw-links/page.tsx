@@ -22,6 +22,7 @@ import {
   useLocalPagination
 } from '@/components/wallet/shared/cursor-pagination'
 import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
+import { EmptyStateHero } from '@/components/admin/empty-state'
 import {
   useWithdrawLinks,
   type WithdrawLinkData,
@@ -92,20 +93,11 @@ export default function WithdrawLinksPage() {
 
 function EmptyState() {
   return (
-    <div className="flex animate-fade flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
-      <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
-        <Gift className="size-6" aria-hidden />
-      </span>
-      <div className="flex flex-col gap-2">
-        <p className="text-2xl font-extrabold tracking-tight">
-          No withdraw links yet.
-        </p>
-        <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-          Gift sats, pay a bounty or hand out a printed voucher: create a link,
-          share its QR, and whoever opens it claims the sats once.
-        </p>
-      </div>
-    </div>
+    <EmptyStateHero
+      icon={<Gift className="size-6" aria-hidden />}
+      title="No withdraw links yet."
+      body="Gift sats, pay a bounty or hand out a printed voucher: create a link, share its QR, and whoever opens it claims the sats once."
+    />
   )
 }
 
@@ -174,6 +166,14 @@ function LinksTable({
                       />
                       Last try:{' '}
                       {link.lastError.replaceAll('_', ' ').toLowerCase()}
+                    </span>
+                  )}
+                  {link.status === 'PENDING' && link.claimedAt && (
+                    <span className="max-w-64 text-xs whitespace-normal text-muted-foreground">
+                      Claimed {fromNow(link.claimedAt)}
+                      {link.lastError === 'WALLET_REPORTS_FAILED'
+                        ? '. Your wallet reports that the payment failed. Some wallets correct that later, so the link can’t be claimed again for at least a day after the claim, and until the recipient’s invoice expires. Its own expiry is not extended: it may come back expired, or closed.'
+                        : '. Your wallet has not confirmed the payment yet.'}
                     </span>
                   )}
                   {/* …and the expiry under the status. */}

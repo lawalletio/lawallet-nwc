@@ -4,6 +4,7 @@ import React, { useState } from 'react'
 import { Copy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/components/ui/copy-text'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -81,6 +82,18 @@ export function Bip353ValueCard({
     }
   }
 
+  // Taking a value down stays possible after the operator turns it off.
+  const removeButton = isOwner && current && (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={saving}
+      onClick={() => void save(null)}
+    >
+      Remove
+    </Button>
+  )
+
   return (
     <Card className="rounded-2xl">
       <CardContent className="flex flex-col gap-5 p-5">
@@ -98,9 +111,9 @@ export function Bip353ValueCard({
               size="icon"
               aria-label="Copy address"
               className="shrink-0 text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                navigator.clipboard?.writeText(bip353)
-                toast.success('Copied')
+              onClick={async () => {
+                if (await copyText(bip353)) toast.success('Copied')
+                else toast.error('Could not copy')
               }}
             >
               <Copy />
@@ -136,23 +149,17 @@ export function Bip353ValueCard({
               >
                 {current ? 'Update' : 'Publish'}
               </Button>
-              {current && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={saving}
-                  onClick={() => void save(null)}
-                >
-                  Remove
-                </Button>
-              )}
+              {removeButton}
             </div>
           </form>
         ) : (
           current && (
-            <p className="break-all rounded-xl bg-white/5 px-4 py-3 font-mono text-xs leading-relaxed text-muted-foreground">
-              {current}
-            </p>
+            <div className="flex flex-col items-start gap-4">
+              <p className="w-full break-all rounded-xl bg-white/5 px-4 py-3 font-mono text-xs leading-relaxed text-muted-foreground">
+                {current}
+              </p>
+              {removeButton}
+            </div>
           )
         )}
       </CardContent>

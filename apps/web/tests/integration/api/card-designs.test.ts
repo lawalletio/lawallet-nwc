@@ -32,10 +32,6 @@ vi.mock('@/lib/auth/unified-auth', () => ({
   authenticateWithPermission: vi.fn()
 }))
 
-vi.mock('@/lib/admin-auth', () => ({
-  validateRoleAuth: vi.fn()
-}))
-
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
@@ -58,7 +54,6 @@ vi.mock('@/lib/activity-log', () => ({
 
 import { GET as ListGet } from '@/app/api/card-designs/list/route'
 import { GET as CountGet } from '@/app/api/card-designs/count/route'
-import { GET as GetById } from '@/app/api/card-designs/get/[id]/route'
 import { POST as CreatePost } from '@/app/api/card-designs/route'
 import { PUT as UpdatePut } from '@/app/api/card-designs/[id]/route'
 import { POST as ImportPost } from '@/app/api/card-designs/import/route'
@@ -67,7 +62,6 @@ import {
   DELETE as RemoveVeintiunoDelete
 } from '@/app/api/card-designs/import-veintiuno/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
-import { validateRoleAuth } from '@/lib/admin-auth'
 import { getSettings } from '@/lib/settings'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { logActivity } from '@/lib/activity-log'
@@ -146,40 +140,6 @@ describe('GET /api/card-designs/count', () => {
     const res = await CountGet(req)
 
     expect(res.status).toBeGreaterThanOrEqual(400)
-  })
-})
-
-describe('GET /api/card-designs/get/[id]', () => {
-  it('returns design by ID for admin', async () => {
-    vi.mocked(validateRoleAuth).mockResolvedValue('admin')
-    const design = createCardDesignFixture()
-    vi.mocked(prismaMock.cardDesign.findUnique).mockResolvedValue(design as any)
-
-    const req = createNextRequest(`/api/card-designs/get/${design.id}`)
-    const res = await GetById(req, createParamsPromise({ id: design.id }))
-    const body: any = await assertResponse(res, 200)
-
-    expect(body.id).toBe(design.id)
-  })
-
-  it('returns 404 for nonexistent design', async () => {
-    vi.mocked(validateRoleAuth).mockResolvedValue('admin')
-    vi.mocked(prismaMock.cardDesign.findUnique).mockResolvedValue(null)
-
-    const req = createNextRequest('/api/card-designs/get/nonexistent')
-    const res = await GetById(req, createParamsPromise({ id: 'nonexistent' }))
-
-    expect(res.status).toBe(404)
-  })
-
-  it('rejects non-admin', async () => {
-    vi.mocked(validateRoleAuth).mockRejectedValue(new Error('unauthorized'))
-
-    const req = createNextRequest('/api/card-designs/get/some-id')
-    const res = await GetById(req, createParamsPromise({ id: 'some-id' }))
-
-    expect(res.status).toBeGreaterThanOrEqual(400)
-    expect(validateRoleAuth).toHaveBeenCalledWith(expect.anything(), Role.ADMIN)
   })
 })
 
@@ -402,6 +362,10 @@ describe('POST /api/card-designs/import', () => {
     expect(body.success).toBe(true)
     expect(body.imported).toBe(2)
     expect(body.designs).toHaveLength(2)
+    // A catalog that never answers must not hold the request open.
+    expect(vi.mocked(globalThis.fetch).mock.calls[0][1]?.signal).toBeInstanceOf(
+      AbortSignal
+    )
   })
 
   it('skips already existing designs', async () => {
@@ -715,6 +679,9 @@ describe('POST /api/card-designs/import-veintiuno', () => {
 
     expect(body.success).toBe(true)
     expect(body.imported).toBe(3) // the 3 valid cards; the malformed one is skipped
+    expect(vi.mocked(globalThis.fetch).mock.calls[0][1]?.signal).toBeInstanceOf(
+      AbortSignal
+    )
     expect(body.updated).toBe(0)
     expect(prismaMock.cardDesign.upsert).toHaveBeenCalledTimes(3)
   })

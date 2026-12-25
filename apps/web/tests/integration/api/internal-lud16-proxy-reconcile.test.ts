@@ -24,6 +24,7 @@ const reconcileNotificationsMock = vi.hoisted(() => vi.fn())
 const expireInvoicesMock = vi.hoisted(() => vi.fn())
 const retentionMock = vi.hoisted(() => vi.fn())
 const reconcileSwapsMock = vi.hoisted(() => vi.fn())
+const reconcileWithdrawLinksMock = vi.hoisted(() => vi.fn())
 const reportErrorMock = vi.hoisted(() => vi.fn())
 
 vi.mock('next/server', async importActual => ({
@@ -83,6 +84,9 @@ vi.mock('@/lib/maintenance/retention', () => ({
 vi.mock('@/lib/integrations/swaps', () => ({
   reconcilePendingSwaps: reconcileSwapsMock
 }))
+vi.mock('@/lib/withdraw-links/reconcile', () => ({
+  reconcileDueWithdrawLinks: reconcileWithdrawLinksMock
+}))
 
 import { POST } from '@/app/api/internal/lud16-proxy/reconcile/route'
 import { logger } from '@/lib/logger'
@@ -121,6 +125,7 @@ beforeEach(() => {
   reconcileNotificationsMock.mockResolvedValue(undefined)
   expireInvoicesMock.mockResolvedValue(0)
   retentionMock.mockResolvedValue(null)
+  reconcileWithdrawLinksMock.mockResolvedValue(0)
 })
 
 describe('POST /api/internal/lud16-proxy/reconcile', () => {
@@ -140,6 +145,13 @@ describe('POST /api/internal/lud16-proxy/reconcile', () => {
 
     expect(expireInvoicesMock).toHaveBeenCalledTimes(1)
     expect(retentionMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('looks up withdraw-link claims nobody is polling any more', async () => {
+    // Every other reconcile of a PENDING claim rides on a read of that link.
+    await POST(signedRequest())
+
+    expect(reconcileWithdrawLinksMock).toHaveBeenCalledTimes(1)
   })
 
   it('sweeps zap settlement so an older listener still gets receipts', async () => {

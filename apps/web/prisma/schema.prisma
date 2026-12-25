@@ -676,8 +676,12 @@ model RemoteWalletReceiveAction {
   enabled           Boolean                             @default(false)
   enabledAt         DateTime?
   pausedAt          DateTime?
-  /// Cursor for the missed-payment capture sweep. Null until the first sweep.
+  /// When a missed-payment capture sweep last took this wallet: its throttle,
+  /// its lease and its place in the queue. Null until the first sweep.
   lastSweepAt       DateTime?
+  /// Where the next sweep reads from: every payment before it was looked at.
+  /// Null on rows last swept before this column existed; use lastSweepAt then.
+  sweptThroughAt    DateTime?
   leaseOwner        String?
   leaseExpiresAt    DateTime?
   currentRevisionId String?                             @unique
@@ -1389,6 +1393,8 @@ model VoucherTransfer {
   idempotencyKey String
   /// The voucher row created once the swap completed.
   voucherId      String?
+  /// When the latest swap attempt started. Another recipient may take over an
+  /// incomplete row only once that attempt can no longer land.
   createdAt      DateTime  @default(now())
   completedAt    DateTime?
 
@@ -1514,7 +1520,7 @@ model Swap {
   user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// 'bullbitcoin' | 'wapu'
   provider       String
-  /// Provider order id. For Wapu it is replaced by the matched fiat-transfer id.
+  /// Provider order id. For Wapu it becomes the bank transfer's id once Wapu names it.
   externalId     String
   /// CBU/CVU (22 digits) or bank alias.
   destination    String
@@ -1670,6 +1676,14 @@ model WithdrawLinkAttempt {
   linkId      String
   link        WithdrawLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
   attempt     Int
+  /// Proof that this hash was paid, written only when it arrives for a claim
+  /// that is no longer the link's own (released, then settled by the wallet).
+  /// A link with such a row is never offered for claim again.
+  preimage    String?
+  paidAt      DateTime?
+  /// The wallet refused this claim before it sent anything. Proof of the hash
+  /// is then not the link's if a card of the same wallet tried it as well.
+  notSent     Boolean      @default(false)
   createdAt   DateTime     @default(now())
 
   @@index([linkId])

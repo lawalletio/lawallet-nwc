@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  noOpenPayments,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 import {
   createRemoteWalletFixture,
   createUserFixture
@@ -41,6 +45,13 @@ vi.mock('@/lib/wallet/nwc-send-capability', () => ({
   resolveNwcModeForCreate: vi.fn(
     async (_conn: string, claimed: string) => claimed
   )
+}))
+
+// Removing a wallet reads its live balance first; what a wallet that holds sats
+// or stays silent changes is covered in remote-wallet-removal.test.ts.
+vi.mock('@/lib/wallet/last-balance', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  readWalletBalance: vi.fn(async () => 0)
 }))
 
 vi.mock('@/lib/middleware/request-limits', () => ({
@@ -94,6 +105,7 @@ function mockUnauthenticated() {
 beforeEach(() => {
   resetPrismaMock()
   vi.clearAllMocks()
+  noOpenPayments()
 })
 
 // ── GET /api/remote-wallets ────────────────────────────────────────────────
@@ -1381,6 +1393,38 @@ describe('DELETE /api/remote-wallets/[id]', () => {
     })
     // A hard delete must NOT also run the soft-delete update.
     expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
+  })
+
+  it('?permanent=true refuses a wallet with a withdraw link being paid (409)', async () => {
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'DEAD'
+      }) as never
+    )
+    // Only this wallet can say what became of the claim.
+    vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue({
+      id: 'link-1'
+    } as never)
+
+    const res = await deleteHandler(
+      createNextRequest('/api/remote-wallets/w1', {
+        method: 'DELETE',
+        searchParams: { permanent: 'true' }
+      }),
+      createParamsPromise({ id: 'w1' })
+    )
+
+    expect(res.status).toBe(409)
+    expect(prismaMock.withdrawLink.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({ walletId: 'w1', status: 'PENDING' }),
+      select: { id: true }
+    })
+    expect(prismaMock.remoteWallet.delete).not.toHaveBeenCalled()
   })
 
   it('?permanent=true refuses to hard-delete an ACTIVE wallet (400)', async () => {

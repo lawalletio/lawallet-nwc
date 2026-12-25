@@ -251,6 +251,49 @@ describe('loadSourceWallet', () => {
     ).resolves.toBeNull()
   })
 
+  it.each(['DISABLED', 'REVOKED', 'DEAD'])(
+    'still resolves a %s wallet for a lookup, but never to pay from',
+    async status => {
+      vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+        ...nwc,
+        status
+      } as never)
+      vi.mocked(driverForWallet).mockReturnValue({
+        driver: canFund,
+        config: {}
+      } as never)
+      vi.mocked(nwcWalletCanSend).mockResolvedValue(true)
+
+      // A claim made while the wallet was active must still be resolvable.
+      await expect(
+        loadSourceWallet('source-wallet', { requireSend: false })
+      ).resolves.toMatchObject({ driver: canFund })
+      await expect(
+        loadSourceWallet('source-wallet', { requireSend: true })
+      ).resolves.toBeNull()
+    }
+  )
+
+  it('pays a new claim only for the owner of the wallet, and looks payments up for anyone', async () => {
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+      ...nwc,
+      userId: 'new-owner'
+    } as never)
+    vi.mocked(driverForWallet).mockReturnValue({
+      driver: canFund,
+      config: {}
+    } as never)
+    vi.mocked(nwcWalletCanSend).mockResolvedValue(true)
+    const load = (ownerId?: string) =>
+      loadSourceWallet('source-wallet', { requireSend: true, ownerId })
+
+    await expect(load('old-owner')).resolves.toBeNull()
+    await expect(load('new-owner')).resolves.not.toBeNull()
+    await expect(
+      loadSourceWallet('source-wallet', { requireSend: false })
+    ).resolves.not.toBeNull()
+  })
+
   it('skips the send probe when only a lookup is needed', async () => {
     vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
       nwc as never

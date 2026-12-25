@@ -64,8 +64,10 @@ vi.mock('@/lib/account/merge', () => ({
 }))
 
 vi.mock('@/lib/auth/key-vault', () => ({
-  isVaultConfigured: vi.fn(() => true),
-  decryptNsec: vi.fn(() => 'f'.repeat(64))
+  isVaultConfigured: vi.fn(() => true)
+}))
+vi.mock('@/lib/auth/managed-key', () => ({
+  openManagedKey: vi.fn(async () => 'f'.repeat(64))
 }))
 
 vi.mock('@/lib/nostr', () => ({
