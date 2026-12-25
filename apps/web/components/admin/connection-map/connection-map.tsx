@@ -11,6 +11,8 @@ import {
   useNodesState,
   type Connection,
   type Edge,
+  type FinalConnectionState,
+  type HandleType,
   type Node
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -34,6 +36,7 @@ import {
   type CardData
 } from '@/lib/client/hooks/use-cards'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { Spinner } from '@/components/ui/spinner'
 import { truncateHex } from '@/lib/client/format'
 import {
@@ -126,17 +129,39 @@ const edgeTypes = { highlight: HighlightEdge }
  */
 function ConnectionMapInner() {
   const { data: settings } = useSettings()
-  const { data: wallets, loading: walletsLoading } = useRemoteWallets()
-  const { data: addresses, loading: addressesLoading } = useMyAddresses()
+  const {
+    data: wallets,
+    loading: walletsLoading,
+    error: walletsError,
+    refetch: refetchWallets
+  } = useRemoteWallets()
+  const {
+    data: addresses,
+    loading: addressesLoading,
+    error: addressesError,
+    refetch: refetchAddresses
+  } = useMyAddresses()
   // The page is reachable by EVERY authenticated role (the admin layout only
   // gates on auth, not role). All three sources are per-caller, so they're
   // fine for anyone: `/api/remote-wallets`, `/api/wallet/addresses`, and
   // `/api/wallet/cards` — the last returns only the cards paired to the
   // logged-in account, so even an admin sees just their own here (and there's
   // no client-side pubkey matching that could hide a freshly paired card).
-  const { data: cards, loading: cardsLoading } = useMyCards()
+  const {
+    data: cards,
+    loading: cardsLoading,
+    error: cardsError,
+    refetch: refetchCards
+  } = useMyCards()
   const { data: forwardingMap, loading: forwardingLoading } =
     useRemoteWalletForwardingMap()
+
+  // A column that was never read is missing, not empty.
+  const readError =
+    (!wallets && walletsError) ||
+    (!addresses && addressesError) ||
+    (!cards && cardsError) ||
+    null
 
   const loading =
     walletsLoading || addressesLoading || cardsLoading || forwardingLoading
@@ -151,8 +176,9 @@ function ConnectionMapInner() {
   }, [loading])
   const domain = settings?.domain || 'your-domain'
   // When the user has no wallets, offer a one-tap LNCurl wallet (ghost node)
-  // — but only if the operator enabled the integration.
-  const lncurlEnabled = settings?.lncurl_enabled === 'true'
+  // — but only if the operator enabled the integration, and only once the list
+  // of wallets was read.
+  const lncurlEnabled = settings?.lncurl_enabled === 'true' && wallets !== null
   const walletList = useMemo(
     () => withDerivedPrimaryWalletFlags(wallets, addresses),
     [wallets, addresses]
@@ -449,9 +475,16 @@ function ConnectionMapInner() {
   // here only when `handleReconnect` did NOT run for the same drag. We
   // detect which edge family this is by which prefix the endpoints carry.
   const handleReconnectEnd = useCallback(
-    (_event: MouseEvent | TouchEvent, edge: Edge) => {
+    (
+      _event: MouseEvent | TouchEvent,
+      edge: Edge,
+      _handleType: HandleType,
+      drop?: FinalConnectionState
+    ) => {
       setIsConnecting(false)
-      if (edgeReconnectSuccessful.current) {
+      // Released on a dot that cannot take the wire: a missed drop, not a wish
+      // to disconnect.
+      if (drop?.toHandle || edgeReconnectSuccessful.current) {
         edgeReconnectSuccessful.current = true
         return
       }
@@ -588,7 +621,19 @@ function ConnectionMapInner() {
               dots only give the pan something to move against. */}
           <Background gap={24} size={1} />
           <Controls position="bottom-right" showInteractive={false} />
-          {nodes.length === 0 && !loading ? (
+          {readError && !loading ? (
+            <Panel position="top-center">
+              <EndpointError
+                error={readError}
+                label="Part of your account could not be read"
+                onRetry={() => {
+                  void refetchWallets()
+                  void refetchAddresses()
+                  void refetchCards()
+                }}
+              />
+            </Panel>
+          ) : nodes.length === 0 && !loading ? (
             <Panel position="top-center">
               <div className="lw-card mt-16 flex max-w-xs animate-fade flex-col items-center gap-3 rounded-2xl px-6 py-7 text-center">
                 <span className="grid size-11 place-items-center rounded-full bg-white/8 text-muted-foreground">
