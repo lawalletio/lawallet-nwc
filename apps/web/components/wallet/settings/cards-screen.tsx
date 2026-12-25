@@ -155,7 +155,7 @@ export function CardsScreen() {
       <main className="flex flex-1 flex-col gap-7 px-4 pt-4">
         {loading && !cards ? (
           <CardsSkeleton />
-        ) : error ? (
+        ) : error && !cards ? (
           <ErrorState onRetry={refetch} />
         ) : sortedCards.length === 0 ? (
           <EmptyState />
