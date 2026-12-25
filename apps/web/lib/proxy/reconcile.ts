@@ -729,6 +729,7 @@ async function resolveUnknownAttempt(
     prisma.proxyForwardAttempt,
     bridge,
     config.connectionString,
+    { proxyPaymentId: attempt.proxyPaymentId },
     attempt,
     payable
   )
