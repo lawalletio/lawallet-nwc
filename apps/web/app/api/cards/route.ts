@@ -8,7 +8,10 @@ import { ConflictError } from '@/types/server/errors'
 import { createCardSchema, cardListQuerySchema } from '@/lib/validation/schemas'
 import { validateBody, validateQuery } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
-import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import {
+  authenticateWithPermission,
+  authHasPermission
+} from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { eventBus } from '@/lib/events/event-bus'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -19,7 +22,8 @@ interface CardFilters {
 }
 
 export const GET = withErrorHandling(async (request: Request) => {
-  await authenticateWithPermission(request, Permission.CARDS_READ)
+  const auth = await authenticateWithPermission(request, Permission.CARDS_READ)
+  const canWrite = authHasPermission(auth, Permission.CARDS_WRITE)
 
   const query = validateQuery(request.url, cardListQuerySchema)
 
@@ -126,7 +130,7 @@ export const GET = withErrorHandling(async (request: Request) => {
     lastUsedAt: card.lastUsedAt || undefined,
     pubkey: card.user?.pubkey,
     username: card.user?.lightningAddresses?.[0]?.username || undefined,
-    otc: card.otc || undefined,
+    otc: (canWrite && card.otc) || undefined,
     remoteWalletId: card.remoteWalletId ?? null,
     kind: card.kind,
     masterCardId: card.userId
