@@ -24,8 +24,28 @@ export interface NostrProfile {
   nip05?: string
   lud16?: string
   website?: string
+  /** `created_at` of the kind-0 event this was read from, in seconds. */
+  createdAt?: number
   fetchedAt: number
   stale?: boolean
+}
+
+/** The relays could not tell which is the user's current profile. */
+export class ProfileUnreadableError extends Error {
+  constructor() {
+    super(
+      'Could not read the published profile, so it was not changed. Try again later.'
+    )
+  }
+}
+
+/** The signer holds another key than the profile being edited. */
+export class ProfileSignerMismatchError extends Error {
+  constructor() {
+    super(
+      'This profile belongs to another key. Sign in with that key to edit it.'
+    )
+  }
 }
 
 export interface ParsedKind0Profile {
@@ -92,7 +112,7 @@ export function parseKind0Metadata(
 export function parseKind0Content(
   pubkey: string,
   content: string,
-  options?: { fetchedAt?: number }
+  options?: { fetchedAt?: number; createdAt?: number }
 ): NostrProfile | null {
   const parsed = parseKind0ContentWithRaw(pubkey, content, options)
   return parsed?.profile ?? null
@@ -101,7 +121,7 @@ export function parseKind0Content(
 export function parseKind0ContentWithRaw(
   pubkey: string,
   content: string,
-  options?: { fetchedAt?: number }
+  options?: { fetchedAt?: number; createdAt?: number }
 ): ParsedKind0Profile | null {
   const normalized = normalizeNostrPubkey(pubkey)
   if (!normalized) return null
@@ -123,6 +143,7 @@ export function parseKind0ContentWithRaw(
       nip05: optionalString(meta.nip05),
       lud16: optionalString(meta.lud16),
       website: optionalString(meta.website),
+      createdAt: options?.createdAt,
       fetchedAt: options?.fetchedAt ?? Date.now()
     }
   }

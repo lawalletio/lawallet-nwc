@@ -36,19 +36,14 @@ beforeEach(() => {
   }
 })
 
-// profile-screen.tsx fills the form on the first render, before the lookup has
-// started. The form stays blank, and saving it publishes an empty bio.
-it.fails(
-  'fills the form once a profile that was not saved here arrives',
-  async () => {
-    render(
-      <NostrProfileProvider>
-        <ProfileScreen />
-      </NostrProfileProvider>
-    )
+it('fills the form once a profile that was not saved here arrives', async () => {
+  render(
+    <NostrProfileProvider>
+      <ProfileScreen />
+    </NostrProfileProvider>
+  )
 
-    await waitFor(() =>
-      expect(screen.getByLabelText('About')).toHaveValue('Bitcoiner')
-    )
-  }
-)
+  await waitFor(() =>
+    expect(screen.getByLabelText('About')).toHaveValue('Bitcoiner')
+  )
+})

@@ -88,7 +88,13 @@ describe('resolveProfiles', () => {
     })
 
     expect(relayFetcher).not.toHaveBeenCalled()
-    expect(profiles).toMatchObject([{ pubkey: PUBKEY_A, name: 'cached' }])
+    expect(profiles).toMatchObject([
+      {
+        pubkey: PUBKEY_A,
+        name: 'cached',
+        createdAt: Date.UTC(2026, 5, 20) / 1000
+      }
+    ])
   })
 
   it('resolves a secondary identity pubkey not mirrored on User.pubkey', async () => {
@@ -151,7 +157,11 @@ describe('resolveProfiles', () => {
 
     expect(relayFetcher).toHaveBeenCalledWith([PUBKEY_A])
     expect(profiles).toMatchObject([
-      { name: 'new', picture: 'https://cdn.example.com/a.png' }
+      {
+        name: 'new',
+        picture: 'https://cdn.example.com/a.png',
+        createdAt: 200
+      }
     ])
     expect(prismaMock.nostrProfileCache.upsert).toHaveBeenCalledWith(
       expect.objectContaining({

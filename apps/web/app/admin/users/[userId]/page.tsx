@@ -101,9 +101,11 @@ export default function UserDetailPage({
   const { userId } = use(params)
   const { data: user, loading, refetch } = useUser(userId)
   const { data: settings } = useSettings()
-  const { profile, updateProfile } = useNostrProfile(user?.pubkey ?? null, {
-    force: true
-  })
+  const {
+    profile,
+    unread: profileUnread,
+    updateProfile
+  } = useNostrProfile(user?.pubkey ?? null, { force: true })
   const { pubkey: callerPubkey, role: callerRole, isAuthorized } = useAuth()
   const { updateUserRole, loading: roleUpdating } = useUserMutations()
   const { setAsPrimary, settingPrimary } = useAddressMutations()
@@ -611,6 +613,7 @@ export default function UserDetailPage({
           open={editingProfile}
           onOpenChange={setEditingProfile}
           profile={profile}
+          unread={profileUnread}
           pubkey={user.pubkey}
           onPublished={next => updateProfile(next)}
         />
