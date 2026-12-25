@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi
+} from 'vitest'
 import { z } from 'zod'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { pluginStore } from '@/tests/helpers/plugin-store'
@@ -31,6 +39,14 @@ function plugin(overrides: Partial<LawalletPlugin> = {}): LawalletPlugin {
     ...overrides
   }
 }
+
+// The dispatcher loads its logger on the first dispatch and keeps it: do that
+// before a test below replaces the module.
+beforeAll(async () => {
+  resetPrismaMock()
+  pluginStore()
+  await dispatchHook('plugin:toggled', TOGGLED)
+})
 
 beforeEach(() => {
   resetPrismaMock()
