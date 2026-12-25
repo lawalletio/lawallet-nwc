@@ -1,6 +1,14 @@
 import { once } from 'node:events'
 import { createServer, type AddressInfo, type Socket } from 'node:net'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi
+} from 'vitest'
 import { http, HttpResponse, passthrough } from 'msw'
 import { server } from '@/tests/mocks/server'
 import type { ResolvedListenerConfig } from '@/lib/listener-config'
@@ -617,19 +625,16 @@ describe('listenerNwcRequest: timeouts on the generic proxy', () => {
     expect(routesHit()).toEqual(['POST /nwc/request'])
   })
 
-  // Expected: what `listenerNwcPayment` already reports for a timeout.
-  it.fails(
-    'tells a pay_invoice without an answer apart from a listener that is unavailable',
-    async () => {
-      listener['POST /nwc/request'] = hang
-
-      const error = await listenerNwcRequest(
-        { ...BRIDGE, requestTimeoutMs: 50 },
-        { ...lookup, method: 'pay_invoice', params: { invoice: 'lnbc1' } }
-      ).catch((e: unknown) => e)
-
-      expect(routesHit()).toEqual(['POST /nwc/request'])
-      expect(error).not.toBeInstanceOf(ListenerUnavailableError)
-    }
-  )
+  it('takes every method but a payment, which goes through listenerNwcPayment', () => {
+    // Checked by `pnpm typecheck`.
+    expectTypeOf<
+      Parameters<typeof listenerNwcRequest>[1]['method']
+    >().toEqualTypeOf<
+      | 'get_info'
+      | 'get_balance'
+      | 'make_invoice'
+      | 'lookup_invoice'
+      | 'list_transactions'
+    >()
+  })
 })
