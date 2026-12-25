@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { BrandSymbol } from '@/components/ui/brand-symbol'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 /**
  * Centered Lightning Address display: a pill that copies the address on click
@@ -77,41 +78,15 @@ export function LightningAddressHero({
       configureTimer.current = setTimeout(() => setShowConfigure(false), 4000)
     }
 
-    const text = address
-    if (!navigator.clipboard?.writeText) {
-      // Fallback for non-secure contexts.
-      try {
-        const ta = document.createElement('textarea')
-        ta.value = text
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        const ok = document.execCommand('copy')
-        document.body.removeChild(ta)
-        if (ok) {
-          toast.success('Copied to clipboard')
-          markCopyResult('copied')
-        } else {
-          toast.error('Copy failed')
-          markCopyResult('error')
-        }
-      } catch {
-        toast.error('Copy failed')
-        markCopyResult('error')
-      }
-      return
-    }
-    navigator.clipboard.writeText(text).then(
-      () => {
+    void copyText(address).then(ok => {
+      if (ok) {
         toast.success('Copied to clipboard')
         markCopyResult('copied')
-      },
-      () => {
+      } else {
         toast.error('Copy failed')
         markCopyResult('error')
       }
-    )
+    })
   }
 
   return (

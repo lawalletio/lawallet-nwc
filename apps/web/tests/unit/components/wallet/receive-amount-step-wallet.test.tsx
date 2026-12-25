@@ -80,14 +80,18 @@ function flow() {
   )
 }
 
+/** Unmounts the step and keeps the flow on screen. */
+let leave: () => void
+
 /** Renders the step and keys in 21 sats. */
 async function enter21(user: ReturnType<typeof userEvent.setup>) {
-  render(
+  const { rerender } = render(
     <>
       <Flow />
       <ReceiveAmountStep />
     </>
   )
+  leave = () => rerender(<Flow />)
   await user.click(screen.getByRole('button', { name: 'Enter 2' }))
   await user.click(screen.getByRole('button', { name: 'Enter 1' }))
   return screen.getByRole('button', { name: 'Continue' })
@@ -195,6 +199,30 @@ describe('ReceiveAmountStep · creating the invoice', () => {
     )
     expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
   })
+
+  // amount-step.tsx has no unmount guard: an invoice that arrives after the user
+  // left replaces the current one and opens its page.
+  it.fails(
+    'drops an invoice that arrives after the user left the step',
+    async () => {
+      const user = userEvent.setup()
+      let deliver: (invoice: typeof INVOICE) => void = () => undefined
+      mocks.makeInvoice.mockReturnValue(
+        new Promise(resolve => {
+          deliver = resolve
+        })
+      )
+      await user.click(await enter21(user))
+      await waitFor(() => expect(mocks.makeInvoice).toHaveBeenCalled())
+
+      leave()
+      deliver(INVOICE)
+      await settle()
+
+      expect(flow().invoice).toBeNull()
+      expect(mocks.push).not.toHaveBeenCalled()
+    }
+  )
 
   // Correct: one request, one invoice. The Enter shortcut should be as locked
   // as the button while the first invoice is still being created.

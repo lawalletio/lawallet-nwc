@@ -38,6 +38,7 @@ import {
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { EmptyStateHero } from '@/components/admin/empty-state'
 
 /**
  * `/admin/remote-wallets` — the signed-in user's external wallets.
@@ -127,27 +128,22 @@ function EmptyState({ onCreated }: { onCreated: () => void }) {
   }
 
   return (
-    <div className="flex animate-fade flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
-      <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
-        <Wallet className="size-6" aria-hidden />
-      </span>
-      <div className="flex flex-col gap-2">
-        <p className="text-2xl font-extrabold tracking-tight">
-          No wallets yet.
-        </p>
-        <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-          {lncurlEnabled
-            ? 'Spin up a free disposable LNCurl wallet to start receiving — it becomes your primary wallet and binds to your Lightning address and cards automatically. Or add your own NWC wallet above.'
-            : 'Add an NWC wallet to start routing payments through your Lightning addresses and Cards.'}
-        </p>
-      </div>
+    <EmptyStateHero
+      icon={<Wallet className="size-6" aria-hidden />}
+      title="No wallets yet."
+      body={
+        lncurlEnabled
+          ? 'Spin up a free disposable LNCurl wallet to start receiving — it becomes your primary wallet and binds to your Lightning address and cards automatically. Or add your own NWC wallet above.'
+          : 'Add an NWC wallet to start routing payments through your Lightning addresses and Cards.'
+      }
+    >
       {lncurlEnabled && (
         <Button variant="secondary" onClick={handleCreate} disabled={loading}>
           {loading ? <Spinner className="size-4" /> : <Plus />}
           Create LNCurl wallet
         </Button>
       )}
-    </div>
+    </EmptyStateHero>
   )
 }
 

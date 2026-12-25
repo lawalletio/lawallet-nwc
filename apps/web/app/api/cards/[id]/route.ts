@@ -77,9 +77,7 @@ export const GET = withErrorHandling(
     // Which of the holder's cards currently holds the MASTER designation. The
     // detail page only loads one card, so it can't derive this itself — and it
     // needs it to warn before switching.
-    const masterCardId = card.userId
-      ? await getMasterCardId(card.userId)
-      : null
+    const masterCardId = card.userId ? await getMasterCardId(card.userId) : null
 
     // Transform to match Card type
     const transformedCard: Card = {
