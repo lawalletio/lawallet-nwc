@@ -7,17 +7,37 @@ type Args = { where: Record<string, unknown>; data: Record<string, unknown> }
 
 function matches(row: Row, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, wanted]) => {
+    if (key === 'OR') {
+      return (wanted as Record<string, unknown>[]).some(any =>
+        matches(row, any)
+      )
+    }
     // A filter through a relation: a test seeds only the rows it means.
     if (!(key in row)) return true
-    const filter = wanted as { in?: unknown[]; notIn?: unknown[] }
-    if (filter?.in) return filter.in.includes(row[key])
-    if (filter?.notIn) return !filter.notIn.includes(row[key])
-    return row[key] === wanted
+    const value = row[key]
+    if (typeof wanted !== 'object' || wanted === null) return value === wanted
+    const filter = wanted as {
+      in?: unknown[]
+      notIn?: unknown[]
+      not?: unknown
+      gt?: bigint
+      hasSome?: unknown[]
+      isEmpty?: boolean
+    }
+    if (filter.in) return filter.in.includes(value)
+    if (filter.notIn) return !filter.notIn.includes(value)
+    if ('not' in filter) return value !== filter.not
+    if (filter.gt !== undefined) return (value as bigint) > filter.gt
+    if (filter.hasSome) {
+      return filter.hasSome.some(id => (value as unknown[]).includes(id))
+    }
+    if (filter.isEmpty) return (value as unknown[]).length === 0
+    return value === wanted
   })
 }
 
 /**
- * Backs the mocked delegate of an attempt table with rows in memory, so that a
+ * Backs the mocked delegate of an attempt or leg table with rows in memory, so that a
  * test can assert what is stored in the end instead of the writes that led to
  * it. Returns the live rows.
  */

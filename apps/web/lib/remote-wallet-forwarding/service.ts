@@ -12,6 +12,7 @@ import {
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
 import { isRuledOut } from '@/lib/wallet/outgoing-payment-lookup'
+import { attemptsCovering, FINISHED } from './coverage'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import {
   ConflictError,
@@ -267,30 +268,24 @@ export async function putReceiveAction(
       const reconciling =
         !!existingAction.leaseExpiresAt &&
         existingAction.leaseExpiresAt > new Date()
-      const open = {
-        status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] }
-      } satisfies Prisma.RemoteWalletForwardLegWhereInput
-      const uncertain = await tx.remoteWalletForwardAttempt.count({
-        where: {
-          leg: { receipt: { actionId } },
-          OR: [
-            { status: { in: ['PENDING', 'UNKNOWN'] } },
-            // A settled attempt whose batch has not been credited yet would
-            // lose its payment if we superseded those legs now.
-            { status: 'SUCCEEDED', leg: open },
-            ...(reconciling ? [{ status: 'REJECTED' as const, leg: open }] : [])
-          ]
-        }
+      const open = await tx.remoteWalletForwardLeg.findMany({
+        where: { receipt: { actionId }, status: { notIn: FINISHED } },
+        select: { id: true, batchAnchorId: true }
       })
-      // A closed attempt that is not ruled out may still settle. The reconciler
-      // holds it as unknown, unless it has not looked at it since.
-      const closed = await tx.remoteWalletForwardAttempt.findMany({
-        where: {
-          leg: { receipt: { actionId }, ...open },
-          status: { in: ['REJECTED', 'EXPIRED'] }
-        }
+      // Only what may have paid for a leg that would be replaced: an attempt
+      // whose legs are all over is still followed, and holds nothing back.
+      const attempts = await tx.remoteWalletForwardAttempt.findMany({
+        where: attemptsCovering(open)
       })
-      if (uncertain > 0 || !closed.every(isRuledOut)) {
+      // One that is closed but not ruled out may still settle, and one that
+      // settled and is not credited yet would lose its payment.
+      if (
+        attempts.some(
+          attempt =>
+            !isRuledOut(attempt) ||
+            (reconciling && attempt.status === 'REJECTED')
+        )
+      ) {
         throw new ConflictError(
           'A forwarding payment still has an unknown outcome; wait for it to resolve'
         )

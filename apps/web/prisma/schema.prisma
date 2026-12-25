@@ -806,8 +806,12 @@ model RemoteWalletForwardLeg {
 
 model RemoteWalletForwardAttempt {
   id                  String                           @id @default(cuid())
+  /// The leg it is filed under: the one that anchors the batch.
   legId               String
   leg                 RemoteWalletForwardLeg           @relation(fields: [legId], references: [id], onDelete: Cascade)
+  /// Every leg it pays, written before it is sent and never changed. Empty on
+  /// older rows: see `lib/remote-wallet-forwarding/coverage.ts`.
+  coveredLegIds       String[]                         @default([])
   attemptNo           Int
   bolt11              String
   paymentHash         String
@@ -834,6 +838,7 @@ model RemoteWalletForwardAttempt {
   @@unique([legId, attemptNo])
   @@index([legId, createdAt])
   @@index([paymentHash])
+  @@index([coveredLegIds], type: Gin)
   @@index([status, updatedAt])
 }
 

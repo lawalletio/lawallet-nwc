@@ -9,3 +9,9 @@ ALTER TABLE "RemoteWalletForwardAttempt"
   ADD COLUMN "unpaidProof" TEXT,
   ADD COLUMN "inDoubt" BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN "walletRecordAt" TIMESTAMP(3);
+
+-- The legs an attempt pays. The batch it was made for can change afterwards.
+ALTER TABLE "RemoteWalletForwardAttempt"
+  ADD COLUMN "coveredLegIds" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
+CREATE INDEX "RemoteWalletForwardAttempt_coveredLegIds_idx"
+  ON "RemoteWalletForwardAttempt" USING GIN ("coveredLegIds");
