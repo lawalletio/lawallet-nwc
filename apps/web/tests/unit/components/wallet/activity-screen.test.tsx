@@ -137,6 +137,11 @@ class FakeIntersectionObserver {
 
 /** Scrolls the bottom-of-list sentinel into view. */
 async function scrollToEnd() {
+  // The rows appear a few microtasks before the load counts as finished, and a
+  // scroll during a load is ignored.
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
   await act(async () => {
     for (const [target, callback] of observed) {
       if (/^Load(ing)? more/.test(target.textContent ?? '')) {
