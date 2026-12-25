@@ -4,15 +4,10 @@ import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/components/ui/copy-text'
 import { cn } from '@/lib/utils'
 
-/**
- * Copy-to-clipboard button with a transient confirmation.
- *
- * `navigator.clipboard.writeText` rejects on an insecure origin or a denied
- * permission, so the write is always guarded — an unhandled rejection there
- * leaves the user with no feedback at all.
- */
+/** Copy-to-clipboard button with a transient confirmation. */
 export function CopyButton({
   value,
   label,
@@ -30,12 +25,11 @@ export function CopyButton({
   const [copied, setCopied] = useState(false)
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1600)
       toast.success(`${label} copied`)
-    } catch {
+    } else {
       toast.error(`Could not copy ${label.toLowerCase()}`)
     }
   }

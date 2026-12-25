@@ -48,7 +48,7 @@ import {
 import { useAuth } from '@/components/admin/auth-context'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { DEFAULT_BLOSSOM_SERVERS } from '@/lib/client/blossom-defaults'
-import { buildPublicUrl } from '@/lib/public-url-utils'
+import { buildPublicUrl, isValidDomain } from '@/lib/public-url-utils'
 import { DomainOnboardingWizard } from '@/components/admin/settings/domain-onboarding-wizard'
 import { EmailSettingsSection } from '@/components/admin/settings/email-settings-section'
 import { SilentPaymentsSection } from '@/components/admin/settings/silent-payments-section'
@@ -78,16 +78,6 @@ function parseStringArray(
 }
 
 // ── Validators ──────────────────────────────────────────────────────────────
-// Hostname only — no protocol, no path. Must include at least one dot and a
-// 2+ character TLD. Labels are 1–63 chars, letters/digits/hyphens, no leading
-// or trailing hyphen.
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
-
-function isValidDomain(value: string): boolean {
-  return DOMAIN_PATTERN.test(value.trim())
-}
-
 function isValidUrlWithProtocol(
   value: string,
   allowed: readonly string[]

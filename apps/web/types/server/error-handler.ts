@@ -160,14 +160,15 @@ function eventCodeForError(
 export const handleApiError = (
   error: unknown,
   headers?: HeadersInit,
-  request?: Request
+  request?: Request,
+  { lnurl = false }: { lnurl?: boolean } = {}
 ): NextResponse => {
   const apiError = toApiError(error)
-  const responseBody = buildErrorResponse(
-    apiError.message,
-    apiError.code,
-    apiError.details
-  )
+  const responseBody = {
+    ...buildErrorResponse(apiError.message, apiError.code, apiError.details),
+    // What an LNURL wallet reads instead of our own envelope (LUD-01).
+    ...(lnurl ? { status: 'ERROR', reason: apiError.message } : {})
+  }
 
   // Log errors with context. When the original error was mapped to a
   // sanitized ApiError (e.g. Prisma P2002 → 409), keep its name/message for
@@ -302,7 +303,12 @@ export const withErrorHandling = <
   TArgs extends unknown[] = unknown[]
 >(
   handler: RouteHandler<TResponse, TArgs>,
-  options?: { headers?: HeadersInit; slowRequestThreshold?: number }
+  options?: {
+    headers?: HeadersInit
+    slowRequestThreshold?: number
+    /** Adds the LNURL `status` and `reason` to every error body. */
+    lnurl?: boolean
+  }
 ) => {
   // Error conversion and the maintenance gate run INSIDE the request-logging
   // scope, so the error log, the Sentry tag, the ActivityLog row and the
@@ -318,7 +324,8 @@ export const withErrorHandling = <
       return handleApiError(
         error,
         options?.headers,
-        request instanceof Request ? request : undefined
+        request instanceof Request ? request : undefined,
+        options
       )
     }
   })
