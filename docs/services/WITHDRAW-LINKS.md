@@ -45,20 +45,35 @@ The lookup of a payment already sent does not depend on the owner.
 
 Every claim path goes through `claimWithdrawLink()` (`claim.ts`), whatever
 the method: landing invoice, Lightning Address, own wallet, or LUD-03
-callback. One conditional `updateMany`
-(`status=ACTIVE AND revokedAt IS NULL AND expiresAt > now`) moves the row to
-`PENDING` and stores the invoice's `paymentHash`. `count === 1` wins. Every
-concurrent caller loses and gets `ALREADY_CLAIMED`. Every later transition is
-guarded on `status=PENDING AND paymentHash=<this claim>`.
+callback. One SQL statement holds a conditional `UPDATE`
+(`status=ACTIVE AND revokedAt IS NULL AND expiresAt > now`, and no earlier
+claim of the link known to be paid) that moves the row to `PENDING` and stores the invoice's `paymentHash`. The request that gets the
+row back wins. Every concurrent caller gets no row and loses: one with the
+same invoice is answered with the winner's state (`PENDING` or `PAID`), any
+other gets `ALREADY_CLAIMED`. Every later transition is guarded on
+`status=PENDING AND attempt=<this claim> AND paymentHash=<this claim>`.
 
-Every gate winner also records its invoice's hash in `WithdrawLinkAttempt`
-(primary key), inside the gate's transaction. A wallet lookup by hash can't
-tell two attempts apart, so a hash tried once, on any link, is never paid
-again: a reused invoice is refused as `INVOICE_ALREADY_USED` and the gate
-rolls back. `attempt` increments on each gate win and is part of every
-per-attempt guard. The driver `requestId` is `<linkId>:<attempt>`, so a
-retry after a released claim is a new payment, never a replay of an old
-in-flight one.
+The same statement records the winner's invoice hash in `WithdrawLinkAttempt`
+(primary key), so the two writes commit or fail together. It still runs in a
+transaction: if the request stops waiting for it (`query_timeout`, 10 s, which
+does not cancel the statement), no `COMMIT` follows, the claim rolls back and
+the link stays `ACTIVE`. A wallet lookup by hash can't tell two attempts
+apart, so a hash tried once, on any link, is never paid again: a reused
+invoice violates the primary key, the whole statement fails, the link stays
+`ACTIVE`, and the claim is refused as `INVOICE_ALREADY_USED`. `attempt`
+increments on each gate win and is part of every per-attempt guard. The driver
+`requestId` is `<linkId>:<attempt>`, so a retry after a released claim is a
+new payment, never a replay of an old in-flight one.
+
+The winner pays from what the statement returned; it does not read the row
+again. If that reply arrives 5 s or more after the claim's own timestamp
+(`RECONCILE_AFTER_MS - PAY_WAIT_MS`), the request does not pay. Nothing was
+sent and this request alone holds the claim, so it releases it (`lastError`
+`GATE_TIMEOUT`) and answers `UNAVAILABLE`: the link is `ACTIVE` again and takes
+a new invoice. Reconciliation starts asking the wallet about the claim after
+the reconcile delay (25 s), and there is still work to do before the payment
+request leaves the server (settings read, relay connect, the wallet's info
+lookup), so the cut-off keeps a full pay wait (20 s) ahead of that delay.
 
 ### Timeouts are not failures
 
@@ -69,7 +84,9 @@ The pay call gets a bounded wait (20 s). What happens next:
   quota, restricted, unauthorized, not implemented, rate limited): the wallet
   refused before sending anything. `NOT_SENT` is ours: no relay of the wallet
   could be reached, so it never got the request. Either way the claim is
-  released and the link is claimable again.
+  released and the link is claimable again. A claim the server itself refused
+  before dispatch (nothing was sent) is released the same way as a pre-flight
+  rejection.
 - **Anything else** (timeout, `PAYMENT_FAILED`, transport error, preimage
   mismatch, process restart): the row stays **PENDING**. LNbits shipped the
   opposite rule as a double-spend
@@ -185,8 +202,9 @@ goes unnoticed.
 **A card tried the same invoice.** If a card of the same wallet has an attempt
 at it that may have been paid, the proof settles that attempt. It is recorded on
 the link too, as above, because the link had sent the invoice and must not pay
-again. The exception is a claim released on a pre-flight rejection (`notSent` on
-the ledger row): that one sent nothing, so only the card is settled.
+again. The exception is a claim released on a pre-flight rejection or by the
+server itself before dispatch (`notSent` on the ledger row): that one sent
+nothing, so only the card is settled.
 
 The two double-claim cases above raise `withdraw_link.paid_after_reclaim`: an
 `ERROR` activity entry (with `linkId`, `paymentHash`, `amountSats`,
