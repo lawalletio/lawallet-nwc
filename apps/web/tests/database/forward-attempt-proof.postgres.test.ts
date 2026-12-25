@@ -159,10 +159,11 @@ interface Forward {
   update(attemptNo: number, data: Record<string, unknown>): Promise<unknown>
 }
 interface WalletForward extends Forward {
+  walletId: string
   /** One pass over a new receipt for the same destination. */
   another(): Promise<{ completed: number; failed: number }>
   changeDestination(): Promise<unknown>
-  leg(): Promise<{ status: string }>
+  leg(): Promise<{ id: string; status: string }>
 }
 
 describe.skipIf(!runDatabaseTests)(
@@ -380,6 +381,7 @@ describe.skipIf(!runDatabaseTests)(
       await receive(receiptId)
       const where = { leg: { receiptId } }
       return {
+        walletId,
         pass: () => pass(receiptId),
         async another() {
           const newId = `proof-receipt-${randomUUID()}`
@@ -976,6 +978,50 @@ describe.skipIf(!runDatabaseTests)(
           data: { errorCode: 'QUOTA_EXCEEDED' }
         })
       }
+    })
+
+    it('completes only what a payment covered when it settles late', async () => {
+      const forward = await walletForward()
+      answers = [rejected('PAYMENT_FAILED'), rejected('PAYMENT_FAILED')]
+      walletSays(failed())
+      await forward.pass()
+      const { id: anchorId } = await forward.leg()
+      await prisma.remoteWalletForwardAttempt.updateMany({
+        where: { legId: anchorId },
+        data: { expiresAt: past() }
+      })
+      await forward.another()
+      const batch = { where: { batchAnchorId: anchorId } }
+      expect(await prisma.remoteWalletForwardLeg.count(batch)).toBe(2)
+
+      // As left by a version that kept no proof.
+      await forward.update(1, { status: 'EXPIRED', unpaidProof: null })
+      const [{ paymentHash }] = await forward.attempts()
+      bridge.listenerNwcRequest.mockImplementation(async (_config, request) =>
+        request.params.payment_hash === paymentHash
+          ? {
+              type: 'outgoing',
+              state: 'settled',
+              preimage: preimages.get(paymentHash)
+            }
+          : failed()()
+      )
+      expect(await forward.pass()).toMatchObject({ completed: 1 })
+      expect((await forward.leg()).status).toBe('SUCCEEDED')
+      expect(await prisma.remoteWalletForwardLeg.count(batch)).toBe(1)
+
+      // The rest is still owed, and goes out with the next payment.
+      expect(await forward.another()).toMatchObject({ completed: 1 })
+      expect(
+        await prisma.remoteWalletForwardLeg.count({
+          where: {
+            receipt: { walletId: forward.walletId },
+            status: 'SUCCEEDED',
+            residual: false
+          }
+        })
+      ).toBe(3)
+      expect(payments).toHaveLength(3)
     })
 
     it('has an invoice of its own: one already used by another wallet is refused', async () => {

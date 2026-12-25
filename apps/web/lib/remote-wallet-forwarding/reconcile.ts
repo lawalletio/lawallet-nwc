@@ -1114,22 +1114,6 @@ async function completeIfSettled(
     orderBy: { resolvedAt: 'asc' }
   })
   if (!settled) return false
-  // The batch may have grown since that attempt was created. Legs it cannot
-  // have paid for go back to waiting for a batch of their own.
-  await prisma.remoteWalletForwardLeg.updateMany({
-    where: {
-      batchAnchorId: anchorId,
-      status: { notIn: FINISHED },
-      createdAt: { gt: settled.createdAt }
-    },
-    data: {
-      batchAnchorId: null,
-      status: 'READY',
-      routingReserveMsats: BigInt(0),
-      lastError: null,
-      nextRetryAt: new Date()
-    }
-  })
   await completeBatch(receiptId, anchorId, settled)
   return true
 }
@@ -1358,6 +1342,7 @@ async function completeBatch(
   attempt: Pick<
     RemoteWalletForwardAttempt,
     | 'legId'
+    | 'createdAt'
     | 'amountMsats'
     | 'preimage'
     | 'paymentHash'
@@ -1365,6 +1350,22 @@ async function completeBatch(
     | 'routingReserveMsats'
   >
 ): Promise<void> {
+  // The batch may have grown since that attempt was created. Legs it cannot
+  // have paid for go back to waiting for a batch of their own.
+  await prisma.remoteWalletForwardLeg.updateMany({
+    where: {
+      batchAnchorId: anchorId,
+      status: { notIn: FINISHED },
+      createdAt: { gt: attempt.createdAt }
+    },
+    data: {
+      batchAnchorId: null,
+      status: 'READY',
+      routingReserveMsats: BigInt(0),
+      lastError: null,
+      nextRetryAt: new Date()
+    }
+  })
   const members = await prisma.remoteWalletForwardLeg.findMany({
     where: { batchAnchorId: anchorId, status: { not: 'SUPERSEDED' } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]
