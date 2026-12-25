@@ -65,7 +65,10 @@ compose() {
   # WHOLE file at parse time, so even `up -d postgres` fails without it.
   # This script only ever touches the postgres service, so a throwaway value
   # is correct here — it never reaches the web container.
+  # POSTGRES_PASSWORD is required the same way; this script's own password is
+  # the one the container is (or was) created with.
   JWT_SECRET="${JWT_SECRET:-worktree-db-postgres-only-placeholder-secret}" \
+    POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-$db_password}" \
     docker compose -f "$compose_file" "$@"
 }
 
@@ -99,7 +102,7 @@ Unable to connect to Postgres.
 Either:
   1. Install \`psql\` and make sure local Postgres is reachable at $db_host:$db_port
   2. Start the bundled container with:
-     JWT_SECRET="\$(openssl rand -hex 32)" docker compose up -d postgres
+     POSTGRES_PASSWORD=$db_password JWT_SECRET="\$(openssl rand -hex 32)" docker compose up -d postgres
 EOF
   exit 1
 }

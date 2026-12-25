@@ -10,6 +10,7 @@ import {
 } from '@/lib/validation/schemas'
 import { validateParams } from '@/lib/validation/middleware'
 import { withSelfCallDepth } from '@/lib/proxy/self-call'
+import { loadLud16Address } from './load-address'
 import {
   LUD16_MAX_SENDABLE_MSATS,
   LUD16_MIN_SENDABLE_MSATS,
@@ -17,6 +18,7 @@ import {
 } from '@/lib/lud16-limits'
 import {
   resolvePublicEndpoint,
+  publicUrlCacheHeaders,
   resolveApiUrl,
   resolveAddressDomain
 } from '@/lib/public-url'
@@ -82,9 +84,7 @@ const MAX_ALIAS_HOPS = 16
  * The alias pass-through is left uncached: the remote may embed per-request
  * state in its callback.
  */
-const PAY_REQUEST_CACHE_HEADERS = {
-  'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300'
-}
+const PAY_REQUEST_CACHE = 'public, s-maxage=60, stale-while-revalidate=300'
 
 async function followLocalAliases(
   redirect: string,
@@ -155,27 +155,10 @@ const handleGet = withErrorHandling(
         } as LUD06Response & { status: 'OK' })
       }
 
-      // Load the address along with its bound RemoteWallet (CUSTOM_NWC). The
-      // DEFAULT_NWC wallet is derived from the user's primary address below.
-      // Must stay in lockstep with the /cb route's query so metadata and
-      // callback can't disagree.
-      const lightningAddress = await prisma.lightningAddress.findUnique({
-        where: { username },
-        include: {
-          remoteWallet: {
-            select: { id: true, type: true, config: true, status: true }
-          },
-          user: {
-            select: {
-              id: true,
-              // pubkey drives the cached-Nostr-avatar embed in the payRequest
-              // metadata below.
-              pubkey: true,
-              allowVouchers: true
-            }
-          }
-        }
-      })
+      // The address with its bound RemoteWallet (CUSTOM_NWC) and its owner.
+      // The /cb route reads through the same loader, so metadata and callback
+      // can't disagree.
+      const lightningAddress = await loadLud16Address(username)
 
       if (!lightningAddress) {
         throw new NotFoundError('Lightning address not found')
@@ -378,7 +361,7 @@ const handleGet = withErrorHandling(
               : {}),
             ...settlementOptions(lightningAddress)
           } as LUD06Response,
-          { headers: PAY_REQUEST_CACHE_HEADERS }
+          { headers: await publicUrlCacheHeaders(PAY_REQUEST_CACHE) }
         )
       }
 
@@ -444,7 +427,7 @@ const handleGet = withErrorHandling(
             : {}),
           ...settlementOptions(lightningAddress)
         } as LUD06Response,
-        { headers: PAY_REQUEST_CACHE_HEADERS }
+        { headers: await publicUrlCacheHeaders(PAY_REQUEST_CACHE) }
       )
     }
   ),

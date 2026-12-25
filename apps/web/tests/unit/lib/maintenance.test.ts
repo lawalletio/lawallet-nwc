@@ -11,18 +11,30 @@ vi.mock('@/lib/admin-auth', () => ({
   validateNip98Auth: vi.fn()
 }))
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
+vi.mock('@/lib/jwt', () => ({
+  validateJwtFromRequest: vi.fn()
+}))
+
+// Account resolution (lib/auth/account) is one raw lookup: the linked
+// identity first, `User.pubkey` as the fallback. It is answered from these two
+// stubs, and the tests mock only the User fallback.
+vi.mock('@/lib/prisma', async () => {
+  const { accountLookupFrom } = await import('@/tests/helpers/account-lookup')
+  const prisma = {
     user: {
       findUnique: vi.fn()
     },
-    // Account resolution (lib/auth/account) checks NostrIdentity first and
-    // falls back to User.pubkey — the tests mock only the User fallback.
     nostrIdentity: {
+      findUnique: vi.fn()
+    },
+    revokedDeviceToken: {
       findUnique: vi.fn()
     }
   }
-}))
+  return {
+    prisma: { ...prisma, $queryRaw: vi.fn(accountLookupFrom(prisma)) }
+  }
+})
 
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
@@ -31,6 +43,7 @@ vi.mock('@/lib/settings', () => ({
 import { checkMaintenance } from '@/lib/middleware/maintenance'
 import { getConfig } from '@/lib/config'
 import { validateNip98Auth } from '@/lib/admin-auth'
+import { validateJwtFromRequest } from '@/lib/jwt'
 import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
 
@@ -132,5 +145,79 @@ describe('checkMaintenance', () => {
     vi.mocked(prisma.user.findUnique).mockResolvedValue(null)
 
     await expect(checkMaintenance(mockRequest())).resolves.toBeUndefined()
+  })
+
+  describe('admin bypass with a Bearer JWT', () => {
+    const pubkey = 'e'.repeat(64)
+
+    function bearer(claims: Record<string, unknown>, dbRole: Role) {
+      vi.mocked(getConfig).mockReturnValue({
+        maintenance: { enabled: true },
+        jwt: { enabled: true, secret: 'a'.repeat(32) }
+      } as any)
+      vi.mocked(getSettings).mockResolvedValue({
+        root: 'rootpubkey',
+        endpoint: 'https://app.example.com'
+      } as any)
+      vi.mocked(validateNip98Auth).mockRejectedValue(new Error('no auth'))
+      vi.mocked(validateJwtFromRequest).mockResolvedValue({
+        payload: { pubkey, role: Role.ADMIN, ...claims }
+      } as any)
+      vi.mocked(prisma.nostrIdentity.findUnique).mockResolvedValue(null)
+      vi.mocked(prisma.user.findUnique).mockResolvedValue({
+        id: 'user-1',
+        pubkey,
+        role: dbRole
+      } as any)
+      vi.mocked(prisma.revokedDeviceToken.findUnique).mockResolvedValue(null)
+      return new Request('http://localhost:3000/api/test', {
+        headers: { authorization: 'Bearer some-jwt' }
+      })
+    }
+
+    const deviceClaims = {
+      kind: 'device',
+      apiUrl: 'https://app.example.com',
+      jti: 'jti-1',
+      issuer: pubkey,
+      scopes: ['cards:read']
+    }
+
+    it('lets an admin session through', async () => {
+      await expect(
+        checkMaintenance(bearer({}, Role.ADMIN))
+      ).resolves.toBeUndefined()
+    })
+
+    it('blocks a session whose admin was demoted since it was signed', async () => {
+      await expect(checkMaintenance(bearer({}, Role.USER))).rejects.toThrow(
+        ServiceUnavailableError
+      )
+    })
+
+    it('lets an admin device token through while it is valid', async () => {
+      await expect(
+        checkMaintenance(bearer(deviceClaims, Role.ADMIN))
+      ).resolves.toBeUndefined()
+    })
+
+    it('blocks a revoked admin device token', async () => {
+      const request = bearer(deviceClaims, Role.ADMIN)
+      vi.mocked(prisma.revokedDeviceToken.findUnique).mockResolvedValue({
+        jti: 'jti-1'
+      } as any)
+
+      await expect(checkMaintenance(request)).rejects.toThrow(
+        ServiceUnavailableError
+      )
+    })
+
+    it('blocks an admin device token minted without a jti', async () => {
+      await expect(
+        checkMaintenance(
+          bearer({ ...deviceClaims, jti: undefined }, Role.ADMIN)
+        )
+      ).rejects.toThrow(ServiceUnavailableError)
+    })
   })
 })

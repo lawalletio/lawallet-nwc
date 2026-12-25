@@ -5,7 +5,7 @@ backend running locally, the commands you'll use day-to-day, and the workflow
 we follow for pull requests.
 
 > **Status:** Pre-alpha (OpenSats grant, Dec 2025–September 2026). Expect breaking
-> changes — coordinate larger changes via an issue before opening a PR.
+> changes. Coordinate larger changes in a draft PR, opened early.
 
 ---
 
@@ -110,7 +110,7 @@ cp apps/web/.env.example apps/web/.env
 # 5. Start a local Postgres (skip if you already have one)
 #    The compose file has no default JWT_SECRET (fail-closed on purpose);
 #    a throwaway value is enough for the postgres-only flow.
-JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
+POSTGRES_PASSWORD=lawallet_password JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
 
 # 6. Apply migrations and seed mock data
 cd apps/web
@@ -160,8 +160,9 @@ bash ./scripts/test-install-cli-docker.sh
 ```
 
 That runner executes the same root `install.sh` bootstrap, clones the repo into
-a fresh directory, starts the bundled `web + docs + openapi + postgres` Docker
-Compose stack, and verifies each health endpoint before exiting.
+a fresh directory, starts the published web image with Postgres, and verifies the
+health endpoint before exiting. It needs the images of the version in
+`apps/cli/package.json` on Docker Hub.
 
 ---
 
@@ -250,7 +251,7 @@ Instead:
 # Start the shared local Postgres once. The compose file has no default
 # JWT_SECRET (fail-closed on purpose) and resolves interpolation for the
 # whole file, so pass a throwaway value even for the postgres-only flow.
-JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
+POSTGRES_PASSWORD=lawallet_password JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres
 
 # In each worktree, create or reuse a unique database and export DATABASE_URL
 eval "$(./scripts/worktree-db.sh env)"
@@ -315,7 +316,7 @@ pnpm --filter @lawallet-nwc/web test
 pnpm --filter @lawallet-nwc/web test:watch
 pnpm --filter @lawallet-nwc/web test:ui          # Vitest UI
 pnpm --filter @lawallet-nwc/web test:coverage
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts   # single file
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts   # single file
 ```
 
 ### Build caching (Turborepo)
@@ -360,11 +361,11 @@ pnpm --filter @lawallet-nwc/web test
 # Watch mode
 pnpm --filter @lawallet-nwc/web test:watch
 
-# Single file
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts
+# Single file (`pnpm ... test -- <file>` runs the whole suite)
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
 
 # Filter by test name
-pnpm --filter @lawallet-nwc/web test -- -t "validates NIP-98"
+pnpm --filter @lawallet-nwc/web exec vitest run -t "encodes userId in the payload"
 
 # With coverage report (writes to apps/web/coverage/)
 pnpm --filter @lawallet-nwc/web test:coverage
@@ -431,10 +432,11 @@ Next.js App Router params.
 
 ## Pull Request Process
 
-1. **Find or open an issue.** For non-trivial work, agree on the approach in
-   the issue before opening a PR.
+1. **No issue needed.** Work is not planned or tracked in GitHub issues, so
+   don't open or pick one first. The pull request is where a change is
+   discussed.
 2. **Branch from `main`.** Use a short, descriptive name with a type prefix:
-   `feat/<slug>`, `fix/<slug>`, `docs/<slug>`, `chore/<slug>`, `test/<slug>`.
+   `feat/<slug>`, `fix/<slug>`, `chore/<slug>`, `docs/<slug>`.
 3. **Make focused commits.** Conventional Commit prefixes are used in the
    project history (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`,
    `test:`). Match that style — `git log --oneline` is a good reference.
@@ -445,14 +447,17 @@ Next.js App Router params.
    pnpm test
    pnpm build
    ```
-5. **Open the PR against `main`.** In the description:
-   - Link the issue with `Closes #<number>` (or `Refs #<number>` if it's a
-     partial change).
+5. **Open a draft PR against `main` early** — for non-trivial work, before
+   most of the code exists, so the approach can be agreed there. Mark it ready
+   when it is. Never push to `main` directly. In the description:
    - Summarize what changed and why.
    - Note anything reviewers should look at carefully (auth, schema, public APIs).
 6. **CI must be green.** The [CI workflow](./.github/workflows/ci.yml) runs
    `lint`, `typecheck`, `test` (with coverage), and `build`. The `test` and
-   `build` jobs gate the PR.
+   `build` jobs gate the PR. "Skipped" on Test, Test (Postgres), Build,
+   Playwright and Benchmarks is expected only when `Changes / Classify`
+   printed `code=false`, which happens for a pull request into `main` that
+   changes nothing but documentation.
 7. **Request review.** Address feedback in additional commits — we squash on
    merge, so don't worry about a tidy commit history.
 
@@ -536,7 +541,9 @@ sure `apps/web/.env` has at least `DATABASE_URL` and `JWT_SECRET`.
 - **Testing strategy** — [docs/TESTING.md](./docs/TESTING.md)
 - **JWT / NIP-98 details** — [docs/JWT_USAGE.md](./docs/JWT_USAGE.md)
 - **Roadmap & open work** — [docs/ROADMAP.md](./docs/ROADMAP.md)
-- **Issues & discussions** — [github.com/lawalletio/lawallet-nwc/issues](https://github.com/lawalletio/lawallet-nwc/issues)
+- **Bugs** — [open a GitHub issue](https://github.com/lawalletio/lawallet-nwc/issues)
+- **Security problems** — privately to `security@lawallet.io` ([SECURITY.md](./SECURITY.md)), never an issue or a public pull request
+- **Questions & proposals for a change** — open a draft pull request; development work is tracked in pull requests, not issues
 
 By contributing you agree your contributions are licensed under the MIT
 license referenced in [`README.md`](./README.md).

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Check,
@@ -26,7 +26,11 @@ import {
   type LoginStep
 } from '@/components/admin/login-modal'
 import { useAuth } from '@/components/admin/auth-context'
+import { useSettings } from '@/lib/client/hooks/use-settings'
+import { Role } from '@/lib/auth/permissions'
 import { cn } from '@/lib/utils'
+import { useUsernameAvailability } from '@/lib/client/hooks/use-username-availability'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 interface ClaimDialogProps {
   open: boolean
@@ -36,73 +40,38 @@ interface ClaimDialogProps {
 
 export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
   const router = useRouter()
-  const { status } = useAuth()
+  const { status, role } = useAuth()
+  const { data: settings } = useSettings()
+  const closed =
+    settings?.registration_user_enabled === 'false' && role !== Role.ADMIN
 
   const [step, setStep] = useState<'username' | 'connect'>('username')
   const [username, setUsername] = useState('')
   const [usernameError, setUsernameError] = useState<string | null>(null)
-  const [checking, setChecking] = useState(false)
-  const [available, setAvailable] = useState<boolean | null>(null)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { available, checking } = useUsernameAvailability(
+    /^[a-z0-9]+$/.test(username) ? username : ''
+  )
   // Login wizard state for the connect step (same methods as the Login modal).
   const [loginStep, setLoginStep] = useState<LoginStep>('choose')
   const [bunkerBusy, setBunkerBusy] = useState(false)
   const [emailSent, setEmailSent] = useState(false)
+  const resetLater = useTimeout()
 
   const displayDomain = domain || 'domain.com'
-
-  // Debounced availability check
-  const checkAvailability = useCallback((name: string) => {
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-
-    if (!name || name.length < 1 || !/^[a-z0-9]+$/.test(name)) {
-      setAvailable(null)
-      setChecking(false)
-      return
-    }
-
-    setChecking(true)
-    setAvailable(null)
-
-    debounceRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `/api/lightning-addresses/check?username=${encodeURIComponent(name)}`
-        )
-        if (res.ok) {
-          const data = await res.json()
-          setAvailable(data.available)
-          if (!data.available) {
-            setUsernameError('This username is already taken')
-          }
-        }
-      } catch {
-        // Network error — don't block the user
-      } finally {
-        setChecking(false)
-      }
-    }, 400)
-  }, [])
-
-  // Cleanup debounce on unmount
-  useEffect(() => {
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current)
-    }
-  }, [])
+  const shownError =
+    usernameError ??
+    (available === false ? 'This username is already taken' : null)
 
   // Reset state when dialog closes
   function handleOpenChange(nextOpen: boolean) {
     onOpenChange(nextOpen)
     if (!nextOpen) {
-      setTimeout(() => {
+      resetLater(() => {
         setStep('username')
         setLoginStep('choose')
         setEmailSent(false)
         setUsername('')
         setUsernameError(null)
-        setAvailable(null)
-        setChecking(false)
       }, 200)
     }
   }
@@ -114,8 +83,6 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
       .slice(0, 16)
     setUsername(sanitized)
     setUsernameError(null)
-    setAvailable(null)
-    checkAvailability(sanitized)
   }
 
   // Validate username and proceed
@@ -180,8 +147,20 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
             )}
           </span>
 
+          {step === 'username' && closed && (
+            <DialogHeader className="mt-5">
+              <DialogTitle className="text-2xl font-extrabold leading-tight tracking-tight">
+                New addresses are closed
+              </DialogTitle>
+              <DialogDescription>
+                Only an admin can create Lightning addresses here. Ask one to
+                create yours.
+              </DialogDescription>
+            </DialogHeader>
+          )}
+
           {/* Step 1: Username */}
-          {step === 'username' && (
+          {step === 'username' && !closed && (
             <>
               <DialogHeader className="mt-5">
                 <DialogTitle className="text-2xl font-extrabold leading-tight tracking-tight">
@@ -198,7 +177,7 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
                   <Input
                     placeholder="ana"
                     aria-label="Username"
-                    aria-invalid={usernameError ? true : undefined}
+                    aria-invalid={shownError ? true : undefined}
                     value={username}
                     onChange={e => handleUsernameChange(e.target.value)}
                     className="text-lg"
@@ -232,13 +211,13 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
                       ) : null)}
                   </InputGroupText>
                 </InputGroup>
-                {usernameError && (
+                {shownError && (
                   <p
                     role="alert"
                     className="flex animate-field-in items-center gap-1.5 px-1 text-sm text-danger"
                   >
                     <CircleAlert className="size-4 shrink-0" />
-                    {usernameError}
+                    {shownError}
                   </p>
                 )}
               </div>

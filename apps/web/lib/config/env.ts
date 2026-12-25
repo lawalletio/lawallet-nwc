@@ -61,7 +61,7 @@ const envSchema = z.object({
       .min(32, 'KEY_VAULT_SECRET must be at least 32 characters long')
       .optional()
       .describe(
-        'Master secret encrypting server-custodied Nostr keys (email/passkey accounts). Optional: falls back to a key derived from JWT_SECRET — set it before ever rotating JWT_SECRET. Losing it makes those keys unrecoverable.'
+        'Master secret encrypting server-custodied Nostr keys (email-login accounts). Optional: unset, keys are sealed with a key derived from JWT_SECRET. Once it is set, each of those keys is re-sealed under it the next time the key is opened, and the server logs at boot how many remain: keep JWT_SECRET unchanged until it reports none left. Set the same value on every instance. Once a key is re-sealed, removing or changing it makes that key unreadable, including after a rollback.'
       )
   ),
 
@@ -150,13 +150,28 @@ const envSchema = z.object({
     .pipe(z.boolean())
     .describe('Enable maintenance mode (returns 503 for all requests)'),
 
+  PUBLIC_URL: z.preprocess(
+    emptyEnvToUndefined,
+    z
+      .string()
+      .regex(
+        /^https?:\/\//i,
+        'PUBLIC_URL must start with http:// or https:// (e.g. https://wallet.example.com)'
+      )
+      .url('PUBLIC_URL must be a valid URL')
+      .optional()
+      .describe(
+        'Public URL of this instance (e.g. https://wallet.example.com). Stands in for the `endpoint` setting until an admin sets it. In production, NIP-98 sign-in and emailed links are refused when neither is set and there is no `domain` setting.'
+      )
+  ),
+
   NIP98_ALLOW_LAN_ORIGINS: z
     .string()
     .default('false')
     .transform(val => val === 'true')
     .pipe(z.boolean())
     .describe(
-      'Also accept NIP-98 tokens signed for a LAN address (umbrel.local, 192.168.x.x) when an endpoint is configured. For home-node packages (Umbrel).'
+      'Also accept NIP-98 tokens signed for a LAN address (umbrel.local, 192.168.x.x), next to the configured public URL or, when none is configured, instead of it. For home-node packages (Umbrel, Start9).'
     ),
 
   // Rate Limiting

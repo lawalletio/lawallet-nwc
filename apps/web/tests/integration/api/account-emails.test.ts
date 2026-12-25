@@ -54,8 +54,10 @@ import { DELETE as deleteRoute } from '@/app/api/account/emails/[email]/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { sendEmail } from '@/lib/email/send'
+import { publicUrlNotConfigured } from '@/lib/public-url-utils'
 import { verifyMergeTicket } from '@/lib/account/proof'
 import { decryptNsec, encryptNsec } from '@/lib/auth/key-vault'
+import { getConfig } from '@/lib/config'
 import { getPublicKeyFromPrivate } from '@/lib/nostr'
 
 const db = prismaMock as any
@@ -82,6 +84,16 @@ beforeEach(() => {
   db.emailLoginToken.deleteMany.mockResolvedValue({ count: 0 })
 })
 
+/** Seals a key the way a server without KEY_VAULT_SECRET does. */
+function sealUnderJwtSecret(secret: string, userId: string) {
+  const config = getConfig()
+  vi.mocked(getConfig).mockReturnValueOnce({
+    ...config,
+    keyVault: { secret: undefined, enabled: false }
+  })
+  return encryptNsec(secret, userId)
+}
+
 describe('POST /api/account/emails', () => {
   it('emails a link bound to the caller, storing only the token hash', async () => {
     db.emailIdentity.findUnique.mockResolvedValue(null)
@@ -102,6 +114,27 @@ describe('POST /api/account/emails', () => {
       email: 'new@example.com',
       linkUserId: 'acct'
     })
+  })
+
+  it('builds the link from a configured address only, and mails nothing without one', async () => {
+    const { resolvePublicEndpoint } = await import('@/lib/public-url')
+    db.emailIdentity.findUnique.mockResolvedValue(null)
+
+    await linkRoute(post('/api/account/emails', { email: 'new@example.com' }))
+    expect(resolvePublicEndpoint).toHaveBeenCalledWith(expect.anything(), {
+      configuredOnly: true
+    })
+
+    // Production with no address configured: the resolver refuses.
+    vi.mocked(sendEmail).mockClear()
+    vi.mocked(resolvePublicEndpoint).mockRejectedValueOnce(
+      publicUrlNotConfigured()
+    )
+    const res = await linkRoute(
+      post('/api/account/emails', { email: 'new@example.com' })
+    )
+    expect(res.status).toBe(503)
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 
   it('409s for an email already on the account', async () => {
@@ -251,6 +284,22 @@ describe('DELETE /api/account/emails/:email', () => {
     expect(db.nostrIdentity.deleteMany).toHaveBeenCalledWith({
       where: { pubkey: hostedPk, userId: 'acct', isPrimary: false }
     })
+  })
+
+  it('re-seals a hosted key that stays and that JWT_SECRET sealed', async () => {
+    const ciphertext = sealUnderJwtSecret(secret, 'acct')
+    db.user.findUnique.mockResolvedValue({
+      pubkey: hostedPk,
+      emailIdentities: [
+        { email: 'one@example.com' },
+        { email: 'two@example.com' }
+      ],
+      managedNostrKey: { ciphertext, exportedAt: null }
+    })
+    expect((await del('one@example.com')).status).toBe(200)
+    expect(db.managedNostrKey.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: 'acct', ciphertext } })
+    )
   })
 
   it('404s for an email that is not on the account', async () => {

@@ -72,10 +72,21 @@ jobs:
       #
       # --build-arg SENTRY_RELEASE bakes the commit into the image so every
       # event carries a release — the input Sentry needs for release health.
+      #
+      # With SENTRY_AUTH_TOKEN the image build uploads the bundle's source map
+      # to Sentry under that release (a BuildKit secret, never stored in a
+      # layer) and ships the image without the map. Without the secret the
+      # image is built exactly as before.
       - name: fly deploy
-        run: flyctl deploy --config apps/listener/fly.toml --app lawallet-listener --ha=false --build-arg SENTRY_RELEASE=${{ github.sha }}
+        run: |
+          sentry_args=()
+          if [ -n "$SENTRY_AUTH_TOKEN" ]; then
+            sentry_args=(--build-secret "SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN")
+          fi
+          flyctl deploy --config apps/listener/fly.toml --app lawallet-listener --ha=false --build-arg SENTRY_RELEASE=${{ github.sha }} "${sentry_args[@]}"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
       # Records the deploy against the release in Sentry (Releases ▸ Deploys).
       # Skipped entirely when the SENTRY_AUTH_TOKEN secret is not configured —
@@ -87,10 +98,12 @@ jobs:
           SENTRY_ORG: la-crypta
           SENTRY_PROJECT: lawallet-listener
         run: |
-          npx --yes @sentry/cli releases new "$GITHUB_SHA"
-          npx --yes @sentry/cli releases set-commits "$GITHUB_SHA" --auto --ignore-missing
-          npx --yes @sentry/cli releases finalize "$GITHUB_SHA"
-          npx --yes @sentry/cli releases deploys "$GITHUB_SHA" new --env production
+          # Pinned: this step holds the token.
+          sentry_cli() { npx --yes @sentry/cli@4.9.0 "$@"; }
+          sentry_cli releases new "$GITHUB_SHA"
+          sentry_cli releases set-commits "$GITHUB_SHA" --auto --ignore-missing
+          sentry_cli releases finalize "$GITHUB_SHA"
+          sentry_cli releases deploys "$GITHUB_SHA" new --env production
 
       - name: Verify the deployed listener answers
         run: |

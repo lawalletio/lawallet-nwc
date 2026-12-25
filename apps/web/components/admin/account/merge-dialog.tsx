@@ -31,6 +31,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { useAccount } from '@/lib/client/hooks/use-account'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
+import type { RemoteSigner } from '@/lib/client/nostr-signer'
 import { publishProfile, type ProfileFields } from '@/lib/client/nostr-publish'
 import {
   commitMerge,
@@ -190,9 +191,11 @@ export function MergeDialog({
 
   // Current kind-0 of the chosen main identity — the base the profile patch
   // merges over, and the cache entry to seed after a successful publish.
-  const { profile: mainProfile, updateProfile } = useNostrProfile(
-    mainPubkey || null
-  )
+  const {
+    profile: mainProfile,
+    retryLookup,
+    updateProfile
+  } = useNostrProfile(mainPubkey || null)
 
   const conflicts = preview ? computeConflicts(preview) : null
 
@@ -220,7 +223,10 @@ export function MergeDialog({
     await refetch()
   }
 
-  async function handleProofResult(res: AccountLinkVerifyResponse) {
+  async function handleProofResult(
+    res: AccountLinkVerifyResponse,
+    proceed?: () => void
+  ) {
     if (res.linked) {
       toast.success('Key linked to your account')
       await refreshAccount()
@@ -233,6 +239,8 @@ export function MergeDialog({
     }
 
     const mergePreview = await fetchMergePreview(jwt, res.mergeTicket)
+    // Closed meanwhile: the next opening starts from the first step.
+    proceed?.()
     setTicket(res.mergeTicket)
     setPreview(mergePreview)
     // Survivor-wins defaults for every decision the resolve step offers.
@@ -329,7 +337,11 @@ export function MergeDialog({
         )
         return
       }
-      const published = await publishProfile(signer, current, patch)
+      const published = await publishProfile(
+        signer,
+        { pubkey: mainPubkey, filledWith: current, retryLookup },
+        patch
+      )
       updateProfile(published)
     } catch (err) {
       toast.error(
@@ -420,10 +432,13 @@ export function MergeDialog({
                 <NostrConnectForm
                   submitLabel="Prove ownership"
                   loadingLabel="Proving…"
-                  handleSigner={async signer => {
+                  handleSigner={async (signer, _method, _secret, proceed) => {
                     if (!jwt) throw new Error('Not authenticated')
                     const res = await proveNostrKey(jwt, signer)
-                    await handleProofResult(res)
+                    await handleProofResult(res, proceed)
+                    // It was only needed for the proof; nothing keeps it.
+                    if ('close' in signer)
+                      await (signer as RemoteSigner).close()
                   }}
                 />
               </TabsContent>

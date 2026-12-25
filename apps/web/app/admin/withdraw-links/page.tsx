@@ -19,21 +19,29 @@ import {
 } from '@/components/ui/table'
 import {
   CursorPagination,
-  useLocalPagination
+  useCursorPagination
 } from '@/components/wallet/shared/cursor-pagination'
 import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
+import { EmptyStateHero } from '@/components/admin/empty-state'
 import {
-  useWithdrawLinks,
+  useWithdrawLinksPage,
   type WithdrawLinkData,
   type WithdrawLinkDetail
 } from '@/lib/client/hooks/use-withdraw-links'
+
+const PAGE_SIZE = 10
 
 /**
  * `/admin/withdraw-links` — the signed-in user's single-use withdraw links.
  * Per-user like Remote Wallets: every role sees only their own links.
  */
 export default function WithdrawLinksPage() {
-  const { data: links, loading, error, refetch } = useWithdrawLinks()
+  const pagination = useCursorPagination()
+  const { data, loading, error, refetch } = useWithdrawLinksPage({
+    limit: PAGE_SIZE,
+    cursor: pagination.cursor
+  })
+  const links = data?.items
   const [share, setShare] = useState<{
     id: string
     initial: WithdrawLinkDetail | null
@@ -62,15 +70,20 @@ export default function WithdrawLinksPage() {
           </div>
         </div>
 
-        {error ? (
-          <EndpointError
-            error={error}
-            label="Couldn’t load your links"
-            onRetry={refetch}
-          />
-        ) : loading && !links ? (
+        {/* Above whatever rows are still on screen, never instead of them. */}
+        <EndpointError
+          error={error}
+          label={
+            links?.length
+              ? 'Couldn’t load your links. These are the last ones that loaded.'
+              : 'Couldn’t load your links'
+          }
+          onRetry={refetch}
+        />
+        {loading && !links ? (
           <TableSkeleton rows={3} columns={5} />
-        ) : !links || links.length === 0 ? (
+        ) : error && !links?.length ? null : !links ||
+          (links.length === 0 && pagination.page === 1) ? (
           <EmptyState />
         ) : (
           <LinksTable
@@ -78,6 +91,18 @@ export default function WithdrawLinksPage() {
             onShowQr={id => setShare({ id, initial: null })}
           />
         )}
+
+        {/* Outside the states above so it stays mounted through them: the
+            focused button survives a page load, and Previous is still there
+            when a later page fails. */}
+        <CursorPagination
+          label="links"
+          page={pagination.page}
+          hasNext={!!data?.nextCursor}
+          loading={loading}
+          onPrevious={pagination.previous}
+          onNext={() => pagination.next(data?.nextCursor)}
+        />
       </div>
 
       <WithdrawLinkShareDialog
@@ -92,24 +117,13 @@ export default function WithdrawLinksPage() {
 
 function EmptyState() {
   return (
-    <div className="flex animate-fade flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
-      <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
-        <Gift className="size-6" aria-hidden />
-      </span>
-      <div className="flex flex-col gap-2">
-        <p className="text-2xl font-extrabold tracking-tight">
-          No withdraw links yet.
-        </p>
-        <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-          Gift sats, pay a bounty or hand out a printed voucher: create a link,
-          share its QR, and whoever opens it claims the sats once.
-        </p>
-      </div>
-    </div>
+    <EmptyStateHero
+      icon={<Gift className="size-6" aria-hidden />}
+      title="No withdraw links yet."
+      body="Gift sats, pay a bounty or hand out a printed voucher: create a link, share its QR, and whoever opens it claims the sats once."
+    />
   )
 }
-
-const PAGE_SIZE = 10
 
 function LinksTable({
   links,
@@ -118,7 +132,6 @@ function LinksTable({
   links: WithdrawLinkData[]
   onShowQr: (id: string) => void
 }) {
-  const pagination = useLocalPagination(links, PAGE_SIZE)
   const { data: wallets } = useRemoteWallets()
   const walletNames = useMemo(
     () => new Map((wallets ?? []).map(w => [w.id, w.name])),
@@ -141,7 +154,17 @@ function LinksTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {pagination.items.map(link => (
+          {links.length === 0 && (
+            <TableRow className="hover:bg-transparent">
+              <TableCell
+                colSpan={6}
+                className="py-16 text-center text-sm text-muted-foreground"
+              >
+                No more links.
+              </TableCell>
+            </TableRow>
+          )}
+          {links.map(link => (
             <TableRow key={link.id}>
               <TableCell className="sm:text-right">
                 <span className="whitespace-nowrap font-semibold">
@@ -176,6 +199,14 @@ function LinksTable({
                       {link.lastError.replaceAll('_', ' ').toLowerCase()}
                     </span>
                   )}
+                  {link.status === 'PENDING' && link.claimedAt && (
+                    <span className="max-w-64 text-xs whitespace-normal text-muted-foreground">
+                      Claimed {fromNow(link.claimedAt)}
+                      {link.lastError === 'WALLET_REPORTS_FAILED'
+                        ? '. Your wallet reports that the payment failed. Some wallets correct that later, so the link can’t be claimed again for at least a day after the claim, and until the recipient’s invoice expires. Its own expiry is not extended: it may come back expired, or closed.'
+                        : '. Your wallet has not confirmed the payment yet.'}
+                    </span>
+                  )}
                   {/* …and the expiry under the status. */}
                   {link.status !== 'REVOKED' && (
                     <span className="text-xs text-subtle sm:hidden">
@@ -205,14 +236,6 @@ function LinksTable({
           ))}
         </TableBody>
       </Table>
-      <CursorPagination
-        label="links"
-        page={pagination.page}
-        hasNext={pagination.hasNext}
-        loading={false}
-        onPrevious={pagination.previous}
-        onNext={pagination.next}
-      />
     </div>
   )
 }

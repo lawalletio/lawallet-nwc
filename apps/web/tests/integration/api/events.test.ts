@@ -34,6 +34,11 @@ vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn(async () => ({ endpoint: 'https://app.test.com' }))
 }))
 
+// Device tokens are checked against the revocation table.
+vi.mock('@/lib/auth/device-token', () => ({
+  isDeviceTokenRevoked: vi.fn(async () => false)
+}))
+
 vi.mock('@/lib/auth/account', () => ({
   resolveAccountByPubkey: vi.fn(async () => ({ id: 'acct-1' }))
 }))
@@ -55,6 +60,7 @@ vi.mock('@/lib/events/event-bus', async importOriginal => ({
 import { GET } from '@/app/api/events/route'
 import { verifyJwtToken } from '@/lib/jwt'
 import { validateNip98QueryToken } from '@/lib/nip98'
+import { publicUrlNotConfigured } from '@/lib/public-url-utils'
 import { resolveRole } from '@/lib/auth/resolve-role'
 import { getConfig } from '@/lib/config'
 
@@ -247,6 +253,8 @@ describe('GET /api/events — JWT trust rules', () => {
         role: 'ADMIN',
         kind: 'device',
         apiUrl: 'https://app.test.com',
+        jti: 'jti-1',
+        issuer: 'a'.repeat(64),
         scopes: ['cards:read']
       },
       header: {}
@@ -346,6 +354,19 @@ describe('GET /api/events with a NIP-98 query token', () => {
     expect(client.permissions).toEqual([])
 
     await res.body!.cancel()
+  })
+
+  it('answers 503 with the reason when the instance has no public address', async () => {
+    vi.mocked(validateNip98QueryToken).mockRejectedValue(
+      publicUrlNotConfigured()
+    )
+
+    const res = await GET(makeRequest(`/api/events?token=${nip98Token}`))
+
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('30')
+    expect((await res.json()).error).toContain('no public address configured')
+    expect(addClientMock).not.toHaveBeenCalled()
   })
 
   it('returns 401 when the event fails validation', async () => {

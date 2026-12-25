@@ -11,21 +11,19 @@ packages:
 #     @esbuild-*, @img-* and @unrs-* platform packages; the scripts only
 #     re-verify them (sharp's falls back to a node-gyp compile, which would
 #     fail in the toolchain-free node:24-trixie-slim build image).
-#   bufferutil / utf-8-validate / secp256k1  ship node-gyp-build prebuilds and
-#     resolve them at require() time; they are optional accelerators.
+#   bufferutil / utf-8-validate  ship node-gyp-build prebuilds and resolve
+#     them at require() time; they are optional accelerators.
 #   @prisma/engines  ships its query/schema engines in the npm tarball, and
 #     apps/web runs `prisma generate` as its own postinstall — workspace
 #     projects always run their scripts, so client generation is unaffected.
 #   msw  is used node-only (setupServer from msw/node); its script only stubs
 #     the browser service worker, which this repo does not use.
-#   @sentry/cli  downloads a platform binary for source-map upload; we
-#     never invoke it from this repo (Sentry is initialized at runtime).
 #   es5-ext / vue-demi / prisma  are no-op message scripts or version guards.
 #
 # Two keys because pnpm renamed the setting: 10.x reads
 # `ignoredBuiltDependencies`, 11.x reads `allowBuilds`. The repo pins pnpm
 # 11.26.0 via packageManager; both lists stay in sync so a 10.x checkout
-# neither silently enables all 12 nor hard-fails the install. Re-enabling one
+# neither silently enables them all nor hard-fails the install. Re-enabling one
 # is a supply-chain decision: flip it in BOTH lists, or the two versions
 # disagree.
 
@@ -33,13 +31,11 @@ packages:
 ignoredBuiltDependencies:
   - '@prisma/client'
   - '@prisma/engines'
-  - '@sentry/cli'
   - bufferutil
   - es5-ext
   - esbuild
   - msw
   - prisma
-  - secp256k1
   - sharp
   - unrs-resolver
   - utf-8-validate
@@ -49,13 +45,11 @@ ignoredBuiltDependencies:
 allowBuilds:
   '@prisma/client': false
   '@prisma/engines': false
-  '@sentry/cli': false
   bufferutil: false
   es5-ext: false
   esbuild: false
   msw: false
   prisma: false
-  secp256k1: false
   sharp: false
   unrs-resolver: false
   utf-8-validate: false
@@ -73,12 +67,11 @@ allowBuilds:
 # `pnpm audit` (and `pnpm audit --prod`, what CI gates on) is the checker —
 # re-run it after touching this block.
 overrides:
-  lodash: 4.18.1
-  picomatch: 4.0.7
-  yaml: 2.9.1
-  effect: 3.22.4
-  defu: 6.1.7
-  bn.js: 4.12.5
+  lodash@<4.18.1: 4.18.1
+  picomatch@<4.0.7: 4.0.7
+  yaml@<2.9.1: 2.9.1
+  effect@<3.22.4: 3.22.4
+  defu@<6.1.7: 6.1.7
   minimatch@<4: 3.1.5
   minimatch@>=9.0.0 <9.0.7: 9.0.9
   # GHSA-3jxr-9vmj-r5cp (high, 2026-07-20): DoS via exponential-time expansion.
@@ -120,22 +113,17 @@ overrides:
   # GHSA-mfr8-8qww-v76h / GHSA-vc7v-qv4w-wrv8 (moderate, 2026-11): 'use cache'
   # root-param leaks through 16.4.4. fumadocs only peer-requests 16.x, so the
   # range-scoped pin is what lifts any stale request onto the patched line.
-  next@>=16.0.0 <16.4.5: 16.4.6
+  next@>=16.0.0 <16.4.5: 16.5.3
   # GHSA-4x5r-pxfx-6jf8 (low): arbitrary file read via sourceMappingURL.
   # Reached through next > styled-jsx, which pins @babel/core loosely enough
   # that a patched 7.x satisfies it. Build-time only.
   '@babel/core@<7.29.6': 7.29.7
-  # GHSA-mrhx-c7xc-m3w5 (high, 2026-10): memory exhaustion validating oversized
-  # constrained collections; patched only on the 4.x line (>=4.6.6). Reached via
-  # apps/web > @nostrify/nostrify, which still asks for zod ^3. Every zod call
-  # it makes (two-arg record, passthrough, ZodIssueCode) exists in zod 4.
-  zod@<4.6.6: 4.6.7
-  esbuild: 0.28.2
+  esbuild@<0.28.2: 0.28.2
   # GHSA-587h-7wmj-h5pm (high, 2026-10): launch-editor (bundled in vite
   # >=8.3.0 <=8.3.2) existence check bypass on Windows. Patched in 8.3.3.
   # Reached via apps/docs > fumadocs-mdx and the vitest toolchain.
   vite@>=8.3.0 <8.3.3: 8.3.8
-  ws: 8.23.0
+  ws@<8.23.0: 8.23.0
   # GHSA-mc5p-3gj7-h877 (high, 2026-12): es-toolkit `compat` `template`
   # compiles attacker-controlled options into executable source; patched in
   # 1.53.1. Reached via apps/web > recharts, whose caret range accepts it.
@@ -193,12 +181,6 @@ overrides:
 # eslint-config-next > fast-glob (dev/lint-time) — this app never compiles
 # user-supplied brace patterns. Drop this ignore once braces publishes a fix.
 #
-# GHSA-848j-6mx2-7j84 (low): elliptic <=6.6.1 can emit faulty ECDSA signatures
-# that leak the signing key; no patched release exists. Reached only via
-# apps/web > bolt11 > secp256k1, and production code only *decodes* invoices
-# (lib/invoice-utils.ts) — bolt11 signing happens solely in test fixtures with
-# throwaway keys. Drop this ignore once elliptic ships a fix.
-#
 # GHSA-fc5q-39xc-vjpf (high, picomatch <=4.0.7 extglob ReDoS): WITHDRAWN by
 # GitHub as not a security issue (micromatch/picomatch#235), but npm's audit
 # feed still lists it with no patched version (4.0.7, already pinned above, is
@@ -206,7 +188,6 @@ overrides:
 auditConfig:
   ignoreGhsas:
     - GHSA-vfj7-8cjw-p6xm
-    - GHSA-848j-6mx2-7j84
     - GHSA-fc5q-39xc-vjpf
 
 minimumReleaseAgeExclude:
