@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 import {
   clearAll,
-  clearForKey,
   prune,
   readByPaymentHash,
   readRecent,
@@ -75,7 +74,6 @@ describe('activity cache wallet isolation', () => {
 
     await upsertMany('', [tx('orphan', 5)])
     await prune('', 0)
-    await clearForKey('')
 
     const store = (await openDb())
       .transaction(STORE_NWC_TX)
@@ -145,7 +143,6 @@ describe('activity cache without IndexedDB', () => {
   it('swallows write and cleanup failures', async () => {
     await expect(upsertMany(WALLET_A, [tx('a1', 1)])).resolves.toBeUndefined()
     await expect(prune(WALLET_A, 1)).resolves.toBeUndefined()
-    await expect(clearForKey(WALLET_A)).resolves.toBeUndefined()
     await expect(clearAll()).resolves.toBeUndefined()
   })
 })

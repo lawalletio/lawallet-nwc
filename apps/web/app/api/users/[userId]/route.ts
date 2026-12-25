@@ -6,7 +6,6 @@ import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { Permission } from '@/lib/auth/permissions'
 import { AuthorizationError, NotFoundError } from '@/types/server/errors'
 import { toWalletAddressDto } from '@/lib/wallet/wallet-address-dto'
-import { getPrimaryRemoteWalletForUser } from '@/lib/wallet/primary-wallet'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -85,8 +84,6 @@ export const GET = withErrorHandling(
       throw new AuthorizationError('Not authorized to view this user')
     }
 
-    const defaultWallet = await getPrimaryRemoteWalletForUser(user.id)
-
     const [transactionCount, paidInvoices] = await Promise.all([
       prisma.invoice.count({ where: { userId: user.id } }),
       prisma.invoice.aggregate({
@@ -104,9 +101,7 @@ export const GET = withErrorHandling(
       // Preferred Nostr relays (JSON-stringified string[]), surfaced as an
       // array so the profile badge can show the count for any viewer.
       relays: parseRelays(user.relays),
-      addresses: user.lightningAddresses.map(a =>
-        toWalletAddressDto(a, defaultWallet)
-      ),
+      addresses: user.lightningAddresses.map(a => toWalletAddressDto(a)),
       transactions: {
         total: transactionCount,
         paid: paidInvoices._count,

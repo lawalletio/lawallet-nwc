@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { GitBranch, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { CreateRemoteWalletDialog } from '@/components/admin/create-remote-wallet-dialog'

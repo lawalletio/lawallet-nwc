@@ -181,8 +181,3 @@ export const PROTOCOL_REFERENCE: Record<ProtocolInfoKey, ProtocolReference> = {
 }
 
 export type ProtocolState = boolean | null | undefined
-
-export function protocolStateLabel(state: ProtocolState): string {
-  if (state === null || state === undefined) return 'Not checked'
-  return state ? 'Supported' : 'Not supported'
-}

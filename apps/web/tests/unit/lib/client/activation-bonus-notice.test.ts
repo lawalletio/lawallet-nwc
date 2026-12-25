@@ -4,7 +4,7 @@ import {
   rememberActivationBonus,
   rememberGrantedActivationBonus,
   resetActivationBonusForTests,
-  takeActivationBonus
+  dismissActivationBonus
 } from '@/lib/client/activation-bonus-notice'
 import { blockStorage } from '@/tests/helpers/blocked-storage'
 
@@ -18,16 +18,15 @@ afterEach(() => {
 })
 
 describe('activation bonus notice', () => {
-  it('stores a granted amount and lets the home screen consume it once', () => {
+  it('stores a granted amount and drops it once dismissed', () => {
     expect(
       rememberGrantedActivationBonus({
         sats: { granted: true, amountSats: 2100 }
       })
     ).toBe(2100)
     expect(readActivationBonus()).toBe(2100)
-    expect(takeActivationBonus()).toBe(2100)
+    dismissActivationBonus()
     expect(readActivationBonus()).toBeNull()
-    expect(takeActivationBonus()).toBeNull()
   })
 
   it('stores nothing when the bonus is disabled or the payment did not land', () => {

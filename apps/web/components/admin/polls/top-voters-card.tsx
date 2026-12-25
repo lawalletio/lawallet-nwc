@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { Undo2, UserX, Users } from 'lucide-react'
 import { toast } from 'sonner'

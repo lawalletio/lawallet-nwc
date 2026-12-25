@@ -300,7 +300,6 @@ function WalletMethod({
   busy: boolean
   onClaim: (walletId: string | undefined) => void
 }) {
-  const t = useT().withdrawLink
   const { status } = useAuth()
   const [loginOpen, setLoginOpen] = useState(false)
   const [loginMounted, setLoginMounted] = useState(false)

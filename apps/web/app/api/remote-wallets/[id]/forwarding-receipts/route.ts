@@ -6,7 +6,6 @@ import { forwardReceiptToDto } from '@/lib/remote-wallet-forwarding/dto'
 import { loadViewableRemoteWallet } from '@/lib/remote-wallets/owned'
 import { validateParams, validateQuery } from '@/lib/validation/middleware'
 import { idParam } from '@/lib/validation/schemas'
-import { NotFoundError } from '@/types/server/errors'
 import { withErrorHandling } from '@/types/server/error-handler'
 
 export const GET = withErrorHandling(

@@ -9,11 +9,6 @@ export type LoginResponse = {
   lnurlwBase: string
 }
 
-export type CreateCardRequest = {
-  designId: string
-  cardUID: string
-}
-
 export type InitializeCardResponse = {
   k0: string
   k1: string

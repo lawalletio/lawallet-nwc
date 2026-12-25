@@ -88,13 +88,6 @@ export function dismissActivationBonus(): void {
   emitActivationBonus()
 }
 
-/** Read and clear. The home screen shows the note once per activation. */
-export function takeActivationBonus(): number | null {
-  const amount = readActivationBonus()
-  dismissActivationBonus()
-  return amount
-}
-
 /** @internal test-only — drops the in-memory amount between cases. */
 export function resetActivationBonusForTests(): void {
   memoryAmount = null

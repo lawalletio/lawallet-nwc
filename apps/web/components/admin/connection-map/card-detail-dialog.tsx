@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import Link from 'next/link'
 import { CreditCard, ExternalLink } from 'lucide-react'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'

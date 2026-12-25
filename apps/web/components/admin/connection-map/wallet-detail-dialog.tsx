@@ -105,7 +105,7 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
   const [receiving, setReceiving] = useState(false)
 
   const boundLas = addresses.filter(a => {
-    return routesThroughPrimaryWallet(a, wallet.id, addresses)
+    return routesThroughPrimaryWallet(a, wallet.id)
   })
   const boundCards = cards.filter(c => c.remoteWalletId === wallet.id)
 

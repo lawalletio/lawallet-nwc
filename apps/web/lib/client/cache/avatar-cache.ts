@@ -76,16 +76,6 @@ export function writeAvatar(
   }
 }
 
-export function clearAvatar(address: string): void {
-  if (!address) return
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.removeItem(storageKey(address))
-  } catch {
-    // ignore
-  }
-}
-
 /**
  * Drops every cached avatar. Part of session cleanup: the cache is a record of
  * which addresses this user looked up, so it must not outlive the session.

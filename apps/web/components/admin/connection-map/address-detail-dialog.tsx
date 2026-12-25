@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import Link from 'next/link'
 import { AtSign, ExternalLink, Star } from 'lucide-react'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -17,7 +16,6 @@ interface Props {
   address: WalletAddress
   domain: string
   wallets: RemoteWalletData[]
-  primaryWallet: RemoteWalletData | null
   /**
    * Optional — when provided, the "Bound wallet" line becomes a button
    * that swaps the LA body out for the wallet body inside the shared
@@ -47,7 +45,6 @@ export function AddressDetailBody({
   address,
   domain,
   wallets,
-  primaryWallet,
   onOpenWallet
 }: Props) {
   // An address always names its wallet explicitly.

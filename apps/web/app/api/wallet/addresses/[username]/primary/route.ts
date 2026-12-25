@@ -7,10 +7,7 @@ import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { validateParams } from '@/lib/validation/middleware'
 import { walletAddressUsernameParam } from '@/lib/validation/schemas'
 import { eventBus } from '@/lib/events/event-bus'
-import {
-  getPrimaryRemoteWalletIdForUser,
-  syncPrimaryRemoteWalletFlag
-} from '@/lib/wallet/primary-wallet'
+import { syncPrimaryRemoteWalletFlag } from '@/lib/wallet/primary-wallet'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0

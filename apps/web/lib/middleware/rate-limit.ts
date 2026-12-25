@@ -284,36 +284,8 @@ export async function checkRateLimit(
 }
 
 /**
- * Apply rate limit headers to a Response
- */
-export function applyRateLimitHeaders(
-  response: Response,
-  result: RateLimitResult
-): Response {
-  const headers = new Headers(response.headers)
-
-  headers.set('X-RateLimit-Limit', result.limit.toString())
-  headers.set('X-RateLimit-Remaining', result.remaining.toString())
-  headers.set('X-RateLimit-Reset', result.reset.toString())
-
-  if (!result.success) {
-    headers.set(
-      'Retry-After',
-      Math.max(1, result.reset - Math.floor(Date.now() / 1000)).toString()
-    )
-  }
-
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers
-  })
-}
-
-/**
  * Rate-limiting middleware for API routes. Logs at `warn` and throws when the
- * caller exceeds their bucket; otherwise returns the bucket metadata so the
- * handler can attach `X-RateLimit-*` headers via {@link applyRateLimitHeaders}.
+ * caller exceeds their bucket; otherwise returns the bucket metadata.
  *
  * @throws {TooManyRequestsError} When the bucket for this identifier is exhausted.
  *

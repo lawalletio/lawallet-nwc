@@ -1,9 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import {
-  readBalance,
-  writeBalance,
-  clearBalance
-} from '@/lib/client/cache/balance-cache'
+import { readBalance, writeBalance } from '@/lib/client/cache/balance-cache'
 
 const KEY = 'cafef00d12345678'
 
@@ -42,17 +38,8 @@ describe('balance-cache', () => {
     expect(readBalance(KEY)).toBeNull()
   })
 
-  it('clears a single key without touching others', () => {
-    writeBalance(KEY, 100)
-    writeBalance('beefcafe00000001', 200)
-    clearBalance(KEY)
-    expect(readBalance(KEY)).toBeNull()
-    expect(readBalance('beefcafe00000001')?.sats).toBe(200)
-  })
-
-  it('ignores empty key on read/write/clear', () => {
+  it('ignores empty key on read/write', () => {
     writeBalance('', 5)
     expect(readBalance('')).toBeNull()
-    expect(() => clearBalance('')).not.toThrow()
   })
 })

@@ -26,7 +26,6 @@ import {
   createAddressProtocolContext,
   resolveAddressProtocols
 } from '@/lib/wallet/address-protocols'
-import { derivePrimaryWallet } from '@/lib/wallet/primary-wallet'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -54,16 +53,13 @@ export const GET = withErrorHandling(async (request: Request) => {
     : null
 
   if (!user) throw new NotFoundError('User not found')
-  const defaultWallet = derivePrimaryWallet(
-    user.lightningAddresses.find(addr => addr.isPrimary)
-  )
 
   // Alias protocols come from the probe stored at save time, so listing many
   // addresses never reaches out to their targets.
   const protocolContext = createAddressProtocolContext()
   const dtos: WalletAddressDto[] = await Promise.all(
     user.lightningAddresses.map(async addr => ({
-      ...toWalletAddressDto(addr, defaultWallet),
+      ...toWalletAddressDto(addr),
       protocols: await resolveAddressProtocols(
         {
           mode: addr.mode,
