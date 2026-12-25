@@ -7,6 +7,7 @@ vi.mock('@/lib/client/hooks/use-settings', () => ({
 }))
 
 import { WalletLoadingScreen } from '@/components/wallet/wallet-loading-screen'
+import { blockStorage } from '@/tests/helpers/blocked-storage'
 
 const RECOVERY_KEY = 'lawallet-loading-recovery-at'
 
@@ -35,6 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   window.history.replaceState({}, '', '/')
 })
@@ -98,9 +100,7 @@ describe('WalletLoadingScreen', () => {
   })
 
   it('never reloads when storage is blocked, since no cooldown can be kept', () => {
-    vi.spyOn(window.sessionStorage, 'getItem').mockImplementation(() => {
-      throw new Error('SecurityError')
-    })
+    blockStorage('sessionStorage', ['getItem'])
 
     render(<WalletLoadingScreen />)
     stayStuckFor(9_000)

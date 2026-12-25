@@ -132,6 +132,21 @@ describe('WalletNwcProvider connection', () => {
     expect(result.current.nwcString).toBeNull()
   })
 
+  it('follows the account to another wallet and files its payments under that one', () => {
+    const { result, rerender } = renderHook(() => useWalletNwc(), { wrapper })
+    expect(result.current.nwcString).toBe(ROUTED)
+
+    mocks.me = { effectiveNwcString: PRIMARY, nwcString: PRIMARY }
+    rerender()
+    const tx = payment()
+    emit(tx)
+
+    expect(mocks.connectedTo.at(-1)).toBe(PRIMARY)
+    expect(result.current.nwcString).toBe(PRIMARY)
+    expect(hasSeenNotification(nwcCacheKey(PRIMARY), tx)).toBe(true)
+    expect(hasSeenNotification(nwcCacheKey(ROUTED), tx)).toBe(false)
+  })
+
   it('reconnects right away when the device comes back online', () => {
     const view = render(<WalletNwcProvider>{null}</WalletNwcProvider>)
 
