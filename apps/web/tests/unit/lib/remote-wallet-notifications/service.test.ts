@@ -91,9 +91,20 @@ beforeEach(() => {
   }) as never)
   vi.mocked(
     prismaMock.remoteWalletNotificationDelivery.findMany
-  ).mockImplementation((async () =>
+  ).mockImplementation((async (args: {
+    where: {
+      notificationId: { in: string[] }
+      eventKey: string
+      status: { in: string[] }
+    }
+  }) =>
     journal
-      .filter(entry => ['READY', 'REJECTED'].includes(entry.status))
+      .filter(
+        entry =>
+          args.where.notificationId.in.includes(entry.notificationId) &&
+          entry.eventKey === args.where.eventKey &&
+          args.where.status.in.includes(entry.status)
+      )
       .map(entry => ({ id: entry.id }))) as never)
 })
 
@@ -124,14 +135,16 @@ describe('enqueueRemoteWalletNotificationEvent', () => {
     expect(replay).toEqual(first)
   })
 
-  it('records a separate delivery for a different event on the same channel', async () => {
+  it('records a separate delivery for a different event on the same channel, and hands back only that one', async () => {
     channels('notification-1')
 
     await enqueueRemoteWalletNotificationEvent(event)
-    await enqueueRemoteWalletNotificationEvent({
+    const second = await enqueueRemoteWalletNotificationEvent({
       ...event,
       eventKey: 'listener:event:2'
     })
+
+    expect(second).toEqual(['delivery-2'])
 
     expect(journal.map(entry => entry.eventKey)).toEqual([
       'listener:event:1',
@@ -302,10 +315,9 @@ describe('enqueueForwardedReceiptNotifications', () => {
 })
 
 describe('retryRemoteWalletNotificationDelivery', () => {
+  /** The only delivery in the table; found only by a `where` it satisfies. */
   function stored(overrides: Record<string, unknown> = {}) {
-    vi.mocked(
-      prismaMock.remoteWalletNotificationDelivery.findFirst
-    ).mockResolvedValue({
+    const row: Record<string, unknown> = {
       id: 'delivery-1',
       walletId: 'wallet-1',
       status: 'REJECTED',
@@ -313,7 +325,13 @@ describe('retryRemoteWalletNotificationDelivery', () => {
       notification: { channel: 'WEBHOOK', enabled: true },
       attempts: [{ status: 'REJECTED' }],
       ...overrides
-    } as never)
+    }
+    vi.mocked(
+      prismaMock.remoteWalletNotificationDelivery.findFirst
+    ).mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      Object.entries(args.where).every(([key, value]) => row[key] === value)
+        ? row
+        : null) as never)
   }
   const retry = (userId = 'user-1') =>
     retryRemoteWalletNotificationDelivery('wallet-1', 'delivery-1', userId)
@@ -382,9 +400,7 @@ describe('retryRemoteWalletNotificationDelivery', () => {
   )
 
   it('answers 404 and changes nothing for a delivery that is not on this wallet', async () => {
-    vi.mocked(
-      prismaMock.remoteWalletNotificationDelivery.findFirst
-    ).mockResolvedValue(null)
+    stored({ walletId: 'wallet-2' })
 
     await expect(retry()).rejects.toMatchObject({ statusCode: 404 })
     expect(written()).toEqual([])

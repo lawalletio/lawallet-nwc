@@ -49,6 +49,8 @@ const NWC_SECRET = 'c0ffee'.repeat(10)
 type Row = Record<string, unknown> & { id: string; remoteWalletId: string }
 /** The RemoteWalletNotification table. */
 let notifications: Row[]
+/** The RemoteWalletNotificationDelivery table, newest first. */
+let journal: ReturnType<typeof delivery>[]
 
 function stored(overrides: Record<string, unknown> = {}): Row {
   const row: Row = {
@@ -116,6 +118,11 @@ function delivery(id: string, overrides: Record<string, unknown> = {}) {
     ],
     ...overrides
   }
+}
+
+/** Prisma's equality filter: every column named in `where` has that value. */
+function satisfies(row: Record<string, unknown>, where: Row | object = {}) {
+  return Object.entries(where).every(([key, value]) => row[key] === value)
 }
 
 function ownedBy(userId: string | null, status = 'ACTIVE') {
@@ -197,8 +204,9 @@ beforeEach(() => {
   ownedBy('user-1')
 
   const table = prismaMock.remoteWalletNotification
-  vi.mocked(table.findMany).mockImplementation((async () =>
-    notifications.filter(row => row.remoteWalletId === WALLET)) as never)
+  vi.mocked(table.findMany).mockImplementation((async (args: {
+    where: Record<string, unknown>
+  }) => notifications.filter(row => satisfies(row, args.where))) as never)
   vi.mocked(table.create).mockImplementation((async (args: {
     data: Record<string, unknown> & { remoteWalletId: string }
   }) =>
@@ -220,9 +228,21 @@ beforeEach(() => {
     hit.forEach(row => Object.assign(row, args.data))
     return { count: hit.length }
   }) as never)
+  journal = [delivery('delivery-1')]
   vi.mocked(
     prismaMock.remoteWalletNotificationDelivery.findMany
-  ).mockResolvedValue([delivery('delivery-1')] as never)
+  ).mockImplementation((async (args: {
+    where: Record<string, unknown>
+    take: number
+    skip?: number
+    cursor?: { id: string }
+  }) => {
+    const rows = journal.filter(row => satisfies(row, args.where))
+    const start = args.cursor
+      ? rows.findIndex(row => row.id === args.cursor!.id) + (args.skip ?? 0)
+      : 0
+    return rows.slice(start, start + args.take)
+  }) as never)
 })
 
 afterEach(() => {
@@ -280,6 +300,17 @@ describe('who may use the notification API', () => {
 })
 
 describe('GET /api/remote-wallets/[id]/notifications', () => {
+  it('lists the channels of this wallet only', async () => {
+    stored()
+    stored({ remoteWalletId: OTHER_WALLET, name: 'Other wallet hook' })
+
+    const body = await (await list()).json()
+
+    expect(body.notifications.map((row: { name: string }) => row.name)).toEqual(
+      ['Accounting']
+    )
+  })
+
   it('returns each channel with its recent deliveries, and only the documented columns', async () => {
     stored({
       pausedAt: NOW,
@@ -505,6 +536,19 @@ describe('PATCH /api/remote-wallets/[id]/notifications/[notificationId]', () => 
 })
 
 describe('GET /api/remote-wallets/[id]/notification-deliveries', () => {
+  it('lists the deliveries of this wallet only', async () => {
+    journal = [
+      delivery('delivery-2', { walletId: OTHER_WALLET }),
+      delivery('delivery-1')
+    ]
+
+    const body = await (await deliveries()).json()
+
+    expect(body.deliveries.map((item: { id: string }) => item.id)).toEqual([
+      'delivery-1'
+    ])
+  })
+
   it('returns the delivery journal with every attempt, and only the documented columns', async () => {
     const response = await deliveries()
 
@@ -540,13 +584,11 @@ describe('GET /api/remote-wallets/[id]/notification-deliveries', () => {
   })
 
   it('returns a full page and the cursor of its last row when there are more deliveries', async () => {
-    vi.mocked(
-      prismaMock.remoteWalletNotificationDelivery.findMany
-    ).mockResolvedValue([
+    journal = [
       delivery('delivery-3', { completedAt: NOW, status: 'SUCCEEDED' }),
       delivery('delivery-2'),
       delivery('delivery-1')
-    ] as never)
+    ]
 
     const body = await (await deliveries('?limit=2')).json()
 
@@ -559,6 +601,8 @@ describe('GET /api/remote-wallets/[id]/notification-deliveries', () => {
   })
 
   it('returns the last page without a cursor', async () => {
+    journal = [delivery('delivery-2'), delivery('delivery-1')]
+
     const body = await (await deliveries('?limit=2&cursor=delivery-2')).json()
 
     expect(body.deliveries.map((item: { id: string }) => item.id)).toEqual([
