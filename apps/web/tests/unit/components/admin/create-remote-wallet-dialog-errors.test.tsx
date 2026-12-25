@@ -125,6 +125,19 @@ describe('CreateRemoteWalletDialog — detection', () => {
     expect(screen.getByRole('button', { name: 'Add wallet' })).toBeDisabled()
   })
 
+  it('cannot be saved with what was learnt about the string typed before', async () => {
+    renderDialog()
+    await paste(NWC_URI)
+    expect(screen.getByRole('button', { name: 'Add wallet' })).toBeEnabled()
+
+    // Another wallet, not probed yet.
+    fireEvent.change(screen.getByLabelText('Connection string'), {
+      target: { value: 'nostr+walletconnect://fedcba9876543210?secret=ee' }
+    })
+
+    expect(screen.getByRole('button', { name: 'Add wallet' })).toBeDisabled()
+  })
+
   it('cannot be saved while the wallet is still being probed', async () => {
     probeNwcCapabilities.mockReturnValue(new Promise(() => {}))
     renderDialog()

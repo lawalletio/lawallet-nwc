@@ -153,7 +153,7 @@ describe('MasterCardToggle', () => {
     await user.click(makeMaster())
     await waitFor(() => expect(removeMaster()).toBeEnabled())
 
-    // Another row was promoted meanwhile: this card comes back demoted.
+    // The promotion arrives, and later another card takes the designation.
     rerender(
       <MasterCardToggle card={card({ kind: 'MASTER' })} onSetKind={onSetKind} />
     )
@@ -166,6 +166,30 @@ describe('MasterCardToggle', () => {
 
     expect(makeMaster()).not.toBeChecked()
   })
+
+  // The optimistic state is dropped only when `kind` changes, and here it never
+  // does: the card was SIMPLE before and still is.
+  it.fails(
+    'shows the card as not master when another one was promoted before the refresh',
+    async () => {
+      const onSetKind = vi.fn().mockResolvedValue(undefined)
+      const user = userEvent.setup()
+      const { rerender } = render(
+        <MasterCardToggle card={card()} onSetKind={onSetKind} />
+      )
+      await user.click(makeMaster())
+      await waitFor(() => expect(toast.success).toHaveBeenCalled())
+
+      rerender(
+        <MasterCardToggle
+          card={card({ kind: 'SIMPLE', masterCardId: OTHER_MASTER })}
+          onSetKind={onSetKind}
+        />
+      )
+
+      expect(screen.getByRole('switch')).not.toBeChecked()
+    }
+  )
 
   it.each([
     ['a blocked card', card({ blocked: true })],

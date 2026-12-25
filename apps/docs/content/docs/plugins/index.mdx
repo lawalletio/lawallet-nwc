@@ -1,98 +1,273 @@
 ---
 title: 'Plugins'
-description: 'Proposed plugin architecture for extending LaWallet with events, badges, and commerce.'
+description: 'Add API routes, admin pages, sidebar entries, lifecycle hooks and stored state to LaWallet NWC from one directory under apps/web/plugins.'
 ---
 
-> **PROPOSAL - NOT IMPLEMENTED**
->
-> This documentation describes a **proposed plugin architecture** for LaWallet. These features are **not yet implemented** and are **not included in the current roadmap**. This is a community suggestion that may be developed as a contribution in the future.
+A plugin is a directory under `apps/web/plugins/` plus one registration line
+per manifest. It is compiled into the web app: there is no runtime install and
+no separate package. The system has shipped since v0.11.0, with `badges` as the
+reference plugin.
 
----
+This page is the reference for the plugin system. The
+[Events](/docs/plugins/events), [Badges](/docs/plugins/badges) and
+[Commerce](/docs/plugins/commerce) pages are older feature proposals, kept for
+context. They describe features that are not built.
 
-## Overview
+## What a plugin can add
 
-LaWallet can be extended through a plugin system that adds functionality without modifying the core application. Plugins are modular, opt-in features that enhance the LaWallet ecosystem.
+| Extension point | Where it appears                            | Declared in  |
+| --------------- | ------------------------------------------- | ------------ |
+| API routes      | `/api/plugins/<id>/...`                     | `plugin.ts`  |
+| Admin page      | `/admin/plugins/<id>`                       | `client.tsx` |
+| Sidebar entries | Admin sidebar, `platform` or `system` group | `client.tsx` |
+| Lifecycle hooks | `invoice:paid`, `plugin:toggled`            | `plugin.ts`  |
+| Stored state    | `PluginRecord` rows (JSON)                  | `plugin.ts`  |
+| Setup on enable | `migrate()`                                 | `plugin.ts`  |
 
-## Proposed Plugin Architecture
+## Scaffold a plugin
 
-```
-LaWallet (core)
-├── Plugin: Events
-│   └── Create and manage community events with check-in
-│
-├── Plugin: Badges
-│   └── Issue and verify Nostr badges for reputation
-│
-└── Plugin: Commerce
-    └── Merchant directory with badge-based discounts
-```
+Run from the repository root:
 
-## Design Principles
-
-1. **Non-invasive**: Plugins should not require changes to core LaWallet code
-2. **Optional**: Users can enable/disable plugins as needed
-3. **Interoperable**: Plugins communicate via Nostr events and Lightning payments
-4. **Open**: Plugin specs are public, anyone can implement compatible services
-
-## Proposed Plugins
-
-| Plugin                 | Description                                                 | Status   | Document               |
-| ---------------------- | ----------------------------------------------------------- | -------- | ---------------------- |
-| [Events](./events)     | Community event management with check-in and badge issuance | Proposal | [Events](./events)     |
-| [Badges](./badges)     | Nostr badge system for reputation and rewards               | Proposal | [Badges](./badges)     |
-| [Commerce](./commerce) | Merchant directory with badge-based discounts               | Proposal | [Commerce](./commerce) |
-
-## How Plugins Would Work
-
-### Integration Points
-
-Plugins would integrate with LaWallet through:
-
-1. **Nostr Events**: Using NIPs for badges (NIP-58), events, and custom kinds
-2. **Lightning Payments**: Zaps for rewards, payments for services
-3. **UI Components**: Embeddable components for the LaWallet interface
-4. **API Endpoints**: REST/WebSocket endpoints for plugin functionality
-
-### Data Flow Example
-
-```
-User attends event
-    │
-    ▼
-Check-in via QR/NFC (Events Plugin)
-    │
-    ▼
-Badge issued to user's Nostr pubkey (Badges Plugin)
-    │
-    ▼
-User visits merchant, scans wallet QR
-    │
-    ▼
-Merchant reads badges, applies discount (Commerce Plugin)
-    │
-    ▼
-Payment via Lightning with discount applied
+```bash
+pnpm plugin:new my-plugin
 ```
 
-## Contributing
+The id must match `^[a-z][a-z0-9-]*$`. The command copies
+`apps/web/plugins/_template/` to `apps/web/plugins/my-plugin/`, fills in the
+id and names, and prints the two lines to add by hand:
 
-These plugins are proposed as community contributions. If you're interested in implementing any of these features:
+```ts
+// apps/web/plugins/index.ts
+import { myPluginPlugin } from './my-plugin/plugin'
+registerPlugin(myPluginPlugin)
 
-1. Review the individual plugin documentation
-2. Open a discussion on the LaWallet repository
-3. Submit a proposal with technical specifications
-4. Implement and submit a pull request
+// apps/web/plugins/client.ts (only if the plugin ships UI)
+import { myPluginPluginClient } from './my-plugin/client'
+registerPluginClient(myPluginPluginClient)
+```
 
----
+Those two lines are the only edits outside the plugin directory.
 
-## Status Legend
+## Layout
 
-| Icon           | Meaning         |
-| -------------- | --------------- |
-| Proposal       | Not implemented |
-| In Development | In Development  |
-| Implemented    | Implemented     |
+```
+apps/web/plugins/
+  _runtime/        the plugin system (core-owned, do not edit)
+  _template/       source of `pnpm plugin:new`
+  index.ts         server registration, one line per plugin
+  client.ts        client registration, one line per UI plugin
+  badges/          reference plugin
+    plugin.ts      server manifest
+    client.tsx     client manifest
+```
 
----
+## The two manifests
 
-_This documentation was created by [Claudio](https://github.com/claudiomolt) as a community contribution proposal._
+A plugin has a server manifest and a client manifest so that server-only code
+(Prisma, hooks) never enters the client bundle. Never import one from the
+other.
+
+### Server manifest: `plugin.ts`
+
+Exports a `LawalletPlugin` (`_runtime/types.ts`):
+
+| Field            | Required | Purpose                                                                   |
+| ---------------- | -------- | ------------------------------------------------------------------------- |
+| `id`             | yes      | Stable slug. Used in the Settings key and the URL namespace.              |
+| `name`           | yes      | Display name returned by `GET /api/plugins`.                              |
+| `version`        | yes      | Plugin version string.                                                    |
+| `description`    | no       | Short description.                                                        |
+| `configSchema`   | yes      | Zod schema for the plugin's config JSON. Give every field a `.default()`. |
+| `defaultEnabled` | no       | State before anyone toggles the plugin. Defaults to `false`.              |
+| `routes`         | no       | Handler for every request under `/api/plugins/<id>/`.                     |
+| `hooks`          | no       | Lifecycle subscriptions.                                                  |
+| `migrate`        | no       | Idempotent setup, run each time the plugin is enabled.                    |
+
+### Client manifest: `client.tsx`
+
+Exports a `LawalletPluginClient` (`_runtime/client-registry.tsx`):
+
+| Field      | Required | Purpose                                                                                                  |
+| ---------- | -------- | -------------------------------------------------------------------------------------------------------- |
+| `id`       | yes      | Must match the server manifest.                                                                          |
+| `navItems` | no       | Sidebar entries: `title`, `href`, `icon`, `group` (`platform` or `system`) and an optional `permission`. |
+| `Page`     | no       | React component rendered at `/admin/plugins/<id>`.                                                       |
+
+## API routes
+
+One core catch-all, `app/api/plugins/[plugin]/[...path]/route.ts`, forwards
+`GET`, `POST`, `PUT`, `PATCH` and `DELETE` requests to the plugin's `routes`
+handler:
+
+```ts
+async routes(request, { method, path }) {
+  if (path[0] === 'items' && method === 'GET') {
+    await authenticate(request)
+    const items = await listRecords('my-plugin', 'item', itemSchema)
+    return NextResponse.json({ items: items.map(i => i.data) })
+  }
+
+  throw new NotFoundError('Unknown my-plugin endpoint')
+}
+```
+
+- `path` holds the segments after `/api/plugins/<id>/`. The plugin does its
+  own routing.
+- Authentication is the plugin's job. Use `authenticate` or
+  `authenticateWithPermission` from `@/lib/auth/unified-auth`. A handler that
+  calls neither is public.
+- The handler runs inside `withErrorHandling`, so typed errors from
+  `@/types/server/errors` map to the usual status codes.
+- An unknown plugin, a disabled plugin and a plugin without `routes` all
+  return `404`.
+
+## Admin page and sidebar
+
+`/admin/plugins/<id>` is served by a core page host that renders the plugin's
+`Page`. If the plugin is disabled or has no `Page`, the host shows a
+"not enabled" notice instead.
+
+`navItems` are added to the admin sidebar only while the plugin is enabled. An
+item with a `permission` goes through the same RBAC filter as core entries.
+
+Fetch data from the plugin's own routes with the authenticated client:
+`useAuth().apiClient.get('/api/plugins/<id>/...')`.
+
+## Lifecycle hooks
+
+```ts
+hooks: {
+  'invoice:paid': async payload => {
+    // payload: { invoiceId, paymentHash, amountSats, purpose, userId }
+  }
+}
+```
+
+| Hook             | Payload                                                       | Emitted by                      |
+| ---------------- | ------------------------------------------------------------- | ------------------------------- |
+| `invoice:paid`   | `invoiceId`, `paymentHash`, `amountSats`, `purpose`, `userId` | `POST /api/invoices/[id]/claim` |
+| `plugin:toggled` | `pluginId`, `enabled`                                         | `PATCH /api/plugins/[plugin]`   |
+
+Dispatch is fire-and-forget. Only enabled plugins receive hooks. A handler that
+throws is logged as `plugins.hook_failed` with the plugin id and never fails
+the operation that emitted the hook. There is no retry and no delivery
+guarantee, so handlers must tolerate a missed or repeated call.
+
+## Storage: the JSON-first rule
+
+All plugin state goes in the `PluginRecord` table through
+`_runtime/records.ts`. A record is addressed by `(pluginId, kind, key)` and
+holds one JSON document, validated by the plugin's own Zod schema:
+
+```ts
+await putRecord('my-plugin', 'item', key, itemSchema, data)
+const item = await getRecord('my-plugin', 'item', key, itemSchema)
+const items = await listRecords('my-plugin', 'item', itemSchema)
+await deleteRecord('my-plugin', 'item', key)
+```
+
+Never add models, columns or enum values to `schema.prisma` for a plugin. A
+schema change is the one edit that creates merge conflicts for forks and needs
+a migration. JSON records need neither.
+
+Behaviour to know:
+
+- `putRecord` upserts and throws if the data fails the schema.
+- `getRecord` returns `null` for a missing row and also for a row that no
+  longer parses.
+- `listRecords` returns every row of a kind, newest first, and silently drops
+  rows that no longer parse. It has no pagination or filtering.
+
+## Config
+
+`configSchema` is required in the manifest, but the runtime does not read,
+store or expose plugin config yet, and there is no config UI. Until that
+exists, keep config in a record of your own, for example
+`getRecord('my-plugin', 'config', 'default', configSchema)`.
+
+## Enable and disable
+
+A plugin's state is one Settings row, `plugin.<id>.enabled`. When the row is
+absent, the manifest's `defaultEnabled` applies.
+
+There is no admin page that lists or toggles plugins. Use the API, which
+requires the `settings:write` permission (ADMIN):
+
+```bash
+curl -X PATCH "$LAWALLET_URL/api/plugins/my-plugin" \
+  -H "Authorization: Bearer $LAWALLET_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": true}'
+```
+
+`GET /api/plugins` returns every registered plugin with its `enabled` state
+to any authenticated user.
+
+Enabling runs `migrate()` and dispatches `plugin:toggled`. A disabled plugin
+contributes nothing: no sidebar entries, no page, `404` on its routes, and its
+hooks are skipped.
+
+## How plugins are loaded
+
+1. `apps/web/plugins/index.ts` calls `registerPlugin()` for each plugin at
+   import time. The core plugin routes and the hook emit sites import that
+   file, so the registry is filled once per server process.
+2. `apps/web/plugins/client.ts` does the same for client manifests. The admin
+   sidebar and the page host import it.
+3. On each plugin request and hook dispatch, the runtime reads
+   `plugin.<id>.enabled` from a settings snapshot cached for up to 15 seconds.
+   The process that handles a toggle clears its own snapshot at once.
+
+Registering the same id twice replaces the earlier manifest.
+
+## Limits
+
+- Plugins are part of the build. Adding or removing one needs a rebuild and a
+  redeploy.
+- Two hooks exist. `invoice:paid` fires only from the invoice claim route.
+- One admin page per plugin. There is no extension point in the wallet UI.
+- Plugin sub-routes (`/api/plugins/<id>/...`) are not part of the generated
+  OpenAPI document or the MCP route manifest. Only `GET /api/plugins` and
+  `PATCH /api/plugins/{plugin}` are.
+- The web app sends a Content-Security-Policy. A plugin page that loads a
+  third-party script needs that origin added to `script-src` in
+  `apps/web/next.config.mjs`, which is a core edit.
+- A backup includes `PluginRecord` rows under the **Plugins** category and the
+  enabled flag under **System settings**. See
+  [Backup and restore](/docs/guides/backup-and-restore).
+
+## Rules
+
+1. Touch only `apps/web/plugins/<id>/`, one line in `plugins/index.ts` and, for
+   UI, one line in `plugins/client.ts`.
+2. JSON-first storage. No `schema.prisma` edits.
+3. Reuse core conventions: typed errors, Zod validation, unified auth and
+   `@/lib/logger`. No new frameworks.
+4. Keep the server and client manifests separate.
+5. Hooks must tolerate failure and replay.
+6. `_runtime/` is core-owned. Change it only to add a system-wide capability
+   such as a new hook name, with tests.
+
+## Reference plugin: badges
+
+`apps/web/plugins/badges/` uses every extension point:
+
+- `GET /api/plugins/badges/awards` lists awards for any authenticated user.
+- `POST /api/plugins/badges/awards` grants a badge and requires
+  `users:write`.
+- An `invoice:paid` hook records a `first-payment` award.
+- Awards are `PluginRecord` rows of kind `award`.
+- The client manifest adds a **Badges** sidebar entry and a page that lists
+  awards.
+
+It is disabled by default.
+
+## Testing
+
+The runtime is covered by `apps/web/tests/unit/lib/plugins-runtime.test.ts`
+(registry, loader, hooks, records). Use it as the pattern for plugin tests:
+the Prisma mock includes `pluginRecord`. Run it from `apps/web`:
+
+```bash
+npx vitest run tests/unit/lib/plugins-runtime.test.ts
+```
