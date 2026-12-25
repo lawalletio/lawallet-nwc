@@ -130,7 +130,9 @@ describe('admin login modal, Nostr step', () => {
         expect.any(Function)
       ])
     )
-    expect(mocks.onBusy).toHaveBeenCalledWith(true)
+    // The form tells its host only once it has drawn the connecting state, which
+    // can be after the sign-in started.
+    await waitFor(() => expect(mocks.onBusy).toHaveBeenCalledWith(true))
   })
 
   it('on a desktop, shows the QR without the signer-app link', async () => {

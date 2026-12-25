@@ -62,18 +62,6 @@ function emitSwapsUpdated(userId: string) {
   eventBus.emit({ type: 'swaps:updated', timestamp: Date.now(), userId })
 }
 
-/** Fiat-transfer ids already matched to a Wapu swap (recent ones). */
-async function takenWapuIds(): Promise<ReadonlySet<string>> {
-  const rows = await prisma.swap.findMany({
-    where: {
-      provider: 'wapu',
-      createdAt: { gte: new Date(Date.now() - 7 * 24 * 3600_000) }
-    },
-    select: { externalId: true }
-  })
-  return new Set(rows.map(r => r.externalId))
-}
-
 /** The provider client, or null when the integration is off/unconfigured. */
 export async function getSwapProvider(
   id: SwapProviderId
@@ -82,7 +70,7 @@ export async function getSwapProvider(
   if (!cfg.enabled || !cfg.configured) return null
   return id === 'bullbitcoin'
     ? bullBitcoinProvider(cfg.values.bullbitcoin_api_key)
-    : wapuProvider(cfg.values.wapu_api_key, takenWapuIds)
+    : wapuProvider(cfg.values.wapu_api_key)
 }
 
 export interface SwapQuote {
@@ -263,8 +251,7 @@ const askProvider = (provider: SwapProvider, swap: Swap) =>
   provider.status({
     externalId: swap.externalId,
     network: swap.network as SwapNetwork,
-    amountArs: Number(swap.amountArs),
-    createdAt: swap.createdAt
+    paidAt: swap.paidAt
   })
 
 /**
@@ -453,22 +440,17 @@ async function applyStatus(
     })
   const change = await write(next).catch(e => {
     if ((e as { code?: string } | null)?.code !== 'P2002') throw e
-    // The transfer is recorded on another order. If this one is known to be
-    // paid all the same, it stays open for someone to look. If not, the next
-    // check asks again, without that transfer.
+    // The transfer is recorded on another order. The provider names it on this
+    // one, so this one is paid: it stays open for someone to look.
     log.warn(
       { swapId: swap.id, provider: swap.provider },
       'swap transfer taken'
     )
-    return write(
-      next.paidByMatch
-        ? { status: 'PENDING', providerStatus: 'Unknown', payin: 'unknown' }
-        : {
-            status: 'PENDING',
-            providerStatus: TRANSFER_UNCONFIRMED,
-            paid: true
-          }
-    )
+    return write({
+      status: 'PENDING',
+      providerStatus: TRANSFER_UNCONFIRMED,
+      paid: true
+    })
   })
   // Once, when it becomes so: the order is polled for as long as it is open.
   if (needsReview(change.after) && !needsReview(change.before)) {
@@ -719,7 +701,7 @@ export function toSwapDto(swap: Swap) {
   return {
     id: swap.id,
     provider: swap.provider,
-    /** Provider order id (Wapu: the matched bank transfer once found). */
+    /** Provider order id (Wapu: the bank transfer's, once Wapu names it). */
     externalId: swap.externalId,
     destination: swap.destination,
     holderName: swap.holderName,
