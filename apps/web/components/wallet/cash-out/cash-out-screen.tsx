@@ -11,9 +11,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
+import { deadlineOnArrival, useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
-import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
+import { resolvePayingWallet } from '@/lib/client/wallet-nwc'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { useT } from '@/lib/client/i18n'
 import {
   isClosedUnchecked,
@@ -21,6 +24,7 @@ import {
 } from '@/lib/integrations/swap-provider'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import {
   NetworkPicker,
   SwapDeposit,
@@ -60,6 +64,7 @@ interface Swap {
   payinAddress: string | null
   bip21: string | null
   payinTx: PayinTx | null
+  createdAt: string
   expiresAt: string | null
   paidAt: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
@@ -70,6 +75,7 @@ interface Swap {
 interface UserMeResponse {
   effectiveNwcString: string | null
   nwcString: string
+  walletId?: string | null
 }
 
 const PROVIDER_NAMES: Record<Provider, string> = {
@@ -120,7 +126,10 @@ export function CashOutScreen() {
   const usdt = isUsdtNetwork(network)
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'order' | 'pay' | null>(null)
+  const [deadline, setDeadline] = useState<number | null>(null)
+  const expired = useExpired(deadline)
+  const { account, payments, to, check, dismiss } = useUnresolvedPayments()
 
   const amountArs = Number(amount)
   const dest = destination.trim()
@@ -270,7 +279,7 @@ export function CashOutScreen() {
 
   async function createOrder() {
     if (!canContinue || !provider) return
-    setBusy(true)
+    setBusy('order')
     try {
       const base = {
         amountArs,
@@ -292,28 +301,56 @@ export function CashOutScreen() {
               provider
             })
       setSwap(created)
+      setDeadline(deadlineOnArrival(created))
       setStep('confirm')
     } catch (err) {
       toast.error(errorText(t, err, t.cashOut.createFailed))
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
-  async function pay() {
-    if (!swap?.bolt11 || busy) return
-    setBusy(true)
+  /** A payment of an order that may not be the one on screen. */
+  async function checkUnresolved(payment: UnresolvedPayment) {
     try {
-      const nwc = await resolveFreshUserNwc(
+      if (!(await check(payment))) {
+        toast.success(t.shared.unresolvedPayment.notPaid)
+        return
+      }
+      const order = await apiClient
+        .get<Swap>(`/api/wallet/swaps/${payment.orderId}`)
+        .catch(() => (swap?.id === payment.orderId ? swap : null))
+      if (order) {
+        setSwap(order)
+        setStep('status')
+      } else {
+        toast.success(t.shared.unresolvedPayment.paid)
+      }
+    } catch (err) {
+      toast.error(nwcErrorText(t, err))
+    }
+  }
+
+  async function pay(again?: string[]) {
+    if (!swap?.bolt11 || busy) return
+    setBusy('pay')
+    try {
+      const { nwc, walletId } = await resolvePayingWallet(
         () => apiClient.get<UserMeResponse>('/api/users/me'),
-        resolveUserNwc(me)
+        me
       )
       invalidateApiPath('/api/users/me')
       if (!nwc) {
         toast.error(t.cashOut.noWallet)
         return
       }
-      const { preimage } = await payInvoice(nwc, swap.bolt11)
+      const { preimage } = await payInvoice(nwc, swap.bolt11, undefined, {
+        account,
+        destination: swap.destination,
+        walletId,
+        orderId: swap.id,
+        again
+      })
       // Best effort: tracking still works off the provider status without it.
       await apiClient
         .post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
@@ -323,7 +360,7 @@ export function CashOutScreen() {
     } catch (err) {
       toast.error(nwcErrorText(t, err, t.cashOut.paymentFailed))
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
@@ -430,6 +467,7 @@ export function CashOutScreen() {
       ]
     ]
     const deposit = swap.network !== 'lightning' && !!swap.payinAddress
+    const unresolved = busy === 'pay' ? null : to(swap.destination, swap.id)
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
         <div className="min-h-0 flex-1 animate-fade space-y-4 overflow-y-auto overscroll-y-contain pb-4">
@@ -483,25 +521,66 @@ export function CashOutScreen() {
         </div>
         {!deposit && (
           <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline">
-            <Button size="lg" className="w-full" disabled={busy} onClick={pay}>
-              {busy ? (
-                <>
-                  <Spinner size={16} className="text-current" />{' '}
-                  {t.cashOut.paying}
-                </>
-              ) : (
-                t.cashOut.pay(swap.amountSats.toLocaleString())
-              )}
-            </Button>
+            {unresolved && (
+              <UnresolvedPaymentNotice
+                payment={unresolved}
+                labels={t.shared.unresolvedPayment}
+                onCheck={() => checkUnresolved(unresolved)}
+                onPayAgain={expired ? undefined : pay}
+                onDismiss={dismiss}
+              />
+            )}
+            {expired && busy !== 'pay' ? (
+              <div className={cn('space-y-3', unresolved && 'mt-3')}>
+                <p className={cn(FIELD_MESSAGE, 'text-muted-foreground')}>
+                  <Clock className={FIELD_MESSAGE_ICON} aria-hidden />
+                  {t.cashOut.orderExpired}
+                </p>
+                <Button
+                  size="lg"
+                  className="w-full"
+                  disabled={!!busy}
+                  onClick={createOrder}
+                >
+                  {busy && <Spinner size={16} className="text-current" />}
+                  {busy ? t.cashOut.creating : t.cashOut.newOrder}
+                </Button>
+              </div>
+            ) : unresolved ? null : (
+              <Button
+                size="lg"
+                className="w-full"
+                disabled={!!busy}
+                onClick={() => pay()}
+              >
+                {busy ? (
+                  <>
+                    <Spinner size={16} className="text-current" />{' '}
+                    {t.cashOut.paying}
+                  </>
+                ) : (
+                  t.cashOut.pay(swap.amountSats.toLocaleString())
+                )}
+              </Button>
+            )}
           </div>
         )}
       </div>
     )
   }
 
+  const unresolvedOrder = payments.findLast(p => p.orderId && !p.passed)
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
       <div className="-mx-1 min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-1 pb-4 pt-2">
+        {unresolvedOrder && (
+          <UnresolvedPaymentNotice
+            payment={unresolvedOrder}
+            labels={t.shared.unresolvedPayment}
+            onCheck={() => checkUnresolved(unresolvedOrder)}
+            onDismiss={dismiss}
+          />
+        )}
         <div className="space-y-2">
           <Label htmlFor="cash-out-amount" className={FIELD_LABEL}>
             {t.cashOut.amountLabel}
@@ -674,7 +753,7 @@ export function CashOutScreen() {
         <Button
           size="lg"
           className="w-full"
-          disabled={!canContinue || busy}
+          disabled={!canContinue || !!busy}
           onClick={createOrder}
         >
           {busy ? (

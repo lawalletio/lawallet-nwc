@@ -46,8 +46,12 @@ export default function HomePage() {
   const domain = settings?.domain || browserHostname
   const loading = status === 'loading' || settingsLoading
   // Treat unknown as "installed" while settings load so we do not flash
-  // "Setup now" before the first shared settings request resolves.
-  const setupNeeded = settings?.hasRoot === false
+  // "Setup now" before the first shared settings request resolves. The last
+  // answer is kept: a login drops the settings and reads them again.
+  const [setupNeeded, setSetupNeeded] = useState(false)
+  if (settings && setupNeeded !== (settings.hasRoot === false)) {
+    setSetupNeeded(!setupNeeded)
+  }
   // Plain members belong in the wallet; only operators (and the first-time
   // setup wizard) go to the dashboard.
   const homePath = setupNeeded || role !== Role.USER ? '/admin' : '/wallet'

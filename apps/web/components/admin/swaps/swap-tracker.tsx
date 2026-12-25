@@ -30,6 +30,9 @@ import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 import { formatDateTime } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import en from '@/lib/client/i18n/en'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import {
   BankAccountCard,
   ErrorMark,
@@ -384,10 +387,17 @@ export function SwapTracker({
                 </div>
               )}
             </div>
-            {phase === 'awaiting' && (
+            {phase === 'awaiting' ? (
               <div className="order-2">
                 <PayPanel swap={swap} />
               </div>
+            ) : (
+              swap.bolt11 &&
+              !paid && (
+                <div className="order-2 empty:hidden">
+                  <LightningPayPanel swap={swap} closed />
+                </div>
+              )
             )}
             {/* The stepper: done = success with a check, current = the tone
                 with one quiet live dot, upcoming = an empty rim. */}
@@ -558,16 +568,31 @@ function PayPanel({ swap }: { swap: Swap }) {
   return <LightningPayPanel swap={swap} />
 }
 
-function LightningPayPanel({ swap }: { swap: Swap }) {
-  const payment = useSwapPayment(swap.amountSats)
+/** Of a `closed` order only a payment without an outcome is left to settle. */
+function LightningPayPanel({ swap, closed }: { swap: Swap; closed?: boolean }) {
+  const payment = useSwapPayment(swap)
   const [step, setStep] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const paying = step > 0
 
-  async function pay() {
+  async function checkUnresolved(unresolved: UnresolvedPayment) {
     setError(null)
     try {
-      await payment.pay(swap, setStep)
+      const { paid, notPaid } = en.shared.unresolvedPayment
+      toast.success(
+        (await payment.checkUnresolved(unresolved)) ? paid : notPaid
+      )
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not check the payment'
+      )
+    }
+  }
+
+  async function pay(again: string[] = []) {
+    setError(null)
+    try {
+      await payment.pay(swap, setStep, again)
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -579,29 +604,43 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
     }
   }
 
+  const notice = payment.unresolved && !paying && (
+    <UnresolvedPaymentNotice
+      payment={payment.unresolved}
+      onCheck={() => checkUnresolved(payment.unresolved!)}
+      onPayAgain={closed ? undefined : pay}
+      payAgainDisabled={!payment.canPay}
+      onDismiss={payment.dismiss}
+    />
+  )
+  if (closed) {
+    return payment.unresolved?.orderId === swap.id ? notice : null
+  }
+
   return (
     <div className="lw-inset flex animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
       <p className="text-[13px] leading-relaxed text-muted-foreground">
         {BODY.awaiting}
       </p>
       <WalletPicker payment={payment} bolt11={swap.bolt11} />
-      {error && (
+      {error && !payment.unresolved && (
         <p className="flex items-start gap-2 text-xs text-danger">
           <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
           {error}
         </p>
       )}
-      {payment.method !== INVOICE && (
-        <Button
-          size="lg"
-          className="w-full"
-          disabled={paying || !payment.canPay}
-          onClick={pay}
-        >
-          {paying ? <Spinner size={16} /> : <Zap />}
-          {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
-        </Button>
-      )}
+      {notice ||
+        (payment.method !== INVOICE && (
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={paying || !payment.canPay}
+            onClick={() => pay()}
+          >
+            {paying ? <Spinner size={16} /> : <Zap />}
+            {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
+          </Button>
+        ))}
       {swap.expiresAt && (
         <p className="text-center text-xs tabular-nums text-subtle">
           Invoice expires {formatDateTime(swap.expiresAt)}
