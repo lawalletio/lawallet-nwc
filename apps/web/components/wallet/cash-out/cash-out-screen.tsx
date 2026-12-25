@@ -6,6 +6,7 @@ import { Check, CircleAlert, Clock, ExternalLink, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
 import { ScreenHeader } from '@/components/wallet/shared/screen-header'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,9 +18,13 @@ import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { deadlineOnArrival, useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
+import { lookupPayment } from '@/lib/client/nwc/pay'
 import { resolvePayingWallet } from '@/lib/client/wallet-nwc'
 import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
-import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import {
+  wasInvoicePaid,
+  type UnresolvedPayment
+} from '@/lib/client/nwc/unresolved-payments'
 import { useT } from '@/lib/client/i18n'
 import {
   isClosedUnchecked,
@@ -65,6 +70,7 @@ interface Swap {
   amountUsdt: number | null
   network: SwapNetwork
   bolt11: string | null
+  paymentHash: string | null
   payinAddress: string | null
   bip21: string | null
   payinTx: PayinTx | null
@@ -130,7 +136,7 @@ export function CashOutScreen() {
   const usdt = isUsdtNetwork(network)
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
-  const [busy, setBusy] = useState<'order' | 'pay' | null>(null)
+  const [busy, setBusy] = useState<'order' | 'pay' | 'proof' | null>(null)
   const [deadline, setDeadline] = useState<number | null>(null)
   const expired = useExpired(deadline)
   const { account, payments, to, check, dismiss } = useUnresolvedPayments()
@@ -353,7 +359,7 @@ export function CashOutScreen() {
         orderId: swap.id,
         again
       })
-      // Best effort: tracking still works off the provider status without it.
+      // Best effort: the status offers to send a proof that fails here.
       await apiClient
         .post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
         .then(setSwap)
@@ -371,7 +377,41 @@ export function CashOutScreen() {
     }
   }
 
+  /** Sends the proof of a paid order if the wallet has it. It never pays. */
+  async function sendProof(paymentHash: string) {
+    if (!swap || busy) return
+    setBusy('proof')
+    try {
+      const { nwc } = await resolvePayingWallet(
+        () => apiClient.get<UserMeResponse>('/api/users/me'),
+        me
+      )
+      const answer = nwc ? await lookupPayment(nwc, paymentHash) : null
+      if (answer?.state !== 'paid') {
+        toast.error(t.cashOut.proofMissing)
+        return
+      }
+      setSwap(
+        await apiClient.post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, {
+          preimage: answer.result.preimage
+        })
+      )
+    } catch (err) {
+      toast.error(errorText(t, err, t.cashOut.proofFailed))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   if (step === 'status' && swap) {
+    // This browser paid the invoice, and the order does not know it.
+    const paidHash =
+      !swap.paidAt &&
+      swap.status !== 'COMPLETED' &&
+      swap.paymentHash &&
+      wasInvoicePaid(swap.paymentHash)
+        ? swap.paymentHash
+        : null
     const failed =
       swap.status === 'FAILED' ||
       swap.status === 'EXPIRED' ||
@@ -442,7 +482,27 @@ export function CashOutScreen() {
             </Button>
           )}
         </div>
-        <div className="shrink-0 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
+        <div className="shrink-0 space-y-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
+          {paidHash && (
+            <>
+              <Alert variant="warning">
+                <CircleAlert className="size-4" aria-hidden />
+                <AlertDescription>{t.cashOut.proofPending}</AlertDescription>
+              </Alert>
+              <Button
+                size="lg"
+                variant="secondary"
+                className="w-full"
+                disabled={!!busy}
+                onClick={() => sendProof(paidHash)}
+              >
+                {busy && <Spinner size={16} className="text-current" />}
+                {busy
+                  ? t.shared.unresolvedPayment.checking
+                  : t.shared.unresolvedPayment.check}
+              </Button>
+            </>
+          )}
           <Button
             size="lg"
             className="w-full"
