@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const mocks = vi.hoisted(() => ({ api: null as unknown }))
@@ -52,11 +52,16 @@ beforeEach(() => {
 })
 
 describe.each(['{Enter}', ' '])('a clickable row opened with %j', key => {
-  it('shows the details of an activity entry', async () => {
+  it('shows the details of an activity entry, and goes back to its row', async () => {
     render(<ActivityPage />)
-    screen.getByRole('button', { name: 'New card created' }).focus()
+    const opener = screen.getByRole('button', { name: 'New card created' })
+    opener.focus()
     await userEvent.keyboard(key)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(opener).toHaveFocus())
   })
 
   it('opens a swap, once', async () => {
