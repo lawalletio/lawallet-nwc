@@ -145,14 +145,19 @@ describe('session cache cleanup', () => {
       claimPaymentDestinations(ACCOUNT)
       rememberPaymentDestination('hash', alice)
       window.sessionStorage.setItem('lawallet:pending-invoice', '{"id":"old"}')
+      window.sessionStorage.setItem('lawallet:first-load-done', '1')
 
       await clearSessionCaches({ keepPaymentDestinations: true })
       claimPaymentDestinations(ACCOUNT)
 
       expect(window.localStorage.getItem(DESTINATIONS)).toContain('alice@')
+      // An address invoice may be paid already.
+      expect(window.sessionStorage.getItem('lawallet:pending-invoice')).toBe(
+        '{"id":"old"}'
+      )
       // Everything else still goes.
       expect(
-        window.sessionStorage.getItem('lawallet:pending-invoice')
+        window.sessionStorage.getItem('lawallet:first-load-done')
       ).toBeNull()
     })
 

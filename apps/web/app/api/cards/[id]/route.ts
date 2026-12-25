@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import type { Card } from '@/types/card'
-import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import {
+  authenticateWithPermission,
+  authHasPermission
+} from '@/lib/auth/unified-auth'
 import { resolveAccountId } from '@/lib/auth/account'
 import { Permission, Role } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
@@ -24,7 +27,11 @@ import {
 
 export const GET = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    await authenticateWithPermission(request, Permission.CARDS_READ)
+    const auth = await authenticateWithPermission(
+      request,
+      Permission.CARDS_READ
+    )
+    const canWrite = authHasPermission(auth, Permission.CARDS_WRITE)
     const { id } = validateParams(await params, idParam)
 
     const card = await prisma.card.findUnique({
@@ -94,7 +101,7 @@ export const GET = withErrorHandling(
       lastUsedAt: card.lastUsedAt || undefined,
       pubkey: card.user?.pubkey,
       username: card.user?.lightningAddresses?.[0]?.username || undefined,
-      otc: card.otc || undefined,
+      otc: (canWrite && card.otc) || undefined,
       kind: card.kind,
       masterCardId,
       blocked: card.blockedAt !== null,
