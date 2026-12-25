@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/client/i18n'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 interface SecretKeyRevealProps {
   /** The bech32 nsec (or any secret string) to reveal/copy. */
@@ -37,12 +38,13 @@ export function SecretKeyReveal({
   const t = useT()
   const [revealed, setRevealed] = useState(false)
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
 
   async function handleCopy() {
     if (await copyText(nsec)) {
       setCopied(true)
       toast.success(t.auth.keyCopied)
-      setTimeout(() => setCopied(false), 2000)
+      resetLater(() => setCopied(false), 2000)
     } else {
       toast.error(t.auth.keyCopyFailed)
     }

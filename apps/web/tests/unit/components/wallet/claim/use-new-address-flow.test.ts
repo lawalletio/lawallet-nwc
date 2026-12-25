@@ -674,6 +674,23 @@ describe('useNewAddressFlow — copying the invoice', () => {
     expect(result.current.copied).toBe(false)
   })
 
+  it('leaves no timer behind when the screen goes away', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => {}) }
+    })
+    const { result, unmount } = await reachPayment()
+    vi.useFakeTimers()
+    await act(async () => {
+      result.current.handleCopy()
+    })
+    expect(vi.getTimerCount()).toBe(1)
+
+    unmount()
+
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('has nothing to copy before an invoice exists', () => {
     const writeText = vi.fn(async (_text: string) => {})
     Object.defineProperty(navigator, 'clipboard', {

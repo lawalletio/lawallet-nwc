@@ -10,6 +10,7 @@ import { pollVerifyUrl, checkVerifyOnce } from '@/lib/client/lnurl'
 import { ApiClientError } from '@/lib/client/api-client'
 import { useT } from '@/lib/client/i18n'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { PENDING_INVOICE_KEY } from '@/lib/client/cache/session-cache'
 
 export const USERNAME_RE = /^[a-z0-9]+$/
@@ -158,6 +159,7 @@ export function useNewAddressFlow({
     'waiting' | 'detected' | 'expired'
   >('waiting')
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   const [hasWebLn, setHasWebLn] = useState(false)
   const [payingWithWallet, setPayingWithWallet] = useState(false)
   const [manualChecking, setManualChecking] = useState(false)
@@ -499,13 +501,13 @@ export function useNewAddressFlow({
     const text = invoice.bolt11
     const onCopied = () => {
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      resetLater(() => setCopied(false), 2000)
     }
     void copyText(text).then(ok => {
       if (ok) onCopied()
       else toast.error(t.shared.qr.copyFailed)
     })
-  }, [invoice, t])
+  }, [invoice, resetLater, t])
 
   /**
    * Pay the current invoice via a WebLN provider (Alby / similar). The

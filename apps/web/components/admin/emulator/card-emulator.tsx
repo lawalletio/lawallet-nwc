@@ -50,6 +50,7 @@ import { parseSats } from '@/lib/client/parse-amount'
 import { AmountHint, SATS_UNCLEAR } from '@/components/shared/amount-hint'
 import { cn } from '@/lib/utils'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 interface ApiNtag {
   cid: string
@@ -907,6 +908,7 @@ function Field({
 
 function CopyBtn({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   return (
     <button
       type="button"
@@ -916,7 +918,7 @@ function CopyBtn({ value }: { value: string }) {
       onClick={async () => {
         if (await copyText(value)) {
           setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
+          resetLater(() => setCopied(false), 1500)
         } else {
           toast.error('Copy failed')
         }

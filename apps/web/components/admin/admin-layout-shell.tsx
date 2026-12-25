@@ -52,6 +52,7 @@ export function useDatabaseStatus(
   const sseConnected = useSSEConnected()
   const failuresRef = useRef(0)
   const recheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const goneRef = useRef(false)
 
   const check = useCallback(async () => {
     if (recheckTimerRef.current) {
@@ -78,7 +79,7 @@ export function useDatabaseStatus(
       setError(null)
     } catch (err) {
       // The browser being offline says nothing about the database.
-      if (!navigator.onLine) return
+      if (!navigator.onLine || goneRef.current) return
       failuresRef.current += 1
       if (failuresRef.current >= FAILURES_BEFORE_DOWN) {
         setError(
@@ -96,8 +97,10 @@ export function useDatabaseStatus(
   }, [enabled])
 
   useEffect(() => {
+    goneRef.current = false
     void check()
     return () => {
+      goneRef.current = true
       if (recheckTimerRef.current) clearTimeout(recheckTimerRef.current)
     }
   }, [check])

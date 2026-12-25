@@ -27,6 +27,7 @@ import {
   verifyMagicLink
 } from '@/lib/client/email-login-api'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { npubInitials } from '@/lib/client/format'
 import { postAuthPath } from '@/lib/client/pending-activation'
 import { useT } from '@/lib/client/i18n'
@@ -134,6 +135,8 @@ export function EmailLanding() {
   // failed session exchange can be retried without burning a new link.
   const verifiedRef = useRef<{ secretHex: string; isNew: boolean } | null>(null)
 
+  const redirectLater = useTimeout()
+
   async function handleContinue() {
     if (phase.kind !== 'preview') return
     const { token, preview } = phase
@@ -153,7 +156,7 @@ export function EmailLanding() {
             ? '/wallet/settings/profile'
             : '/wallet'
       setPhase({ kind: 'success', preview, dest })
-      window.setTimeout(() => router.replace(postAuthPath(dest)), REDIRECT_MS)
+      redirectLater(() => router.replace(postAuthPath(dest)), REDIRECT_MS)
     } catch (err) {
       const status = (err as { status?: number }).status
       if (status === 401) {
@@ -178,7 +181,7 @@ export function EmailLanding() {
         ? `/admin/account?tab=login#merge=${encodeURIComponent(res.mergeTicket)}`
         : '/admin/account?tab=login'
       setPhase({ kind: 'linked', merge: !res.linked, dest })
-      window.setTimeout(() => router.replace(dest), REDIRECT_MS)
+      redirectLater(() => router.replace(dest), REDIRECT_MS)
     } catch (err) {
       if ((err as { status?: number }).status === 401) {
         setPhase({ kind: 'invalid' })

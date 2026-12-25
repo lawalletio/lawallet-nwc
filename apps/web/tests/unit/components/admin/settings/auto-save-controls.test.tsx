@@ -615,6 +615,40 @@ describe('useSaveStatus', () => {
   })
 })
 
+describe('a save that ends after its owner is gone', () => {
+  it.each([
+    [
+      'a field',
+      (save: () => Promise<void>) => (
+        <SettingTextInput
+          aria-label="field"
+          value=""
+          onValueChange={() => {}}
+          save={save}
+        />
+      )
+    ],
+    ['a section', (save: () => Promise<void>) => <Section save={save} />]
+  ])('leaves no timer behind: %s', async (_, element) => {
+    vi.useFakeTimers()
+    let finish = () => {}
+    const save = vi.fn(() => new Promise<void>(resolve => (finish = resolve)))
+    const { unmount } = render(element(save))
+    fireEvent.change(screen.getByLabelText('field'), { target: { value: 'a' } })
+    unmount()
+    expect(save).toHaveBeenCalledTimes(1)
+
+    await act(async () => finish())
+
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  function Section({ save }: { save: () => Promise<void> }) {
+    const { run } = useSaveStatus()
+    return <input aria-label="field" onChange={() => void run(save)} />
+  }
+})
+
 describe('useDebouncedCallback', () => {
   it('runs once with the latest arguments after the delay', async () => {
     vi.useFakeTimers()
