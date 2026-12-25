@@ -6,11 +6,23 @@ import {
   verifyEvent
 } from 'nostr-tools/pure'
 import { bytesToHex } from 'nostr-tools/utils'
+import { npubEncode } from 'nostr-tools/nip19'
 import * as nip04 from 'nostr-tools/nip04'
 import * as nip44 from 'nostr-tools/nip44'
 import { hexToNsec } from '@/lib/nostr'
 
 type Encryption = 'nip44' | 'nip04'
+
+/** Everything this page has in browser storage and cookies. */
+const browserState = () => ({
+  storage: [window.localStorage, window.sessionStorage].map(store =>
+    Array.from({ length: store.length }, (_, i) => {
+      const key = store.key(i)!
+      return [key, store.getItem(key)]
+    })
+  ),
+  cookies: document.cookie
+})
 
 interface Sub {
   relays: string[]
@@ -200,10 +212,7 @@ describe('createNsecSigner', () => {
 
   it.each([
     ['an empty string', ''],
-    [
-      'a public key (npub)',
-      'npub1sn0wdenkukak0d9dfczzeacvhkrgz92ak56egt7vdgzn8pv2wfqqhrjdv9'
-    ],
+    ['a public key (npub)', npubEncode(userPk)],
     ['a truncated hex key', 'a'.repeat(63)],
     ['a mistyped nsec', 'nsec1notarealkey']
   ])('refuses %s', (_label, key) => {
@@ -213,14 +222,12 @@ describe('createNsecSigner', () => {
   })
 
   it('keeps the key in memory only: nothing is written to browser storage or cookies', () => {
-    const setItem = vi.spyOn(Storage.prototype, 'setItem')
-    const cookies = document.cookie
+    const before = browserState()
 
     createNsecSigner(hex)
     createNsecSigner(hexToNsec(hex))
 
-    expect(setItem).not.toHaveBeenCalled()
-    expect(document.cookie).toBe(cookies)
+    expect(browserState()).toEqual(before)
   })
 })
 
