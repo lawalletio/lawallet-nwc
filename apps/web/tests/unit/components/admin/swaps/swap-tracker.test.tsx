@@ -43,7 +43,10 @@ import { SwapTracker } from '@/components/admin/swaps/swap-tracker'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 import { bumpSSEVersions } from '@/lib/client/hooks/use-sse'
 import { formatDateTime } from '@/lib/client/format'
-import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
+import {
+  InvoicePaidError,
+  PaymentUnconfirmedError
+} from '@/lib/client/nwc/errors'
 import {
   destinationDigest,
   saveUnresolvedPayment
@@ -494,25 +497,33 @@ describe('SwapTracker pay', () => {
   })
 
   // Wrong in the source: the paid order in the `/paid` answer is not used.
-  it.fails(
-    'stops offering pay and cancel as soon as the payment went through',
-    async () => {
-      mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
-      const paid = respond(
-        'post',
-        PAID_PATH,
-        () => (current = swapDto({ paidAt: PAID_AT }))
-      )
-      setup()
+  it('stops offering pay and cancel as soon as the payment went through', async () => {
+    mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
+    const paid = respond(
+      'post',
+      PAID_PATH,
+      () => (current = swapDto({ paidAt: PAID_AT }))
+    )
+    setup()
 
-      await userEvent.click(await payButton())
-      await waitFor(() => expect(paid).toHaveLength(1))
-      await settle(100)
+    await userEvent.click(await payButton())
+    await waitFor(() => expect(paid).toHaveLength(1))
+    await settle(100)
 
-      expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
-      expect(cancelButton()).toBeNull()
-    }
-  )
+    expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
+    expect(cancelButton()).toBeNull()
+  })
+
+  it('proves an order paid before, or says that it is paid', async () => {
+    mocks.payInvoice.mockRejectedValue(new InvoicePaidError())
+    setup()
+    await userEvent.click(await payButton())
+    expect(
+      await screen.findByText('This invoice is already paid.')
+    ).toBeInTheDocument()
+    // The order as the server has it by then.
+    await waitFor(() => expect(swapRequests).toHaveLength(2))
+  })
 
   it('shows the wallet reason when it refuses the payment and proves nothing', async () => {
     mocks.payInvoice.mockRejectedValue(new Error('Insufficient balance'))

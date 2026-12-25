@@ -17,7 +17,10 @@ import { deadlineOnArrival, useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { cn } from '@/lib/utils'
 import en from '@/lib/client/i18n/en'
-import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
+import {
+  InvoicePaidError,
+  PaymentUnconfirmedError
+} from '@/lib/client/nwc/errors'
 import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import { swapRecipients } from '@/lib/client/swap-recipients-store'
@@ -338,6 +341,11 @@ export function SwapWizard({
       setPhase(4)
       onDone(swap.id)
     } catch (err) {
+      if (err instanceof InvoicePaidError) {
+        toast.success(err.message)
+        onDone(swap.id)
+        return
+      }
       setUnconfirmed(err instanceof PaymentUnconfirmedError)
       setFailure(errMessage(err, 'The payment did not go through'))
       go('error')

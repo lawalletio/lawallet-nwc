@@ -51,6 +51,7 @@ export const errors: typeof En = {
     timeout: 'Tu billetera no respondió a tiempo. Inténtalo de nuevo.',
     unconfirmed:
       'Tu billetera no confirmó el pago. Todavía puede completarse, así que búscalo en el historial de tu propia billetera antes de volver a pagar.',
+    alreadyPaid: 'Esta factura ya está pagada.',
     generic: 'Algo salió mal. Inténtalo de nuevo.'
   }
 }

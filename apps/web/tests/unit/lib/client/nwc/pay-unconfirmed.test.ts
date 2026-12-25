@@ -21,15 +21,22 @@ import { checkPayment, payInvoice, payWithWebLn } from '@/lib/client/nwc/pay'
 import {
   destinationDigest,
   dismissPayment,
+  paymentMade,
   saveUnresolvedPayment,
   unresolvedPayments,
+  wasInvoicePaid,
   type UnresolvedPayment
 } from '@/lib/client/nwc/unresolved-payments'
 
 const NWC = 'nostr+walletconnect://payer'
 const timeout = () => new Nip47ReplyTimeoutError('reply timeout: x', 'INTERNAL')
 const refusal = (code: string) => new Nip47WalletError(`wallet: ${code}`, code)
+const failedRecently = (
+  message = 'this payment failed recently, please try again in a few seconds',
+  code = 'INTERNAL'
+) => new Nip47WalletError(message, code)
 const UNCONFIRMED = { name: 'PaymentUnconfirmedError' }
+const ALREADY_PAID = { name: 'InvoicePaidError' }
 
 const HOUR = 3600_000
 
@@ -273,6 +280,94 @@ describe('payInvoice', () => {
     await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
   })
 
+  it('believes Alby Hub when it refuses a repeat as too soon', async () => {
+    const error = refusal('INTERNAL')
+    wallet.payInvoice.mockRejectedValueOnce(error)
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
+    await expect(pay()).rejects.toBe(error)
+
+    const tooSoon = failedRecently()
+    wallet.payInvoice.mockRejectedValueOnce(tooSoon)
+    await expect(pay()).rejects.toBe(tooSoon)
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+    expect(wallet.lookupInvoice).toHaveBeenCalledOnce()
+    expect(unresolvedPayments('')).toEqual([])
+  })
+
+  it.each([
+    ['other words', failedRecently('this payment failed recently')],
+    ['another code', failedRecently(undefined, 'OTHER')]
+  ])('leaves a repeat open that was refused with %s', async (_, refused) => {
+    stored({ account: '', walletId: null, attempts: [], failures: [1] })
+    wallet.payInvoice.mockRejectedValue(refused)
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
+    await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
+    expect(unresolvedPayments('')).toHaveLength(1)
+  })
+
+  it.each([
+    ['the same wallet', 'w1'],
+    ['another wallet', 'w2']
+  ])(
+    'ends only the attempt refused as too soon, not one that %s has in flight',
+    async (_, walletId) => {
+      stored({ walletId, to: destinationDigest('bob@example.com') })
+      // One more goes out from another tab while the wallet answers this one.
+      wallet.payInvoice.mockImplementationOnce(async () => {
+        const open = unresolvedPayments('ana').find(p =>
+          p.attempts.includes('1')
+        )!
+        saveUnresolvedPayment({ ...open, attempts: [...open.attempts, 'tab'] })
+        throw failedRecently()
+      })
+      await expect(send(true, invoice)).rejects.toMatchObject(UNCONFIRMED)
+      expect(unresolvedPayments('ana')).toMatchObject([
+        { walletId, attempts: ['1', 'tab'] }
+      ])
+    }
+  )
+
+  it('does not take the failure of a refused repeat for an attempt in flight', async () => {
+    // The wallet called the first one failed, and still has it in flight.
+    stored({ attempts: ['1', '2'], rejected: ['1', '2'] })
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
+    await expect(
+      checkPayment(unresolvedPayments('ana')[0], async () => NWC)
+    ).rejects.toMatchObject(UNCONFIRMED)
+  })
+
+  it.each([
+    ['of the same time', [1], 1],
+    ['without a date', [null], undefined],
+    ['without a date after the word of the user', [1, null], undefined]
+  ])(
+    'does not take a failure %s for an attempt in flight',
+    async (_, failures, created_at) => {
+      // The wallet called the first one failed, refused the second and lists it.
+      stored({ attempts: ['1', '2'], rejected: ['1', '2'], failures })
+      wallet.lookupInvoice.mockResolvedValue(
+        lookedUp({ state: 'failed', created_at })
+      )
+      await expect(
+        checkPayment(unresolvedPayments('ana')[0], async () => NWC)
+      ).rejects.toMatchObject(UNCONFIRMED)
+      expect(unresolvedPayments('ana')).toHaveLength(1)
+    }
+  )
+
+  it.each([1, undefined])(
+    'does not take a failure with the date %s, after one with a date, for the end of an unanswered one',
+    async created_at => {
+      stored({ attempts: ['1'], failures: [1] })
+      wallet.lookupInvoice.mockResolvedValue(
+        lookedUp({ state: 'failed', created_at })
+      )
+      await expect(
+        checkPayment(unresolvedPayments('ana')[0], async () => NWC)
+      ).rejects.toMatchObject(UNCONFIRMED)
+    }
+  )
+
   it('stops waiting for a lookup that never ends', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -318,6 +413,7 @@ describe('payInvoice', () => {
     )
     await expect(first).resolves.toMatchObject({ preimage: invoice.preimage })
 
+    invoice = signedInvoice({ sats: null })
     stored({ account: '', walletId: null, amountSats: 100 })
     await expect(payInvoice(NWC, invoice.bolt11, 200)).rejects.toMatchObject(
       UNCONFIRMED
@@ -561,6 +657,120 @@ describe('a payment to a destination with one that has no outcome', () => {
       'valid',
       'recent',
       'lately'
+    ])
+  })
+})
+
+describe('an invoice that is already paid', () => {
+  const order = { destination: 'bob@example.com', orderId: 'swap-1' }
+  /** Another tab pays the invoice while this one waits for its wallet. */
+  const paidElsewhere = (error: Error) => async () => {
+    paymentMade(stored({ account: 'eve', walletId: 'w2' }))
+    throw error
+  }
+
+  it('is not sent again, by any wallet or account', async () => {
+    wallet.payInvoice.mockImplementation(pays)
+    await send(false, invoice)
+
+    await expect(send(true, invoice)).rejects.toMatchObject(ALREADY_PAID)
+    await expect(pay('nostr+walletconnect://other')).rejects.toMatchObject(
+      ALREADY_PAID
+    )
+    const extension = { sendPayment: vi.fn() }
+    await expect(
+      payWithWebLn(extension, invoice.bolt11, {})
+    ).rejects.toMatchObject(ALREADY_PAID)
+    await expect(
+      payWithWebLn(extension, invoice.bolt11, order)
+    ).rejects.toMatchObject(ALREADY_PAID)
+    expect(extension.sendPayment).not.toHaveBeenCalled()
+    expect(wallet.payInvoice).toHaveBeenCalledOnce()
+    expect(unresolvedPayments('ana')).toEqual([])
+  })
+
+  it.each([
+    ['does not know it', 'PAYMENT_FAILED', null],
+    ['has no balance left for it', 'INSUFFICIENT_BALANCE', null],
+    ['lists the refusal as failed', 'PAYMENT_FAILED', { state: 'failed' }]
+  ])('is not called unpaid by a wallet that %s', async (_, code, listed) => {
+    if (listed) wallet.lookupInvoice.mockResolvedValue(lookedUp(listed))
+    else wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
+    wallet.payInvoice.mockImplementation(paidElsewhere(refusal(code)))
+    await expect(send(false, invoice)).rejects.toMatchObject(ALREADY_PAID)
+  })
+
+  it('gives the proof for its order again when the wallet has it', async () => {
+    paymentMade(stored())
+    const { preimage } = invoice
+    wallet.lookupInvoice.mockResolvedValue(
+      lookedUp({ state: 'settled', preimage, fees_paid: 3000 })
+    )
+    await expect(
+      payInvoice(NWC, invoice.bolt11, undefined, order)
+    ).resolves.toEqual({ preimage, feesPaidSats: 3 })
+    // Without an order nobody waits for it, and nothing is paid now.
+    await expect(pay()).rejects.toMatchObject(ALREADY_PAID)
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+
+    wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
+    await expect(
+      payInvoice(NWC, invoice.bolt11, undefined, order)
+    ).rejects.toMatchObject(ALREADY_PAID)
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['rules the payment out', 'NOT_FOUND'],
+    ['cannot tell', 'NOT_IMPLEMENTED']
+  ])('ends a check, also when the wallet %s', async (_, code) => {
+    paymentMade(stored({ account: 'eve' }))
+    const expiresAt = Date.now() - 2 * HOUR
+    const open = stored({ expiresAt, sentAt: expiresAt })
+    wallet.lookupInvoice.mockRejectedValue(refusal(code))
+    await expect(checkPayment(open, async () => NWC)).resolves.toEqual({
+      preimage: '',
+      feesPaidSats: 0
+    })
+    expect(unresolvedPayments('ana')).toEqual([])
+  })
+
+  it('ends what other wallets left open on it, and passes the rest', () => {
+    stored({ walletId: 'w2' })
+    stored({ id: 'other' })
+    paymentMade(stored())
+    expect(unresolvedPayments('ana')).toMatchObject([
+      { id: 'other', passed: true }
+    ])
+  })
+
+  it('is remembered by its hash and a date only, until a month later', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const expiresAt = Date.now() + HOUR
+      paymentMade(stored({ expiresAt }))
+      const until = expiresAt + 30 * 24 * HOUR
+      expect({ ...window.localStorage }).toEqual({
+        [`lawallet-paid-invoice:${invoice.paymentHash}`]: String(until)
+      })
+      // Whatever is paid later clears what is old.
+      vi.setSystemTime(until - 1)
+      paymentMade(stored({ id: 'ab'.repeat(32) }))
+      expect(wasInvoicePaid(invoice.paymentHash)).toBe(true)
+      vi.setSystemTime(until)
+      paymentMade(stored({ id: 'ab'.repeat(32) }))
+      expect(wasInvoicePaid(invoice.paymentHash)).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('is remembered after signing out, and not when it could not be read', async () => {
+    paymentMade(stored())
+    paymentMade(stored({ id: 'lnbc1unreadable' }))
+    await clearSessionCaches()
+    expect(Object.keys({ ...window.localStorage })).toEqual([
+      `lawallet-paid-invoice:${invoice.paymentHash}`
     ])
   })
 })

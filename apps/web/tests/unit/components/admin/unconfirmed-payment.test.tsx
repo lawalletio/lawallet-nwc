@@ -40,6 +40,7 @@ import { toast } from 'sonner'
 import {
   destinationDigest,
   dismissPayment,
+  paymentMade,
   saveUnresolvedPayment,
   unresolvedPayments
 } from '@/lib/client/nwc/unresolved-payments'
@@ -903,6 +904,85 @@ describe('the order of the swap wizard', () => {
     } finally {
       swapRecipients.forget(CBU)
     }
+  })
+})
+
+describe('an order paid from another tab', () => {
+  const elsewhere = () =>
+    paymentMade({
+      id: invoice.paymentHash,
+      account: 'other',
+      to: '',
+      walletId: 'w2',
+      amountSats: 1000,
+      expiresAt: null,
+      sentAt: Date.now(),
+      attempts: [],
+      rejected: [],
+      failures: []
+    })
+  const reports = () => respond('post', '/api/wallet/swaps/swap-1/paid', {})
+
+  it('is not called unpaid by the wizard', async () => {
+    wallet.payInvoice.mockImplementation(async () => {
+      elsewhere()
+      throw new Nip47WalletError('Balance too low', 'INSUFFICIENT_BALANCE')
+    })
+    const onDone = vi.fn()
+    await openWizardToSend(onDone)
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('swap-1'))
+    expect(screen.queryByText(/safe to retry/)).toBeNull()
+    expect(toast.success).toHaveBeenCalledWith('This invoice is already paid.')
+  })
+
+  it('still gets its proof from the wallet, and is shown as paid', async () => {
+    // The first proof was lost: the invoice is paid, the order does not know.
+    elsewhere()
+    wallet.lookupInvoice.mockResolvedValue(settled())
+    let paidAt: string | null = null
+    respond('get', '/api/wallet/swaps/swap-1', () => swap({ paidAt }))
+    const reported = respond('post', '/api/wallet/swaps/swap-1/paid', () => {
+      paidAt = new Date().toISOString()
+      return swap({ paidAt })
+    })
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
+    )
+    expect(reported.map(r => r.body)).toEqual([{ preimage: invoice.preimage }])
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull()
+  })
+
+  it('ends its check without a proof to report', async () => {
+    const orders = respond('get', '/api/wallet/swaps/swap-1', swap())
+    const reported = reports()
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await screen.findByRole('alert')
+    elsewhere()
+    // The check itself reads it once, for what the provider knows.
+    const before = orders.length + 1
+    await click('Check payment')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(reported).toEqual([])
+    // The order is read again.
+    await waitFor(() => expect(orders.length).toBeGreaterThan(before))
+  })
+
+  it('is said to be paid in the wallet panel', async () => {
+    elsewhere()
+    await openPanelToSend(invoice.bolt11)
+    await waitFor(
+      () =>
+        expect(toast.error).toHaveBeenCalledWith(
+          'This invoice is already paid.'
+        ),
+      { timeout: 4000 }
+    )
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
   })
 })
 
