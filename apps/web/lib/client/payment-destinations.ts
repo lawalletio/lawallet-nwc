@@ -134,14 +134,31 @@ export function splitPaymentDescription(description: string): {
 }
 
 /**
+ * Whether the last account on this device was another one. False when there
+ * was none, or it logged out.
+ */
+export function isLocalDataOfAnother(pubkey: string): boolean {
+  try {
+    const owner = window.localStorage.getItem(OWNER_KEY)
+    return !!owner && owner !== pubkey
+  } catch {
+    // Storage can be disabled in private browsing: nothing was kept.
+    return false
+  }
+}
+
+/**
  * Called when an account signs in on this device. Destinations exist only
  * here, so they outlive a session that merely expired; they go when the
  * account signing in is not the one that wrote them.
  */
-export function claimPaymentDestinations(pubkey: string): void {
+export function claimPaymentDestinations(
+  pubkey: string,
+  /** The account that wrote them, now under another of its pubkeys. */
+  sameAccount = false
+): void {
   try {
-    const owner = window.localStorage.getItem(OWNER_KEY)
-    if (owner && owner !== pubkey) clearPaymentDestinations()
+    if (!sameAccount && isLocalDataOfAnother(pubkey)) clearPaymentDestinations()
     window.localStorage.setItem(OWNER_KEY, pubkey)
   } catch {
     // Storage can be disabled in private browsing.
