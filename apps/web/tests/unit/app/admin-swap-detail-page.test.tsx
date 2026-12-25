@@ -36,22 +36,18 @@ beforeEach(() => {
 })
 
 describe('/admin/swaps/[id]', () => {
-  // The setting says whether a new swap can be started; the page also uses it
-  // to hide one that exists, which may be paid and on its way to the bank.
-  it.fails(
-    'keeps tracking a swap after the providers were switched off',
-    async () => {
-      respond('get', SETTINGS, {})
-      render(<SwapDetailPage />)
+  // The setting says whether a new swap can be started; one that exists may be
+  // paid and on its way to the bank.
+  it('keeps tracking a swap after the providers were switched off', async () => {
+    respond('get', SETTINGS, {})
+    render(<SwapDetailPage />)
 
-      expect(
-        await screen.findByRole('region', { name: 'Tracker of swap-7' })
-      ).toBeInTheDocument()
-    }
-  )
+    expect(
+      await screen.findByRole('region', { name: 'Tracker of swap-7' })
+    ).toBeInTheDocument()
+  })
 
-  // Same cause: without the settings the page takes swaps for disabled.
-  it.fails('keeps tracking a swap when the settings fail to load', async () => {
+  it('keeps tracking a swap when the settings fail to load', async () => {
     respondError('get', SETTINGS, 500, 'database unavailable')
     render(<SwapDetailPage />)
 
