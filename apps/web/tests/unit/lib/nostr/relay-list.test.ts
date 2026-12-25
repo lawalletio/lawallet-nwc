@@ -366,4 +366,27 @@ describe('resolveUserRelays', () => {
     )
     expect(poolMock.close).toHaveBeenCalled()
   })
+
+  it('gives up on relays that never answer and keeps the stored list', async () => {
+    vi.useFakeTimers()
+    try {
+      poolMock.querySync.mockReturnValue(new Promise(() => {}))
+
+      const pending = resolveUserRelays(
+        {
+          id: 'u1',
+          pubkey: PUBKEY,
+          relays: JSON.stringify(['wss://manual.example']),
+          relaysUpdatedAt: STALE
+        },
+        { db: prismaMock, now: NOW }
+      )
+      await vi.advanceTimersByTimeAsync(3_000)
+
+      await expect(pending).resolves.toEqual(['wss://manual.example'])
+      expectAttemptOnly()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

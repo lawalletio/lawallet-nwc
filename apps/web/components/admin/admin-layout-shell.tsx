@@ -15,6 +15,7 @@ import { MobileTabBar } from '@/components/admin/mobile-tab-bar'
 import { MaintenanceGate } from '@/components/admin/maintenance-gate'
 import { SetupBanner } from '@/components/admin/setup-banner'
 import { Spinner } from '@/components/ui/spinner'
+import { useSSEConnected } from '@/lib/client/hooks/use-sse'
 import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 
 // Only rendered for signed-out visitors; signed-in admins never load it.
@@ -48,6 +49,7 @@ export function useDatabaseStatus(
 ): DatabaseStatus & { refetch: () => Promise<void> } {
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState<Error | null>(null)
+  const sseConnected = useSSEConnected()
   const failuresRef = useRef(0)
   const recheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -99,7 +101,15 @@ export function useDatabaseStatus(
       if (recheckTimerRef.current) clearTimeout(recheckTimerRef.current)
     }
   }, [check])
-  useVisibleInterval(() => void check(), HEALTH_POLL_INTERVAL_MS, enabled)
+  // An open event stream means the server is reachable and its handshake,
+  // which reads the database, passed (it repeats each time the server
+  // recycles the stream). So the probe is only polled while the stream is
+  // down, or while an outage is showing, so the banner clears on recovery.
+  useVisibleInterval(
+    () => void check(),
+    HEALTH_POLL_INTERVAL_MS,
+    enabled && (!sseConnected || !!error)
+  )
 
   const refetch = useCallback(async () => {
     setChecking(true)
