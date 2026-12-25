@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -19,6 +20,7 @@ import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 import {
   destinationDigest,
   saveUnresolvedPayment,
+  unresolvedPayments,
   type UnresolvedPayment
 } from '@/lib/client/nwc/unresolved-payments'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -370,6 +372,20 @@ describe('SendPreviewStep payer note', () => {
     expect(
       await screen.findByRole('button', { name: 'Check payment' })
     ).toBeInTheDocument()
+  })
+
+  it('takes the word of the user only for what the dialog showed', async () => {
+    quotePaymentMock.mockResolvedValue(quote(null))
+    leavesUnresolved()
+    render(<SendPreviewStep />)
+    await pay()
+    const name = { name: 'I checked, it was not paid' }
+    await userEvent.click(await screen.findByRole('button', name))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    const [shown] = unresolvedPayments('')
+    act(() => saveUnresolvedPayment({ ...shown, attempts: ['1', '2'] }))
+    await userEvent.click(dialog.getByRole('button', name))
+    expect(unresolvedPayments('')).toMatchObject([{ attempts: ['2'] }])
   })
 
   it('pays again only after the warning is accepted', async () => {

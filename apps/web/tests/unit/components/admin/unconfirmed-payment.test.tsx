@@ -476,6 +476,45 @@ describe('paying again in the admin', () => {
     ).toEqual(['2', '3'])
   })
 
+  it('leaves an attempt sent since the dialog opened, in the wizard', async () => {
+    await openWizardToSend()
+    await click(NOT_PAID)
+    const dialog = within(await screen.findByRole('alertdialog'))
+    const [record] = unresolvedPayments('user-pubkey')
+    act(() =>
+      saveUnresolvedPayment({ ...record, attempts: [...record.attempts, '2'] })
+    )
+    await userEvent.click(dialog.getByRole('button', { name: NOT_PAID }))
+    expect(unresolvedPayments('user-pubkey')).toMatchObject([
+      { attempts: ['2'] }
+    ])
+  })
+
+  it('does not stay on after a payment to the extension', async () => {
+    vi.stubGlobal('webln', {
+      enable: vi.fn(async () => undefined),
+      makeInvoice: vi.fn(async () => ({ paymentRequest: invoice.bolt11 }))
+    })
+    const sendSome = async () => {
+      await userEvent.type(await screen.findByPlaceholderText('sats'), '1000')
+      await click('Send')
+    }
+    const offered = () =>
+      screen.findByRole('button', { name: 'Pay again' }, { timeout: 4000 })
+    try {
+      await openPanelToSend()
+      await click('Send to Alby')
+      await sendSome()
+      await offered()
+      await again()
+      await sendSome()
+      await waitFor(() => expect(wallet.payInvoice).toHaveBeenCalledTimes(2))
+      expect(await offered()).toBeEnabled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }, 20_000)
+
   it('does not stay on in the wallet panel', async () => {
     const attempts = () => unresolvedPayments('user-pubkey')[0].attempts.length
     await openPanelToSend(invoice.bolt11)
