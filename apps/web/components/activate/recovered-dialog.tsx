@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/components/admin/auth-context'
+import type { RemoteWalletBalance } from '@/lib/client/hooks/use-remote-wallets'
 import { formatSatsAmount } from '@/lib/client/format-sats'
 import { useT } from '@/lib/client/i18n'
 
@@ -55,10 +56,8 @@ export function RecoveredDialog({
     let cancelled = false
     for (const wallet of recovery.remoteWallets) {
       apiClient
-        .get<{ balanceSats: number }>(
-          `/api/remote-wallets/${wallet.id}/balance`
-        )
-        .then(res => res.balanceSats)
+        .get<RemoteWalletBalance>(`/api/remote-wallets/${wallet.id}/balance`)
+        .then(res => (res.reachable === false ? null : res.balanceSats))
         .catch(() => null)
         .then(balance => {
           if (!cancelled) {

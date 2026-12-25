@@ -30,6 +30,7 @@ import { parseSats } from '@/lib/client/parse-amount'
 import {
   useLiveRemoteWalletBalance,
   useRemoteWalletConnectionString,
+  type RemoteWalletBalance,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import { useAnimatedNumber } from '@/lib/client/hooks/use-animated-number'
@@ -434,9 +435,11 @@ export function WalletActions({
 
   const fetchServerBalance = useCallback(async (): Promise<number | null> => {
     try {
-      const r = await apiClient.get<{ balanceSats: number }>(
+      const r = await apiClient.get<RemoteWalletBalance>(
         `/api/remote-wallets/${walletId}/balance`
       )
+      // An unreachable wallet reads as 0, which would look like the money left.
+      if (r?.reachable === false) return null
       return typeof r?.balanceSats === 'number' ? r.balanceSats : null
     } catch {
       return null

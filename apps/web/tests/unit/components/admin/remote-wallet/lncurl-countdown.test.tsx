@@ -56,12 +56,11 @@ describe('LncurlCountdown', () => {
     expect(clock()).toBe('00 days 23 hrs 59 min 00 sec')
   })
 
-  // The wallet page renders this for ACTIVE wallets only, and a new one starts
-  // empty with a free first hour to fund it. Zero sats is read as the end.
-  it.fails('does not call a new, still empty wallet destroyed', () => {
+  it('does not call a new, still empty wallet destroyed', () => {
     render(<LncurlCountdown balanceSats={0} />)
 
     expect(screen.queryByText(DESTROYED)).toBeNull()
+    expect(screen.getByText('Empty — top it up to keep it')).toBeInTheDocument()
   })
 
   it('turns into the destroyed notice the moment the time runs out', async () => {

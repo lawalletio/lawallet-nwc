@@ -268,7 +268,7 @@ function WalletBalanceCell({ wallet }: { wallet: RemoteWalletData }) {
   if (skip) return <span className="text-subtle">—</span>
   if (loading)
     return <Spinner className="ml-auto size-3.5 text-muted-foreground" />
-  if (error || !data) {
+  if (error || !data || data.reachable === false) {
     return <span className="text-xs text-subtle">Unavailable</span>
   }
   return (

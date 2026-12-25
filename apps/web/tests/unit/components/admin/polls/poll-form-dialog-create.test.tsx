@@ -98,23 +98,25 @@ describe('PollFormDialog — creating a poll', () => {
     expect(slug()).toHaveValue('rails2027')
   })
 
-  // The slug is re-slugified on every keystroke, which trims the trailing
-  // dash before the next character lands: "usdt-tech" comes out "usdttech".
-  // Typing a dash between two words should keep it.
-  it.fails('lets the admin type a hyphenated slug by hand', async () => {
+  it('lets the admin type a hyphenated slug by hand', async () => {
     const { user } = renderDialog()
 
     await user.type(slug(), 'usdt-tech')
+    expect(slug()).toHaveValue('usdt-tech')
 
+    await user.type(slug(), '-')
+    await user.tab()
     expect(slug()).toHaveValue('usdt-tech')
   })
 
-  // Same cause as the slug above: "trc-20" comes out "trc20".
-  it.fails('lets the admin type a hyphenated option id by hand', async () => {
+  it('lets the admin type a hyphenated option id by hand', async () => {
     const { user } = renderDialog()
 
     await user.type(id(1), 'trc-20')
+    expect(id(1)).toHaveValue('trc-20')
 
+    await user.type(id(1), '-')
+    await user.tab()
     expect(id(1)).toHaveValue('trc-20')
   })
 

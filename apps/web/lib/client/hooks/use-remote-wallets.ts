@@ -104,6 +104,8 @@ export function useRemoteWalletBalance(id: string | null) {
   )
 }
 
+const WALLET_DID_NOT_ANSWER = new Error('The wallet did not answer')
+
 /**
  * Same as `useRemoteWalletBalance` but polls on a fixed interval so the
  * displayed value stays current without a manual refresh. Used by the
@@ -116,6 +118,9 @@ export function useRemoteWalletBalance(id: string | null) {
  *
  * Polling pauses while the tab is hidden and catches up on return, so a
  * backgrounded Connection Map doesn't hit the relay every 15 s per node.
+ *
+ * A wallet that did not answer comes back as an error with no balance: the 0
+ * the server sends with `reachable: false` is not what the wallet holds.
  */
 export function useLiveRemoteWalletBalance(
   id: string | null,
@@ -125,7 +130,9 @@ export function useLiveRemoteWalletBalance(
   const result = useRemoteWalletBalance(id)
   useVisibleInterval(() => void result.refetch(), pollMs, id != null)
 
-  return result
+  return result.data?.reachable === false
+    ? { ...result, data: null, error: result.error ?? WALLET_DID_NOT_ANSWER }
+    : result
 }
 
 /**

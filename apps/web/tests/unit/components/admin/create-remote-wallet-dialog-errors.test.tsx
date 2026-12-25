@@ -380,10 +380,7 @@ describe('CreateRemoteWalletDialog — its own trigger', () => {
     expect(screen.getByLabelText('Connection string')).toHaveValue('')
   })
 
-  // Cancel closes the dialog without resetting the form (the close button and
-  // Escape do reset it), so the pasted connection string, secret included, is
-  // back in the field the next time the dialog opens. It should be cleared.
-  it.fails('forgets the pasted connection string when cancelled', async () => {
+  it('forgets the pasted connection string when cancelled', async () => {
     render(<CreateRemoteWalletDialog />)
     fireEvent.click(screen.getByRole('button', { name: 'Add wallet' }))
     await paste(NWC_URI)

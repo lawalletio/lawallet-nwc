@@ -89,9 +89,12 @@ export function CreateWithdrawLinkDialog({
     activeWallets.find(w => w.isDefault)?.id ||
     activeWallets[0]?.id ||
     ''
-  const { data: balance } = useRemoteWalletBalance(
+  const { data: balanceRead } = useRemoteWalletBalance(
     open && selectedId ? selectedId : null
   )
+  const unreachable = balanceRead?.reachable === false
+  // The 0 that comes with an unreachable wallet is not its balance.
+  const balance = unreachable ? null : balanceRead
 
   const understood = parseSats(amount)
   const sats = understood ?? 0
@@ -194,7 +197,9 @@ export function CreateWithdrawLinkDialog({
               <p className="text-xs leading-relaxed text-subtle tabular-nums">
                 {balance
                   ? `Balance: ${balance.balanceSats.toLocaleString()} sats`
-                  : 'The wallet must be able to send payments.'}
+                  : unreachable
+                    ? 'Balance unavailable: the wallet did not answer.'
+                    : 'The wallet must be able to send payments.'}
               </p>
             </div>
 

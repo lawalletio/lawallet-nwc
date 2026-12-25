@@ -74,17 +74,20 @@ describe('TopVotersCard', () => {
     expect(screen.queryByRole('table')).toBeNull()
   })
 
-  // The card looks only at the list, so a failed request reads as an empty one.
-  it.fails(
-    'does not say nobody voted when the list cannot be loaded',
-    async () => {
-      respondError('get', VOTERS, 500, 'Something broke')
-      renderCard()
-      await settle()
+  it('does not say nobody voted when the list cannot be loaded', async () => {
+    respondError('get', VOTERS, 500, 'Something broke')
+    renderCard()
+    await settle()
 
-      expect(screen.queryByText('No votes yet.')).toBeNull()
-    }
-  )
+    expect(screen.queryByText('No votes yet.')).toBeNull()
+    expect(screen.getByText('Something broke')).toBeInTheDocument()
+
+    respond('get', VOTERS, page([ana()]))
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(
+      await screen.findByText(/^1 people answered at least one poll/)
+    ).toBeInTheDocument()
+  })
 
   it('ranks voters by how many of the polls they answered', async () => {
     const seen = respond('get', VOTERS, page([ana(), anon()]))

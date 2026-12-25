@@ -165,7 +165,7 @@ const systemItems: NavItem[] = [
     title: 'Activity',
     href: '/admin/activity',
     icon: Activity,
-    permission: Permission.SETTINGS_READ
+    permission: Permission.ACTIVITY_READ
   },
   {
     title: 'NWC listener',
@@ -437,8 +437,9 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
   const showSettings = role === Role.ADMIN
   const hasDomain = !!settings?.domain?.trim()
   const domainVerified = settings?.domain_verified === 'true'
+  // Settings that could not be read say nothing about the domain.
   const needsDomainSetup =
-    role === Role.ADMIN && (!hasDomain || !domainVerified)
+    role === Role.ADMIN && !!settings && (!hasDomain || !domainVerified)
   const updateAvailable = role === Role.ADMIN && !!versionCheck?.updateAvailable
 
   const loginMethodLabel =
