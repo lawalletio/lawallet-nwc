@@ -1,5 +1,6 @@
 'use client'
 
+import { ApiClientError } from '@/lib/client/api-client'
 import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 import {
   invalidateApiPath,
@@ -173,6 +174,56 @@ export interface UpdateRemoteWalletInput {
   status?: RemoteWalletData['status']
 }
 
+/** What a wallet leaves unfinished; see `assertNoOpenPayments` on the server. */
+export interface UnresolvedPayments {
+  /** How many there are: the number to confirm. */
+  unresolved: number
+  /** Those that may have been paid, or not. */
+  unknownResult: number
+  /** Automatic forwards with money that was never sent. */
+  notForwarded: number
+  /** Cards that cannot pay until their payment has a result. */
+  cards: number
+}
+
+/** What the owner accepted to leave behind when removing a wallet. */
+export interface RemovalConfirmation {
+  /** The sats it holds, or null when the wallet did not answer. */
+  balance?: number | null
+  /** Payments that never got a final result. */
+  unresolved?: UnresolvedPayments
+}
+
+/**
+ * What a refused removal asks the owner to confirm. Undefined for any other
+ * error.
+ */
+export function confirmationNeeded(
+  err: unknown
+): RemovalConfirmation | undefined {
+  if (!(err instanceof ApiClientError)) return undefined
+  const details = err.details as
+    | ({ reason?: string; balanceSats?: number | null } & UnresolvedPayments)
+    | undefined
+  switch (details?.reason) {
+    case 'BALANCE_NOT_CONFIRMED':
+      return { balance: details.balanceSats }
+    case 'UNRESOLVED_PAYMENTS':
+      return { unresolved: details }
+  }
+}
+
+function confirmationHeaders({ balance, unresolved }: RemovalConfirmation) {
+  return {
+    ...(balance !== undefined && {
+      'x-confirm-balance': String(balance ?? 'unknown')
+    }),
+    ...(unresolved !== undefined && {
+      'x-confirm-unresolved': String(unresolved.unresolved)
+    })
+  }
+}
+
 /**
  * Mutations for Remote Wallets. Each helper hits the matching REST verb
  * and then invalidates the cached list path so any mounted
@@ -279,14 +330,23 @@ export function useRemoteWalletMutations() {
     },
 
     /**
-     * Soft-delete. Server flips `status → REVOKED`; if this wallet backs the
-     * primary address, that address becomes unconfigured. The wallet vanishes
-     * from the default list (which excludes REVOKED) but the row stays for audit.
+     * Soft-delete. Server flips `status → REVOKED` and moves the cards and
+     * addresses on it to the primary wallet; if this wallet backs the primary
+     * address, that address becomes unconfigured. The wallet vanishes from the
+     * default list (which excludes REVOKED) but the row stays for audit.
+     * `confirmed` repeats what {@link confirmationNeeded} found in a refusal.
      */
-    deleteWallet: async (id: string) => {
-      await remove.mutate('del', `/api/remote-wallets/${id}`)
+    deleteWallet: async (id: string, confirmed: RemovalConfirmation = {}) => {
+      await remove.mutate(
+        'del',
+        `/api/remote-wallets/${id}`,
+        undefined,
+        confirmationHeaders(confirmed)
+      )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
+      invalidateApiPath('/api/wallet/cards')
+      invalidateApiPath('/api/cards')
       invalidateApiPath('/api/users/me')
     },
 
@@ -296,13 +356,20 @@ export function useRemoteWalletMutations() {
      * dead disposable wallet for good. The server refuses this for ACTIVE
      * wallets.
      */
-    permanentlyDeleteWallet: async (id: string) => {
+    permanentlyDeleteWallet: async (
+      id: string,
+      confirmed: RemovalConfirmation = {}
+    ) => {
       await removePermanent.mutate(
         'del',
-        `/api/remote-wallets/${id}?permanent=true`
+        `/api/remote-wallets/${id}?permanent=true`,
+        undefined,
+        confirmationHeaders(confirmed)
       )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
+      invalidateApiPath('/api/wallet/cards')
+      invalidateApiPath('/api/cards')
       invalidateApiPath('/api/users/me')
     },
 

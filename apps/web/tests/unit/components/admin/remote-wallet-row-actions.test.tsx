@@ -172,7 +172,7 @@ describe('RemoteWalletRowActions', () => {
     })
 
     it('says the wallet is gone when the server no longer has it', async () => {
-      respondError('patch', WALLET, 404, 'Remote wallet not found')
+      respondError('patch', WALLET, 404, 'Wallet not found')
       const { user, onChanged } = await openMenu()
 
       await user.click(item('Disable'))
@@ -270,10 +270,31 @@ describe('RemoteWalletRowActions', () => {
   })
 
   describe('deleting', () => {
+    beforeEach(() => {
+      respond('get', '/api/wallet/addresses', [
+        {
+          username: 'ana',
+          isPrimary: true,
+          mode: 'CUSTOM_NWC',
+          nwcMode: 'SEND_RECEIVE',
+          remoteWalletId: 'main',
+          remoteWalletName: 'Main'
+        }
+      ])
+      respond('get', '/api/wallet/cards', [{ id: 'c1', remoteWalletId: 'w1' }])
+    })
+
     async function openDelete(overrides: Partial<RemoteWalletData> = {}) {
       const ctx = await openMenu(overrides)
       await ctx.user.click(item('Delete…'))
-      return { ...ctx, dialog: await screen.findByRole('alertdialog') }
+      const dialog = await screen.findByRole('alertdialog')
+      // It checks what uses the wallet before it can be confirmed.
+      await waitFor(() =>
+        expect(
+          within(dialog).getByRole('button', { name: 'Delete' })
+        ).toBeEnabled()
+      )
+      return { ...ctx, dialog }
     }
 
     it('explains the consequences and deletes nothing when cancelled', async () => {
@@ -291,16 +312,11 @@ describe('RemoteWalletRowActions', () => {
       expect(onChanged).not.toHaveBeenCalled()
     })
 
-    // lib/wallet/resolve-payment-route.ts never reroutes an explicit binding:
-    // those addresses stop receiving and those cards stop paying.
-    it.fails(
-      'does not promise that what is bound to it moves to another wallet',
-      async () => {
-        const { dialog } = await openDelete()
+    it('says which wallet takes over what is bound to it', async () => {
+      const { dialog } = await openDelete()
 
-        expect(dialog).not.toHaveTextContent(/fall back to your primary wallet/)
-      }
-    )
+      expect(dialog).toHaveTextContent('1 card will pay from “Main”.')
+    })
 
     it('deletes the wallet once confirmed', async () => {
       const deleted = respond('delete', WALLET, { ok: true })
@@ -348,7 +364,7 @@ describe('RemoteWalletRowActions', () => {
       ],
       [
         'the wallet no longer exists',
-        () => respondError('delete', WALLET, 404, 'Remote wallet not found'),
+        () => respondError('delete', WALLET, 404, 'Wallet not found'),
         'Wallet not found'
       ],
       [

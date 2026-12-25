@@ -648,24 +648,6 @@ describe('HomeScreen recent activity', () => {
     expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
   })
 
-  // Correct: the preview belongs to one wallet. Today the rows of the previous
-  // wallet stay on screen, mixed with those of the new one.
-  it.fails(
-    'shows only the payments of the new wallet after a wallet change',
-    async () => {
-      mocks.listTransactions.mockImplementation(async (nwc: string) =>
-        nwc === NWC ? [tx(1)] : [tx(2)]
-      )
-      const view = renderHome()
-      await screen.findByRole('link', { name: /^Payment 1,/ })
-
-      switchWallet(view)
-      await screen.findByRole('link', { name: /^Payment 2,/ })
-
-      expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
-    }
-  )
-
   it('shows a payment the moment the wallet reports it and reloads the list', async () => {
     mocks.listTransactions.mockResolvedValueOnce([tx(2)])
     renderHome()
@@ -693,6 +675,26 @@ describe('HomeScreen recent activity', () => {
       `Received+${(500).toLocaleString()}`
     )
     await waitFor(() => expect(mocks.listTransactions).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows only the payments of the new wallet once the wallet changes', async () => {
+    mocks.listTransactions.mockResolvedValueOnce([tx(1), tx(2)])
+    const view = renderHome()
+    await waitFor(() => expect(activityRows()).toHaveLength(2))
+
+    let answer!: (list: NwcTransaction[]) => void
+    mocks.listTransactions.mockReturnValueOnce(
+      new Promise<NwcTransaction[]>(resolve => {
+        answer = resolve
+      })
+    )
+    switchWallet(view)
+
+    // Nothing of the old wallet while the new one is still answering.
+    expect(activityRows()).toHaveLength(0)
+    await act(async () => answer([tx(3)]))
+    await waitFor(() => expect(activityRows()).toHaveLength(1))
+    expect(screen.getByRole('link', { name: /^Payment 3,/ })).toBeVisible()
   })
 
   it('shows demo activity in preview mode', async () => {
