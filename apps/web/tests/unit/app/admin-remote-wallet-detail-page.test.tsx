@@ -188,10 +188,26 @@ describe('/admin/remote-wallets/[id]', () => {
       () => respondError('get', WALLET, 500, 'Down'),
       /Couldn/
     ],
-    ['is not there', () => respond('get', WALLET, null), /Wallet not found/]
+    ['is not there', () => respond('get', WALLET, null), /Wallet not found/],
+    [
+      'does not exist',
+      () => respondError('get', WALLET, 404, 'Wallet not found'),
+      /^Wallet not found\.$/
+    ]
   ])('says so when the wallet %s', async (_, reply, message) => {
     reply()
     render(<RemoteWalletDetailPage />)
     expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  })
+
+  it('shows the wallet once a retry succeeds', async () => {
+    respondError('get', WALLET, 500, 'Down')
+    render(<RemoteWalletDetailPage />)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+
+    serve({ status: 'DISABLED' })
+    await userEvent.click(retry)
+
+    expect(await screen.findByText('Balance')).toBeVisible()
   })
 })

@@ -25,7 +25,8 @@ export const remoteWallets: typeof En = {
   },
   detail: {
     title: 'Billetera remota',
-    notFound: 'Billetera no encontrada.'
+    notFound: 'Billetera no encontrada.',
+    loadFailed: 'Billetera no disponible'
   },
   protocols: {
     label: 'Protocolos de recepción',

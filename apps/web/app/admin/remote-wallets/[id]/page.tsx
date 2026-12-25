@@ -14,6 +14,8 @@ import {
   Zap
 } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
+import { isNotFound } from '@/lib/client/api-client'
 import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Spinner } from '@/components/ui/spinner'
@@ -115,6 +117,12 @@ export default function RemoteWalletDetailPage() {
           <div className="flex items-center justify-center py-24">
             <Spinner size={24} className="text-muted-foreground" />
           </div>
+        ) : error && !isNotFound(error) ? (
+          <EndpointError
+            error={error}
+            label="Couldn’t load this wallet"
+            onRetry={() => void refetch()}
+          />
         ) : error || !wallet ? (
           <div
             role="alert"
@@ -123,7 +131,7 @@ export default function RemoteWalletDetailPage() {
             <span className="flex size-12 items-center justify-center rounded-full bg-danger/14 text-danger">
               <TriangleAlert className="size-5" aria-hidden />
             </span>
-            {error ? 'Couldn’t load this wallet.' : 'Wallet not found.'}
+            Wallet not found.
           </div>
         ) : (
           <>

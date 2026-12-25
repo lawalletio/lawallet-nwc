@@ -144,23 +144,39 @@ beforeEach(() => {
 
 describe('/admin/users/[userId]', () => {
   describe('loading', () => {
-    // An unknown id (or any failed load) leaves the spinner up for good. It
-    // should say the user was not found.
-    it.fails(
-      'says the user was not found for an id that does not exist',
-      async () => {
-        respondError('get', USER, 404, 'User not found')
-        await act(async () => {
-          render(
-            <Suspense fallback={null}>
-              <UserDetailPage {...createParamsPromise({ userId: ID })} />
-            </Suspense>
-          )
-        })
+    it('says the user was not found for an id that does not exist', async () => {
+      respondError('get', USER, 404, 'User not found')
+      await act(async () => {
+        render(
+          <Suspense fallback={null}>
+            <UserDetailPage {...createParamsPromise({ userId: ID })} />
+          </Suspense>
+        )
+      })
 
-        expect(await screen.findByText(/not found/i)).toBeInTheDocument()
-      }
-    )
+      expect(await screen.findByText(/not found/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    })
+
+    it('does not call a user that could not be read "not found", and shows them once the retry succeeds', async () => {
+      respondError('get', USER, 500, 'database unavailable')
+      await act(async () => {
+        render(
+          <Suspense fallback={null}>
+            <UserDetailPage {...createParamsPromise({ userId: ID })} />
+          </Suspense>
+        )
+      })
+
+      expect(
+        await screen.findByText('database unavailable')
+      ).toBeInTheDocument()
+      expect(screen.queryByText(/not found/i)).toBeNull()
+
+      respond('get', USER, userDetail())
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(await screen.findByText(/^Joined /)).toBeInTheDocument()
+    })
   })
 
   describe('an admin looking at another user', () => {

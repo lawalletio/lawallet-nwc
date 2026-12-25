@@ -139,23 +139,20 @@ describe('/admin/cards/[id]', () => {
       expect(screen.queryByRole('button', { name: 'Delete card' })).toBeNull()
     })
 
-    // A 500 is not a missing card: the page should say the load failed and
-    // offer a retry, the way the voucher detail page does.
-    it.fails(
-      'shows an error with a retry when the card fails to load, not "Card not found"',
-      async () => {
-        respondError('get', CARD, 500, 'database unavailable')
-        await renderPage()
+    it('shows an error with a retry when the card fails to load, not "Card not found"', async () => {
+      respondError('get', CARD, 500, 'database unavailable')
+      await renderPage()
 
-        expect(
-          await screen.findByText('database unavailable')
-        ).toBeInTheDocument()
-        expect(
-          screen.getByRole('button', { name: 'Retry' })
-        ).toBeInTheDocument()
-        expect(screen.queryByText('Card not found')).toBeNull()
-      }
-    )
+      expect(
+        await screen.findByText('database unavailable')
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+      expect(screen.queryByText('Card not found')).toBeNull()
+
+      respond('get', CARD, apiCard())
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(await screen.findByText('Unpaired')).toBeInTheDocument()
+    })
 
     it('shows a paired, used master card with its holder, design and chip', async () => {
       respond(
@@ -406,6 +403,25 @@ describe('/admin/cards/[id]', () => {
         await screen.findByText('No transactions yet.')
       ).toBeInTheDocument()
       expect(screen.queryByRole('table')).toBeNull()
+    })
+
+    it('does not say there are none when they could not be read', async () => {
+      respond('get', CARD, apiCard({ pubkey: PUBKEY }))
+      respondError('get', TXS, 500, 'database unavailable')
+      const user = userEvent.setup()
+      await renderPage()
+      await user.click(await screen.findByRole('tab', { name: /Transactions/ }))
+
+      expect(
+        await screen.findByText('database unavailable')
+      ).toBeInTheDocument()
+      expect(screen.queryByText('No transactions yet.')).toBeNull()
+
+      respond('get', TXS, { items: [] })
+      await user.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByText('No transactions yet.')
+      ).toBeInTheDocument()
     })
 
     it('shows a payment with an unknown outcome as resolving and a pending one as pending, never as paid or failed', async () => {
