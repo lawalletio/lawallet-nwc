@@ -391,7 +391,7 @@ describe('RemoteWalletForwardingPanel · pausing and resuming', () => {
     expect(actionQuery.refetch).not.toHaveBeenCalled()
   })
 
-  it('disables pause and edit while a change is being saved', () => {
+  it('disables pause while a change is being saved', () => {
     setup({ mutations: { loading: true } })
     render(<RemoteWalletForwardingPanel walletId="wallet-1" />)
 

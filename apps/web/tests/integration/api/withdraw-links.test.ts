@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  mockRawQueryRows,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 import { createRemoteWalletFixture } from '@/tests/helpers/fixtures'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 import { withdrawLinkStore } from '@/tests/helpers/withdraw-link-store'
-import { AuthenticationError } from '@/types/server/errors'
+import { AuthenticationError, NotFoundError } from '@/types/server/errors'
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
@@ -36,8 +40,7 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
 vi.mock('@/lib/public-url', () => ({
   resolveApiUrl: vi.fn(async () => 'https://w.example')
 }))
-vi.mock('@/lib/auth/unified-auth', () => ({ authenticate: vi.fn() }))
-vi.mock('@/lib/auth/account', () => ({ resolveAccountId: vi.fn() }))
+vi.mock('@/lib/auth/account', () => ({ requireUserId: vi.fn() }))
 vi.mock('@/lib/wallet/nwc-send-capability', () => ({
   nwcWalletCanSend: vi.fn(async () => true)
 }))
@@ -63,8 +66,7 @@ import {
 import { GET as Lnurl } from '@/app/api/withdraw-links/lnurl/[token]/route'
 import { GET as Callback } from '@/app/api/withdraw-links/lnurl/cb/route'
 import { logActivity } from '@/lib/activity-log'
-import { resolveAccountId } from '@/lib/auth/account'
-import { authenticate } from '@/lib/auth/unified-auth'
+import { requireUserId } from '@/lib/auth/account'
 import { logger } from '@/lib/logger'
 import {
   fetchDestinationMetadata,
@@ -85,17 +87,12 @@ const driver = {
 
 function signIn(userId: string | null) {
   if (userId === null) {
-    vi.mocked(authenticate).mockRejectedValue(
+    vi.mocked(requireUserId).mockRejectedValue(
       new AuthenticationError('No auth')
     )
     return
   }
-  vi.mocked(authenticate).mockResolvedValue({
-    pubkey: 'f'.repeat(64),
-    role: 'USER',
-    method: 'jwt'
-  } as never)
-  vi.mocked(resolveAccountId).mockResolvedValue(userId)
+  vi.mocked(requireUserId).mockResolvedValue(userId)
 }
 
 /** A link row behind the stateful store, reachable by its real token. */
@@ -159,6 +156,7 @@ describe('owner routes', () => {
 
   it('creates a link with share URLs and moves no funds', async () => {
     signIn(OWNER)
+    mockRawQueryRows([{ id: 'wallet-row' }])
     vi.mocked(prismaMock.withdrawLink.create).mockImplementation((async ({
       data
     }: {
@@ -195,6 +193,14 @@ describe('owner routes', () => {
     expect(data.tokenHash).toBe(hashToken(token))
     expect(JSON.stringify(data)).not.toContain(token)
     expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('creates nothing when the wallet changed owner meanwhile', async () => {
+    signIn(OWNER)
+    mockRawQueryRows([])
+
+    expect((await post(createBody())).status).toBe(404)
+    expect(prismaMock.withdrawLink.create).not.toHaveBeenCalled()
   })
 
   it('rejects unauthenticated callers, foreign wallets and out-of-range input', async () => {
@@ -534,12 +540,9 @@ describe('edge cases', () => {
   })
 
   it('treats a signed-in caller without an account as not found', async () => {
-    vi.mocked(authenticate).mockResolvedValue({
-      pubkey: 'f'.repeat(64),
-      role: 'USER',
-      method: 'jwt'
-    } as never)
-    vi.mocked(resolveAccountId).mockResolvedValue(null)
+    vi.mocked(requireUserId).mockRejectedValue(
+      new NotFoundError('User not found')
+    )
     expect((await List(createNextRequest('/api/withdraw-links'))).status).toBe(
       404
     )

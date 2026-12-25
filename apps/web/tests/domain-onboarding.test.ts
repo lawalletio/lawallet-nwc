@@ -38,6 +38,15 @@ describe('domain onboarding helpers', () => {
     })
   })
 
+  it('leaves no whitespace around a host that had it inside the input', () => {
+    for (const domain of ['foo.com /x', 'https:// foo.com']) {
+      expect(normalizeDomainProbeInput({ domain })).toEqual({
+        domain: 'foo.com',
+        endpoint: 'https://foo.com'
+      })
+    }
+  })
+
   it('defaults endpoint to the root domain', () => {
     expect(normalizeDomainProbeInput({ domain: 'example.com' })).toEqual({
       domain: 'example.com',
