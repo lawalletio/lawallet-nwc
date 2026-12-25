@@ -2,7 +2,7 @@
 
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
-import { PaymentUnconfirmedError } from './errors'
+import { InvoicePaidError, PaymentUnconfirmedError } from './errors'
 import { getNwcClient } from './nwc-client'
 import { parseDestination, type ParsedDestination } from './parse-destination'
 import {
@@ -14,6 +14,7 @@ import {
   recordKey,
   saveUnresolvedPayment,
   unresolvedPayments,
+  wasInvoicePaid,
   type PaymentContext,
   type UnresolvedPayment
 } from './unresolved-payments'
@@ -28,6 +29,19 @@ export interface PayResult {
   preimage: string
   feesPaidSats: number
 }
+
+/**
+ * Alby Hub refuses an invoice for ten seconds after a failure of it, before it
+ * makes a payment, and only says so in words: `SendPaymentSync` in its
+ * transactions/transactions_service.go, since v1.24.11. With any other words
+ * the attempt stays open until a lookup settles it.
+ */
+const isTooSoon = ({ code, message }: { code: string; message: string }) =>
+  code === 'INTERNAL' &&
+  message === 'this payment failed recently, please try again in a few seconds'
+
+/** An invoice that was paid by a payment whose receipt is not at hand. */
+const PAID_BEFORE: PayResult = { preimage: '', feesPaidSats: 0 }
 
 export interface PaymentQuote {
   paymentRequest: string
@@ -233,12 +247,26 @@ async function askAbout(
 
 /**
  * Finds out about a payment without an outcome; never sends one. Resolves with
- * what was paid, or with null once the wallet has ruled the payment out. Throws
+ * what was paid, without a preimage when only this browser remembers it, or
+ * with null once the wallet has ruled the payment out. Throws
  * `PaymentUnconfirmedError` until then.
  *
  * `connection` reads the connection of the wallet that was asked to pay.
  */
 export async function checkPayment(
+  payment: UnresolvedPayment,
+  connection: ReadConnection
+): Promise<PayResult | null> {
+  const found = await findOut(payment, connection).catch(err => {
+    if (wasInvoicePaid(payment.id)) return null
+    throw err
+  })
+  if (found || !wasInvoicePaid(payment.id)) return found
+  paymentMade(payment)
+  return PAID_BEFORE
+}
+
+async function findOut(
   payment: UnresolvedPayment,
   connection: ReadConnection
 ): Promise<PayResult | null> {
@@ -273,6 +301,10 @@ export interface PayOptions extends Partial<PaymentContext> {
  * invoice is looked up first, and sent anew once the wallet has ruled the
  * earlier attempt out.
  *
+ * An invoice that was paid from this browser is not sent again, whatever the
+ * wallet says of it: this throws `InvoicePaidError`. Only for an order is the
+ * wallet asked first, since its provider may still need the preimage.
+ *
  * Note: this resolves only when the wallet returns the `pay_invoice` response,
  * which some wallets (LNCurl/Alby) deliver slowly or drop. Callers that need
  * resilient "did it settle?" UX should ALSO watch the balance out-of-band — see
@@ -284,13 +316,18 @@ export function payInvoice(
   amountSats?: number,
   options: PayOptions = {}
 ): Promise<PayResult> {
-  return startPayment(bolt11, amountSats, options, payment =>
-    sendPayment(
-      nwcString,
-      { invoice: bolt11, amount: amountSats && amountSats * 1000 },
-      payment,
-      options.again
-    )
+  return startPayment(
+    bolt11,
+    amountSats,
+    options,
+    payment =>
+      sendPayment(
+        nwcString,
+        { invoice: bolt11, amount: amountSats && amountSats * 1000 },
+        payment,
+        options.again
+      ),
+    nwcString
   )
 }
 
@@ -307,7 +344,7 @@ export function payWithWebLn(
 ): Promise<PayResult> {
   return startPayment(bolt11, undefined, options, async payment => {
     const { id } = payment
-    if (openPayments(payment, options.again).length > 0) {
+    if (wasInvoicePaid(id) || openPayments(payment, options.again).length > 0) {
       throw new PaymentUnconfirmedError(id)
     }
     beginAttempt(payment)
@@ -330,7 +367,9 @@ function startPayment(
   bolt11: string,
   amountSats: number | undefined,
   options: PayOptions,
-  send: (payment: UnresolvedPayment) => Promise<PayResult>
+  send: (payment: UnresolvedPayment) => Promise<PayResult>,
+  /** The wallet that can be asked about it; an extension cannot. */
+  nwcString?: string
 ): Promise<PayResult> {
   const invoice = readInvoice(bolt11)
   const id = invoiceId(bolt11)
@@ -357,7 +396,15 @@ function startPayment(
       ? current.result
       : Promise.reject(new PaymentUnconfirmedError(id))
   }
-  const result = send(payment).finally(() => running.delete(key))
+  const result = send(payment)
+    .catch(async err => {
+      if (!wasInvoicePaid(id)) throw err
+      const answer =
+        nwcString && options.orderId && (await lookupPayment(nwcString, id))
+      if (answer && answer.state === 'paid') return answer.result
+      throw new InvoicePaidError()
+    })
+    .finally(() => running.delete(key))
   running.set(key, { amountSats: payment.amountSats, result })
   return result
 }
@@ -426,7 +473,8 @@ async function sendPayment(
     Nip47WalletError
   } = await import('@getalby/sdk')
   // Nothing is awaited from here to the record: another tab may have paid.
-  if (open().length > 0) throw new PaymentUnconfirmedError(id)
+  if (wasInvoicePaid(id) || open().length > 0)
+    throw new PaymentUnconfirmedError(id)
   const attempt = beginAttempt(payment)
   asked.set(recordKey(payment), nwcString)
 
@@ -442,6 +490,7 @@ async function sendPayment(
     }
   } catch (error) {
     const rejected = error instanceof Nip47WalletError
+    const tooSoon = rejected && isTooSoon(error)
     if (
       // Raised before the request left: no relay, no common encryption, or not
       // about the request at all.
@@ -449,9 +498,13 @@ async function sendPayment(
       error instanceof Nip47NetworkError ||
       error instanceof Nip47UnsupportedEncryptionError ||
       // Refused by the wallet before it sent anything.
-      (rejected && isPreFlightCode(error.code))
+      (rejected && isPreFlightCode(error.code)) ||
+      tooSoon
     ) {
       withdrawAttempt(payment, attempt)
+      // It calls the invoice failed, and another attempt may still pay it.
+      if (tooSoon && unresolvedPayments(payment.account).some(p => p.id === id))
+        throw new PaymentUnconfirmedError(id, { cause: error })
       throw error
     }
     const current = rejected && readPayment(payment)

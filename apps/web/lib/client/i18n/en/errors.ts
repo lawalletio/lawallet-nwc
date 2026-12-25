@@ -50,6 +50,7 @@ export const errors = {
     timeout: "Your wallet didn't respond in time. Please try again.",
     unconfirmed:
       'Your wallet has not confirmed the payment. It may still go through, so look for it in your wallet’s own history before you pay again.',
+    alreadyPaid: 'This invoice is already paid.',
     generic: 'Something went wrong. Please try again.'
   }
 }
