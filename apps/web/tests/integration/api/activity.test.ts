@@ -36,7 +36,7 @@ interface FindManyArgs {
   where?: {
     category?: string
     level?: string
-    message?: { contains: string }
+    message?: { contains: string; mode?: 'insensitive' }
   }
   take?: number
   cursor?: { id: string }
@@ -57,7 +57,9 @@ function activityLog(entries: Entry[]) {
     skip = 0,
     orderBy = []
   }: FindManyArgs = {}) => {
-    const needle = where.message?.contains.toLowerCase()
+    const fold = (text: string) =>
+      where.message?.mode === 'insensitive' ? text.toLowerCase() : text
+    const needle = fold(where.message?.contains ?? '')
     const matching = [...entries]
       .sort((a, b) => {
         for (const [key, direction] of orderBy.flatMap(Object.entries)) {
@@ -72,7 +74,7 @@ function activityLog(entries: Entry[]) {
         e =>
           (!where.category || e.category === where.category) &&
           (!where.level || e.level === where.level) &&
-          (!needle || e.message.toLowerCase().includes(needle))
+          fold(e.message).includes(needle)
       )
     const start = cursor
       ? matching.findIndex(e => e.id === cursor.id) + skip

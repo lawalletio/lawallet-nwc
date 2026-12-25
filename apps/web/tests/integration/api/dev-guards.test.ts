@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
@@ -52,8 +53,15 @@ function enableDevRoutes() {
   vi.stubEnv('ENABLE_DEV_ROUTES', 'true')
 }
 
-function decodePayload(jwt: string) {
-  return JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString())
+const SECRET = 'x'.repeat(40)
+
+/** The claims of a token, once its signature is checked. */
+async function verifiedPayload(jwt: string): Promise<any> {
+  const [head, claims, signature] = jwt.split('.')
+  expect(signature).toBe(
+    createHmac('sha256', SECRET).update(`${head}.${claims}`).digest('base64url')
+  )
+  return JSON.parse(Buffer.from(claims, 'base64url').toString())
 }
 
 const calls = {
@@ -130,14 +138,25 @@ describe('dev routes without the opt-in', () => {
 })
 
 describe('POST /api/dev/reset', () => {
-  it('wipes the database when dev routes are enabled', async () => {
+  it('wipes the listed tables at once when dev routes are enabled', async () => {
     enableDevRoutes()
 
     const body: any = await assertResponse(await calls.reset(), 200)
 
     expect(body).toEqual({ ok: true })
-    expect(prismaMock.user.deleteMany).toHaveBeenCalled()
-    expect(prismaMock.settings.deleteMany).toHaveBeenCalled()
+    expect(prismaMock.$transaction).toHaveBeenCalledOnce()
+    for (const table of [
+      'activityLog',
+      'invoice',
+      'card',
+      'ntag424',
+      'lightningAddress',
+      'remoteWallet',
+      'cardDesign',
+      'user',
+      'settings'
+    ] as const)
+      expect(prismaMock[table].deleteMany, table).toHaveBeenCalledOnce()
   })
 })
 
@@ -149,7 +168,7 @@ describe('POST /api/dev/impersonate', () => {
     const body: any = await assertResponse(await calls.impersonate(), 200)
 
     expect(body).toMatchObject({ type: 'Bearer', pubkey: TARGET, role: 'USER' })
-    const payload = decodePayload(body.token)
+    const payload = await verifiedPayload(body.token)
     // The caller is an admin; the minted session must not inherit that.
     expect(payload.pubkey).toBe(TARGET)
     expect(payload.role).toBe('USER')
