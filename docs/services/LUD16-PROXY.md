@@ -37,8 +37,7 @@ This is separate from courtesy wallet provisioning through LNCurl, described in
 
    An attempt is ruled out when it has a proof and no doubt. The forward is paid
    again, on the same invoice while it is live or on a new one, only when every
-   attempt of the forward, and every other proxy attempt on the same invoices,
-   is ruled out. Anything else is `UNKNOWN` in the same pass, and its owner
+   attempt of the forward is ruled out. Anything else is `UNKNOWN` in the same pass, and its owner
    cannot change the destination. A settlement the wallet proves completes the
    payment at any point. Wallet forwarding applies the same rule, in
    `apps/web/lib/wallet/outgoing-payment-lookup.ts`.
