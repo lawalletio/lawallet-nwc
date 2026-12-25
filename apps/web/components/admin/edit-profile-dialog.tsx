@@ -20,6 +20,7 @@ import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import type {
   NostrProfile,
   RetryProfileLookup
@@ -141,6 +142,7 @@ export function EditProfileDialog({
   // lets us tick smoothly through the preload phase even though the
   // upload hook stops reporting once the PUT resolves.
   const [phaseProgress, setPhaseProgress] = useState(0)
+  const [preloading, setPreloading] = useState(false)
 
   // Crop pipeline state. `sourceImage` is the data URL from the file
   // picker; `cropKind` tells the modal which aspect ratio + output size
@@ -165,6 +167,19 @@ export function EditProfileDialog({
       return scaled > prev && prev < 75 ? scaled : prev
     })
   }, [uploadProgress, uploadingKind])
+
+  // Ease from 75 → ~97 over the preload window. We can't drive a real
+  // download-progress value without hand-rolling a fetch+ReadableStream (and
+  // the returned blob would still need to be re-decoded), so we approximate
+  // with a linear tick that the transition smooths into something that feels
+  // like a progress bar rather than a jump.
+  useEffect(() => {
+    if (!preloading) return
+    const timer = setInterval(() => {
+      setPhaseProgress(p => (p < 97 ? Math.min(97, p + 2) : p))
+    }, 80)
+    return () => clearInterval(timer)
+  }, [preloading])
 
   // Reset the form state each time the dialog opens so a cancelled edit
   // doesn't carry over to the next open.
@@ -244,6 +259,8 @@ export function EditProfileDialog({
     reader.readAsDataURL(file)
   }
 
+  const endUploadLater = useTimeout()
+
   async function handleCropped(blob: Blob) {
     const kind = cropKind
     setSourceImage(null)
@@ -257,7 +274,6 @@ export function EditProfileDialog({
     setImage(objectUrl)
     setUploadingKind(kind)
     setPhaseProgress(0)
-    let preloadTimer: ReturnType<typeof setInterval> | null = null
     try {
       const filename = `${kind}-${Date.now()}.jpg`
       const file = new File([blob], filename, { type: 'image/jpeg' })
@@ -267,14 +283,7 @@ export function EditProfileDialog({
       // from a stable anchor regardless of where the hook's last tick landed.
       setPhaseProgress(75)
 
-      // Ease from 75 → ~97 over the preload window. We can't drive a real
-      // download-progress value without hand-rolling a fetch+ReadableStream
-      // (and the returned blob would still need to be re-decoded), so we
-      // approximate with a linear tick that the transition smooths into
-      // something that feels like a progress bar rather than a jump.
-      preloadTimer = setInterval(() => {
-        setPhaseProgress(p => (p < 97 ? Math.min(97, p + 2) : p))
-      }, 80)
+      setPreloading(true)
 
       // Preload the remote image before swapping the src and revoking the
       // blob URL — otherwise the <img>/background would briefly flash empty
@@ -286,10 +295,6 @@ export function EditProfileDialog({
         // loader will take over and the user at worst sees a blank frame.
       })
 
-      if (preloadTimer) {
-        clearInterval(preloadTimer)
-        preloadTimer = null
-      }
       setPhaseProgress(100)
 
       setImage(url)
@@ -300,11 +305,11 @@ export function EditProfileDialog({
       const msg = err instanceof Error ? err.message : 'Upload failed'
       toast.error(msg)
     } finally {
-      if (preloadTimer) clearInterval(preloadTimer)
+      setPreloading(false)
       // Let the 100% frame paint for a beat so users see the bar hit the
       // end before the overlay disappears — 250ms is long enough to read,
       // short enough not to feel like lag.
-      setTimeout(() => {
+      endUploadLater(() => {
         setUploadingKind(null)
         setPhaseProgress(0)
       }, 250)

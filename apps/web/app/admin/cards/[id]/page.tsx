@@ -68,6 +68,7 @@ import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { MasterCardToggle } from '@/components/admin/master-card-toggle'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 export default function CardDetailPage({
   params
@@ -657,6 +658,7 @@ function DetailRow({
 
 function CopyBtn({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   return (
     <button
       type="button"
@@ -666,7 +668,7 @@ function CopyBtn({ value }: { value: string }) {
       onClick={async () => {
         if (await copyText(value)) {
           setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
+          resetLater(() => setCopied(false), 1500)
         } else {
           toast.error('Copy failed')
         }
