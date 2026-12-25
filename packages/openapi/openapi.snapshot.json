@@ -5502,6 +5502,10 @@
                             ],
                             "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                           },
+                          "otc": {
+                            "type": "string",
+                            "description": "Activation code. Present only for callers with `cards:write`."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -5632,6 +5636,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -5865,6 +5873,10 @@
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                     },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -6010,6 +6022,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
