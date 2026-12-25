@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { getListenerConfig } from '@/lib/listener-config'
 import {
   listenerNwcRequest,
@@ -20,7 +21,7 @@ const REQUIRED_METHODS = [
 ]
 
 export const POST = withErrorHandling(async (request: NextRequest) => {
-  await authenticateSettingsWriteRequest(request)
+  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
   const config = await getProxyConfig()
   if (!config?.nwcCiphertext) {
     return NextResponse.json({

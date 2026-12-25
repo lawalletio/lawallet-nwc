@@ -97,6 +97,11 @@ const nextConfig = {
   },
   allowedDevOrigins,
   experimental: {
+    // Off: with it on, `next dev` writes a block into AGENTS.md telling coding
+    // agents to follow the upgrade reminders the Next CLI prints, and a
+    // reminder can stop `next dev` or `next build` when an agent runs it.
+    // Upgrades here go through the dependency audit and a reviewed PR.
+    agentUpgrade: false,
     // Barrel-heavy packages: import only the modules actually used.
     optimizePackageImports: ['nostr-tools', '@nostrify/nostrify']
   },
@@ -164,7 +169,7 @@ export default withSentryConfig(nextConfig, {
   // Also upload maps for node_modules / Next internals, so framework frames
   // (React DOM errors) resolve instead of showing minified chunks.
   widenClientFileUpload: true,
-  sourcemaps: { deleteSourcemapsAfterUpload: true },
+  sourcemaps: { delete: true },
   // Records each build as a deploy against its release (Sentry ▸ Releases ▸
   // Deploys), so a spike can be read against "what shipped when". Only runs
   // when SENTRY_AUTH_TOKEN is present — a no-op for forks and self-hosters.
