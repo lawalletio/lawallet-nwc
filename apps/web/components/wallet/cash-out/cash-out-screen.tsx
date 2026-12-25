@@ -15,6 +15,10 @@ import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
 import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useT } from '@/lib/client/i18n'
+import {
+  isClosedUnchecked,
+  isPaidButClosed
+} from '@/lib/integrations/swap-provider'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
 import {
@@ -59,6 +63,7 @@ interface Swap {
   expiresAt: string | null
   paidAt: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
+  providerStatus: string | null
   receiptUrl: string | null
 }
 
@@ -106,7 +111,8 @@ export function CashOutScreen() {
 
   const [amount, setAmount] = useState('')
   const [destination, setDestination] = useState('')
-  const [holderName, setHolderName] = useState('')
+  // Null until typed: the name the lookup found is used meanwhile.
+  const [typedName, setTypedName] = useState<string | null>(null)
   const [provider, setProvider] = useState<Provider | null>(null)
   const [network, setNetwork] = useState<SwapNetwork>('lightning')
   const [payjoin, setPayjoin] = useState(false)
@@ -187,8 +193,7 @@ export function CashOutScreen() {
       .then(data => {
         if (cancelled) return
         setLookupResult({ key: lookupKey, data })
-        const owner = data?.owners[0]?.name
-        if (owner) setHolderName(owner)
+        if (data?.owners[0]?.name) setTypedName(null)
       })
     return () => {
       cancelled = true
@@ -196,13 +201,18 @@ export function CashOutScreen() {
   }, [apiClient, lookupKey])
   const lookup:
     | { status: 'idle' | 'loading' | 'missing' }
-    | { status: 'found'; data: AliasLookup } = !lookupKey
-    ? { status: 'idle' }
-    : lookupResult?.key !== lookupKey
-      ? { status: 'loading' }
-      : lookupResult.data
-        ? { status: 'found', data: lookupResult.data }
-        : { status: 'missing' }
+    | { status: 'found'; data: AliasLookup } =
+    !aliasEnabled || !destValid
+      ? { status: 'idle' }
+      : lookupResult?.key !== dest
+        ? { status: 'loading' }
+        : lookupResult.data
+          ? { status: 'found', data: lookupResult.data }
+          : { status: 'missing' }
+  const holderName =
+    typedName ??
+    (lookup.status === 'found' ? lookup.data.owners[0]?.name : null) ??
+    ''
 
   // Poll the transfer until the provider settles it — and, for an on-chain
   // order, from the deposit screen until Bull Bitcoin sees the transaction.
@@ -216,7 +226,13 @@ export function CashOutScreen() {
         .get<Swap>(`/api/wallet/swaps/${swap.id}`)
         .then(next => {
           setSwap(next)
-          if (next.paidAt || next.status !== 'PENDING') setStep('status')
+          if (
+            next.paidAt ||
+            next.status !== 'PENDING' ||
+            isPaidButClosed(next)
+          ) {
+            setStep('status')
+          }
         })
         .catch(() => {})
     }, POLL_MS)
@@ -333,7 +349,9 @@ export function CashOutScreen() {
             <Icon className="size-9" strokeWidth={2.5} aria-hidden />
           </span>
           <h2 className="mt-2 text-[28px] font-extrabold leading-tight tracking-tight text-foreground">
-            {t.cashOut.status[swap.status]}
+            {isPaidButClosed(swap)
+              ? t.cashOut.reviewTitle
+              : t.cashOut.status[swap.status]}
           </h2>
           <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
             {swap.status === 'COMPLETED'
@@ -341,11 +359,26 @@ export function CashOutScreen() {
               : swap.status === 'FAILED'
                 ? t.cashOut.failedBody
                 : swap.status === 'EXPIRED' || swap.status === 'CANCELED'
-                  ? t.cashOut.expiredBody
-                  : swap.amountUsdt != null
-                    ? t.cashOut.pendingBodyUsdt
-                    : t.cashOut.pendingBody}
+                  ? swap.payinTx
+                    ? t.cashOut.depositBody
+                    : isClosedUnchecked(swap)
+                      ? t.cashOut.uncheckedBody
+                      : t.cashOut.expiredBody
+                  : isPaidButClosed(swap)
+                    ? t.cashOut.closedBody
+                    : swap.amountUsdt != null
+                      ? t.cashOut.pendingBodyUsdt
+                      : t.cashOut.pendingBody}
           </p>
+          {/* What "contact the admin" asks them to quote. */}
+          {(failed || isPaidButClosed(swap)) && (
+            <p className="max-w-full break-all text-[13px] text-muted-foreground">
+              {t.cashOut.orderId}{' '}
+              <span className="select-all font-mono text-foreground">
+                {swap.id}
+              </span>
+            </p>
+          )}
           <p className="lw-balance mt-2 text-4xl text-foreground">
             <span className="text-xl font-medium text-muted-foreground">
               ARS
@@ -502,7 +535,11 @@ export function CashOutScreen() {
             spellCheck={false}
             placeholder={t.cashOut.destinationPlaceholder}
             value={destination}
-            onChange={e => setDestination(e.target.value)}
+            onChange={e => {
+              setDestination(e.target.value)
+              // The name belongs to the account it was given for.
+              setTypedName(null)
+            }}
             aria-invalid={dest !== '' && !destValid}
           />
           {dest !== '' && !destValid && (
@@ -544,7 +581,7 @@ export function CashOutScreen() {
           <Input
             id="cash-out-holder"
             value={holderName}
-            onChange={e => setHolderName(e.target.value)}
+            onChange={e => setTypedName(e.target.value)}
           />
         </div>
 

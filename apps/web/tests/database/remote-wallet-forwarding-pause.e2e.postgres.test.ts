@@ -268,5 +268,49 @@ describe.skipIf(!runDatabaseTests)(
         })
       expect(receiptsAfterReenable).toBe(0)
     })
+
+    it('writes one receipt for a payment two sweeps see', async () => {
+      listenerNwcRequest.mockResolvedValue({
+        transactions: [
+          {
+            ...disabledWindowPayment,
+            payment_hash: hash('b'),
+            settled_at: Math.floor(Date.now() / 1000) + 1
+          }
+        ],
+        total_count: 1
+      })
+
+      await expect(sweepMissedPayments({ force: true })).resolves.toBe(1)
+      await expect(sweepMissedPayments({ force: true })).resolves.toBe(0)
+
+      expect(
+        await prisma.remoteWalletForwardReceipt.count({ where: { walletId } })
+      ).toBe(1)
+    })
+
+    it('sweeps a wallet once for two runs at the same time, and keeps its queue stamp and its cursor apart', async () => {
+      const lastSweepAt = new Date(Date.now() - DAY)
+      const enabledAt = new Date(Date.now() - 2 * DAY)
+      await prisma.remoteWalletReceiveAction.update({
+        where: { remoteWalletId: walletId },
+        data: { enabledAt, lastSweepAt, sweptThroughAt: null }
+      })
+      listenerNwcRequest.mockReset().mockRejectedValue(new Error('busy'))
+      const before = Date.now()
+
+      await Promise.all([
+        sweepMissedPayments({ walletIds: [walletId] }),
+        sweepMissedPayments({ walletIds: [walletId] })
+      ])
+
+      expect(listenerNwcRequest).toHaveBeenCalledTimes(1)
+      const action = await prisma.remoteWalletReceiveAction.findUniqueOrThrow({
+        where: { remoteWalletId: walletId }
+      })
+      expect(action.lastSweepAt!.getTime()).toBeGreaterThanOrEqual(before)
+      // It failed, so the row that had no cursor goes on from its last sweep.
+      expect(action.sweptThroughAt).toEqual(lastSweepAt)
+    })
   }
 )

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getOpenApiDocument } from '@lawallet-nwc/openapi'
+import { isServerUrl, pinnedServerUrl } from '@/lib/api-server-url'
 import { withErrorHandling } from '@/types/server/error-handler'
 
 // Public: the spec is intentionally accessible without auth so the docs site,
@@ -24,9 +25,11 @@ export const dynamic = 'force-dynamic'
 export const GET = withErrorHandling(async (request: NextRequest) => {
   const queryServerUrl =
     request.nextUrl.searchParams.get('serverUrl')?.trim() || null
+  // Reject anything that isn't a plain http(s) URL so a malicious link can't
+  // embed `javascript:` or other URI schemes into the rendered docs.
   const pinned =
-    process.env.OPENAPI_SERVER_URL ||
-    (queryServerUrl && isSafeUrl(queryServerUrl) ? queryServerUrl : null)
+    pinnedServerUrl() ||
+    (queryServerUrl && isServerUrl(queryServerUrl) ? queryServerUrl : null)
   const serverUrl = pinned || resolveServerUrl(request.headers)
   return NextResponse.json(getOpenApiDocument({ serverUrl }), {
     headers: {
@@ -39,15 +42,4 @@ function resolveServerUrl(h: Headers): string {
   const proto = h.get('x-forwarded-proto') || 'http'
   const host = h.get('x-forwarded-host') || h.get('host') || 'localhost:3000'
   return `${proto}://${host}`
-}
-
-// Reject anything that isn't a plain http(s) URL so a malicious link can't
-// embed `javascript:` or other URI schemes into the rendered docs.
-function isSafeUrl(value: string): boolean {
-  try {
-    const u = new URL(value)
-    return u.protocol === 'http:' || u.protocol === 'https:'
-  } catch {
-    return false
-  }
 }
