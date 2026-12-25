@@ -59,10 +59,9 @@ const ANALYSIS: BackupAnalyzeResponse = {
         {
           id: 'users:u1',
           table: 'users',
-          kind: 'secondary-unique',
+          kind: 'pk',
           rowKey: 'u1',
-          field: 'pubkey',
-          message: 'User alice already exists with a different id.',
+          message: 'User alice already exists with different details.',
           suggestedStrategy: 'skip',
           allowedStrategies: ['skip', 'overwrite']
         }
@@ -259,7 +258,7 @@ describe('RestoreWizard', () => {
     expect(screen.getByText('+2 new')).toBeInTheDocument()
     expect(screen.getByText('1 invalid')).toBeInTheDocument()
     expect(
-      screen.getByText('User alice already exists with a different id.')
+      screen.getByText('User alice already exists with different details.')
     ).toBeInTheDocument()
     // An invalid row cannot be resolved, so it is not offered as a conflict.
     await user.click(
@@ -322,7 +321,7 @@ describe('RestoreWizard', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('applies the default strategy to every conflict that allows it', async () => {
+  it('applies the chosen default to every conflict that allows it', async () => {
     analyzeAnswers({
       ...ANALYSIS,
       tables: {
@@ -337,7 +336,7 @@ describe('RestoreWizard', () => {
               rowKey: 'u2',
               message: 'User carol can only be imported as a copy.',
               suggestedStrategy: 'rename',
-              allowedStrategies: ['rename']
+              allowedStrategies: ['skip', 'rename']
             }
           ]
         }
@@ -347,6 +346,8 @@ describe('RestoreWizard', () => {
     const { user } = mount()
     await reachReview(user)
 
+    await user.click(screen.getByRole('combobox'))
+    await user.click(await screen.findByRole('option', { name: 'Overwrite' }))
     await user.click(screen.getByRole('button', { name: 'Apply to all' }))
     await user.click(screen.getByRole('button', { name: 'Restore' }))
     await user.click(
@@ -356,9 +357,10 @@ describe('RestoreWizard', () => {
     )
 
     await waitFor(() => expect(imported).toHaveLength(1))
-    // "skip" is the default; carol's conflict does not allow it and keeps its own.
+    // carol's conflict does not allow "overwrite" and keeps its own suggestion.
+    expect(imported[0].resolution?.defaultStrategy).toBe('overwrite')
     expect(imported[0].resolution?.perConflict).toEqual([
-      { id: 'users:u1', strategy: 'skip' },
+      { id: 'users:u1', strategy: 'overwrite' },
       { id: 'users:u2', strategy: 'rename' }
     ])
   })
@@ -371,6 +373,8 @@ describe('RestoreWizard', () => {
 
     // Replace mode has no conflicts to resolve: it shows what it will destroy.
     expect(screen.getByText('Replace mode')).toBeInTheDocument()
+    expect(screen.getByText('Users')).toBeInTheDocument()
+    expect(screen.getByText('Cards')).toBeInTheDocument()
     expect(screen.getByText('permanently deleted')).toBeInTheDocument()
     expect(screen.queryByRole('radio')).toBeNull()
     expect(
@@ -429,6 +433,21 @@ describe('RestoreWizard', () => {
       expect(screen.getByText('Cards')).toBeInTheDocument()
     }
   )
+
+  // Both the confirmation and the wizard under it listen for Escape, so the
+  // wizard goes with it and the choices made so far are lost.
+  it.fails('stays open when Escape closes the final confirmation', async () => {
+    analyzeAnswers()
+    const { user, onClose } = mount()
+    await reachReview(user)
+    await user.click(screen.getByRole('button', { name: 'Restore' }))
+    await screen.findByRole('alertdialog')
+
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+  })
 
   it('starts one restore when the final confirmation is double-clicked, and cannot be closed while it runs', async () => {
     analyzeAnswers()

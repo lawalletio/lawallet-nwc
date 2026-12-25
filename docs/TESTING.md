@@ -1,47 +1,54 @@
-# Testing Guide
+# Testing guide
 
-This document is the practical guide to testing in **lawallet-nwc**: how to run the suite, how it is organized, how to write new tests, what to mock, and the coverage bar new code is expected to clear.
+How to run the tests, how they are organized, how to write new ones, what to mock, and the coverage bar new code has to clear.
 
-> **Audience:** contributors writing or maintaining tests in `apps/web/`. Other apps (`apps/listener/`, `apps/docs/`) are stubs and have no test suite yet.
+Most of this guide is about `apps/web/`, where almost all the tests are. The other workspaces are covered in [Other workspaces](#other-workspaces), browser tests in [TESTING-E2E.md](./TESTING-E2E.md).
 
-> **Snapshot:** the suite currently sits at **50 files / 585 tests** and runs in well under five seconds. Keep it that way — fast tests get run, slow tests get skipped.
-
----
-
-## Table of Contents
-
-- [Quick Start](#quick-start)
-- [Testing Stack](#testing-stack)
-- [Testing Pyramid](#testing-pyramid)
-- [Directory Layout](#directory-layout)
-- [Running Tests](#running-tests)
-- [Writing Unit Tests](#writing-unit-tests)
-- [Writing API Integration Tests](#writing-api-integration-tests)
-- [Mocking Strategies](#mocking-strategies)
-- [Helpers Reference](#helpers-reference)
-- [Coverage Requirements](#coverage-requirements)
-- [Best Practices](#best-practices)
-- [Common Pitfalls](#common-pitfalls)
-- [CI Integration](#ci-integration)
+The web suite is large: 392 test files and about 4,800 tests in December 2026. A full run took 40 seconds on an idle laptop and four minutes on a busy one. While you iterate, run one file (see below) and leave the full run for the end.
 
 ---
 
-## Quick Start
+## Table of contents
+
+- [Quick start](#quick-start)
+- [Testing stack](#testing-stack)
+- [Test layers](#test-layers)
+- [Directory layout](#directory-layout)
+- [Running tests](#running-tests)
+- [Writing unit tests](#writing-unit-tests)
+- [Writing API integration tests](#writing-api-integration-tests)
+- [Postgres-tier tests](#postgres-tier-tests)
+- [Mocking strategies](#mocking-strategies)
+- [Helpers reference](#helpers-reference)
+- [Coverage requirements](#coverage-requirements)
+- [Best practices](#best-practices)
+- [Common pitfalls](#common-pitfalls)
+- [Other workspaces](#other-workspaces)
+- [CI](#ci)
+
+---
+
+## Quick start
 
 From the repo root:
 
 ```bash
-pnpm --filter @lawallet-nwc/web test                  # run the whole suite once
+pnpm test                                             # every workspace, through Turborepo
+pnpm --filter @lawallet-nwc/web test                  # the whole web suite, once
 pnpm --filter @lawallet-nwc/web test:watch            # rerun on file change
-pnpm --filter @lawallet-nwc/web test:coverage         # generate coverage report
-pnpm --filter @lawallet-nwc/web test -- tests/unit/lib/jwt.test.ts   # one file
+pnpm --filter @lawallet-nwc/web test:coverage         # whole suite + coverage report
+
+# one file
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
 ```
+
+> **Do not pass a file after `--`.** `pnpm --filter @lawallet-nwc/web test -- <file>` and `pnpm test -- <file>` run the **whole suite**: pnpm forwards the `--` to Vitest, which then ignores everything after it. Call `vitest run` directly, as above.
 
 All scripts are defined in [apps/web/package.json](../apps/web/package.json). Tests live under [apps/web/tests/](../apps/web/tests/).
 
 ---
 
-## Testing Stack
+## Testing stack
 
 | Tool                                                                     | Role                                                     |
 | ------------------------------------------------------------------------ | -------------------------------------------------------- |
@@ -55,82 +62,80 @@ All scripts are defined in [apps/web/package.json](../apps/web/package.json). Te
 Configuration lives in [apps/web/vitest.config.ts](../apps/web/vitest.config.ts). Key settings:
 
 - `globals: true` — `describe`, `it`, `expect` are global (no per-file imports needed)
-- `environment: 'happy-dom'` — DOM is available in every test
-- `setupFiles: ['./tests/setup.ts']` — boots MSW + jest-dom matchers + fake IndexedDB
+- Two projects. `node` runs every `.test.ts` file in plain Node, with `tests/setup.node.ts` (MSW only). `dom` runs every `.test.tsx` file, and the `.ts` tests listed in `domTests` (those under `tests/unit/lib/client/` and `tests/unit/components/`), in happy-dom with `tests/setup.ts`, which adds the jest-dom matchers and a fake IndexedDB. A `.ts` test outside that list has no DOM.
 - `@/*` path alias resolves to `apps/web/`
 
 ---
 
-## Testing Pyramid
+## Test layers
 
-| Layer       | Tool                                                                  | Scope                                         | Target                                                    |
-| ----------- | --------------------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------- |
-| Unit        | Vitest                                                                | Hooks, utilities, lib functions               | 80%                                                       |
-| Component   | Vitest + RTL + happy-dom                                              | UI components                                 | 70%                                                       |
-| API         | Vitest + MSW + Prisma mock                                            | Route handlers, middleware, auth              | 90%                                                       |
-| Integration | Vitest + Prisma mock                                                  | DB-touching flows, auth chains                | 70%                                                       |
-| E2E         | Playwright (`apps/web/e2e/` — see [TESTING-E2E.md](./TESTING-E2E.md)) | Real server + DB + auth, multi-browser opt-in | Critical paths                                            |
-| Bench       | Vitest bench (`apps/web/bench/` — see [BENCHMARK.md](./BENCHMARK.md)) | CPU-bound hot paths                           | Observational                                             |
-| Overall     | v8 coverage                                                           | Whole codebase                                | 60% statements / 70% branches / 70% functions / 60% lines |
+| Layer         | Tool                                                                  | Scope                                                | Runs in `pnpm test`                |
+| ------------- | --------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------- |
+| Unit          | Vitest                                                                | Hooks, utilities, lib functions                      | Yes                                |
+| Component     | Vitest + Testing Library + happy-dom                                  | UI components and pages                              | Yes                                |
+| API           | Vitest + Prisma mock + MSW                                            | Route handlers, middleware, auth                     | Yes                                |
+| Postgres tier | Vitest + a real PostgreSQL (`tests/database/`)                        | Locks, constraints and races a mock cannot reproduce | Skipped unless a database is given |
+| E2E           | Playwright (`apps/web/e2e/` — see [TESTING-E2E.md](./TESTING-E2E.md)) | Real server + database + auth                        | No (`pnpm e2e`)                    |
+| Bench         | Vitest bench (`apps/web/bench/` — see [BENCHMARK.md](./BENCHMARK.md)) | CPU-bound hot paths                                  | No (`pnpm bench`)                  |
 
-The pyramid widens at the bottom — **most coverage should come from fast unit and API tests**. Reserve heavier integration tests for flows that genuinely cross module boundaries (auth chain, payment routing, NWC).
+**Most coverage should come from fast unit and API tests.** Use the Postgres tier only for behaviour that depends on the database itself, and E2E for the few paths that need a real browser.
 
 ---
 
-## Directory Layout
+## Directory layout
 
 ```
 apps/web/tests/
-├── setup.ts                       # Vitest setup — MSW, IDB polyfill, jest-dom
-├── helpers/
-│   ├── api-helpers.ts             # createNextRequest, assertResponse
-│   ├── auth-helpers.ts            # mockAdminAuth, mockNip98, JWT payload helpers
-│   ├── fixtures.ts                # faker-backed fixtures: User, Card, Design, etc.
-│   ├── prisma-mock.ts             # Deep PrismaClient mock + resetPrismaMock
-│   └── route-helpers.ts           # createParamsPromise, createDefaultConfig
+├── setup.node.ts            # Vitest setup for the node project — MSW
+├── setup.ts                 # Vitest setup for the dom project — adds jest-dom, IndexedDB polyfill
+├── helpers/                 # see "Helpers reference"
 ├── mocks/
-│   ├── handlers.ts                # MSW handlers for outbound HTTP
-│   └── server.ts                  # MSW server instance
+│   ├── handlers.ts          # MSW handlers for outbound HTTP
+│   └── server.ts            # MSW server instance
 ├── unit/
-│   ├── lib/                       # Pure utility / lib tests
-│   │   ├── client/                # Browser-side modules (cache, NWC parsing, stores)
-│   │   ├── auth.test.ts
-│   │   ├── jwt.test.ts
-│   │   └── ... (~20 files)
-│   └── components/                # Component-level tests (currently `wallet/`)
-└── integration/
-    └── api/                       # Route handler tests (one file per resource)
-        ├── cards.test.ts
-        ├── jwt.test.ts
-        ├── lud16.test.ts
-        └── ... (~24 files)
+│   ├── lib/                 # lib modules; lib/client/ holds browser-side modules
+│   ├── components/          # component tests
+│   ├── app/                 # pages, instrumentation, manifest
+│   └── backup/              # backup and restore
+├── integration/
+│   └── api/                 # route handler tests
+└── database/                # *.postgres.test.ts — need a real PostgreSQL
 ```
 
-**Naming:** mirror the path of the source file. `lib/jwt.ts` → `tests/unit/lib/jwt.test.ts`. `app/api/cards/route.ts` → `tests/integration/api/cards.test.ts`. Co-located patterns are not used.
+**Naming:** mirror the path of the source file. `lib/jwt.ts` → `tests/unit/lib/jwt.test.ts`. `app/api/cards/route.ts` → `tests/integration/api/cards.test.ts`. Vitest only collects `tests/**/*.test.ts` and `tests/**/*.test.tsx`, so a test file placed next to its source is never run.
 
 ---
 
-## Running Tests
+## Running tests
 
 From `apps/web/`:
 
 ```bash
-pnpm test                        # full suite, single run
-pnpm test:watch                  # interactive watch mode
-pnpm test:ui                     # Vitest browser UI
-pnpm test:coverage               # generate coverage/ report
-pnpm test -- tests/unit/lib/jwt.test.ts     # single file
-pnpm test -- -t 'verifies a valid token'    # filter by test name
-pnpm test -- tests/integration/api          # whole folder
+pnpm test                                             # full suite, single run
+pnpm test:watch                                       # interactive watch mode
+pnpm test:ui                                          # Vitest browser UI
+pnpm test:coverage                                    # full suite + coverage/ report
+npx vitest run tests/unit/lib/jwt.test.ts             # single file
+npx vitest run tests/integration/api                  # whole folder
+npx vitest run tests/unit/lib/jwt.test.ts -t 'creates a valid token string'   # one test
 ```
+
+The same from the repo root, without changing directory:
+
+```bash
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts -t 'creates a valid token string'
+```
+
+`-t` filters by test name but still loads every file it is given. Without a path it loads the whole suite and skips what does not match, so pair it with a file or a folder.
 
 Coverage output lands in `apps/web/coverage/` (HTML at `coverage/index.html`, lcov at `coverage/lcov.info`). The HTML report is the friendliest way to find untested branches.
 
 ---
 
-## Writing Unit Tests
+## Writing unit tests
 
-Unit tests live under `tests/unit/lib/`. They cover one module, mock everything across the boundary, and aim to be fast and deterministic.
+Unit tests live under `tests/unit/`. They cover one module, mock everything across the boundary, and aim to be fast and deterministic.
 
 **Skeleton:**
 
@@ -165,7 +170,7 @@ See [apps/web/tests/unit/lib/jwt.test.ts](../apps/web/tests/unit/lib/jwt.test.ts
 
 ---
 
-## Writing API Integration Tests
+## Writing API integration tests
 
 API tests live under `tests/integration/api/`. They import the route handlers (`GET`, `POST`, etc.) directly and exercise them with a fabricated `NextRequest` — no live server, no live database.
 
@@ -195,11 +200,13 @@ vi.mock('@/lib/middleware/maintenance', () => ({ checkMaintenance: vi.fn() }))
 vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
-vi.mock('@/lib/auth/unified-auth', () => ({ authenticateWithRole: vi.fn() }))
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
+}))
 
 // 2. Import AFTER mocks are in place
 import { GET } from '@/app/api/cards/route'
-import { authenticateWithRole } from '@/lib/auth/unified-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 
 const ADMIN_PUBKEY = 'a'.repeat(64)
 
@@ -210,7 +217,7 @@ beforeEach(() => {
 
 describe('GET /api/cards', () => {
   it('returns cards for an admin caller', async () => {
-    vi.mocked(authenticateWithRole).mockResolvedValue({
+    vi.mocked(authenticateWithPermission).mockResolvedValue({
       pubkey: ADMIN_PUBKEY,
       role: 'ADMIN' as any,
       method: 'nip98'
@@ -224,7 +231,7 @@ describe('GET /api/cards', () => {
   })
 
   it('rejects unauthorized callers with 403', async () => {
-    vi.mocked(authenticateWithRole).mockRejectedValue(
+    vi.mocked(authenticateWithPermission).mockRejectedValue(
       new AuthorizationError('Not authorized')
     )
     const res = await GET(createNextRequest('/api/cards'))
@@ -235,6 +242,8 @@ describe('GET /api/cards', () => {
 
 **Order matters:** every `vi.mock()` must run _before_ the route module is imported, because Next.js route handlers wire up middleware at module load. Get this wrong and your mocks silently no-op.
 
+Mock the function the route actually calls. Most routes use `authenticateWithPermission`; some use `authenticateWithRole` or `authenticate`. A mock factory that leaves out the one in use makes the handler fail with a 500.
+
 For dynamic routes like `/api/cards/[id]`, wrap params with `createParamsPromise` from [route-helpers.ts](../apps/web/tests/helpers/route-helpers.ts):
 
 ```ts
@@ -244,11 +253,48 @@ const res = await GET(req, ctx)
 
 ---
 
-## Mocking Strategies
+## Postgres-tier tests
+
+The files in `apps/web/tests/database/` (`*.postgres.test.ts`) run against a real PostgreSQL. They cover what a mocked client cannot: row locks, unique and partial indexes, triggers, and concurrent claims (cards, withdraw links, OAuth grants, account deletion, forwarding).
+
+They are skipped in a normal run. Each file runs only when its environment variable holds a connection string whose database name ends in `_e2e` or `_test`:
+
+- `CARD_PAYMENT_TEST_DATABASE_URL` — every file except one
+- `NWC_VAULT_TEST_DATABASE_URL` — `nwc-vault-unification.e2e.postgres.test.ts`
+
+The database must already have the migrations applied. The one `pnpm e2e` provisions (your dev database name plus `_e2e`) qualifies. These tests write to the database they are given; never point them at a database you care about.
+
+```bash
+# from apps/web — one file
+CARD_PAYMENT_TEST_DATABASE_URL='postgresql://USER:PASSWORD@HOST:PORT/lawallet_e2e' \
+  npx vitest run tests/database/withdraw-links.postgres.test.ts
+```
+
+To run the whole tier, give it a throwaway database whose name ends in `_test` or `_e2e` and run one file at a time: the files share the database, and two of them rewrite the same singleton row.
+
+```bash
+# from apps/web
+export DATABASE_URL='postgresql://USER:PASSWORD@HOST:PORT/lawallet_test'
+export CARD_PAYMENT_TEST_DATABASE_URL=$DATABASE_URL
+export NWC_VAULT_TEST_DATABASE_URL=$DATABASE_URL
+export NWC_VAULT_SECRET='ci-nwc-vault-secret-minimum-32-characters'
+export JWT_SECRET='ci-build-secret-minimum-32-characters-long'
+
+E2E_DATABASE_URL=$DATABASE_URL npx prisma migrate deploy
+npx vitest run tests/database --no-file-parallelism
+```
+
+The first four variables are needed. The two `*_TEST_DATABASE_URL` variables switch the files on. `DATABASE_URL` is what the route handlers under test connect with: two files call real handlers, and without it they fail to connect. `NWC_VAULT_SECRET` is the key the vault test encrypts with; any value of 32 characters or more works. `JWT_SECRET` is the exception: the tier passes without it today, since no file in it mints a token. It is in the recipe because CI sets it and a route that signs a session token needs it. The app config accepts its absence and refuses a value shorter than 32 characters. Keep the `E2E_DATABASE_URL=` prefix on the migrate step: `prisma.config.ts` loads the checkout's env files over the environment, so a bare `prisma migrate deploy` migrates your dev database and leaves the throwaway one empty. `apps/web/tests/database/README.md` has the same recipe.
+
+In CI this tier has its own job, `Test (Postgres)`: it starts a PostgreSQL service with a database named `lawallet_test`, applies the migrations, runs the folder as above, and fails if any test was skipped. The plain `Test` job does not set the variables, so the tier is skipped there.
+
+---
+
+## Mocking strategies
 
 ### Prisma — `tests/helpers/prisma-mock.ts`
 
-Every Prisma model is replaced with a deep mock that has independent `vi.fn()` stubs per method (`findUnique`, `findMany`, `create`, …). The mock is wired in automatically via:
+Each model listed in the file is replaced with a mock that has independent `vi.fn()` stubs per method (`findUnique`, `findMany`, `create`, …). A new Prisma model has to be added to both lists in that file (`createPrismaMock` and `resetPrismaMock`) before a test can stub it. The mock is wired in automatically via:
 
 ```ts
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
@@ -263,11 +309,11 @@ vi.mocked(prismaMock.user.findUnique).mockResolvedValue(
 vi.mocked(prismaMock.card.create).mockRejectedValue(new Error('db down'))
 ```
 
-`$transaction` is pre-wired to invoke the callback with the same mock client. Always call `resetPrismaMock()` in `beforeEach` — `vi.clearAllMocks()` only clears call history, not stored return values.
+`$transaction` is pre-wired to invoke the callback with the same mock client (or to await an array of promises). Always call `resetPrismaMock()` in `beforeEach` — `vi.clearAllMocks()` only clears call history, not stored return values.
 
 ### MSW — outbound HTTP
 
-Default handlers live in [tests/mocks/handlers.ts](../apps/web/tests/mocks/handlers.ts) and currently mock Alby and Veintiuno. The server is started in [setup.ts](../apps/web/tests/setup.ts) and resets handlers after every test. Override per test:
+Default handlers live in [tests/mocks/handlers.ts](../apps/web/tests/mocks/handlers.ts) and currently mock Alby and Veintiuno. For a one-off `fetch` stub without MSW, use `stubFetch` from [stub-fetch.ts](../apps/web/tests/helpers/stub-fetch.ts). The server is started in [setup.ts](../apps/web/tests/setup.ts) and resets handlers after every test. Override per test:
 
 ```ts
 import { http, HttpResponse } from 'msw'
@@ -303,7 +349,7 @@ For typical tests, use [`createDefaultConfig()`](../apps/web/tests/helpers/route
 
 ### Logger — must mock before import
 
-`lib/logger.ts` calls `getConfig()` at module load. If a test imports the logger before config is mocked, you get the real config and a confusing error. Always mock the logger as a no-op in route tests:
+`lib/logger.ts` calls `getConfig()` at module load. If a test imports the logger before config is mocked, the logger is built from the real config. Always mock the logger as a no-op in route tests:
 
 ```ts
 vi.mock('@/lib/logger', () => ({
@@ -317,13 +363,13 @@ vi.mock('@/lib/logger', () => ({
 Three flavors, all in [auth-helpers.ts](../apps/web/tests/helpers/auth-helpers.ts):
 
 - `mockNip98(pubkey?)` — replaces `validateNip98` with a stub that returns a valid result.
-- `mockAdminAuth(pubkey?)` — replaces both NIP-98 and admin-auth validators.
+- `mockAdminAuth(pubkey?)` — stubs `validateNip98Auth` from `lib/admin-auth`, the helper of the two NIP-98-only routes.
 - `createJwtPayload(overrides)` — builds a payload object for JWT-related assertions.
 
-For route handlers that go through the unified auth chain, mock `authenticateWithRole` directly:
+For route handlers that go through the unified auth chain, mock the function the route calls (`authenticateWithPermission` in most routes, `authenticateWithRole` in some):
 
 ```ts
-vi.mocked(authenticateWithRole).mockResolvedValue({
+vi.mocked(authenticateWithPermission).mockResolvedValue({
   pubkey: 'a'.repeat(64),
   role: 'ADMIN' as any,
   method: 'nip98'
@@ -332,7 +378,7 @@ vi.mocked(authenticateWithRole).mockResolvedValue({
 
 ### Fixtures — `tests/helpers/fixtures.ts`
 
-Faker-backed factories for every Prisma model. Always pass overrides for fields the test asserts on; let the rest randomize. This catches accidental coupling to specific data values.
+Faker-backed factories for the most used Prisma models (see the table below). Always pass overrides for fields the test asserts on; let the rest randomize. This catches accidental coupling to specific data values.
 
 ```ts
 const card = createCardFixture({ otc: 'test-otc-value' })
@@ -341,52 +387,49 @@ const admin = createAdminUserFixture({ pubkey: 'a'.repeat(64) })
 
 ---
 
-## Helpers Reference
+## Helpers reference
 
-| Helper                                     | File               | Purpose                                        |
-| ------------------------------------------ | ------------------ | ---------------------------------------------- |
-| `createNextRequest(url, opts)`             | `api-helpers.ts`   | Build a `NextRequest` for route tests          |
-| `assertResponse(res, status)`              | `api-helpers.ts`   | Assert status + parse JSON, throws on mismatch |
-| `getResponseJson(res)`                     | `api-helpers.ts`   | Parse JSON without status assertion            |
-| `prismaMock`                               | `prisma-mock.ts`   | Deep PrismaClient mock                         |
-| `resetPrismaMock()`                        | `prisma-mock.ts`   | Reset mock state in `beforeEach`               |
-| `createParamsPromise(params)`              | `route-helpers.ts` | Wrap dynamic route params (App Router style)   |
-| `createDefaultConfig(overrides)`           | `route-helpers.ts` | Sane `AppConfig` for tests                     |
-| `mockNip98(pubkey?)`                       | `auth-helpers.ts`  | Stub NIP-98 validation                         |
-| `mockAdminAuth(pubkey?)`                   | `auth-helpers.ts`  | Stub admin auth                                |
-| `createJwtPayload(overrides)`              | `auth-helpers.ts`  | Build a JWT payload object                     |
-| `createMockRequest(url, opts)`             | `auth-helpers.ts`  | Plain `Request` (not Next-specific)            |
-| `createJsonRequest(url, body)`             | `auth-helpers.ts`  | `Request` with JSON body                       |
-| `createUserFixture(overrides)`             | `fixtures.ts`      | Faker User                                     |
-| `createAdminUserFixture(overrides)`        | `fixtures.ts`      | Faker User with `role: 'ADMIN'`                |
-| `createCardFixture(overrides)`             | `fixtures.ts`      | Faker Card                                     |
-| `createCardDesignFixture(overrides)`       | `fixtures.ts`      | Faker CardDesign                               |
-| `createLightningAddressFixture(overrides)` | `fixtures.ts`      | Faker LightningAddress                         |
-| `createSettingsFixture(overrides)`         | `fixtures.ts`      | Faker Settings KV                              |
-| `createNtag424Fixture(overrides)`          | `fixtures.ts`      | Faker NTAG424                                  |
-
----
-
-## Coverage Requirements
-
-The Vitest config enforces global thresholds:
-
-| Metric     | Threshold |
-| ---------- | --------- |
-| Statements | 60%       |
-| Branches   | 70%       |
-| Functions  | 70%       |
-| Lines      | 60%       |
-
-Coverage is computed over `app/api/**`, `lib/**`, and `hooks/**`. The following are excluded by design: `tests/`, `mocks/`, `**/*.config.*`, `**/types/**`, `prisma/`, and `lib/client/**` (the latter is browser code that requires a real DOM and component-level testing — covered separately as the component test suite grows).
-
-**A PR fails CI if any threshold drops.** Always run `pnpm test:coverage` locally before opening a PR that touches lib or API code. If you intentionally lower coverage (e.g. removing a tested module), call it out in the PR description.
-
-The numbers above are a floor, not a target. New API routes and lib utilities should aim for 90%+ — the global threshold is intentionally lower to absorb hard-to-test code (third-party adapters, error fallback branches).
+| Helper                                     | File                     | Purpose                                        |
+| ------------------------------------------ | ------------------------ | ---------------------------------------------- |
+| `createNextRequest(url, opts)`             | `api-helpers.ts`         | Build a `NextRequest` for route tests          |
+| `assertResponse(res, status)`              | `api-helpers.ts`         | Assert status + parse JSON, throws on mismatch |
+| `getResponseJson(res)`                     | `api-helpers.ts`         | Parse JSON without status assertion            |
+| `prismaMock`                               | `prisma-mock.ts`         | Deep PrismaClient mock                         |
+| `resetPrismaMock()`                        | `prisma-mock.ts`         | Reset mock state in `beforeEach`               |
+| `createParamsPromise(params)`              | `route-helpers.ts`       | Wrap dynamic route params (App Router style)   |
+| `createDefaultConfig(overrides)`           | `route-helpers.ts`       | Sane `AppConfig` for tests                     |
+| `mockNip98(pubkey?)`                       | `auth-helpers.ts`        | Stub NIP-98 validation                         |
+| `mockAdminAuth(pubkey?)`                   | `auth-helpers.ts`        | Stub admin auth                                |
+| `createJwtPayload(overrides)`              | `auth-helpers.ts`        | Build a JWT payload object                     |
+| `createMockRequest(url, opts)`             | `auth-helpers.ts`        | Plain `Request` (not Next-specific)            |
+| `createJsonRequest(url, body)`             | `auth-helpers.ts`        | `Request` with JSON body                       |
+| `createUserFixture(overrides)`             | `fixtures.ts`            | Faker User                                     |
+| `createAdminUserFixture(overrides)`        | `fixtures.ts`            | Faker User with `role: 'ADMIN'`                |
+| `createCardFixture(overrides)`             | `fixtures.ts`            | Faker Card                                     |
+| `createCardDesignFixture(overrides)`       | `fixtures.ts`            | Faker CardDesign                               |
+| `createLightningAddressFixture(overrides)` | `fixtures.ts`            | Faker LightningAddress                         |
+| `createSettingsFixture(overrides)`         | `fixtures.ts`            | Faker Settings KV                              |
+| `createNtag424Fixture(overrides)`          | `fixtures.ts`            | Faker NTAG424                                  |
+| `createRemoteWalletFixture(overrides)`     | `fixtures.ts`            | Faker RemoteWallet                             |
+| `createWithdrawLinkFixture(overrides)`     | `fixtures.ts`            | Faker WithdrawLink                             |
+| `createNip98Result(pubkey)`                | `auth-helpers.ts`        | A valid NIP-98 validation result               |
+| `signedInvoice(opts)`                      | `bolt11.ts`              | A signed BOLT11 invoice for payment tests      |
+| `stubFetch(...)`                           | `stub-fetch.ts`          | Replace global `fetch` for one test            |
+| `withdrawLinkStore(overrides)`             | `withdraw-link-store.ts` | In-memory stand-in for withdraw link rows      |
 
 ---
 
-## Best Practices
+## Coverage requirements
+
+Coverage is measured over the whole web app: `app/`, `components/`, `lib/`, `plugins/`, `types/` and the root `*.ts` files, tested or not. Generated code, the vendored shadcn primitives, the translation tables and the plugin template are left out. `apps/web/vitest.config.ts` has the exact `include` and `exclude` lists.
+
+The same file enforces the floors, under `coverage.thresholds`: one for the whole app, a higher one for each of `app/api/**`, the server side of `lib/` and `lib/client/**`, and for `components/**` its own, lower one. Read the numbers there; they are not repeated here because they move. They are a ratchet, not a target: a full run with `COVERAGE_RATCHET=1` raises them when coverage has gone up, and nothing lowers them.
+
+**A PR fails CI if coverage falls under any floor.** Run `pnpm --filter @lawallet-nwc/web test:coverage` locally before opening a PR that touches lib or API code. If you intentionally lower coverage (e.g. removing a tested module), call it out in the PR description.
+
+---
+
+## Best practices
 
 1. **Test behavior, not implementation.** Assert what callers observe (return value, response body, side effect on the mock). Do not assert internal call counts unless the side effect _is_ the contract.
 2. **One assertion concept per `it`.** Multiple `expect()` lines are fine when they describe one outcome ("response is 200 _and_ body has shape X"); avoid unrelated assertions in one case.
@@ -396,17 +439,17 @@ The numbers above are a floor, not a target. New API routes and lib utilities sh
 6. **Reset state in `beforeEach`.** `resetPrismaMock()` + `vi.clearAllMocks()`. Assume nothing carries over from the previous test.
 7. **Prefer `mockReset()` over `mockClear()`** when you need to drop both call history and stored return values. `vi.clearAllMocks()` is the former; `vi.resetAllMocks()` is the latter.
 8. **Test the unhappy path.** For every public function: golden case, validation failure, auth failure, dependency failure. The error path is where bugs hide.
-9. **Keep tests fast.** No `setTimeout`, no real network, no real DB. Total wall time today is ~4 seconds — guard it.
+9. **Keep tests fast.** No real timers, no real network, no real database outside `tests/database/`. The suite has thousands of tests; a slow one is paid for on every run.
 10. **Co-locate test data with the test.** Inline fixtures and constants, unless they are reused across files. A test that requires reading three other files to understand is broken.
 11. **Skip with intent.** `it.skip()` and `it.todo()` are fine for tracking; CI will surface the count. Never commit `.only()`.
 
 ---
 
-## Common Pitfalls
+## Common pitfalls
 
 **Mocks declared after the import.** `vi.mock()` is hoisted by Vitest, but only when called at the _top_ of a file. Mixing `vi.mock` with imports that depend on it in unexpected order produces silent test failures where the real module loads instead of the mock. Rule of thumb: mocks first, imports second, never the reverse.
 
-**Logger imports at module load.** `lib/logger.ts` calls `getConfig()` synchronously. If a route test doesn't mock the logger, importing the route handler also resolves config — and the test crashes if `JWT_SECRET` is unset in the test env. Mock the logger every time.
+**Logger imports at module load.** `lib/logger.ts` calls `getConfig()` synchronously. If a route test doesn't mock the logger, importing the route handler also resolves the real config and builds a real logger. Mock the logger every time.
 
 **`vi.clearAllMocks()` vs `mockReset()`.** `clearAllMocks()` only zeroes call history. If a previous test set `mockResolvedValue(x)` and the next test doesn't override it, `x` carries over. Use `resetPrismaMock()` (which calls `mockReset()` internally) to fully reset Prisma between tests, and `vi.resetAllMocks()` if you need to reset everything.
 
@@ -420,33 +463,55 @@ The numbers above are a floor, not a target. New API routes and lib utilities sh
 
 ---
 
-## CI Integration
+## Other workspaces
 
-GitHub Actions runs `lint → typecheck → test` on every PR. Branch protection requires green status checks before merge to `main`. Vitest writes `apps/web/coverage/lcov.info`; the Test job uploads it to [Codecov](https://codecov.io/gh/lawalletio/lawallet-nwc) via `codecov/codecov-action`. That upload needs the `CODECOV_TOKEN` repository secret (Codecov repo settings → GitHub Actions secrets).
+| Workspace          | Runner      | Tests                                         | Run                                         |
+| ------------------ | ----------- | --------------------------------------------- | ------------------------------------------- |
+| `apps/listener`    | Vitest      | `apps/listener/tests/` (unit and integration) | `pnpm --filter @lawallet-nwc/listener test` |
+| `packages/openapi` | Vitest      | `packages/openapi/tests/document.test.ts`     | `pnpm --filter @lawallet-nwc/openapi test`  |
+| `apps/cli`         | `node:test` | `apps/cli/tests/`                             | `pnpm --filter @lawallet-nwc/cli test`      |
 
-Locally, the pre-flight check before opening a PR:
+`packages/shared` and `apps/docs` have no tests. `pnpm test` at the repo root runs every workspace that has a `test` script.
+
+The single-file rule is the same everywhere Vitest is used:
 
 ```bash
-pnpm --filter @lawallet-nwc/web lint
-pnpm --filter @lawallet-nwc/web typecheck
-pnpm --filter @lawallet-nwc/web test
-pnpm --filter @lawallet-nwc/web test:coverage
+pnpm --filter @lawallet-nwc/listener exec vitest run tests/<file>.test.ts
 ```
-
-If any of these fail, fix the cause — never disable the check.
 
 ---
 
-## Roadmap
+## CI
 
-| Month | Addition                                                                        |
-| ----- | ------------------------------------------------------------------------------- |
-| 3     | Playwright multi-browser smoke, visual regression baseline, admin dashboard E2E |
-| 4     | User dashboard E2E, NWC redirect flows, visual regression updates               |
-| 5     | Lightning compliance flows, webhook delivery, redirect resolution               |
-| 6     | Deployment smoke tests, full regression across all three services               |
+Two workflows run on every pull request and on every push to `main`.
 
-See [docs/ROADMAP.md](ROADMAP.md) for the broader plan.
+`.github/workflows/ci.yml`:
+
+| Job             | Command                                                                           | Notes                                                                         |
+| --------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Lint            | `pnpm turbo run lint`, then `pnpm format:check`                                   | ESLint, and Prettier over the whole tree                                      |
+| Type Check      | `pnpm turbo run typecheck`                                                        |                                                                               |
+| Test            | `pnpm turbo run test:coverage`                                                    | Enforces the coverage thresholds; uploads `lcov.info` to Codecov              |
+| Test (Postgres) | `vitest run tests/database --no-file-parallelism`                                 | The Postgres tier against a service container; fails on any skipped test      |
+| Docs Drift      | `pnpm docs:check` and `pnpm deploy:check`                                         | Generated docs and deployment env lists match the code                        |
+| Build           | `pnpm turbo run build --filter=@lawallet-nwc/web --filter=@lawallet-nwc/listener` | The web app and the listener; no other pull request check builds the listener |
+
+The Codecov upload needs the `CODECOV_TOKEN` repository secret.
+
+`.github/workflows/e2e.yml` runs the Playwright suite on Chromium against a PostgreSQL service container and uploads the HTML report, plus a separate job that runs the benchmarks for reference. See [TESTING-E2E.md](./TESTING-E2E.md).
+
+A pull request into `main` that changes nothing but documentation skips the jobs that only exercise code. "Skipped" on Test, Test (Postgres), Build, Playwright and Benchmarks is expected only when the `Changes / Classify` job printed `code=false`; in any other case a skipped job is a problem.
+
+Before opening a PR, from the repo root:
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test:coverage
+pnpm docs:check
+```
+
+If any of these fail, fix the cause — never disable the check.
 
 ---
 
