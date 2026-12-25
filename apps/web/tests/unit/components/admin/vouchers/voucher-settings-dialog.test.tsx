@@ -219,19 +219,53 @@ describe('VoucherSettingsDialog', () => {
     expect(saves).toHaveLength(0)
   })
 
-  // Without an answer the form shows its empty defaults, and saving them
-  // replaces the stored policy and list of senders.
-  it.fails('cannot overwrite settings it could not read', async () => {
+  it('cannot overwrite settings it could not read', async () => {
     const user = userEvent.setup()
     respondError('get', SETTINGS_PATH, 500, 'Something broke')
     const saves = respond('put', SETTINGS_PATH, ANYONE)
     await openDialog(user)
-    await settle()
 
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something broke'
+    )
+    expect(screen.queryByRole('radio')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
-
     expect(saves).toHaveLength(0)
+
+    respond('get', SETTINGS_PATH, ALLOWLIST)
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await loaded()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0].body).toEqual({
+      policy: 'ALLOWLIST',
+      allowVouchers: true,
+      allowlist: [NPUB_A]
+    })
+  })
+
+  it('cannot be saved before the stored settings arrive', async () => {
+    const user = userEvent.setup()
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    server.use(
+      http.get(`*${SETTINGS_PATH}`, async () => {
+        await gate
+        return HttpResponse.json(ALLOWLIST)
+      })
+    )
+    await openDialog(user)
+
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+
+    release()
+    await loaded()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 
   it('disables Save and Cancel while the settings are being saved', async () => {
