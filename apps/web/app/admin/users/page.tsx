@@ -4,8 +4,12 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Search, ShieldCheck, Users } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { StatCard } from '@/components/admin/stat-card'
-import { DataTablePagination } from '@/components/admin/data-table-pagination'
+import {
+  CursorPagination,
+  useCursorPagination
+} from '@/components/wallet/shared/cursor-pagination'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -19,7 +23,12 @@ import {
   TableHeader,
   TableRow
 } from '@/components/ui/table'
-import { useUsers, type AdminUser } from '@/lib/client/hooks/use-users'
+import {
+  useUserCounts,
+  useUsersPage,
+  type AdminUser
+} from '@/lib/client/hooks/use-users'
+import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
 import { ImpersonateUserButton } from '@/components/admin/impersonate-user-button'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import {
@@ -36,6 +45,8 @@ const ROLE_VARIANT: Record<Role, 'tone' | 'secondary' | 'outline'> = {
   USER: 'outline'
 }
 
+const PAGE_SIZE = 10
+
 /** `ADMIN` → `Admin`: sentence case everywhere outside mono labels. */
 function roleLabel(role: Role) {
   return role.charAt(0) + role.slice(1).toLowerCase()
@@ -43,33 +54,22 @@ function roleLabel(role: Role) {
 
 export default function UsersPage() {
   const router = useRouter()
-  const { data: users, loading } = useUsers()
   const [search, setSearch] = useState('')
-  const [page, setPage] = useState(1)
-  const pageSize = 10
-
-  const filtered =
-    users?.filter(u => {
-      const q = search.toLowerCase()
-      return (
-        u.pubkey.toLowerCase().includes(q) ||
-        (u.primaryAddress?.toLowerCase().includes(q) ?? false)
-      )
-    }) ?? []
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const paginated = filtered.slice((page - 1) * pageSize, page * pageSize)
-
-  const totals = {
-    total: users?.length ?? 0,
-    admins: users?.filter(u => u.role === Role.ADMIN).length ?? 0,
-    withNwc: users?.filter(u => u.hasNwc).length ?? 0,
-    withAddress: users?.filter(u => u.addressCount > 0).length ?? 0
-  }
+  // The server searches; wait for a pause in typing before asking it.
+  const query = useDebouncedValue(search, 250)
+  const pagination = useCursorPagination()
+  const { data, loading, error, refetch } = useUsersPage({
+    limit: PAGE_SIZE,
+    cursor: pagination.cursor,
+    q: query
+  })
+  const { data: totals, loading: totalsLoading } = useUserCounts()
+  const users = data?.items ?? []
 
   function handleSearch(value: string) {
     setSearch(value)
-    setPage(1)
+    // A cursor belongs to the search it was issued for.
+    pagination.reset()
   }
 
   return (
@@ -80,27 +80,27 @@ export default function UsersPage() {
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <StatCard
             title="Total users"
-            value={totals.total}
+            value={totals?.total}
             description="Signed-in pubkeys."
-            loading={loading}
+            loading={totalsLoading}
           />
           <StatCard
             title="With address"
-            value={totals.withAddress}
+            value={totals?.withAddress}
             description="Own at least one Lightning address."
-            loading={loading}
+            loading={totalsLoading}
           />
           <StatCard
             title="With NWC"
-            value={totals.withNwc}
+            value={totals?.withNwc}
             description="Have an NWC wallet configured."
-            loading={loading}
+            loading={totalsLoading}
           />
           <StatCard
             title="Admins"
-            value={totals.admins}
+            value={totals?.admins}
             description="Users with ADMIN role."
-            loading={loading}
+            loading={totalsLoading}
           />
         </div>
 
@@ -117,6 +117,7 @@ export default function UsersPage() {
             <Input
               placeholder="Search by pubkey or address..."
               aria-label="Search users"
+              maxLength={200}
               value={search}
               onChange={e => handleSearch(e.target.value)}
               className="pl-11"
@@ -141,6 +142,23 @@ export default function UsersPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {/* Above whatever rows are still on screen, never instead of
+                    them: a failed page or search is not an empty one. */}
+                {error && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={4} className="p-4">
+                      <EndpointError
+                        error={error}
+                        label={
+                          users.length > 0
+                            ? 'Couldn’t load the users. These are the last ones that loaded.'
+                            : 'Couldn’t load the users'
+                        }
+                        onRetry={refetch}
+                      />
+                    </TableCell>
+                  </TableRow>
+                )}
                 {loading ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={4} className="py-16 text-center">
@@ -148,7 +166,7 @@ export default function UsersPage() {
                       <span className="sr-only">Loading...</span>
                     </TableCell>
                   </TableRow>
-                ) : paginated.length === 0 ? (
+                ) : error && users.length === 0 ? null : users.length === 0 ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={4} className="px-6 py-16 text-center">
                       <div className="mx-auto flex max-w-sm flex-col items-center gap-4">
@@ -172,7 +190,7 @@ export default function UsersPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  paginated.map(user => (
+                  users.map(user => (
                     <UserRow
                       key={user.id}
                       user={user}
@@ -184,10 +202,15 @@ export default function UsersPage() {
             </Table>
           </div>
 
-          <DataTablePagination
-            page={page}
-            totalPages={totalPages}
-            onPageChange={setPage}
+          <CursorPagination
+            label="users"
+            page={pagination.page}
+            hasNext={Boolean(data?.nextCursor)}
+            // The cursor on screen belongs to `query`: until the debounce
+            // catches up, Next would pair it with a different search.
+            loading={loading || search !== query}
+            onPrevious={pagination.previous}
+            onNext={() => pagination.next(data?.nextCursor)}
           />
         </div>
       </div>

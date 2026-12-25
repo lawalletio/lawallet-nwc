@@ -22,6 +22,7 @@ import {
   invalidateApiPath,
   useApi,
   useMutation,
+  usePageApi,
   withQuery
 } from '@/lib/client/hooks/use-api'
 import { bumpSSEVersions } from '@/lib/client/hooks/use-sse'
@@ -321,6 +322,60 @@ describe('useApi refetch triggers', () => {
     expect(result.current.data).toBeNull()
     expect(result.current.loading).toBe(true)
     await waitFor(() => expect(result.current.data).toEqual({ id: 'b' }))
+  })
+})
+
+describe('usePageApi', () => {
+  type Page = { items: string[]; nextCursor: string | null }
+  const PAGE_1 = '/api/users?limit=10'
+  const PAGE_2 = '/api/users?limit=10&cursor=a'
+
+  async function onPageOne() {
+    respond('get', '/api/users', { items: ['alice'], nextCursor: 'a' })
+    const hook = renderHook(({ path }) => usePageApi<Page>(path), {
+      initialProps: { path: PAGE_1 }
+    })
+    await waitFor(() => expect(hook.result.current.data).not.toBeNull())
+    return hook
+  }
+
+  it('keeps the rows of the last page that loaded when the next one fails', async () => {
+    const { result, rerender } = await onPageOne()
+
+    respondError('get', '/api/users', 500, 'Database unavailable')
+    rerender({ path: PAGE_2 })
+
+    await waitFor(() =>
+      expect(result.current.error?.message).toBe('Database unavailable')
+    )
+    // No cursor: the one of the kept page leads to the page that failed.
+    expect(result.current.data).toEqual({ items: ['alice'], nextCursor: null })
+
+    respond('get', '/api/users', { items: ['bob'], nextCursor: 'b' })
+    await act(() => result.current.refetch())
+    expect(result.current.error).toBeNull()
+    expect(result.current.data).toEqual({ items: ['bob'], nextCursor: 'b' })
+  })
+
+  it('keeps the cursor when only the refresh of the same page fails', async () => {
+    const { result } = await onPageOne()
+
+    respondError('get', '/api/users', 500, 'Database unavailable')
+    await act(() => result.current.refetch())
+
+    expect(result.current.error).not.toBeNull()
+    expect(result.current.data).toEqual({ items: ['alice'], nextCursor: 'a' })
+  })
+
+  it('never shows one account the rows another one loaded', async () => {
+    const { result, rerender } = await onPageOne()
+
+    respondError('get', '/api/users', 403, 'Not allowed')
+    auth.pubkey = 'someone-else'
+    rerender({ path: PAGE_2 })
+
+    await waitFor(() => expect(result.current.error).not.toBeNull())
+    expect(result.current.data).toBeNull()
   })
 })
 

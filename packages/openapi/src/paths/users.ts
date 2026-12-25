@@ -28,9 +28,53 @@ registry.registerPath({
   tags: [TAG],
   summary: 'List users.',
   operationId: 'users.list',
+  description:
+    'Without `limit` the whole list is returned as an array. With `limit` the ' +
+    'response is one page, `{ items, nextCursor }`: pass `nextCursor` back as ' +
+    '`cursor` for the next page; `null` means there is none. The cursor is ' +
+    'opaque and holds a position in the order (newest first), not a row: the ' +
+    'next page is right whether or not the last row still exists or still ' +
+    'matches `q`. A `cursor` without `limit`, or one this list did not issue, ' +
+    'is a 400. It is not signed and grants nothing: the same permission ' +
+    'check and filters apply whatever it holds. Users are never reordered, ' +
+    'so a walk neither repeats nor skips one; a user created during it is ' +
+    'not shown. `q` searches the pubkey and the primary lightning address, ' +
+    'case-insensitively and literally (`%` and `_` are not wildcards).',
+  security: protectedSecurity,
+  request: { query: schemas.ListPageQuery },
+  responses: {
+    200: inlineJsonResponse(
+      'Users: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(userSchema),
+        z.object({
+          items: z.array(userSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
+    ),
+    ...commonErrorResponses
+  }
+})
+
+registry.registerPath({
+  ...withRole('VIEWER'),
+  method: 'get',
+  path: '/api/users/counts',
+  tags: [TAG],
+  summary: 'Count users.',
+  operationId: 'users.counts',
   security: protectedSecurity,
   responses: {
-    200: inlineJsonResponse('Users.', z.object({ data: z.array(userSchema) })),
+    200: inlineJsonResponse(
+      'User counts.',
+      z.object({
+        total: z.number().int().nonnegative(),
+        admins: z.number().int().nonnegative(),
+        withAddress: z.number().int().nonnegative(),
+        withNwc: z.number().int().nonnegative()
+      })
+    ),
     ...commonErrorResponses
   }
 })
