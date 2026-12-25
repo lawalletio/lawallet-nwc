@@ -22,6 +22,7 @@ export function errorText(t: Dict, err: unknown, fallback: string): string {
   if (err.name === 'PaymentInputError') {
     return t.errors.payment[(err as PaymentInputError).code]
   }
+  if (err.name === 'InvoicePaidError') return t.errors.nwc.alreadyPaid
   if (err.name === 'PaymentUnconfirmedError') return t.errors.nwc.unconfirmed
   if (err.name === 'BoltcardNfcError') {
     return t.errors.nfc[(err as BoltcardNfcError).code]

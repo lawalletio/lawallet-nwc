@@ -46,7 +46,7 @@ export function useUnresolvedPayments() {
   /**
    * Finds out what became of a payment, as `checkPayment` does. For a cash-out
    * the provider is asked first, and gets the proof when the wallet has it; the
-   * preimage is empty when only the provider knows.
+   * preimage is empty when only the provider or this browser knows.
    */
   const check = useCallback(
     async (payment: UnresolvedPayment): Promise<PayResult | null> => {
@@ -73,7 +73,7 @@ export function useUnresolvedPayments() {
               : err
           })
       )
-      if (paid && order) {
+      if (paid?.preimage && order) {
         // Paid either way; the provider check catches up without the proof.
         await apiClient
           .post(`${order}/paid`, { preimage: paid.preimage })

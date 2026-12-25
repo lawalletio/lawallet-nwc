@@ -430,6 +430,18 @@ describe('CashOutScreen payment', () => {
     ).toBeInTheDocument()
   })
 
+  it('goes on without a proof when the invoice was already paid', async () => {
+    mocks.payInvoice.mockResolvedValue({ preimage: '', feesPaidSats: 0 })
+    const reported = respond('post', '/api/wallet/swaps/swap-1/paid', SWAP)
+    const user = setup()
+
+    await user.click(await reachConfirm(user))
+    expect(
+      await screen.findByRole('heading', { name: 'Transfer in progress' })
+    ).toBeInTheDocument()
+    expect(reported).toEqual([])
+  })
+
   it('pays once when Pay is tapped again while the wallet is still answering', async () => {
     const payment = deferred<{ preimage: string }>()
     mocks.payInvoice.mockReturnValue(payment.promise)

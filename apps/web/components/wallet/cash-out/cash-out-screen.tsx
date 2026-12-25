@@ -352,10 +352,12 @@ export function CashOutScreen() {
         again
       })
       // Best effort: tracking still works off the provider status without it.
-      await apiClient
-        .post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
-        .then(setSwap)
-        .catch(() => {})
+      if (preimage) {
+        await apiClient
+          .post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
+          .then(setSwap)
+          .catch(() => {})
+      }
       setStep('status')
     } catch (err) {
       toast.error(nwcErrorText(t, err, t.cashOut.paymentFailed))

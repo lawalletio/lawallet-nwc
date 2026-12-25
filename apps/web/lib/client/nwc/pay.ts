@@ -2,7 +2,7 @@
 
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
-import { PaymentUnconfirmedError } from './errors'
+import { InvoicePaidError, PaymentUnconfirmedError } from './errors'
 import { getNwcClient } from './nwc-client'
 import { parseDestination, type ParsedDestination } from './parse-destination'
 import {
@@ -14,6 +14,7 @@ import {
   recordKey,
   saveUnresolvedPayment,
   unresolvedPayments,
+  wasInvoicePaid,
   type PaymentContext,
   type UnresolvedPayment
 } from './unresolved-payments'
@@ -28,6 +29,9 @@ export interface PayResult {
   preimage: string
   feesPaidSats: number
 }
+
+/** An invoice that was paid by a payment whose receipt is not at hand. */
+const PAID_BEFORE: PayResult = { preimage: '', feesPaidSats: 0 }
 
 export interface PaymentQuote {
   paymentRequest: string
@@ -170,7 +174,11 @@ function rulesOut(
 ): boolean {
   // It may have answered before a later attempt, or rejection, reached it.
   if (!attempts.every(a => before.attempts.includes(a))) return false
+  // The wallet itself answered each of them with an error.
+  const refused = attempts.every(a => before.rejected.includes(a))
   if (answer.state === 'failed') {
+    // A failure from before them: the wallet has listed nothing since.
+    if (refused && failures.includes(answer.at)) return true
     // One failure is about one attempt, and only when it is news.
     return (
       attempts.length === 1 &&
@@ -183,7 +191,7 @@ function rulesOut(
   return (
     answer.state === 'not-found' &&
     // A request without an answer may not have reached the wallet yet.
-    (wasOver || attempts.every(a => before.rejected.includes(a)))
+    (wasOver || refused)
   )
 }
 
@@ -233,12 +241,26 @@ async function askAbout(
 
 /**
  * Finds out about a payment without an outcome; never sends one. Resolves with
- * what was paid, or with null once the wallet has ruled the payment out. Throws
+ * what was paid, without a preimage when only this browser remembers it, or
+ * with null once the wallet has ruled the payment out. Throws
  * `PaymentUnconfirmedError` until then.
  *
  * `connection` reads the connection of the wallet that was asked to pay.
  */
 export async function checkPayment(
+  payment: UnresolvedPayment,
+  connection: ReadConnection
+): Promise<PayResult | null> {
+  const found = await findOut(payment, connection).catch(err => {
+    if (wasInvoicePaid(payment.id)) return null
+    throw err
+  })
+  if (found || !wasInvoicePaid(payment.id)) return found
+  paymentMade(payment)
+  return PAID_BEFORE
+}
+
+async function findOut(
   payment: UnresolvedPayment,
   connection: ReadConnection
 ): Promise<PayResult | null> {
@@ -272,6 +294,10 @@ export interface PayOptions extends Partial<PaymentContext> {
  * `PaymentUnconfirmedError` and sends nothing, unless `again` names it. The same
  * invoice is looked up first, and sent anew once the wallet has ruled the
  * earlier attempt out.
+ *
+ * An invoice that was paid from this browser is not sent again, whatever the
+ * wallet says of it: this throws `InvoicePaidError`, or resolves without a
+ * preimage when it is the invoice of an order.
  *
  * Note: this resolves only when the wallet returns the `pay_invoice` response,
  * which some wallets (LNCurl/Alby) deliver slowly or drop. Callers that need
@@ -307,7 +333,7 @@ export function payWithWebLn(
 ): Promise<PayResult> {
   return startPayment(bolt11, undefined, options, async payment => {
     const { id } = payment
-    if (openPayments(payment, options.again).length > 0) {
+    if (wasInvoicePaid(id) || openPayments(payment, options.again).length > 0) {
       throw new PaymentUnconfirmedError(id)
     }
     beginAttempt(payment)
@@ -357,7 +383,13 @@ function startPayment(
       ? current.result
       : Promise.reject(new PaymentUnconfirmedError(id))
   }
-  const result = send(payment).finally(() => running.delete(key))
+  const result = send(payment)
+    .catch(err => {
+      if (!wasInvoicePaid(id)) throw err
+      if (options.orderId) return PAID_BEFORE
+      throw new InvoicePaidError()
+    })
+    .finally(() => running.delete(key))
   running.set(key, { amountSats: payment.amountSats, result })
   return result
 }
@@ -426,7 +458,8 @@ async function sendPayment(
     Nip47WalletError
   } = await import('@getalby/sdk')
   // Nothing is awaited from here to the record: another tab may have paid.
-  if (open().length > 0) throw new PaymentUnconfirmedError(id)
+  if (wasInvoicePaid(id) || open().length > 0)
+    throw new PaymentUnconfirmedError(id)
   const attempt = beginAttempt(payment)
   asked.set(recordKey(payment), nwcString)
 

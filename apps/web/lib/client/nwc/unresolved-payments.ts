@@ -4,6 +4,8 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 
 const PREFIX = 'lawallet-unresolved-payment:'
+/** One key per invoice that was paid, with the date to forget it. */
+const PAID_PREFIX = 'lawallet-paid-invoice:'
 
 /**
  * How long after its expiry an invoice can still be paid by a request sent
@@ -13,7 +15,8 @@ const EXPIRY_MARGIN_MS = 3600_000
 
 /**
  * How long a record that warns of nothing is kept after that: without it, an
- * old failure would pass for the answer about a new attempt at the invoice.
+ * old failure would pass for the answer about a new attempt at the invoice. A
+ * paid invoice is remembered as long.
  */
 const KEEP_MS = 30 * 24 * 3600_000
 
@@ -132,19 +135,24 @@ function prune(): void {
       remove(key)
     }
   }
+  for (const [key, until] of stored(PAID_PREFIX)) {
+    if (!(Number(until) > Date.now())) remove(key)
+  }
 }
 
-/** Written before the wallet is asked to pay, one key each: tabs share them. */
-export function saveUnresolvedPayment(payment: UnresolvedPayment): void {
-  prune()
-  const key = PREFIX + recordKey(payment)
-  const value = JSON.stringify(payment)
+function write(key: string, value: string): void {
   memory.delete(key)
   try {
     window.localStorage.setItem(key, value)
   } catch {
     memory.set(key, value)
   }
+}
+
+/** Written before the wallet is asked to pay, one key each: tabs share them. */
+export function saveUnresolvedPayment(payment: UnresolvedPayment): void {
+  prune()
+  write(PREFIX + recordKey(payment), JSON.stringify(payment))
   listeners.forEach(notify => notify())
 }
 
@@ -185,15 +193,29 @@ export function dismissPayment(payment: UnresolvedPayment): void {
   })
 }
 
+/** Whether an invoice was paid from this browser, whichever wallet or account. */
+export const wasInvoicePaid = (id: string): boolean =>
+  stored(PAID_PREFIX + id).size > 0
+
 /**
- * Forgets a payment that was made. What was sent to the same destination before
- * it stops warning, since the user went on after the warning; it is not taken
- * for unpaid.
+ * Closes a payment that was made, and remembers that its invoice is paid. What
+ * was sent to the same destination before it stops warning, since the user went
+ * on after the warning; it is not taken for unpaid.
  */
 export function paymentMade(payment: UnresolvedPayment): void {
+  prune()
+  // An invoice that could not be read is its own id, and says too much.
+  if (payment.id.length === 64) {
+    write(
+      PAID_PREFIX + payment.id,
+      String(Math.max(payment.expiresAt ?? 0, Date.now()) + KEEP_MS)
+    )
+  }
   remove(PREFIX + recordKey(payment))
   for (const earlier of unresolvedPayments(payment.account)) {
-    if (earlier.to === payment.to && earlier.sentAt <= payment.sentAt) {
+    if (earlier.id === payment.id) {
+      remove(PREFIX + recordKey(earlier))
+    } else if (earlier.to === payment.to && earlier.sentAt <= payment.sentAt) {
       saveUnresolvedPayment({ ...earlier, passed: true })
     }
   }
