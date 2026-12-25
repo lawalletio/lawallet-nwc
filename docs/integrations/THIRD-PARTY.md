@@ -115,9 +115,23 @@ Full request/response shapes: `/api/openapi.json`, tag **Cash-out**.
 - Minimum ARS 10,000.
 - **Wapu blocks datacenter IPs** (CloudFront firewall) until it allowlists the
   server — **Test connection** reports it.
-- Wapu doesn't link the Lightning deposit to the bank transfer; status is
-  matched by amount (±0.1%) and creation time, skipping transfers already
-  claimed by another swap.
+- **Bank transfer:** taken only from Wapu's own link, the
+  `executed_transaction_id` of the order, never by amount or time. Until Wapu
+  names it, a paid order stays pending as "Sats received" or "USDT received",
+  without a transfer id or a receipt.
+- **Transfer to be reviewed:** the status of an order paid more than 4 hours ago
+  whose transfer Wapu has not named, or whose transfer is recorded on another
+  order. The user is asked to contact the admin. What to do:
+  1. Open the `user.swap_needs_review` entry in the activity log. `externalId`
+     is the id of the deposit at Wapu.
+  2. Look for that deposit in the community's Wapu account, and for the transfer
+     to the CBU or alias of the order. The same amount is not enough: other
+     customers' transfers are in that account too.
+  3. If the pesos were sent, tell the user and give them the receipt from Wapu. If
+     not, ask Wapu's support with the deposit id.
+
+  The order completes on its own if Wapu names the transfer later. There is no
+  button to close it by hand.
 
 ## Gorilla API (alias lookup)
 
