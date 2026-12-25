@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type {
-  RemoteWalletForwardAttempt,
-  RemoteWalletForwardLeg,
-  RemoteWalletForwardReceipt
+import {
+  Prisma,
+  type RemoteWalletForwardAttempt,
+  type RemoteWalletForwardLeg,
+  type RemoteWalletForwardReceipt
 } from '@/lib/generated/prisma'
 import { preimageMatchesPaymentHash } from '@/lib/card-payments/lifecycle'
 import { getListenerConfig } from '@/lib/listener-config'
@@ -50,7 +51,6 @@ import {
   largestRemainderShares
 } from './money'
 import { sweepMissedPayments } from './capture-sweep'
-import { Prisma } from '@/lib/generated/prisma'
 import {
   attemptsCovering,
   coveredLegs,
@@ -1259,7 +1259,8 @@ async function reconcileAttempt(
     }
     try {
       result = await submitAttempt(bridge, receipt.walletId, members, attempt)
-      if (!result) return 'WAIT'
+      // It may never be sent again, so the wallet has to say what became of it.
+      if (!result) return resolveUnknownAttempt(receipt, attempt)
     } catch (error) {
       if (error instanceof ListenerPaymentAmbiguousError) return 'WAIT'
       throw error
