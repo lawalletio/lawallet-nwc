@@ -83,6 +83,32 @@ async function findAvailableDistinctPort(
   throw new Error(`Could not find an available port starting at ${startPort}.`)
 }
 
+function parsePublicUrl(value) {
+  let url
+
+  try {
+    url = new URL(value)
+  } catch {
+    url = null
+  }
+
+  if (!url || !['http:', 'https:'].includes(url.protocol)) {
+    throw new Error(
+      'The public URL must be an http(s) address, e.g. https://wallet.example.com.'
+    )
+  }
+
+  // It is written to .env files as it is, where `$`, quotes and backticks mean
+  // something.
+  if (!/^([a-z0-9.-]+|\[[0-9a-f:.]+\])$/i.test(url.hostname)) {
+    throw new Error(
+      'The host of the public URL may only have letters, digits, dots and hyphens.'
+    )
+  }
+
+  return url.origin
+}
+
 function assertDistinctPorts(entries) {
   const seen = new Map()
 
@@ -116,6 +142,7 @@ function parseInstallArguments(args) {
       'docs-port': { type: 'string' },
       'openapi-port': { type: 'string' },
       'postgres-port': { type: 'string' },
+      'public-url': { type: 'string' },
       help: { type: 'boolean', short: 'h' }
     }
   })
@@ -153,6 +180,9 @@ function parseInstallArguments(args) {
       : undefined,
     postgresPort: values['postgres-port']
       ? parsePort(values['postgres-port'], 'The Postgres port')
+      : undefined,
+    publicUrl: values['public-url']
+      ? parsePublicUrl(values['public-url'])
       : undefined
   }
 }
@@ -163,6 +193,11 @@ function printInstallHelp() {
 Usage:
   lawallet install [--dir <path>] [--mode auto|docker|native] [--repo <url>] [--yes]
     [--app-port <port>] [--docs-port <port>] [--openapi-port <port>] [--postgres-port <port>]
+    [--public-url <url>]
+
+--public-url is the address people will open this instance at. Nostr sign-in is
+only accepted there until an admin sets the endpoint setting. It defaults to
+http://127.0.0.1:<app-port>, which works from this machine only.
 `)
 }
 
@@ -190,14 +225,33 @@ export async function runInstallCommand(args) {
 
   console.log(`\nPreparing LaWallet in ${target.targetDir}`)
 
+  const dockerEnvironment =
+    options.mode === 'native' ? null : await detectDockerEnvironment()
+  const installMode = detectRequestedMode(options.mode, dockerEnvironment)
+  const appPort =
+    options.appPort ||
+    (await findAvailablePort(
+      installMode === 'docker' ? DEFAULT_APP_PORT : DEFAULT_WEB_PORT
+    ))
+
+  // Asked and checked before anything is cloned: a mistyped address must not
+  // leave a half-made install behind.
+  const localUrl = `http://127.0.0.1:${appPort}`
+  const publicUrl =
+    options.publicUrl ||
+    parsePublicUrl(
+      await promptText({
+        message:
+          'Address this instance will be opened at (sign-in is only accepted there)',
+        defaultValue: localUrl,
+        skipPrompt: options.yes
+      })
+    )
+
   await ensureGitInstalled({ packageManager, autoApprove: options.yes })
   await ensureCloneTargetAvailable(target.targetDir)
   await mkdir(target.baseDir, { recursive: true })
   await cloneRepository(options.repo, target.targetDir)
-
-  const dockerEnvironment =
-    options.mode === 'native' ? null : await detectDockerEnvironment()
-  const installMode = detectRequestedMode(options.mode, dockerEnvironment)
 
   await ensurePnpmInstalled()
 
@@ -218,11 +272,6 @@ export async function runInstallCommand(args) {
   }
 
   const instanceId = createInstanceId(target.targetDir)
-  const appPort =
-    options.appPort ||
-    (await findAvailablePort(
-      installMode === 'docker' ? DEFAULT_APP_PORT : DEFAULT_WEB_PORT
-    ))
   const reservedPorts = new Set([appPort])
   const docsPort =
     options.docsPort ||
@@ -261,6 +310,7 @@ export async function runInstallCommand(args) {
     jwtSecret: createJwtSecret(),
     keyVaultSecret: createJwtSecret(),
     nwcVaultSecret: createJwtSecret(),
+    publicUrl,
     composeProjectName: createComposeProjectName(instanceId)
   })
 

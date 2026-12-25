@@ -58,6 +58,8 @@ import { GET, POST } from '@/app/api/jwt/route'
 import { getConfig } from '@/lib/config'
 import { createJwtToken, validateJwtFromRequest } from '@/lib/jwt'
 import { validateNip98 } from '@/lib/nip98'
+import { publicUrlNotConfigured } from '@/lib/public-url-utils'
+import { ApiError } from '@/types/server/errors'
 import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
 
@@ -108,6 +110,38 @@ describe('POST /api/jwt', () => {
       'test-secret',
       expect.objectContaining({ issuer: 'lawallet-nwc' })
     )
+  })
+
+  it.each([
+    [
+      'the settings are unreadable',
+      new ApiError('Could not read instance settings', {
+        statusCode: 503,
+        code: 'SERVICE_UNAVAILABLE'
+      })
+    ],
+    ['the instance has no public address', publicUrlNotConfigured()]
+  ])('answers 503 with the reason, not 401, when %s', async (_case, error) => {
+    vi.mocked(getConfig).mockReturnValue({
+      jwt: { enabled: true, secret: 'test-secret' },
+      maintenance: { enabled: false }
+    } as any)
+    vi.mocked(validateNip98).mockRejectedValue(error)
+
+    const res = await POST(
+      createNextRequest('/api/jwt', {
+        method: 'POST',
+        body: { expiresIn: '1h' }
+      })
+    )
+
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('30')
+    // The sign-in screen shows `error.message` as it is.
+    expect((await res.json()).error).toMatchObject({
+      message: error.message,
+      code: error.code
+    })
   })
 
   it('rejects request without NIP-98 auth', async () => {

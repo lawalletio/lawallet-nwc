@@ -37,6 +37,16 @@ export function buildRecoveryUrl(baseUrl: string, tokenId: string): string {
   return `${buildActivationUrl(baseUrl, tokenId)}?tag=recover`
 }
 
+/** The URL a token's QR encodes. */
+export function activationTokenUrl(
+  baseUrl: string,
+  token: { id: string; purpose: CardActivationPurpose }
+): string {
+  return token.purpose === 'RECOVER'
+    ? buildRecoveryUrl(baseUrl, token.id)
+    : buildActivationUrl(baseUrl, token.id)
+}
+
 /**
  * Resolves an optional `expiresIn` duration string (e.g. `24h`, `7d`) to an
  * absolute expiry, or `null` when omitted (token never expires). Throws a
@@ -118,10 +128,7 @@ export async function mintActivationToken(
       cardId,
       qrKind,
       status: 'PENDING',
-      qrPayload:
-        purpose === 'RECOVER'
-          ? buildRecoveryUrl(baseUrl, id)
-          : buildActivationUrl(baseUrl, id),
+      qrPayload: activationTokenUrl(baseUrl, { id, purpose }),
       issuedByUserId: issuedByUserId ?? null,
       expiresAt: expiresAt ?? null,
       purpose,
