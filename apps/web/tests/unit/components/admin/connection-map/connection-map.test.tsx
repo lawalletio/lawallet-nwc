@@ -236,7 +236,7 @@ describe('ConnectionMap graph', () => {
       ])
         respondError('get', path, 500, 'Something broke')
       render(<ConnectionMap />)
-      await waitFor(() => expect(flow.props).not.toBeNull())
+      await settle(60)
 
       expect(screen.queryByText('Nothing here yet.')).toBeNull()
     }

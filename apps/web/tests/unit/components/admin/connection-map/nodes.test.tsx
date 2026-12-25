@@ -79,10 +79,14 @@ describe('RemoteWalletNode', () => {
   })
 
   it('asks no balance of a revoked wallet', async () => {
-    const balances = respond('get', '/api/remote-wallets/w1/balance', {
+    // Its own id: a late request of another test must not count here.
+    const balances = respond('get', '/api/remote-wallets/w3/balance', {
       balanceSats: 1
     })
-    renderNode('remote-wallet', walletData({ status: 'REVOKED' }))
+    renderNode(
+      'remote-wallet',
+      walletData({ walletId: 'w3', status: 'REVOKED' })
+    )
 
     expect(screen.getByText('NWC · revoked')).toBeInTheDocument()
     expect(screen.getByLabelText('Balance idle')).toHaveTextContent('— sats')
