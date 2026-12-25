@@ -60,7 +60,7 @@ vi.mock('@/lib/client/use-yadio-ticker', async importOriginal => ({
 
 import { ActivityDetailScreen } from '@/components/wallet/activity/activity-detail-screen'
 import {
-  __resetActivityDetailStoreForTests,
+  clearActivityDetailStore,
   rememberActivityTx
 } from '@/lib/client/activity-detail-store'
 import {
@@ -71,7 +71,7 @@ import {
 import { nwcCacheKey } from '@/lib/client/cache/key'
 import { __resetCurrenciesCacheForTests } from '@/lib/client/currencies-store'
 import {
-  __resetPaymentDestinationsForTests,
+  clearPaymentDestinations,
   rememberPaymentDestination
 } from '@/lib/client/payment-destinations'
 import {
@@ -103,9 +103,9 @@ beforeEach(async () => {
   mocks.meLoading = false
   mocks.lookupTransaction.mockResolvedValue(null)
   window.localStorage.clear()
-  __resetActivityDetailStoreForTests()
+  clearActivityDetailStore()
   __resetCurrenciesCacheForTests()
-  __resetPaymentDestinationsForTests()
+  clearPaymentDestinations()
   resetAllFlows()
   await clearAll()
 })

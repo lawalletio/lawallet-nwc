@@ -327,7 +327,7 @@ describe('HomeScreen balance', () => {
     await screen.findByText('No activity yet.')
   })
 
-  it('hides every amount on request and shows them again', async () => {
+  it('hides the balance and its equivalent on request and shows them again', async () => {
     const user = userEvent.setup()
     renderHome()
 
@@ -559,7 +559,9 @@ describe('HomeScreen actions', () => {
 
 describe('HomeScreen recent activity', () => {
   it('lists the five most recent payments, each opening its detail from home', async () => {
-    mocks.listTransactions.mockResolvedValue([1, 2, 3, 4, 5].map(i => tx(i)))
+    mocks.listTransactions.mockResolvedValue(
+      [6, 2, 7, 1, 4, 3, 5].map(i => tx(i))
+    )
 
     renderHome()
 
@@ -568,7 +570,9 @@ describe('HomeScreen recent activity', () => {
         name: `Payment 1, +${(101).toLocaleString()} sats`
       })
     ).toHaveAttribute('href', '/wallet/activity/hash-1?from=home')
-    expect(activityRows()).toHaveLength(5)
+    expect(
+      activityRows().map(row => row.getAttribute('href')?.match(/hash-\d/)?.[0])
+    ).toEqual(['hash-1', 'hash-2', 'hash-3', 'hash-4', 'hash-5'])
     expect(mocks.listTransactions).toHaveBeenCalledExactlyOnceWith(NWC, {
       limit: 5
     })

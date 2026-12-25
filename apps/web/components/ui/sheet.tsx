@@ -7,6 +7,7 @@ import { X } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import { buttonVariants } from '@/components/ui/button'
+import { useReturnFocus } from '@/components/ui/dialog'
 
 const Sheet = SheetPrimitive.Root
 
@@ -60,27 +61,37 @@ interface SheetContentProps
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = 'right', className, children, ...props }, ref) => (
-  <SheetPortal>
-    <SheetOverlay />
-    <SheetPrimitive.Content
-      ref={ref}
-      className={cn(sheetVariants({ side }), className)}
-      {...props}
-    >
-      {children}
-      <SheetPrimitive.Close
-        className={cn(
-          buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
-          'absolute right-3.5 top-3.5 text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground'
-        )}
-      >
-        <X />
-        <span className="sr-only">Close</span>
-      </SheetPrimitive.Close>
-    </SheetPrimitive.Content>
-  </SheetPortal>
-))
+>(
+  (
+    { side = 'right', className, children, onCloseAutoFocus, ...props },
+    ref
+  ) => {
+    const returnFocus = useReturnFocus(onCloseAutoFocus)
+    return (
+      <SheetPortal>
+        <SheetOverlay />
+        <SheetPrimitive.Content
+          ref={ref}
+          className={cn(sheetVariants({ side }), className)}
+          {...props}
+          onCloseAutoFocus={returnFocus.onCloseAutoFocus}
+        >
+          {returnFocus.opener}
+          {children}
+          <SheetPrimitive.Close
+            className={cn(
+              buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
+              'absolute right-3.5 top-3.5 text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground'
+            )}
+          >
+            <X />
+            <span className="sr-only">Close</span>
+          </SheetPrimitive.Close>
+        </SheetPrimitive.Content>
+      </SheetPortal>
+    )
+  }
+)
 SheetContent.displayName = SheetPrimitive.Content.displayName
 
 const SheetHeader = ({

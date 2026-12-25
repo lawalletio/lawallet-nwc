@@ -1,0 +1,194 @@
+---
+title: 'Backup and restore'
+description: 'Export a LaWallet NWC instance to one archive from the admin dashboard and restore it by merging or replacing. What the archive contains, what it leaves out, and the limits.'
+---
+
+An admin can export the instance's operational data to a single archive and
+restore it into the same or another instance. The archive is a zip of one
+NDJSON file per table plus a manifest with a SHA-256 checksum and a row count
+for each table.
+
+The archive is **not a full database copy**. Read
+[What is not in the archive](#what-is-not-in-the-archive) before you rely on
+it.
+
+## Prerequisites
+
+- The **ADMIN** role. The Settings area and the three backup endpoints
+  (`/api/admin/backup/export`, `/analyze`, `/import`) reject every other role.
+- `NWC_VAULT_SECRET` set on the instance. Export decrypts each NWC connection
+  string with it, and restore encrypts them again with the destination's
+  value. Without it, an export or restore of NWC remote wallets fails.
+- Room for the upload. Restore accepts one file of up to **100 MB**. A reverse
+  proxy or platform in front of the app may have a lower body limit that you
+  need to raise.
+
+No setting or environment variable turns the feature on.
+
+## What is in the archive
+
+You pick categories in the export wizard. The first three are selected by
+default.
+
+| Category            | Tables                                                                                                   |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Core data**       | Users, card designs, card chips (NTAG424), remote wallets, lightning addresses, cards, activation tokens |
+| **System settings** | Settings                                                                                                 |
+| **Plugins**         | Plugin records                                                                                           |
+| **Activity logs**   | Activity logs, newest first, up to 100,000 rows                                                          |
+| **Invoices**        | Invoices                                                                                                 |
+| **Nostr cache**     | Cached Nostr profiles and images                                                                         |
+
+The archive holds secrets in plaintext: NWC connection strings, NTAG424 card
+keys, one-time card programming tokens and invoice preimages. **System
+settings** adds every secret an admin typed into the settings: the SMTP
+password, the AWS SES secret access key, the Resend API key, the listener secret and any other
+provider key stored there. Encrypt the archive, and store it like a password
+vault.
+
+## What is not in the archive
+
+Only the 13 tables above are exported. Everything else stays behind,
+including:
+
+- **Linked sign-in methods**: secondary Nostr identities, passkey credentials
+  and linked emails. After a restore onto an empty database a member signs in
+  with the account's primary pubkey only.
+- **Server-held keys** of accounts created through email login. Such an
+  account cannot be signed in to after a restore onto an empty database unless
+  the member exported the key earlier.
+- Forwarding rules and their receipts, wallet notification channels, vouchers,
+  swaps, polls, withdraw links, card payment attempts, and the apps a member
+  connected through MCP.
+- **The Lightning address proxy**: its configuration (the proxy wallet's NWC
+  connection, the fee, the zap receipt signer) and its payment records, which
+  say which received sats were forwarded to the member and which were not.
+
+### Columns a restore ignores
+
+The archive holds every column of the tables it exports. The restore does not
+read them all: it ignores, without a warning, the columns its format does not
+list, and those hold their default value afterwards:
+
+| Table               | Ignored                                                                                     | After a restore                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Users               | Voucher deposit policy and its list of allowed senders                                      | An account that accepted vouchers only from listed senders accepts them from anyone who signs.                          |
+| Users               | Whether the lightning address accepts voucher transfers                                     | Off again for a member who had turned it on.                                                                            |
+| Users               | Whether a card tap shows the wallet balance to the point of sale                            | On again for a member who had turned it off.                                                                            |
+| Users               | The card recovery opt-out                                                                   | Recovery by NFC card is on again for a member who had turned it off.                                                    |
+| Users               | Currency preferences                                                                        | Back to the defaults.                                                                                                   |
+| Users               | Dismissal as a poll voter                                                                   | The member counts in poll results again.                                                                                |
+| Remote wallets      | The last balance reading and its time                                                       | Until the next reading, the check that keeps a funded wallet from being archived automatically has no balance to go by. |
+| Remote wallets      | Why a wallet was archived                                                                   | The reason is gone.                                                                                                     |
+| Activation tokens   | The token's purpose and the account a recovery token restores                               | A recovery token comes back as an ordinary activation token.                                                            |
+| Lightning addresses | The alias protocols                                                                         | The address has none.                                                                                                   |
+| Invoices            | The wallet the invoice was issued on, the zap request and receipt, settlement polling state | The instance no longer knows which wallet issued the invoice, and the zap request a receipt is built from is gone.      |
+
+Settings rows are exported exactly as stored. A value the instance stores
+encrypted stays encrypted with the source instance's key, so keep the same
+`NWC_VAULT_SECRET` when you move an instance.
+
+For a complete copy, take a PostgreSQL dump as well and keep the
+[vault secrets](/docs/deploy/environment#vault-secrets-are-not-rotatable) with
+it.
+
+## Create a backup
+
+1. Sign in to the admin dashboard as an ADMIN and open **Settings**, then the
+   **Backup & restore** tab (`/admin/settings?tab=backup`).
+2. Click **Create backup**.
+3. Tick the categories to include.
+4. Turn on **Encrypt with a password** and type the password twice. The wizard
+   requires at least 8 characters. There is no way to recover a lost password.
+5. Click **Create backup**. The browser downloads the file. **Download again**
+   on the last screen fetches the same file once more.
+
+The file is named `lawallet-backup-<timestamp>.zip`, or `.zip.enc` when
+encrypted. An encrypted archive is the zip wrapped in AES-256-GCM, with the
+key derived from the password by scrypt. It is not a password-protected zip:
+only the restore wizard opens it.
+
+Each export is recorded in the activity log with the categories and row
+counts.
+
+## Restore a backup
+
+1. On the **Backup & restore** tab, click **Restore backup**.
+2. Drop the archive. If it is encrypted, the wizard asks for the **Backup
+   password**. Click **Continue**.
+3. Choose a mode:
+   - **Merge into current data** keeps what is there and imports the archive
+     next to it. You resolve conflicts before anything is written.
+   - **Replace everything** deletes the current rows of every table that is in
+     the archive, then inserts the archive's rows. See
+     [What replace mode deletes](#what-replace-mode-deletes) first.
+4. Click **Analyze backup**. Nothing is written yet. The **Review** step shows,
+   per table, how many rows are new, identical, conflicting or invalid, plus
+   warnings.
+5. In merge mode, resolve the conflicts. Each one offers a subset of **skip**,
+   **overwrite** and **rename**. Rename applies to a taken lightning address
+   username or wallet name. You can set a default and apply it to all.
+6. Click **Restore** (or **Replace & restore**) and confirm.
+
+The wizard uploads the file twice, once to analyze and once to restore. The
+server keeps nothing in between.
+
+### Warnings in the review step
+
+- The archive was made on a different app version.
+- The database schema differs from the archive's latest migration.
+- A table was truncated at export time (the activity log cap).
+
+They do not block the restore.
+
+## Limits and failure modes
+
+| Situation                                        | What happens                                                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Encrypted archive, no password                   | `400 BACKUP_PASSWORD_REQUIRED`. The wizard shows the password field.                                                                                   |
+| Wrong password                                   | `400 BACKUP_PASSWORD_INVALID`.                                                                                                                         |
+| Not a zip, or the manifest is missing or invalid | `400`, nothing is read further.                                                                                                                        |
+| A table's checksum or row count does not match   | `400`. The archive is treated as corrupt.                                                                                                              |
+| Archive made by a newer archive format           | `400`. Update the instance first.                                                                                                                      |
+| File over 100 MB, or more than one file          | Rejected before parsing.                                                                                                                               |
+| A row fails its schema                           | The row is counted as failed and never written. Rows that depend on it through a required reference are skipped. **Every other row is still written.** |
+| The restore takes longer than 60 seconds         | The transaction times out and everything rolls back.                                                                                                   |
+| Any write fails                                  | The wizard runs the restore as one transaction, so nothing is applied.                                                                                 |
+
+### What replace mode deletes
+
+Replace mode empties each table that is in the archive. The database then
+removes, by cascade, the rows that belong to the deleted users, wallets and
+cards in tables the archive does **not** contain. With **Core data** in the
+archive that means, for every account on the instance:
+
+- linked Nostr identities, passkey records and linked emails
+- server-held keys of email-login accounts, which cannot be recreated
+- vouchers, swaps, withdraw links, forwarding rules and receipts, wallet
+  notification channels, card payment attempts and connected MCP apps
+
+None of these come back from the archive. Use replace mode on an empty
+instance, or take a PostgreSQL dump of the destination first.
+
+With **Invoices** in the archive, replace mode also deletes the Lightning
+address proxy's payment records, by cascade from the invoices. Each one is the
+only record of sats received on the operator's proxy wallet for a member, and
+of whether they were forwarded yet. **Do not restore in replace mode while
+proxy payments are in flight**: the sats stay in the proxy wallet and the
+instance no longer knows whom they are owed to. Wait until every proxy payment
+is `COMPLETED` or `EXPIRED`.
+
+### What "one transaction" covers
+
+The wizard runs the database writes as one transaction: if a write fails or
+the 60 seconds run out, nothing is applied. It does not make the restore all
+or nothing. A row that fails validation is dropped before the transaction
+starts, and the rest of the archive is committed without it. In replace mode
+the rows it would have replaced are already deleted, so a restore can finish
+with fewer rows than either the archive or the database had. Read the failed
+count on the result screen.
+
+The import endpoint also accepts `atomic: false` for a best-effort restore
+table by table; the wizard never sends it.
+
+Replace mode cannot be undone.
