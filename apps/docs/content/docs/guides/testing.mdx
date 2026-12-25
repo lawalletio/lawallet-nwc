@@ -1,72 +1,88 @@
 ---
-title: 'Testing Strategy'
-description: 'Current testing setup in LaWallet NWC, plus planned E2E expansion.'
+title: 'Testing'
+description: 'What is tested, how to run it, and how to run a single test.'
 ---
 
-## Current Status
+This page is a summary for contributors. The full guide (how to write tests,
+what to mock, helpers, pitfalls) is maintained in the repository:
+[`docs/TESTING.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/TESTING.md)
+and, for browser tests,
+[`docs/TESTING-E2E.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/TESTING-E2E.md).
 
-The current repo already has a solid Vitest-based test suite, but it is narrower than the full roadmap testing story.
+## What exists
 
-| Layer       | Current Tooling                   | Status                                |
-| ----------- | --------------------------------- | ------------------------------------- |
-| Unit        | Vitest                            | Current                               |
-| Component   | React Testing Library + happy-dom | Current                               |
-| API         | Vitest + MSW + route-level tests  | Current                               |
-| Integration | Vitest + Prisma test utilities    | Current                               |
-| Coverage    | `vitest --coverage`               | Current                               |
-| E2E         | Playwright                        | Planned, not present in this repo yet |
+| Layer         | Tool                                 | Where                         | Runs in `pnpm test`                |
+| ------------- | ------------------------------------ | ----------------------------- | ---------------------------------- |
+| Unit          | Vitest                               | `apps/web/tests/unit/`        | Yes                                |
+| Component     | Vitest + Testing Library + happy-dom | `apps/web/tests/unit/`        | Yes                                |
+| API           | Vitest + mocked Prisma + MSW         | `apps/web/tests/integration/` | Yes                                |
+| Postgres tier | Vitest + a real PostgreSQL           | `apps/web/tests/database/`    | Skipped unless a database is given |
+| End-to-end    | Playwright                           | `apps/web/e2e/`               | No: `pnpm e2e`                     |
+| Benchmarks    | Vitest bench                         | `apps/web/bench/`             | No: `pnpm bench`                   |
 
----
+The NWC listener (`apps/listener`), the OpenAPI package (`packages/openapi`)
+and the installer CLI (`apps/cli`) have their own smaller suites, which
+`pnpm test` also runs.
 
-## Unit Testing (Vitest)
+## Running tests
 
-- Primary test runner for unit and integration tests
-- Used for auth helpers, validation, middleware, config, utilities, and logger behavior
-- Coverage reporting is available through `pnpm test:coverage`
-
----
-
-## Component Testing (React Testing Library + Vitest)
-
-- Available through React Testing Library with `happy-dom`
-- Best suited for isolated UI and interaction tests
-- The current repo is backend/API-heavy, so component coverage is lighter than the roadmap vision
-
----
-
-## API and Integration Testing
-
-- API routes are exercised with Vitest-based integration tests
-- MSW is available for mocking network interactions
-- Prisma test helpers support repeatable database-backed test flows
-- Current integration coverage includes auth, lightning addresses, cards, settings, remote connections, and related business logic
-
----
-
-## Useful Commands
+From the repository root:
 
 ```bash
-pnpm test
-pnpm test:coverage
-pnpm lint
-pnpm typecheck
+pnpm test                                       # every workspace
+pnpm test:coverage                              # same, with the coverage thresholds
+pnpm --filter @lawallet-nwc/web test            # the web suite only
 ```
 
----
+### One file or one test
 
-## Planned E2E Work
+```bash
+# from the repository root
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts
+pnpm --filter @lawallet-nwc/web exec vitest run tests/unit/lib/jwt.test.ts -t "creates a valid token string"
+```
 
-Playwright is still a roadmap item. When it lands, the expected focus areas are:
+```bash
+# from apps/web
+npx vitest run tests/unit/lib/jwt.test.ts
+```
 
-- Admin and wallet smoke tests
-- User onboarding and NWC management flows
-- Visual regression on the eventual frontend surfaces
-- Deployment smoke coverage for the broader multi-service architecture
+<Callout type="warn" title="Do not pass the file after --">
+  `pnpm --filter @lawallet-nwc/web test -- <file>` and `pnpm test -- <file>`
+  run the whole suite, not the file. Call `vitest run` as shown above.
+</Callout>
 
----
+## End-to-end tests
 
-## CI/CD Integration
+The Playwright suite starts its own Next.js dev server on port 3100 against a
+dedicated database (your development database name plus `_e2e`), which it
+migrates, empties and seeds on every run. It refuses to touch a database whose
+name does not end in `_e2e`.
 
-- The repo already advertises CI in its README
-- The local script flow is centered on `lint`, `typecheck`, and `test`
-- E2E-specific CI steps should be added only once Playwright is actually introduced
+```bash
+# from the repository root; needs a reachable PostgreSQL (pnpm dev:setup)
+pnpm e2e
+PW_ALL_BROWSERS=1 pnpm e2e    # also Firefox and WebKit; the default is Chromium
+```
+
+## Coverage
+
+Coverage is measured over the whole web app. The floors are set under
+`coverage.thresholds` in `apps/web/vitest.config.ts`: one for the whole app,
+a higher one for each of `app/api/**`, the server side of `lib/` and
+`lib/client/**`, and for `components/**` its own, lower one. Read the numbers there. A pull request
+fails CI when coverage falls under any of them.
+
+## Continuous integration
+
+Every pull request and every push to `main` runs two workflows. A pull
+request into `main` that changes nothing but documentation is the exception:
+it skips the tests, the Postgres tier, the build, the Playwright suite and the
+benchmarks, and still runs lint, the type check and the drift check.
+
+- **CI** (`.github/workflows/ci.yml`): lint, type check, tests with coverage,
+  the Postgres tier against a PostgreSQL service container, a documentation
+  and deployment drift check, and a build of the web app.
+- **E2E** (`.github/workflows/e2e.yml`): the Playwright suite on Chromium
+  against a PostgreSQL service container. The HTML report is uploaded as an
+  artifact.

@@ -224,6 +224,7 @@ describe('ClaimMethods · into a LaWallet wallet', () => {
     auth.status = 'loading'
     renderMethods()
 
+    expect(document.querySelector('svg.animate-spin')).not.toBeNull()
     expect(screen.queryByRole('button', { name: /Claim/ })).toBeNull()
     expect(screen.queryByText(/Sign in or create/)).toBeNull()
   })
@@ -256,7 +257,7 @@ describe('ClaimMethods · to an address or an invoice', () => {
     respond('get', '/api/remote-wallets', WALLETS)
   })
 
-  it('claims to a Lightning address, lower-cased, and does not offer the wallet shortcut afterwards', async () => {
+  it('claims to a Lightning address, lower-cased, and reports it as not one of the visitor’s wallets', async () => {
     const user = userEvent.setup()
     const claims = respond('post', CLAIM_PATH, { status: 'PAID' })
     const { onClaimed } = renderMethods()

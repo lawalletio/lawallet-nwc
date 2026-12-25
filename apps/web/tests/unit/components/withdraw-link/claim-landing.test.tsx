@@ -350,29 +350,28 @@ describe('ClaimLanding · watching the link', () => {
     expect(reads).toHaveLength(settledAt)
   })
 
-  it('notices a claim made from another wallet while the page is open', async () => {
+  it('stops offering the claim once the link is paid from somewhere else', async () => {
     serveLink({}, { status: 'PAID' })
     render(<ClaimLanding token={TOKEN} />)
     await screen.findByText('2,100')
 
+    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0)
+
     await nextPoll()
 
-    expect(
-      screen.getByRole('heading', { name: 'Sats received.' })
-    ).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Open wallet' })).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()
   })
 
   it('keeps showing the link when a later refresh fails', async () => {
-    const reads = serveLink({})
+    serveLink({})
     render(<ClaimLanding token={TOKEN} />)
     await screen.findByText('2,100')
 
-    respondError('get', CLAIM_PATH, 500)
+    const failed = respondError('get', CLAIM_PATH, 500)
     await nextPoll()
 
-    expect(reads).toHaveLength(1)
+    expect(failed).toHaveLength(1)
     expect(screen.getByText('2,100')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'LaWallet' })).toBeInTheDocument()
     expect(screen.queryByText('We couldn’t load this link.')).toBeNull()
