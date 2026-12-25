@@ -31,10 +31,15 @@ interface UserMeResponse {
 }
 
 export function ActivityScreen() {
-  const t = useT()
-  const locale = useLocale()
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const nwcString = resolveUserNwc(me)
+  // One history per wallet: another connection starts from nothing.
+  return <WalletActivity key={nwcString} nwcString={nwcString} />
+}
+
+function WalletActivity({ nwcString }: { nwcString: string | null }) {
+  const t = useT()
+  const locale = useLocale()
 
   // Reuse the layout provider's connection so an inbound payment refreshes
   // the list in real-time without spinning up a second relay connection.
