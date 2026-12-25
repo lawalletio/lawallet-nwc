@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Search, ShieldCheck, Users } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
@@ -194,7 +195,7 @@ export default function UsersPage() {
                     <UserRow
                       key={user.id}
                       user={user}
-                      onClick={() => router.push(`/admin/users/${user.id}`)}
+                      onOpen={() => router.push(`/admin/users/${user.id}`)}
                     />
                   ))
                 )}
@@ -223,7 +224,7 @@ export default function UsersPage() {
  * hook instance — keeping the table parent re-render free when a single
  * profile resolves. Avatar falls back to the first 2 chars of the npub.
  */
-function UserRow({ user, onClick }: { user: AdminUser; onClick: () => void }) {
+function UserRow({ user, onOpen }: { user: AdminUser; onOpen: () => void }) {
   const { profile } = useNostrProfile(user.pubkey)
   const displayName =
     profile?.displayName ||
@@ -233,7 +234,7 @@ function UserRow({ user, onClick }: { user: AdminUser; onClick: () => void }) {
   const fallback = npubInitials(user.pubkey)
 
   return (
-    <TableRow onClick={onClick} className="cursor-pointer hover:bg-white/5">
+    <TableRow onClick={onOpen} className="cursor-pointer hover:bg-white/5">
       <TableCell>
         <div className="flex items-center gap-3">
           <Avatar className="size-9 shrink-0">
@@ -243,7 +244,14 @@ function UserRow({ user, onClick }: { user: AdminUser; onClick: () => void }) {
             <AvatarFallback className="text-xs">{fallback}</AvatarFallback>
           </Avatar>
           <div className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium">{displayName}</span>
+            {/* stopPropagation so the row does not navigate a second time. */}
+            <Link
+              href={`/admin/users/${user.id}`}
+              onClick={e => e.stopPropagation()}
+              className="truncate rounded-md text-sm font-medium underline-offset-4 hover:underline"
+            >
+              {displayName}
+            </Link>
             {/* Two variants so we don't need a runtime media query: the
                 short 4-char truncation renders on phones, the more
                 readable 8-char version kicks in from `sm` up. Both carry
