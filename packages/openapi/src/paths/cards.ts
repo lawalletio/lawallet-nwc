@@ -85,7 +85,10 @@ const cardListRowSchema = z
     username: z.string().optional().openapi({
       description: 'Owner’s primary lightning address, when they have one.'
     }),
-    otc: z.string().optional(),
+    otc: z.string().optional().openapi({
+      description:
+        'Activation code. Present only for callers with `cards:write`.'
+    }),
     remoteWalletId: z.string().nullable().openapi({
       description: 'Wallet the card spends from; null when unbound.'
     }),

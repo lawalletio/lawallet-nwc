@@ -29,6 +29,7 @@ vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
 
+// The role and scope rules stay real; only who is calling is stubbed.
 vi.mock('@/lib/auth/unified-auth', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/auth/unified-auth')>()),
   authenticateWithPermission: vi.fn()
@@ -48,6 +49,7 @@ vi.mock('@/lib/ntag424', () => ({
 
 import { GET, POST } from '@/app/api/cards/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission, Role } from '@/lib/auth/permissions'
 
 const ADMIN_PUBKEY = 'a'.repeat(64)
 
@@ -380,6 +382,47 @@ describe('GET /api/cards paging', () => {
       Object.keys(everything).sort()
     )
     expect([...documented.required].sort()).toEqual(Object.keys(bare).sort())
+  })
+
+  it.each([
+    ['ADMIN', { role: Role.ADMIN }, true],
+    ['OPERATOR', { role: Role.OPERATOR }, true],
+    ['VIEWER', { role: Role.VIEWER }, false],
+    [
+      'a device token that only reads cards',
+      { role: Role.ADMIN, scopes: [Permission.CARDS_READ], deviceToken: true },
+      false
+    ],
+    [
+      'a device token that writes cards',
+      {
+        role: Role.USER,
+        scopes: [Permission.CARDS_READ, Permission.CARDS_WRITE],
+        deviceToken: true
+      },
+      true
+    ]
+  ])('%s sees the pairing code: %s', async (_, caller, sees) => {
+    vi.mocked(authenticateWithPermission).mockResolvedValue({
+      pubkey: 'caller',
+      method: 'jwt',
+      ...caller
+    })
+    vi.mocked(prismaMock.card.findMany).mockResolvedValue([
+      { ...row('c1'), otc: 'otc-1' }
+    ] as any)
+    const expected = sees ? 'otc-1' : undefined
+
+    const all: any = await assertResponse(
+      await GET(createNextRequest('/api/cards')),
+      200
+    )
+    expect(all[0].otc).toBe(expected)
+    const page: any = await assertResponse(
+      await GET(createNextRequest('/api/cards?limit=10')),
+      200
+    )
+    expect(page.items[0].otc).toBe(expected)
   })
 
   it.each(['0', '101', 'abc'])('rejects limit=%s', async limit => {

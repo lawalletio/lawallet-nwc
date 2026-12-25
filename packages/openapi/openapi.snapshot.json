@@ -5764,7 +5764,8 @@
                             "description": "Owner’s primary lightning address, when they have one."
                           },
                           "otc": {
-                            "type": "string"
+                            "type": "string",
+                            "description": "Activation code. Present only for callers with `cards:write`."
                           },
                           "remoteWalletId": {
                             "type": [
@@ -5886,7 +5887,8 @@
                                 "description": "Owner’s primary lightning address, when they have one."
                               },
                               "otc": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Activation code. Present only for callers with `cards:write`."
                               },
                               "remoteWalletId": {
                                 "type": [

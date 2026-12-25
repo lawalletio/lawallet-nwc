@@ -81,7 +81,8 @@ export async function deleteAccount(
         userId: null,
         username: null,
         remoteWalletId: null,
-        kind: 'SIMPLE'
+        kind: 'SIMPLE',
+        otc: null
       }
     })
 
