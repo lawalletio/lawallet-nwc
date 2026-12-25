@@ -249,6 +249,7 @@ afterEach(() => {
   // Unmount first: the page puts the original `fetch` back on the way out.
   cleanup()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('ApiDocsClient: which server the docs talk to', () => {
@@ -279,18 +280,19 @@ describe('ApiDocsClient: which server the docs talk to', () => {
     expect(seen.filter(r => new URL(r.url).origin === OTHER)).toEqual([])
   })
 
-  it.each(['javascript:alert(1)', 'https://admin:hunter2@tampered.test'])(
-    'ignores the remembered server %s',
-    async stored => {
-      localStorage.setItem(SELECTION_KEY, stored)
-      playServers()
+  it.each([
+    'javascript:alert(1)',
+    'https://admin:hunter2@tampered.test',
+    'https:tampered.test'
+  ])('ignores the remembered server %s', async stored => {
+    localStorage.setItem(SELECTION_KEY, stored)
+    playServers()
 
-      await openDocs()
+    await openDocs()
 
-      expect(lastConfig().url).toBe('/api/openapi.json')
-      expect(screen.getByRole('button', { name: ORIGIN })).toBeInTheDocument()
-    }
-  )
+    expect(lastConfig().url).toBe('/api/openapi.json')
+    expect(screen.getByRole('button', { name: ORIGIN })).toBeInTheDocument()
+  })
 
   it('lets the reference call the selected server only, and directly', async () => {
     const user = userEvent.setup()
@@ -727,6 +729,36 @@ describe('ApiDocsClient: a connected extension', () => {
     ).toEqual([])
   })
 
+  it('keeps the session of the new server when the old one answers late', async () => {
+    const user = userEvent.setup()
+    installExtension()
+    localStorage.setItem(SELECTION_KEY, OTHER)
+    let answer!: () => void
+    const gate = new Promise<void>(resolve => (answer = resolve))
+    const seen = captureRequests(async request => {
+      const { origin, pathname } = new URL(request.url)
+      if (pathname === '/api/openapi.json') return HttpResponse.json(SPEC)
+      if (origin === OTHER) await gate
+      return HttpResponse.json({ token: origin === OTHER ? 'late' : JWT })
+    })
+    await openDocs()
+    await user.click(screen.getByRole('button', { name: CONNECT }))
+    await waitFor(() =>
+      expect(seen.map(r => r.url)).toContain(`${OTHER}/api/jwt`)
+    )
+    await user.click(screen.getByRole('button', { name: OTHER }))
+    await user.click(screen.getByRole('option', { name: /Public beta/ }))
+    await connect(user)
+
+    answer()
+    await settle(60)
+
+    expect(
+      screen.getByRole('button', { name: 'Disconnect Nostr extension' })
+    ).toBeInTheDocument()
+    expect(lastConfig()).toEqual({ url: '/api/openapi.json', token: JWT })
+  })
+
   it('does not use a session that arrives after the user moved to another server', async () => {
     const user = userEvent.setup()
     const extension = installExtension()
@@ -828,4 +860,30 @@ describe('ApiDocsPage', () => {
     ).toBeInTheDocument()
     expect(metadata.title).toBe('LaWallet NWC API Reference')
   })
+
+  it('starts on the server set in the environment', async () => {
+    vi.stubEnv('OPENAPI_SERVER_URL', OTHER)
+    playServers()
+
+    render(<ApiDocsPage />)
+
+    expect(
+      await screen.findByRole('button', { name: OTHER })
+    ).toBeInTheDocument()
+  })
+
+  it.each(['https://admin:hunter2@pinned.test', 'https:pinned.test'])(
+    'starts on the docs host when the environment holds %s',
+    async pinned => {
+      vi.stubEnv('OPENAPI_SERVER_URL', pinned)
+      playServers()
+
+      render(<ApiDocsPage />)
+
+      expect(
+        await screen.findByRole('button', { name: ORIGIN })
+      ).toBeInTheDocument()
+      expect(document.body.innerHTML).not.toContain('pinned.test')
+    }
+  )
 })

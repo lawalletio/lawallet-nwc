@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { pinnedServerUrl } from '@/lib/api-server-url'
 import { ApiDocsClient } from './api-docs-client'
 
 export const metadata: Metadata = {
@@ -25,7 +26,7 @@ export default function ApiDocsPage() {
           display: none !important;
         }
       `}</style>
-      <ApiDocsClient defaultServer={process.env.OPENAPI_SERVER_URL} />
+      <ApiDocsClient defaultServer={pinnedServerUrl()} />
     </>
   )
 }

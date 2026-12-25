@@ -114,7 +114,14 @@ describe('ServerSelector', () => {
     expect(screen.getByRole('button', { name: CUSTOM })).toBeInTheDocument()
   })
 
-  it.each(['javascript:alert(1)', 'ftp://files.community.test', 'not a url'])(
+  // The last two resolve against the docs host when its scheme is the same.
+  it.each([
+    'javascript:alert(1)',
+    'ftp://files.community.test',
+    'not a url',
+    'https:api.community.test',
+    'http:/api.community.test'
+  ])(
     'refuses the custom server %s: nothing is selected or stored',
     async value => {
       const user = userEvent.setup()
@@ -148,12 +155,15 @@ describe('ServerSelector', () => {
   })
 
   // A credential is never stored, displayed or sent to the docs host.
-  it('refuses a custom server URL that carries credentials', async () => {
+  it.each([
+    'https://admin:hunter2@api.community.test',
+    'https://hunter2@api.community.test'
+  ])('refuses the custom server %s, which carries credentials', async url => {
     const user = userEvent.setup()
     const onChange = renderSelector()
     const form = await openAddForm(user)
 
-    await user.type(form.url, 'https://admin:hunter2@api.community.test')
+    await user.type(form.url, url)
     await user.click(form.save)
 
     expect(onChange).not.toHaveBeenCalled()

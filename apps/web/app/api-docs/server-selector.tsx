@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, CircleAlert, Plus, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { isServerUrl } from '@/lib/api-server-url'
 import { cn } from '@/lib/utils'
 
 export interface ServerOption {
@@ -65,20 +66,6 @@ function saveCustomServers(list: CustomServer[]) {
     window.localStorage.setItem(CUSTOM_KEY, JSON.stringify(list))
   } catch {
     /* ignore quota errors */
-  }
-}
-
-/** An http(s) URL that carries no username or password. */
-function isServerUrl(value: string): boolean {
-  try {
-    const u = new URL(value)
-    return (
-      (u.protocol === 'http:' || u.protocol === 'https:') &&
-      !u.username &&
-      !u.password
-    )
-  } catch {
-    return false
   }
 }
 

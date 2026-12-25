@@ -4,6 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { HttpResponse } from 'msw'
 import { hashPayload } from 'nostr-tools/nip98'
 import {
+  finalizeEvent,
+  generateSecretKey,
+  getPublicKey
+} from 'nostr-tools/pure'
+import { settle } from '@/tests/helpers/client-hooks'
+import {
   captureRequests,
   installExtension,
   readNip98
@@ -181,6 +187,47 @@ describe('Nip07Connect', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
     expect(seen).toHaveLength(1)
   })
+
+  it.each(['getPublicKey', 'signEvent'] as const)(
+    'stops when the page leaves the server while the extension is asked for %s',
+    async step => {
+      const user = userEvent.setup()
+      let approve!: () => void
+      const approval = new Promise<void>(resolve => (approve = resolve))
+      const secretKey = generateSecretKey()
+      const pubkey = getPublicKey(secretKey)
+      const extension = installExtension({
+        getPublicKey: async () => {
+          if (step === 'getPublicKey') await approval
+          return pubkey
+        },
+        signEvent: async event => {
+          await approval
+          return finalizeEvent(event, secretKey)
+        }
+      })
+      const seen = captureRequests(() => HttpResponse.json({ token: JWT }))
+      const onChange = vi.fn<(next: Nip07Connection | null) => void>()
+      const { unmount } = render(
+        <Nip07Connect
+          serverUrl={SERVER}
+          connection={null}
+          onChange={onChange}
+        />
+      )
+      await user.click(screen.getByRole('button', { name: CONNECT }))
+      await waitFor(() => expect(extension[step]).toHaveBeenCalled())
+      const signatures = extension.signEvent.mock.calls.length
+
+      unmount()
+      approve()
+      await settle(60)
+
+      expect(extension.signEvent).toHaveBeenCalledTimes(signatures)
+      expect(seen).toEqual([])
+      expect(onChange).not.toHaveBeenCalled()
+    }
+  )
 
   it('cannot connect before a server is selected', async () => {
     const user = userEvent.setup()
