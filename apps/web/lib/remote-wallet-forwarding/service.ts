@@ -12,7 +12,7 @@ import {
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
 import { isRuledOut } from '@/lib/wallet/outgoing-payment-lookup'
-import { attemptsCovering, FINISHED } from './coverage'
+import { FINISHED, loadAttempts } from './coverage'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import {
   ConflictError,
@@ -274,14 +274,11 @@ export async function putReceiveAction(
           // A carried reserve is not re-pointed.
           residual: false,
           status: { notIn: FINISHED }
-        },
-        select: { id: true, batchAnchorId: true }
+        }
       })
       // Only what may have paid for a leg that would be replaced: an attempt
       // whose legs are all over is still followed, and holds nothing back.
-      const attempts = await tx.remoteWalletForwardAttempt.findMany({
-        where: attemptsCovering(open)
-      })
+      const attempts = await loadAttempts(open, tx)
       // One that is closed but not ruled out may still settle, and one that
       // settled and is not credited yet would lose its payment.
       if (

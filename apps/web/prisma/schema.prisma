@@ -1539,7 +1539,7 @@ model Swap {
   user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// 'bullbitcoin' | 'wapu'
   provider       String
-  /// Provider order id. For Wapu it is replaced by the matched fiat-transfer id.
+  /// Provider order id. For Wapu it becomes the bank transfer's id once Wapu names it.
   externalId     String
   /// CBU/CVU (22 digits) or bank alias.
   destination    String

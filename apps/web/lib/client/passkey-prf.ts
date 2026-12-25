@@ -39,6 +39,12 @@ export function prfSaltBytes(): Uint8Array {
 export async function derivePrfNsecHex(
   prfOutput: ArrayBuffer | Uint8Array
 ): Promise<string> {
+  // WebAuthn defines a PRF output as 32 bytes. Anything else is no secret.
+  if (prfOutput.byteLength !== 32) {
+    const err = new Error('This passkey returned an unusable PRF result')
+    err.name = 'PrfUnsupportedError'
+    throw err
+  }
   const ikm =
     prfOutput instanceof Uint8Array ? toArrayBuffer(prfOutput) : prfOutput
   const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, [

@@ -65,6 +65,7 @@ vi.mock('@/lib/remote-wallet-forwarding/capture-sweep', () => ({
   sweepMissedPayments: vi.fn()
 }))
 
+import { getListenerConfig } from '@/lib/listener-config'
 import { prisma } from '@/lib/prisma'
 import { reconcileRemoteWalletForwarding } from '@/lib/remote-wallet-forwarding/reconcile'
 import {
@@ -117,6 +118,8 @@ describe.skipIf(!runDatabaseTests)(
     let says: (payment: Payment) => Word
     let maxSendable: number
     let interrupt: () => Promise<unknown>
+    /** The worker that is sending a payment loses its lease meanwhile. */
+    let stall: () => Promise<unknown>
     const requests = new Map<string, unknown>()
     const preimages = new Map<string, string>()
 
@@ -154,7 +157,15 @@ describe.skipIf(!runDatabaseTests)(
       says = payment => (payment.settled ? 'settled' : 'not_found')
       maxSendable = 100_000_000
       interrupt = async () => {}
+      stall = async () => {}
       requests.clear()
+
+      vi.mocked(getListenerConfig).mockImplementation(async () => {
+        await interrupt()
+        return { enabled: true, url: 'http://l' } as Awaited<
+          ReturnType<typeof getListenerConfig>
+        >
+      })
 
       bridge.getListenerNwcPayment.mockImplementation(
         async (_config, requestId: string) => requests.get(requestId) ?? null
@@ -173,16 +184,6 @@ describe.skipIf(!runDatabaseTests)(
             }
           })
         ).map(leg => leg.id)
-        const known = payments.get(paymentHash)
-        const payment = known ?? {
-          legs,
-          amountMsats,
-          preimage: preimages.get(paymentHash)!,
-          sent: false,
-          feesMsats: fees(),
-          ruledOut: true,
-          settled: false
-        }
         for (const [hash, other] of payments) {
           if (
             hash !== paymentHash &&
@@ -192,11 +193,40 @@ describe.skipIf(!runDatabaseTests)(
             unproven.push(hash)
           }
         }
+        const before = new Set(payments.keys())
+        await stall()
+        const journaled = requests.get(request.requestId)
+        if (journaled) return journaled
+        const { expiresAt } =
+          await prisma.remoteWalletForwardAttempt.findUniqueOrThrow({
+            where: { requestId: request.requestId }
+          })
+        // Nobody pays an expired invoice.
+        const tooLate = expiresAt <= new Date()
+        for (const [hash, other] of payments) {
+          if (
+            hash !== paymentHash &&
+            !before.has(hash) &&
+            !tooLate &&
+            other.legs.some(id => legs.includes(id))
+          ) {
+            unproven.push(hash)
+          }
+        }
+        const payment = payments.get(paymentHash) ?? {
+          legs,
+          amountMsats,
+          preimage: preimages.get(paymentHash)!,
+          sent: false,
+          feesMsats: fees(),
+          ruledOut: true,
+          settled: false
+        }
         payments.set(paymentHash, payment)
-        const outcome = answer()
+        const outcome = tooLate ? 'failed' : answer()
         // `refused` is the wallet's answer to the only request it got: the
         // listener submits an attempt once, however often it is asked to.
-        if (outcome !== 'not_started') {
+        if (outcome !== 'not_started' && !tooLate) {
           payment.sent = true
           payment.ruledOut = outcome === 'refused'
         }
@@ -681,6 +711,97 @@ describe.skipIf(!runDatabaseTests)(
       )
     })
 
+    describe('a batch that an earlier version took apart', () => {
+      let wallet: Wallet
+      let a: string
+      let b: string
+      let later: string
+      const legsOf = (id: string, data: Record<string, unknown>) =>
+        prisma.remoteWalletForwardLeg.updateMany({
+          where: { receiptId: id },
+          data
+        })
+      /** One payment for two receipts, and a third one that came afterwards. */
+      beforeEach(async () => {
+        wallet = await openWallet()
+        a = await wallet.receive()
+        b = await wallet.receive()
+        next('unknown')
+        says = () => 'pending'
+        await wallet.pass(a)
+        await wallet.expireInvoices()
+        const minutesAgo = (minutes: number) =>
+          new Date(Date.now() - minutes * 60_000)
+        await prisma.remoteWalletForwardAttempt.updateMany({
+          where: { paymentHash: hashes()[0] },
+          data: {
+            coveredLegIds: [],
+            inDoubt: false,
+            status: 'EXPIRED',
+            errorCode: 'invoice_expired',
+            createdAt: minutesAgo(5)
+          }
+        })
+        for (const id of [a, b]) {
+          await legsOf(id, {
+            batchAnchorId: null,
+            status: 'READY',
+            createdAt: minutesAgo(6)
+          })
+        }
+        later = await wallet.receive()
+      })
+
+      it('holds what the payment may have covered, and nothing else', async () => {
+        for (const id of [b, a, later]) await wallet.pass(id)
+        for (const id of [a, b]) {
+          expect(await wallet.receipt(id)).toMatchObject({
+            lastError: expect.stringContaining('in flight'),
+            leg: { status: 'UNKNOWN' }
+          })
+        }
+        expect(await wallet.receipt(later)).toMatchObject({
+          status: 'COMPLETED'
+        })
+        expect(payments.size).toBe(2)
+
+        says = () => 'not_found'
+        for (const id of [b, a]) await wallet.pass(id)
+        for (const id of [a, b]) {
+          expect(await wallet.receipt(id)).toMatchObject({
+            status: 'COMPLETED'
+          })
+        }
+      })
+
+      it('says so when the payment settles', async () => {
+        await wallet.pass(b)
+        await wallet.settle(hashes()[0])
+        for (const id of [b, a, later]) await wallet.pass(id)
+        for (const id of [a, b]) {
+          expect(await wallet.receipt(id)).toMatchObject({
+            lastError: expect.stringContaining('may have covered'),
+            leg: { status: 'UNKNOWN' }
+          })
+        }
+        expect(await wallet.receipt(later)).toMatchObject({
+          status: 'COMPLETED'
+        })
+        expect(payments.size).toBe(2)
+      })
+
+      it('does not go by the amount when its first leg has left', async () => {
+        const { leg } = await wallet.receipt(a)
+        await legsOf(later, { batchAnchorId: leg.id, status: 'REJECTED' })
+        for (const id of [b, a, b]) await wallet.pass(id)
+        const [, ...others] = payments.values()
+        const paid = others.flatMap(row => row.legs)
+        for (const id of [a, b]) {
+          expect(paid).not.toContain((await wallet.receipt(id)).leg.id)
+        }
+      })
+    })
+
     it('finds a payment of a replaced leg that is in no batch any more', async () => {
       const wallet = await openWallet()
       const a = await wallet.receive()
@@ -750,6 +871,62 @@ describe.skipIf(!runDatabaseTests)(
       expect([...payments.values()][3]).toMatchObject({
         settled: true,
         legs: expect.arrayContaining([reserve])
+      })
+    })
+
+    it('asks for a new invoice when the amount is the same for other legs', async () => {
+      const wallet = await openWallet()
+      const a = await wallet.receive()
+      const b = await wallet.receive()
+      next('not_started')
+      await wallet.pass(a)
+      await prisma.remoteWalletForwardLeg.updateMany({
+        where: { receiptId: b },
+        data: { status: 'SUCCEEDED' }
+      })
+      const c = await wallet.receive()
+      await wallet.pass(a)
+      const [first, second] = await wallet.attempts()
+      expect(second.amountMsats).toBe(first.amountMsats)
+      expect(second.paymentHash).not.toBe(first.paymentHash)
+      expect(await wallet.receipt(c)).toMatchObject({ status: 'COMPLETED' })
+    })
+
+    it('counts a paid reserve once when the owner changes the destination', async () => {
+      const wallet = await openWallet()
+      const id = await wallet.receive()
+      const { leg } = await wallet.receipt(id)
+      const paid = {
+        receiptId: id,
+        destination: leg.destination,
+        allocationBps: 6_000,
+        status: 'SUCCEEDED' as const
+      }
+      await prisma.remoteWalletForwardLeg.update({
+        where: { id: leg.id },
+        data: { allocationBps: 4_000, requestedAmountMsats: BigInt(40_000) }
+      })
+      await prisma.remoteWalletForwardLeg.createMany({
+        data: [
+          {
+            ...paid,
+            position: 1,
+            requestedAmountMsats: BigInt(60_000),
+            forwardedAmountMsats: BigInt(55_000)
+          },
+          {
+            ...paid,
+            position: 2,
+            residual: true,
+            requestedAmountMsats: BigInt(5_000),
+            forwardedAmountMsats: BigInt(5_000)
+          }
+        ]
+      })
+      await wallet.sendTo('carol')
+      expect((await wallet.receipt(id)).leg).toMatchObject({
+        destination: 'carol@destination.example',
+        requestedAmountMsats: BigInt(40_000)
       })
     })
 
@@ -937,6 +1114,15 @@ describe.skipIf(!runDatabaseTests)(
           nested = false
         }
 
+        stall = async () => {
+          if (nested || random(4) > 0) return
+          nested = true
+          await wallet.expireLease()
+          if (random(2) === 0) await wallet.expireInvoices()
+          await wallet.pass(pick(ids))
+          nested = false
+        }
+
         for (let step = 0; step < 16; step++) {
           setClock(pick([0, 0, -5_000, 5_000]))
           maxSendable = pick([100_000_000, 100_000_000, 150_000])
@@ -964,6 +1150,7 @@ describe.skipIf(!runDatabaseTests)(
         answer = () => 'paid'
         says = payment => (payment.settled ? 'settled' : 'not_found')
         interrupt = async () => {}
+        stall = async () => {}
         maxSendable = 100_000_000
         await wallet.enable(true)
         for (let round = 0; round < 4; round++) {
