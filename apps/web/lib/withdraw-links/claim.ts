@@ -77,9 +77,10 @@ function repeatOutcome(link: WithdrawLink): ClaimOutcome | null {
  * Order: validate the invoice (nothing consumed on failure; a repeat of the
  * current claim is exempt from the lifetime check) → answer a repeat of the
  * current claim from the row → check the paying wallet → the gate (one
- * conditional update: ACTIVE, not revoked, not expired → PENDING) → pay with a
- * per-attempt requestId → resolve exactly once. Nothing before the gate can
- * dispatch, and only the single gate winner ever does.
+ * conditional update: wallet still ACTIVE, link ACTIVE, not revoked, not
+ * expired → PENDING) → pay with a per-attempt requestId → resolve exactly
+ * once. Nothing before the gate can dispatch, and only the single gate winner
+ * ever does.
  */
 export async function claimWithdrawLink(
   initial: WithdrawLink,
@@ -106,16 +107,11 @@ export async function claimWithdrawLink(
     requireSend: true,
     ownerId: link.userId
   })
-  if (!source) {
-    throw new ClaimRejection(
-      'UNAVAILABLE',
-      "This link can't be paid right now. Try again later."
-    )
-  }
+  if (!source) throw walletCannotPay()
 
   const now = new Date()
   const nextReconcileAt = new Date(now.getTime() + RECONCILE_AFTER_MS)
-  let won: { attempt: number }[]
+  let gate: { attempt: number | null } | undefined
   try {
     // The gate and its ledger row are one statement: they commit or fail
     // together. A wallet lookup by hash can't tell attempts apart, so a hash
@@ -125,13 +121,25 @@ export async function claimWithdrawLink(
     // paid, even in the instant before its row says so.
     // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
     // a raw `now()` predicate if hosts ever drift meaningfully.
+    // The wallet was read earlier, so it has to be ACTIVE here too. `FOR SHARE`
+    // makes the claim and a change of that wallet wait for each other: a
+    // removal sees this claim, or the claim sees the wallet gone. It comes
+    // before the link's lock because an account that moves or is deleted takes
+    // them in that order; the other way round the two can deadlock.
     // The transaction is for a reply we stop waiting for (pg's `query_timeout`
     // rejects the call, the statement runs on): no COMMIT follows, so it rolls
     // back. Sent on its own it would still commit a claim nobody pays, and no
     // lookup can release a hash the wallet never saw.
-    won = await prisma.$transaction(
-      tx => tx.$queryRaw<{ attempt: number }[]>`
-      WITH gate AS (
+    // No row: the wallet is not ACTIVE. A row without `attempt`: the link is
+    // not open.
+    ;[gate] = await prisma.$transaction(
+      tx => tx.$queryRaw<{ attempt: number | null }[]>`
+      WITH source AS (
+        SELECT "id" FROM "RemoteWallet"
+         WHERE "id" = ${link.walletId}
+           AND "status" = 'ACTIVE'
+           FOR SHARE
+      ), gate AS (
         UPDATE "WithdrawLink"
            SET "status" = 'PENDING',
                "paymentHash" = ${invoice.paymentHash},
@@ -145,6 +153,7 @@ export async function claimWithdrawLink(
            AND "status" = 'ACTIVE'
            AND "revokedAt" IS NULL
            AND "expiresAt" > ${now}
+           AND EXISTS (SELECT 1 FROM source)
            AND NOT EXISTS (
              SELECT 1 FROM "WithdrawLinkAttempt" a
               WHERE a."linkId" = "WithdrawLink"."id"
@@ -156,7 +165,7 @@ export async function claimWithdrawLink(
                ("paymentHash", "linkId", "attempt", "createdAt")
         SELECT "paymentHash", "id", "attempt", "claimedAt" FROM gate
       )
-      SELECT "attempt" FROM gate`
+      SELECT gate."attempt" FROM source LEFT JOIN gate ON TRUE`
     )
   } catch (err) {
     if (isUniqueViolation(err)) {
@@ -168,7 +177,7 @@ export async function claimWithdrawLink(
     throw err
   }
 
-  if (won.length === 0) {
+  if (!gate?.attempt) {
     // Lost the gate. A concurrent request with this same invoice is just a
     // retry of the winner; anything else is told why the link is closed.
     const current = await prisma.withdrawLink.findUnique({
@@ -179,6 +188,7 @@ export async function claimWithdrawLink(
       if (repeat) return repeat
     }
     assertClaimable(current)
+    if (!gate) throw walletCannotPay()
     throw new ClaimRejection(
       'ALREADY_CLAIMED',
       'This withdraw link has already been claimed.'
@@ -192,7 +202,7 @@ export async function claimWithdrawLink(
     paymentHash: invoice.paymentHash,
     bolt11: invoice.bolt11,
     claimedAt: now,
-    attempt: won[0].attempt,
+    attempt: gate.attempt,
     lastError: null,
     nextReconcileAt
   }
@@ -217,6 +227,14 @@ export async function claimWithdrawLink(
     throw nothingSent()
   }
   return pay(claim, source, invoice.bolt11)
+}
+
+/** Refused before the claim was recorded: the link's wallet can't pay now. */
+function walletCannotPay(): ClaimRejection {
+  return new ClaimRejection(
+    'UNAVAILABLE',
+    "This link can't be paid right now. Try again later."
+  )
 }
 
 /** The claim was released before anything left the server. */

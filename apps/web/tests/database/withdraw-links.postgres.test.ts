@@ -33,6 +33,7 @@ describe.skipIf(!runDatabaseTests)(
     let webhook: typeof import('@/app/api/webhooks/nwc/route').POST
     const reportError = vi.fn()
     const userId = `withdraw-link-user-${randomUUID()}`
+    const walletId = `withdraw-link-wallet-${randomUUID()}`
     const cardId = `withdraw-link-card-${randomUUID()}`
     const designId = `withdraw-link-design-${randomUUID()}`
     // The wallet answers slowly, so every racer reaches the gate while the
@@ -45,7 +46,7 @@ describe.skipIf(!runDatabaseTests)(
     )
     const preimages = new Map<string, string>()
     const loadSourceWallet = vi.fn(async () => ({
-      wallet: { id: 'source-wallet', type: 'NWC', status: 'ACTIVE' },
+      wallet: { id: walletId, type: 'NWC', status: 'ACTIVE' },
       driver: { payInvoice, lookupPayment },
       config: {}
     }))
@@ -61,7 +62,7 @@ describe.skipIf(!runDatabaseTests)(
         data: {
           id: randomUUID(),
           userId,
-          walletId: 'source-wallet',
+          walletId,
           amountSats: 1000,
           expiresAt: new Date(Date.now() + 3_600_000),
           tokenHash: randomBytes(32).toString('hex'),
@@ -133,6 +134,9 @@ describe.skipIf(!runDatabaseTests)(
       ;({ POST: webhook } = await import('@/app/api/webhooks/nwc/route'))
       await prisma.user.create({
         data: { id: userId, pubkey: randomBytes(32).toString('hex') }
+      })
+      await prisma.remoteWallet.create({
+        data: { id: walletId, userId, name: 'w', type: 'NWC', config: {} }
       })
       await prisma.cardDesign.create({
         data: {
@@ -343,6 +347,28 @@ describe.skipIf(!runDatabaseTests)(
       ).toBe(0)
     })
 
+    it('waits for the wallet before it takes the link, as an account that moves does', async () => {
+      const link = await newLink()
+      let claiming!: Promise<unknown>
+      await prisma.$transaction(
+        async tx => {
+          await tx.remoteWallet.update({
+            where: { id: walletId },
+            data: { name: 'moving' }
+          })
+          claiming = claimWithdrawLink(link, invoice())
+          await vi.waitFor(async () => expect(await waiting()).toBe(1))
+          // A claim that already held the link would deadlock with this.
+          await tx.withdrawLink.update({
+            where: { id: link.id },
+            data: { description: 'moving' }
+          })
+        },
+        { timeout: 10_000 }
+      )
+      await expect(claiming).resolves.toBe('PAID')
+    })
+
     it('lets either a reclaim or a claim win, never both', async () => {
       for (let i = 0; i < 5; i++) {
         const link = await newLink()
@@ -374,7 +400,7 @@ describe.skipIf(!runDatabaseTests)(
           data: {
             id: randomUUID(),
             userId,
-            walletId: 'source-wallet',
+            walletId,
             amountSats: 1000,
             expiresAt: minutes(60),
             tokenHash: randomBytes(32).toString('hex'),
@@ -637,7 +663,7 @@ describe.skipIf(!runDatabaseTests)(
             requestId: randomUUID(),
             cardId,
             counter: ++counter,
-            walletId: 'source-wallet',
+            walletId,
             paymentHash: inv.paymentHash,
             bolt11: inv.bolt11,
             amountMsats: BigInt(1_000_000),
@@ -651,7 +677,7 @@ describe.skipIf(!runDatabaseTests)(
         const body = JSON.stringify({
           type: 'payment_sent',
           eventKey: `event-${inv.paymentHash}`,
-          walletId: 'source-wallet',
+          walletId,
           receivedAt: Date.now(),
           payment: {
             paymentHash: inv.paymentHash,
