@@ -51,9 +51,10 @@ const swapSchema = z
   .object({
     id: z.string(),
     provider: swapProviderSchema,
-    externalId: z
-      .string()
-      .openapi({ description: 'Provider order (or matched transfer) id.' }),
+    externalId: z.string().openapi({
+      description:
+        'Provider order id. For Wapu, the id of the bank transfer once Wapu names it.'
+    }),
     destination: z.string(),
     holderName: z.string().nullable(),
     amountArs: z.number(),
