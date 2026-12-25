@@ -203,7 +203,6 @@ export const wasInvoicePaid = (id: string): boolean =>
  * on after the warning; it is not taken for unpaid.
  */
 export function paymentMade(payment: UnresolvedPayment): void {
-  prune()
   // An invoice that could not be read is its own id, and says too much.
   if (payment.id.length === 64) {
     write(
