@@ -331,7 +331,7 @@ export function CashOutScreen() {
     }
   }
 
-  async function pay(again = false) {
+  async function pay(again?: string[]) {
     if (!swap?.bolt11 || busy) return
     setBusy('pay')
     try {
@@ -526,8 +526,8 @@ export function CashOutScreen() {
                 payment={unresolved}
                 labels={t.shared.unresolvedPayment}
                 onCheck={() => checkUnresolved(unresolved)}
-                onPayAgain={expired ? undefined : () => pay(true)}
-                onDismiss={() => dismiss(unresolved)}
+                onPayAgain={expired ? undefined : pay}
+                onDismiss={dismiss}
               />
             )}
             {expired && busy !== 'pay' ? (
@@ -578,7 +578,7 @@ export function CashOutScreen() {
             payment={unresolvedOrder}
             labels={t.shared.unresolvedPayment}
             onCheck={() => checkUnresolved(unresolvedOrder)}
-            onDismiss={() => dismiss(unresolvedOrder)}
+            onDismiss={dismiss}
           />
         )}
         <div className="space-y-2">

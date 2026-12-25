@@ -86,7 +86,7 @@ export function useSwapPayment(swap: Swap | null) {
   async function pay(
     swap: Pick<Swap, 'id' | 'bolt11' | 'destination'>,
     onStep: (step: number) => void,
-    again: boolean
+    again: string[]
   ) {
     const bolt11 = swap.bolt11
     if (!bolt11) throw new Error('This order is paid on-chain')

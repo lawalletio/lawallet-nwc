@@ -266,7 +266,7 @@ export function SendPreviewStep() {
     }
   }
 
-  async function confirm(again = false) {
+  async function confirm(again?: string[]) {
     if (paying || !flow.recipient) return
     if (currentQuote.status !== 'ready') {
       toast.error(
@@ -405,10 +405,10 @@ export function SendPreviewStep() {
             payment={unresolved}
             labels={t.shared.unresolvedPayment}
             onCheck={() => checkUnresolved(unresolved)}
-            onPayAgain={() => confirm(true)}
+            onPayAgain={confirm}
             payAgainDisabled={!canPay}
-            onDismiss={() => {
-              dismiss(unresolved)
+            onDismiss={payment => {
+              dismiss(payment)
               sendActions.setError(null)
             }}
           />

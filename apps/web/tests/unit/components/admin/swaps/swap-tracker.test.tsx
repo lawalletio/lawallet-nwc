@@ -470,7 +470,7 @@ describe('SwapTracker pay', () => {
         destination: ALIAS,
         walletId: 'w-main',
         orderId: 'swap-1',
-        again: false
+        again: []
       })
     )
   })
@@ -578,7 +578,7 @@ describe('SwapTracker pay', () => {
           destination: ALIAS,
           walletId: 'w-spare',
           orderId: 'swap-1',
-          again: false
+          again: []
         })
       )
     )

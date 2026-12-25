@@ -366,7 +366,10 @@ describe('SendPreviewStep payer note', () => {
     leavesUnresolved({ passed: true })
     render(<SendPreviewStep />)
     await pay()
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    // The payment's own error is an alert too: this is the warning.
+    expect(
+      await screen.findByRole('button', { name: 'Check payment' })
+    ).toBeInTheDocument()
   })
 
   it('pays again only after the warning is accepted', async () => {
@@ -378,7 +381,7 @@ describe('SendPreviewStep payer note', () => {
       account: '',
       destination: ADDRESS,
       walletId: 'w1',
-      again: false
+      again: undefined
     })
 
     const again = { name: 'Pay again' }
@@ -397,7 +400,7 @@ describe('SendPreviewStep payer note', () => {
       expect(replaceMock).toHaveBeenCalledWith('/wallet/send/summary')
     )
     expect(payQuotedInvoiceMock.mock.lastCall?.[2]).toMatchObject({
-      again: true
+      again: ['1']
     })
   })
 })

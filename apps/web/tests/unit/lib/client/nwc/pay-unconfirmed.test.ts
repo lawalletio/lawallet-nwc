@@ -19,6 +19,7 @@ vi.mock('@/lib/client/nwc/nwc-client', () => ({ getNwcClient }))
 import { clearSessionCaches } from '@/lib/client/cache/session-cache'
 import { checkPayment, payInvoice, payWithWebLn } from '@/lib/client/nwc/pay'
 import {
+  destinationDigest,
   dismissPayment,
   saveUnresolvedPayment,
   unresolvedPayments,
@@ -51,13 +52,16 @@ const lookedUp = (over: object) => ({
   ...over
 })
 const pay = (nwc = NWC) => payInvoice(nwc, invoice.bolt11)
+/** The user was warned of every open payment, or of none. */
+const warnedOf = (all: boolean) =>
+  all ? unresolvedPayments('ana').flatMap(p => p.attempts) : []
 /** A payment to an address by a signed-in account. */
 const send = (again = false, made = issue()) =>
   payInvoice(NWC, made.bolt11, undefined, {
     account: 'ana',
     destination: 'bob@example.com',
     walletId: 'w1',
-    again
+    again: warnedOf(again)
   })
 /** What an earlier page left in storage. */
 function stored(over: Partial<UnresolvedPayment> = {}): UnresolvedPayment {
@@ -429,7 +433,7 @@ describe('a payment to a destination with one that has no outcome', () => {
           account: 'ana',
           destination: 'bob@example.com',
           walletId: 'w1',
-          again
+          again: warnedOf(again)
         })
     }
     const [here, there] = [await tab(), await tab()]
@@ -454,6 +458,38 @@ describe('a payment to a destination with one that has no outcome', () => {
     expect(unresolvedPayments('ana')).toMatchObject([
       { attempts: [expect.any(String)] }
     ])
+  })
+
+  it('takes a new warning when another was sent since the first', async () => {
+    const shown = stored({ to: destinationDigest('bob@example.com') })
+    wallet.payInvoice.mockImplementation(pays)
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'pending' }))
+    const go = (bolt11: string) =>
+      payInvoice(NWC, bolt11, undefined, {
+        account: 'ana',
+        destination: 'bob@example.com',
+        walletId: 'w1',
+        again: shown.attempts
+      })
+    // The same invoice from another tab, and then another invoice.
+    saveUnresolvedPayment({ ...shown, attempts: ['1', '2'] })
+    await expect(go(invoice.bolt11)).rejects.toMatchObject(UNCONFIRMED)
+    await expect(go(issue().bolt11)).rejects.toMatchObject(UNCONFIRMED)
+    saveUnresolvedPayment(shown)
+    const other = stored({ id: 'other', to: shown.to, attempts: ['3'] })
+    await expect(go(issue().bolt11)).rejects.toMatchObject(UNCONFIRMED)
+    await expect(
+      payWithWebLn({ sendPayment: vi.fn() }, issue().bolt11, {
+        account: 'ana',
+        destination: 'bob@example.com',
+        again: shown.attempts
+      })
+    ).rejects.toMatchObject(UNCONFIRMED)
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+
+    dismissPayment(other)
+    await go(issue().bolt11)
+    expect(wallet.payInvoice).toHaveBeenCalledOnce()
   })
 
   it('is found after a reload, by the wallet that was asked', async () => {
@@ -561,7 +597,7 @@ describe('payWithWebLn', () => {
     orderId: 'swap-1'
   }
   const push = (again = false, made = invoice) =>
-    payWithWebLn(extension, made.bolt11, { ...order, again })
+    payWithWebLn(extension, made.bolt11, { ...order, again: warnedOf(again) })
   beforeEach(() => {
     extension.sendPayment.mockReset()
   })
@@ -621,6 +657,82 @@ describe('payWithWebLn', () => {
 
 describe('checkPayment', () => {
   const connection = vi.fn(async () => NWC)
+
+  it('does not take an answer from before the payment reached the wallet', async () => {
+    // This tab asks while the request of the other is on its way.
+    let answer!: (error: Error) => void
+    wallet.lookupInvoice
+      .mockReturnValueOnce(new Promise((_, reject) => (answer = reject)))
+      .mockResolvedValue(lookedUp({ state: 'pending' }))
+    let refuse!: (error: Error) => void
+    wallet.payInvoice.mockReturnValue(
+      new Promise((_, reject) => (refuse = reject))
+    )
+    const sent = send(false, invoice).catch(error => error)
+    await vi.waitFor(() => expect(wallet.payInvoice).toHaveBeenCalled())
+    vi.resetModules()
+    const elsewhere = await import('@/lib/client/nwc/pay')
+    const checked = elsewhere
+      .checkPayment(unresolvedPayments('ana')[0], connection)
+      .catch(error => error)
+    await vi.waitFor(() => expect(wallet.lookupInvoice).toHaveBeenCalled())
+
+    // The wallet calls it failed and still has it in flight.
+    refuse(refusal('PAYMENT_FAILED'))
+    await expect(sent).resolves.toMatchObject(UNCONFIRMED)
+    answer(refusal('NOT_FOUND'))
+    await expect(checked).resolves.toMatchObject(UNCONFIRMED)
+    expect(unresolvedPayments('ana')).toHaveLength(1)
+  })
+
+  it('dates an attempt when it is sent, not when it was asked for', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const over = Date.now() - 2 * HOUR
+      stored({ expiresAt: over, sentAt: over })
+      // The device sleeps during the lookup that comes before paying.
+      wallet.lookupInvoice.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 2 * HOUR)
+        throw refusal('NOT_FOUND')
+      })
+      wallet.payInvoice.mockRejectedValue(timeout())
+      wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
+      await expect(send(false, invoice)).rejects.toMatchObject(UNCONFIRMED)
+      expect(wallet.payInvoice).toHaveBeenCalledOnce()
+      expect(unresolvedPayments('ana')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not take an answer from before the latest attempt', async () => {
+    const payment = stored()
+    let answer!: (tx: object) => void
+    wallet.lookupInvoice.mockReturnValue(
+      new Promise(resolve => (answer = resolve))
+    )
+    const checked = checkPayment(payment, connection).catch(error => error)
+    await vi.waitFor(() => expect(wallet.lookupInvoice).toHaveBeenCalled())
+    stored({ attempts: ['2'] })
+    answer(lookedUp({ state: 'failed' }))
+    await expect(checked).resolves.toMatchObject(UNCONFIRMED)
+    expect(unresolvedPayments('ana')).toHaveLength(1)
+  })
+
+  it('does not take a refused repeat for the end of the first attempt', async () => {
+    const before = stored({ to: destinationDigest('bob@example.com') })
+    let refuse!: (error: Error) => void
+    wallet.payInvoice.mockReturnValue(
+      new Promise((_, reject) => (refuse = reject))
+    )
+    const sent = send(true, invoice).catch(error => error)
+    await vi.waitFor(() => expect(wallet.payInvoice).toHaveBeenCalled())
+    const checked = checkPayment(before, connection).catch(error => error)
+    refuse(refusal('INSUFFICIENT_BALANCE'))
+    await expect(checked).resolves.toMatchObject(UNCONFIRMED)
+    await sent
+    expect(unresolvedPayments('ana')).toMatchObject([{ attempts: ['1'] }])
+  })
 
   it('asks the wallet on record after a reload, and never pays', async () => {
     const payment = stored()

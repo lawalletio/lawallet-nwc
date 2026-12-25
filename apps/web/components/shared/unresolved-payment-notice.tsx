@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 import en from '@/lib/client/i18n/en'
-import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import {
+  unresolvedPayments,
+  type UnresolvedPayment
+} from '@/lib/client/nwc/unresolved-payments'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -18,6 +21,9 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+
+const sats = (payment: UnresolvedPayment) =>
+  payment.amountSats?.toLocaleString() ?? '?'
 
 /**
  * A payment without an outcome. It offers to check it, and only after a warning
@@ -36,12 +42,20 @@ export function UnresolvedPaymentNotice({
   labels?: typeof en.shared.unresolvedPayment
   /** Handles its own errors. */
   onCheck: () => Promise<void>
-  onPayAgain?: () => void
+  /** Gets the attempts the user was warned of. */
+  onPayAgain?: (warned: string[]) => void
   payAgainDisabled?: boolean
-  onDismiss: () => void
+  /** Gets the payment the user was asked about. */
+  onDismiss: (payment: UnresolvedPayment) => void
 }) {
   const [checking, setChecking] = useState(false)
-  const amount = payment.amountSats?.toLocaleString() ?? '?'
+  // What the open dialog is about: another tab may pay before the user answers.
+  const [asked, setAsked] = useState({ payment, attempts: [] as string[] })
+  const ask = () =>
+    setAsked({
+      payment,
+      attempts: unresolvedPayments(payment.account).flatMap(p => p.attempts)
+    })
   const notice = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -65,7 +79,7 @@ export function UnresolvedPaymentNotice({
     >
       <Alert variant="warning">
         <CircleAlert className="size-4" aria-hidden />
-        <AlertTitle>{labels.title(amount)}</AlertTitle>
+        <AlertTitle>{labels.title(sats(payment))}</AlertTitle>
         <AlertDescription>{labels.body}</AlertDescription>
       </Alert>
       {/* Next to a form, the form keeps the screen's one primary button. */}
@@ -83,19 +97,21 @@ export function UnresolvedPaymentNotice({
         <Confirm
           label={labels.payAgain}
           title={labels.confirmTitle}
-          body={labels.confirmBody(amount)}
+          body={labels.confirmBody(sats(asked.payment))}
           cancel={labels.cancel}
           disabled={checking || payAgainDisabled}
-          onConfirm={onPayAgain}
+          onOpen={ask}
+          onConfirm={() => onPayAgain(asked.attempts)}
         />
       )}
       <Confirm
         label={labels.dismiss}
         title={labels.dismissTitle}
-        body={labels.dismissBody(amount)}
+        body={labels.dismissBody(sats(asked.payment))}
         cancel={labels.cancel}
         disabled={checking}
-        onConfirm={onDismiss}
+        onOpen={ask}
+        onConfirm={() => onDismiss(asked.payment)}
       />
     </div>
   )
@@ -107,6 +123,7 @@ function Confirm({
   body,
   cancel,
   disabled,
+  onOpen,
   onConfirm
 }: {
   label: string
@@ -114,10 +131,11 @@ function Confirm({
   body: string
   cancel: string
   disabled?: boolean
+  onOpen: () => void
   onConfirm: () => void
 }) {
   return (
-    <AlertDialog>
+    <AlertDialog onOpenChange={open => open && onOpen()}>
       <AlertDialogTrigger asChild>
         <Button type="button" variant="ghost" disabled={disabled}>
           {label}

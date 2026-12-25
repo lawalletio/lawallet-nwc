@@ -399,9 +399,12 @@ export function WalletActions({
   // Amount of the just-settled send, shown on the success screen.
   const [sentAmount, setSentAmount] = useState<number | null>(null)
   const [paying, setPaying] = useState(false)
-  // Where the user chose to pay although an earlier payment there has no
-  // outcome.
-  const [againTo, setAgainTo] = useState<string | null>(null)
+  // Where the user chose to pay although earlier payments there have no
+  // outcome, and the attempts they were warned of.
+  const [again, setAgain] = useState<{
+    to: string | null
+    attempts: string[]
+  } | null>(null)
   const { account, to, check, dismiss } = useUnresolvedPayments()
   const sendingTo =
     sendStep === 'amount-alby'
@@ -410,7 +413,9 @@ export function WalletActions({
         ? destinationKey(destination)
         : null
   const unresolved =
-    paying || againTo === sendingTo ? null : to(sendingTo, sendingTo)
+    paying || (again && again.to === sendingTo)
+      ? null
+      : to(sendingTo, sendingTo)
 
   // Shared
   const [hasWebLn, setHasWebLn] = useState(false)
@@ -536,7 +541,7 @@ export function WalletActions({
     setSendAmount('')
     setSentAmount(null)
     setPaying(false)
-    setAgainTo(null)
+    setAgain(null)
   }, [])
 
   // Mutual exclusion: when opening one flow, ensure the other is idle.
@@ -631,7 +636,7 @@ export function WalletActions({
         account,
         destination: destinationKey(dest),
         walletId,
-        again: againTo === destinationKey(dest)
+        again: again?.to === destinationKey(dest) ? again.attempts : []
       }
       void (
         dest.kind === 'invoice'
@@ -659,7 +664,7 @@ export function WalletActions({
         () => payError
       )
       setPaying(false)
-      setAgainTo(null)
+      setAgain(null)
       if (settled) {
         setSentAmount(amountSats)
         setSendStep('sent')
@@ -670,14 +675,7 @@ export function WalletActions({
         )
       }
     },
-    [
-      connection.data,
-      fetchServerBalance,
-      waitForSend,
-      account,
-      walletId,
-      againTo
-    ]
+    [connection.data, fetchServerBalance, waitForSend, account, walletId, again]
   )
 
   async function checkUnresolved(payment: UnresolvedPayment) {
@@ -769,7 +767,7 @@ export function WalletActions({
             account,
             destination: WEBLN_DESTINATION,
             walletId,
-            again: againTo === WEBLN_DESTINATION
+            again: again?.to === WEBLN_DESTINATION ? again.attempts : []
           })
             .then(() => {
               payOk = true
@@ -796,7 +794,7 @@ export function WalletActions({
           toast.error(err instanceof Error ? err.message : 'Send failed')
         } finally {
           setPaying(false)
-          setAgainTo(null)
+          setAgain(null)
         }
         return
       }
@@ -819,7 +817,7 @@ export function WalletActions({
       waitForSend,
       account,
       walletId,
-      againTo
+      again
     ]
   )
 
@@ -1053,8 +1051,8 @@ export function WalletActions({
         <UnresolvedPaymentNotice
           payment={unresolved}
           onCheck={() => checkUnresolved(unresolved)}
-          onPayAgain={() => setAgainTo(sendingTo)}
-          onDismiss={() => dismiss(unresolved)}
+          onPayAgain={attempts => setAgain({ to: sendingTo, attempts })}
+          onDismiss={dismiss}
         />
       </div>
     )

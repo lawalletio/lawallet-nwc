@@ -31,7 +31,11 @@ export function useExpired(deadline: number | null | undefined): boolean {
         else timer = setTimeout(wait, Math.min(left, 60_000))
       }
       if (at !== Infinity) wait()
-      return () => clearTimeout(timer)
+      document.addEventListener('visibilitychange', notify)
+      return () => {
+        clearTimeout(timer)
+        document.removeEventListener('visibilitychange', notify)
+      }
     },
     [at]
   )

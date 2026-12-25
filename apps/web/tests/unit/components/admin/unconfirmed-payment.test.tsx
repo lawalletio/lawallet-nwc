@@ -435,6 +435,76 @@ describe('paying again in the admin', () => {
     expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
   }, 15_000)
 
+  it('is only for the payments there were when the dialog opened', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await screen.findByRole('alert')
+    const inDialog = async (name: string, meanwhile: () => void) => {
+      await click(name)
+      const dialog = within(await screen.findByRole('alertdialog'))
+      act(meanwhile)
+      expect(dialog.getByText(/1,000 sats/)).toBeInTheDocument()
+      await userEvent.click(dialog.getByRole('button', { name }))
+    }
+    const [record] = unresolvedPayments('user-pubkey')
+    const elsewhere = { ...record, sentAt: record.sentAt + 1, amountSats: 7 }
+
+    await inDialog('Pay again', () =>
+      saveUnresolvedPayment({
+        ...elsewhere,
+        id: 'other',
+        orderId: 'swap-2',
+        attempts: ['2']
+      })
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Pay again' })).toBeEnabled()
+    )
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+
+    await inDialog(NOT_PAID, () =>
+      saveUnresolvedPayment({
+        ...elsewhere,
+        attempts: [...record.attempts, '3']
+      })
+    )
+    expect(
+      unresolvedPayments('user-pubkey')
+        .flatMap(p => p.attempts)
+        .sort()
+    ).toEqual(['2', '3'])
+  })
+
+  it('does not stay on in the wallet panel', async () => {
+    const attempts = () => unresolvedPayments('user-pubkey')[0].attempts.length
+    await openPanelToSend(invoice.bolt11)
+    await screen.findByRole('alert', {}, { timeout: 4000 })
+    await again()
+    // Not after a payment, which here has no outcome either…
+    await click('Continue')
+    await waitFor(() => expect(attempts()).toBe(2))
+    expect(
+      await screen.findByRole(
+        'button',
+        { name: 'Pay again' },
+        { timeout: 4000 }
+      )
+    ).toBeEnabled()
+
+    // …nor after leaving.
+    await again()
+    await click('Cancel')
+    await click('Send')
+    await userEvent.type(
+      await screen.findByPlaceholderText('Lightning address or invoice'),
+      invoice.bolt11
+    )
+    await click('Continue')
+    await screen.findByRole('button', { name: 'Pay again' }, { timeout: 4000 })
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+  }, 20_000)
+
   it('is not what a first press does in the wizard', async () => {
     respond('get', '/api/wallet/swaps/swap-1', swap())
     render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
@@ -590,6 +660,26 @@ describe('a payment by the browser extension', () => {
     expect(sendPayment).toHaveBeenCalledOnce()
   })
 
+  it('is over when the provider completed the order', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap({ status: 'COMPLETED' }))
+    const onDone = vi.fn()
+    await openWizardToSend(onDone)
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('swap-1'))
+    expect(unresolvedPayments('user-pubkey')).toEqual([])
+  })
+
+  it('is sent again only after the warning', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    const paid = respond('post', '/api/wallet/swaps/swap-1/paid', {})
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await screen.findByRole('alert')
+    sendPayment.mockResolvedValue({ preimage: invoice.preimage })
+    await again()
+    await waitFor(() => expect(paid).toHaveLength(1))
+    expect(sendPayment).toHaveBeenCalledTimes(2)
+  })
+
   it('without an answer is unconfirmed in the tracker', async () => {
     respond('get', '/api/wallet/swaps/swap-1', swap())
     render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
@@ -696,13 +786,14 @@ describe('the order of the swap wizard', () => {
     )
     await click(/^Send/)
     await screen.findByRole('heading', { name: 'Payment not confirmed.' })
-    await userEvent.click(
-      await screen.findByRole(
-        'button',
-        { name: 'New order' },
-        { timeout: 3000 }
-      )
+    const next = await screen.findByRole(
+      'button',
+      { name: 'New order' },
+      { timeout: 3000 }
     )
+    expect(screen.getByRole('button', { name: 'Check payment' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Pay again' })).toBeNull()
+    await userEvent.click(next)
     await waitFor(() => expect(orders).toHaveLength(2))
     expect(screen.queryByRole('button', { name: 'Pay again' })).toBeNull()
   })

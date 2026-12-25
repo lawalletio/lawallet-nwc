@@ -29,6 +29,17 @@ it('notices within a minute a deadline that passed while asleep', async () => {
   expect(result.current).toBe(true)
 })
 
+it('looks at the clock when the page is seen again', () => {
+  const { result, unmount } = renderHook(() => useExpired(3600_000))
+  vi.setSystemTime(7200_000)
+  expect(result.current).toBe(false)
+  act(() => void document.dispatchEvent(new Event('visibilitychange')))
+  expect(result.current).toBe(true)
+  const removed = vi.spyOn(document, 'removeEventListener')
+  unmount()
+  expect(removed).toHaveBeenCalledWith('visibilitychange', expect.anything())
+})
+
 it.each([null, '2030-01-01T00:00:00Z'])(
   'never ends without a deadline (%s)',
   expiresAt => {

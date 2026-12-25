@@ -158,9 +158,18 @@ async function lookupPayment(
   }
 }
 
-/** Whether the wallet's answer speaks for every open attempt of a payment. */
-function rulesOut(payment: UnresolvedPayment, answer: WalletAnswer): boolean {
-  const { attempts, rejected, failures } = payment
+/**
+ * Whether the wallet's answer speaks for every open attempt of a payment. It
+ * was asked when the payment was on record as `before`.
+ */
+function rulesOut(
+  { attempts, failures }: UnresolvedPayment,
+  answer: WalletAnswer,
+  before: UnresolvedPayment,
+  wasOver: boolean
+): boolean {
+  // It may have answered before a later attempt, or rejection, reached it.
+  if (!attempts.every(a => before.attempts.includes(a))) return false
   if (answer.state === 'failed') {
     // One failure is about one attempt, and only when it is news.
     return (
@@ -174,26 +183,36 @@ function rulesOut(payment: UnresolvedPayment, answer: WalletAnswer): boolean {
   return (
     answer.state === 'not-found' &&
     // A request without an answer may not have reached the wallet yet.
-    (isOver(payment) || attempts.every(a => rejected.includes(a)))
+    (wasOver || attempts.every(a => before.rejected.includes(a)))
   )
 }
 
 /**
- * Applies the wallet's answer to the record as it is now: while we waited,
- * another tab may have sent the payment again. Returns what was paid, or null
- * when it was not; throws `PaymentUnconfirmedError` when nobody can tell.
+ * Asks the wallet and applies its answer to the record as it is by then: while
+ * we waited, another tab may have sent the payment again. Returns what was
+ * paid, or null when it was not; throws `PaymentUnconfirmedError` when nobody
+ * can tell.
  */
-function conclude(
+async function settle(
+  nwcString: string | null,
   payment: UnresolvedPayment,
-  answer: WalletAnswer,
   cause?: unknown
-): PayResult | null {
+): Promise<PayResult | null> {
+  const before = readPayment(payment)
+  const wasOver = !!before && isOver(before)
+  const answer: WalletAnswer = nwcString
+    ? await lookupPayment(nwcString, payment.id)
+    : { state: 'unknown' }
   if (answer.state === 'paid') {
     paymentMade(payment)
     return answer.result
   }
   const current = readPayment(payment)
-  if (!current?.attempts.length || !rulesOut(current, answer)) {
+  if (
+    !before ||
+    !current?.attempts.length ||
+    !rulesOut(current, answer, before, wasOver)
+  ) {
     throw new PaymentUnconfirmedError(payment.id, { cause })
   }
   closePayment(current, answer.state === 'failed' ? answer.at : undefined)
@@ -209,12 +228,7 @@ async function askAbout(
   const nwcString =
     asked.get(recordKey(payment)) ??
     (payment.walletId ? await connection(payment.walletId) : null)
-  return conclude(
-    payment,
-    nwcString
-      ? await lookupPayment(nwcString, payment.id)
-      : { state: 'unknown' }
-  )
+  return settle(nwcString, payment)
 }
 
 /**
@@ -232,16 +246,20 @@ export async function checkPayment(
   if (!current) return askAbout(payment, connection)
   return current.result.catch(err => {
     if (err instanceof PaymentUnconfirmedError) throw err
+    // It was a repeat, and says nothing of the attempts before it.
+    if (readPayment(payment)?.attempts.length) {
+      throw new PaymentUnconfirmedError(payment.id, { cause: err })
+    }
     return null
   })
 }
 
 export interface PayOptions extends Partial<PaymentContext> {
   /**
-   * The user chose to pay although an earlier payment to this destination has
-   * no outcome.
+   * The attempts without an outcome that the user was warned of, and chose to
+   * pay all the same.
    */
-  again?: boolean
+  again?: string[]
 }
 
 /**
@@ -251,7 +269,7 @@ export interface PayOptions extends Partial<PaymentContext> {
  *
  * The payment is recorded before the wallet is asked, and the record goes away
  * only with an outcome. While one to the same destination has none, this throws
- * `PaymentUnconfirmedError` and sends nothing, unless `again` is set. The same
+ * `PaymentUnconfirmedError` and sends nothing, unless `again` names it. The same
  * invoice is looked up first, and sent anew once the wallet has ruled the
  * earlier attempt out.
  *
@@ -289,7 +307,7 @@ export function payWithWebLn(
 ): Promise<PayResult> {
   return startPayment(bolt11, undefined, options, async payment => {
     const { id } = payment
-    if (!options.again && openPayments(payment).length > 0) {
+    if (openPayments(payment, options.again).length > 0) {
       throw new PaymentUnconfirmedError(id)
     }
     beginAttempt(payment)
@@ -344,10 +362,18 @@ function startPayment(
   return result
 }
 
-/** The account's payments without an outcome that a new one could repeat. */
-const openPayments = ({ account, id, to }: UnresolvedPayment) =>
+/**
+ * The account's payments without an outcome that a new one could repeat, other
+ * than those the user was `warned` of.
+ */
+const openPayments = (
+  { account, id, to }: UnresolvedPayment,
+  warned: string[] = []
+) =>
   unresolvedPayments(account).filter(
-    p => p.id === id || (p.to === to && !p.passed)
+    p =>
+      (p.id === id || (p.to === to && !p.passed)) &&
+      p.attempts.some(a => !warned.includes(a))
   )
 
 /** Puts a new attempt on record, next to those before it. */
@@ -356,6 +382,8 @@ function beginAttempt(payment: UnresolvedPayment): string {
   const attempt = bytesToHex(randomBytes(8))
   saveUnresolvedPayment({
     ...payment,
+    // Not when it was asked for: a lookup, or a sleeping device, came between.
+    sentAt: Date.now(),
     attempts: [...(before?.attempts ?? []), attempt],
     rejected: before?.rejected ?? [],
     failures: before?.failures ?? []
@@ -376,12 +404,12 @@ async function sendPayment(
   nwcString: string,
   request: { invoice: string; amount: number | undefined },
   payment: UnresolvedPayment,
-  again = false
+  again?: string[]
 ): Promise<PayResult> {
   const { id } = payment
-  const open = () => openPayments(payment)
+  const open = () => openPayments(payment, again)
 
-  for (const earlier of again ? [] : open().filter(p => p.id === id)) {
+  for (const earlier of open().filter(p => p.id === id)) {
     if (earlier.amountSats !== payment.amountSats) break
     const found = await askAbout(earlier, async walletId => {
       if (walletId !== payment.walletId) throw new PaymentUnconfirmedError(id)
@@ -398,7 +426,7 @@ async function sendPayment(
     Nip47WalletError
   } = await import('@getalby/sdk')
   // Nothing is awaited from here to the record: another tab may have paid.
-  if (!again && open().length > 0) throw new PaymentUnconfirmedError(id)
+  if (open().length > 0) throw new PaymentUnconfirmedError(id)
   const attempt = beginAttempt(payment)
   asked.set(recordKey(payment), nwcString)
 
@@ -435,7 +463,7 @@ async function sendPayment(
     }
     cause = error
   }
-  const found = conclude(payment, await lookupPayment(nwcString, id), cause)
+  const found = await settle(nwcString, payment, cause)
   if (!found) throw cause
   return found
 }

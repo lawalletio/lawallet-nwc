@@ -589,7 +589,7 @@ function LightningPayPanel({ swap, closed }: { swap: Swap; closed?: boolean }) {
     }
   }
 
-  async function pay(again = false) {
+  async function pay(again: string[] = []) {
     setError(null)
     try {
       await payment.pay(swap, setStep, again)
@@ -608,9 +608,9 @@ function LightningPayPanel({ swap, closed }: { swap: Swap; closed?: boolean }) {
     <UnresolvedPaymentNotice
       payment={payment.unresolved}
       onCheck={() => checkUnresolved(payment.unresolved!)}
-      onPayAgain={closed ? undefined : () => pay(true)}
+      onPayAgain={closed ? undefined : pay}
       payAgainDisabled={!payment.canPay}
-      onDismiss={() => payment.dismiss(payment.unresolved!)}
+      onDismiss={payment.dismiss}
     />
   )
   if (closed) {

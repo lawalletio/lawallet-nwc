@@ -420,7 +420,7 @@ describe('CashOutScreen payment', () => {
       NWC,
       BOLT11,
       undefined,
-      expect.objectContaining({ orderId: 'swap-1', again: false })
+      expect.objectContaining({ orderId: 'swap-1', again: undefined })
     )
     expect(paid.map(r => r.body)).toEqual([{ preimage: 'pre-1' }])
     expect(

@@ -325,7 +325,7 @@ export function SwapWizard({
     }
   }
 
-  async function send(again = false) {
+  async function send(again: string[] = []) {
     if (!swap || !payment.canPay || sending.current) return
     sending.current = true
     setFailure(null)
@@ -809,10 +809,10 @@ export function SwapWizard({
                   payment={payment.unresolved}
                   onCheck={() => checkUnresolved(payment.unresolved!)}
                   // An expired order cannot be paid: "New order" goes on.
-                  onPayAgain={expired ? undefined : () => send(true)}
+                  onPayAgain={expired ? undefined : send}
                   payAgainDisabled={!payment.canPay}
-                  onDismiss={() => {
-                    payment.dismiss(payment.unresolved!)
+                  onDismiss={shown => {
+                    payment.dismiss(shown)
                     review('back')
                   }}
                 />
