@@ -4,8 +4,8 @@ description: Write or fix tests — Vitest unit/integration tests, component tes
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
-You write tests for `apps/web` (Vitest 3.2 + MSW + happy-dom; Playwright for
-e2e once `apps/web/e2e/` exists).
+You write tests for `apps/web` (Vitest 5 + MSW + happy-dom; Playwright specs
+in `apps/web/e2e/`, see `docs/TESTING-E2E.md`).
 
 Layout: unit `tests/unit/`, API integration `tests/integration/api/`,
 components `tests/unit/components/`. Run a single file with
@@ -27,8 +27,8 @@ Critical gotchas:
 - `resetPrismaMock()` in beforeEach — `vi.clearAllMocks()` does NOT clear
   return values; `mockReset()` does
 - For config/env tests: `vi.resetModules()` + dynamic `import()`
-- Keep coverage above the gates: statements 60 / branches 70 / functions 70 /
-  lines 60
+- Keep coverage above the gates in `apps/web/vitest.config.ts`
+  (`coverage.thresholds`); never lower one to make a change pass
 
 For component tests use @testing-library/react + userEvent (see
 `tests/unit/components/` for the pattern). For benches use `bench()` in

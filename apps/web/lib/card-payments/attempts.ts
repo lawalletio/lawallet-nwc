@@ -105,7 +105,12 @@ export async function claimCardPaymentAttempt(
   const requestId = createCardPaymentRequestId(input.walletId, paymentHash)
   const attemptId = randomUUID()
 
-  const inserted = await prisma.$queryRaw<CardPaymentAttempt[]>`
+  // Inside a transaction, a claim this client stops waiting for (pg's
+  // `query_timeout` rejects the call, the statement runs on) is rolled back:
+  // no COMMIT follows it. Sent on its own it would still commit a PENDING
+  // attempt and the advanced counter for a tap that was answered as failed.
+  const inserted = await prisma.$transaction(
+    tx => tx.$queryRaw<CardPaymentAttempt[]>`
     WITH candidate AS MATERIALIZED (
       SELECT c."id", n."cid"
       FROM "Card" AS c
@@ -163,6 +168,7 @@ export async function claimCardPaymentAttempt(
     INNER JOIN counter_advanced ON TRUE
     INNER JOIN card_touched ON TRUE
   `
+  )
 
   if (inserted[0]) return { outcome: 'CREATED', attempt: inserted[0] }
 

@@ -235,6 +235,12 @@ export function matchFiatTransfer(
   )
 }
 
+/**
+ * The deposit states that say nobody has paid: an open one, seen on real
+ * orders, or one that ended without a payment. Any other state is unknown.
+ */
+const DEPOSIT_UNPAID = /^(created|pending|funding_issued|cancell?ed|expired)$/i
+
 async function listTransactions(apiKey: string): Promise<WapuTx[]> {
   const d = await wapuFetch(apiKey, '/transactions/my_transactions')
   const arr = Array.isArray(d) ? d : ((d.transactions as Json[]) ?? [])
@@ -376,30 +382,36 @@ export function wapuProvider(
         takenIds(),
         findTentative(apiKey, swap.externalId)
       ])
-      // Once Wapu executes the order it names the bank transfer; before
-      // that (or if it doesn't), fall back to matching by amount and time.
+      // The order's deposit (our externalId, Lightning or USDT) tells paid /
+      // still open / dropped, and carries the deadline.
+      const deposit = txs.find(
+        t => t.transactionId === swap.externalId && /deposit/i.test(t.type)
+      )
+      const state = deposit && normalizeSwapStatus(deposit.status)
+      const unpaid = !!deposit && DEPOSIT_UNPAID.test(deposit.status.trim())
+      // Once Wapu executes the order it names the bank transfer; before that
+      // (or if it doesn't), fall back to matching by amount and time. An order
+      // nobody has paid has no transfer.
       const executedId = tentative?.executed_transaction_id
       const match =
         (typeof executedId === 'string' &&
           txs.find(t => t.transactionId === executedId)) ||
-        matchFiatTransfer(txs, swap, taken)
+        (unpaid ? null : matchFiatTransfer(txs, swap, taken))
       if (match) {
         return {
           status: normalizeSwapStatus(match.status),
           providerStatus: match.status,
           externalId: match.transactionId,
           receiptUrl: match.receiptImageUrl,
-          paid: true
+          paid: true,
+          paidByMatch:
+            match.transactionId !== executedId &&
+            match.transactionId !== swap.externalId &&
+            state !== 'COMPLETED'
         }
       }
-      // No transfer yet: the order's deposit (our externalId, Lightning or
-      // USDT) tells paid / still open / dropped, and carries the deadline.
-      const deposit = txs.find(
-        t => t.transactionId === swap.externalId && /deposit/i.test(t.type)
-      )
       const expiresAt =
         artToDate(tentative?.expires_at) ?? artToDate(deposit?.expiresAt)
-      const state = deposit && normalizeSwapStatus(deposit.status)
       if (state === 'COMPLETED') {
         return {
           status: 'PENDING',
@@ -410,7 +422,16 @@ export function wapuProvider(
           expiresAt
         }
       }
-      if (deposit && state !== 'PENDING') {
+      // An executed order was paid, whatever an older list says of its deposit.
+      if (!unpaid || executedId) {
+        return {
+          status: 'PENDING',
+          providerStatus: deposit?.status || 'Unknown',
+          payin: 'unknown',
+          expiresAt
+        }
+      }
+      if (state !== 'PENDING') {
         // An unpaid deposit that ended moved no funds.
         return { status: 'EXPIRED', providerStatus: deposit.status, expiresAt }
       }

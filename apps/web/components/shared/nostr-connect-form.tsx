@@ -1,6 +1,13 @@
 'use client'
 
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, {
+  useState,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useCallback
+} from 'react'
 import {
   Check,
   CircleAlert,
@@ -10,15 +17,19 @@ import {
   QrCode,
   Copy,
   Link,
-  RefreshCw
+  RefreshCw,
+  Smartphone
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
+import { useIsMobile } from '@/components/ui/use-mobile'
 import { cn } from '@/lib/utils'
 import {
   useAuth,
@@ -31,20 +42,30 @@ import {
   createBrowserSigner,
   createBunkerSigner,
   createNostrConnectSigner,
-  hasBrowserExtension
+  hasBrowserExtension,
+  type RemoteSigner
 } from '@/lib/client/nostr-signer'
 import { useT, type Dict } from '@/lib/client/i18n'
+import { isBunkerRelayUrl } from '@/lib/nostr'
+import { copyText } from '@/components/ui/copy-text'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
  * Callback signature for consumers that want to reuse the NIP-07/nsec/bunker
  * inputs without triggering a full NIP-98 → JWT exchange. The default handler
- * (when `handleSigner` is omitted) calls `useAuth().login`, preserving the
- * original login-flow behaviour.
+ * (when `handleSigner` is omitted) calls `useAuth().login`. The third argument
+ * is only passed when the caller sets `persistSecret`.
+ *
+ * The fourth comes with a remote signer, which can take a minute to answer.
+ * Call it right before storing or publishing anything: it throws when the form
+ * was left or gave up in the meantime, and from then on the form leaves the
+ * signer open. Without that call, leaving the form closes the signer.
  */
 export type NostrSignerHandler = (
   signer: NostrSigner,
   method: LoginMethod,
-  credentials?: SignerCredentials
+  credentials?: SignerCredentials,
+  proceed?: () => void
 ) => Promise<void>
 
 interface NostrConnectFormProps {
@@ -61,12 +82,39 @@ interface NostrConnectFormProps {
    */
   handleSigner?: NostrSignerHandler
   /**
+   * Hand the typed key or bunker URL to the handler along with the signer, so
+   * it is stored and a reload can rebuild the signer without asking again.
+   * Off unless a caller asks for it: a caller that forgets gets no storage.
+   */
+  persistSecret?: boolean
+  /**
+   * Reports every sign-in attempt and every failure, including a bunker that
+   * never connects (no signer, so `handleSigner` is never reached).
+   */
+  onAttempt?: NostrAttemptReporter
+  /**
    * Whether to render the "Or continue with extension" section. Defaults to
    * `true` in login flows; unlock callers hide it because an extension
    * signer would already have been rehydrated automatically.
    */
   showExtension?: boolean
+  /**
+   * Told while a bunker connection is being finalised, so a host dialog can
+   * hold its own navigation until the sign-in settles.
+   */
+  onBusyChange?: (busy: boolean) => void
+  /**
+   * On mobile, also offer the `nostrconnect://` URI as a link, for a signer
+   * app (Amber) installed on the same device.
+   */
+  signerAppLink?: boolean
 }
+
+export type NostrAttemptReporter = (
+  outcome: 'started' | 'failed',
+  method: LoginMethod,
+  flow?: 'qr' | 'paste'
+) => void
 
 function useDefaultLoginHandler(): NostrSignerHandler {
   const { login } = useAuth()
@@ -78,14 +126,30 @@ export function NostrConnectForm({
   submitLabel,
   loadingLabel,
   handleSigner,
-  showExtension = true
+  persistSecret = false,
+  onAttempt,
+  showExtension = true,
+  onBusyChange,
+  signerAppLink
 }: NostrConnectFormProps) {
   const t = useT()
   submitLabel ??= t.auth.login
   loadingLabel ??= t.auth.signingIn
   const [extensionAvailable] = useState(() => hasBrowserExtension())
+  const { storedBunkerRefused } = useAuth()
   const defaultHandler = useDefaultLoginHandler()
   const onSigner = handleSigner ?? defaultHandler
+
+  // While a bunker sign-in settles, every way to start another one or to
+  // unmount this one (the tabs, the QR/paste switch, the extension) is gone.
+  const [busy, setBusy] = useState(false)
+  const reportBusy = useCallback(
+    (next: boolean) => {
+      setBusy(next)
+      onBusyChange?.(next)
+    },
+    [onBusyChange]
+  )
 
   // One primary action per screen: the extension when it is offered (one
   // tap, nothing to type), else the form's own submit.
@@ -93,16 +157,25 @@ export function NostrConnectForm({
 
   return (
     <div className="w-full space-y-6">
+      {storedBunkerRefused && (
+        <Alert variant="warning" role="status">
+          <CircleAlert className="size-4" aria-hidden />
+          <AlertDescription>{t.auth.storedBunkerRefused}</AlertDescription>
+        </Alert>
+      )}
+
       {/* Tabs: Private key / Bunker */}
       <Tabs defaultValue="nsec" className="w-full">
-        <TabsList className="flex w-full">
-          <TabsTrigger value="nsec" className="flex-1">
-            {t.auth.privateKeyTab}
-          </TabsTrigger>
-          <TabsTrigger value="bunker" className="flex-1">
-            Bunker
-          </TabsTrigger>
-        </TabsList>
+        {!busy && (
+          <TabsList className="flex w-full">
+            <TabsTrigger value="nsec" className="flex-1">
+              {t.auth.privateKeyTab}
+            </TabsTrigger>
+            <TabsTrigger value="bunker" className="flex-1">
+              Bunker
+            </TabsTrigger>
+          </TabsList>
+        )}
 
         <TabsContent value="nsec">
           <NsecForm
@@ -110,6 +183,8 @@ export function NostrConnectForm({
             submitLabel={submitLabel}
             loadingLabel={loadingLabel}
             onSigner={onSigner}
+            persistSecret={persistSecret}
+            onAttempt={onAttempt}
             primary={!extensionOffered}
           />
         </TabsContent>
@@ -119,12 +194,17 @@ export function NostrConnectForm({
             submitLabel={submitLabel}
             loadingLabel={loadingLabel}
             onSigner={onSigner}
+            persistSecret={persistSecret}
+            onAttempt={onAttempt}
             primary={!extensionOffered}
+            busy={busy}
+            onBusyChange={reportBusy}
+            signerAppLink={signerAppLink}
           />
         </TabsContent>
       </Tabs>
 
-      {extensionOffered && (
+      {extensionOffered && !busy && (
         <>
           {/* Hairlines either side of the label: no patch of background, so
               it sits on a page, a card or a dialog alike. */}
@@ -136,11 +216,60 @@ export function NostrConnectForm({
             <span aria-hidden className="h-px flex-1 bg-white/8" />
           </div>
 
-          <ExtensionButton onSuccess={onSuccess} onSigner={onSigner} />
+          <ExtensionButton
+            onSuccess={onSuccess}
+            onSigner={onSigner}
+            onAttempt={onAttempt}
+          />
         </>
       )}
     </div>
   )
+}
+
+/**
+ * How long a connected remote signer gets to answer the sign-in request. The
+ * prompt is on another device and easy to miss; without a deadline the form
+ * would stay held with nothing to press.
+ */
+const BUNKER_SIGN_TIMEOUT_MS = 60_000
+
+/**
+ * Hands a connected remote signer over and waits for the sign-in. Until the
+ * handler says it proceeds, leaving the form (`signal`), the deadline or a
+ * failure closes the signer, so an approval that comes later does nothing.
+ * Resolves false when the form was left first.
+ */
+async function signInWith(
+  signer: RemoteSigner,
+  signal: AbortSignal,
+  handle: (proceed: () => void) => Promise<void>,
+  noAnswer: string
+): Promise<boolean> {
+  let proceeding = false
+  let ended = false
+  const end = () => {
+    if (proceeding || ended) return
+    ended = true
+    void signer.close()
+  }
+  const proceed = () => {
+    if (ended) throw new Error('Sign-in was cancelled')
+    proceeding = true
+  }
+
+  signal.addEventListener('abort', end, { once: true })
+  if (signal.aborted) {
+    end()
+    return false
+  }
+  try {
+    await withTimeout(handle(proceed), BUNKER_SIGN_TIMEOUT_MS, noAnswer)
+  } catch (err) {
+    end()
+    throw err
+  }
+  return !ended
 }
 
 /** The eye inside a secret field: 40px, clear of the text. */
@@ -154,16 +283,21 @@ function NsecForm({
   submitLabel,
   loadingLabel,
   onSigner,
+  persistSecret,
+  onAttempt,
   primary
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
+  persistSecret: boolean
+  onAttempt?: NostrAttemptReporter
   /** This submit is the screen's primary action. */
   primary: boolean
 }) {
   const t = useT()
+  const inputId = useId()
   const [nsec, setNsec] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -173,12 +307,19 @@ function NsecForm({
     e.preventDefault()
     setError(null)
     setLoading(true)
+    onAttempt?.('started', 'nsec')
 
     try {
-      const signer = createNsecSigner(nsec)
-      await onSigner(signer, 'nsec', { secret: nsec.trim() })
+      const key = nsec.trim()
+      const signer = createNsecSigner(key)
+      await onSigner(
+        signer,
+        'nsec',
+        persistSecret ? { secret: key } : undefined
+      )
       onSuccess?.()
     } catch (err) {
+      onAttempt?.('failed', 'nsec')
       const message = err instanceof Error ? err.message : t.auth.loginFailed
       setError(message)
       toast.error(message)
@@ -190,8 +331,12 @@ function NsecForm({
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5 pt-1">
       <div className="space-y-2">
+        <Label htmlFor={inputId} className="sr-only">
+          {t.auth.nsecLabel}
+        </Label>
         <div className="relative">
           <Input
+            id={inputId}
             type={showKey ? 'text' : 'password'}
             placeholder={t.auth.nsecPlaceholder}
             value={nsec}
@@ -209,6 +354,8 @@ function NsecForm({
           <button
             type="button"
             onClick={() => setShowKey(!showKey)}
+            aria-label={t.auth.toggleKeyVisibility}
+            aria-pressed={showKey}
             className={FIELD_TOGGLE}
             tabIndex={-1}
           >
@@ -219,7 +366,7 @@ function NsecForm({
             )}
           </button>
         </div>
-        {error && <FieldError>{error}</FieldError>}
+        {error && <FieldError role="alert">{error}</FieldError>}
       </div>
 
       <Button
@@ -244,6 +391,7 @@ function NsecForm({
 
 // ─── Bunker Form ───────────────────────────────────────────────────────────
 
+/** `url` is already trimmed. */
 function isValidBunkerUrl(url: string, t: Dict): string | null {
   if (!url.startsWith('bunker://')) {
     return t.auth.bunkerMustStart
@@ -251,12 +399,15 @@ function isValidBunkerUrl(url: string, t: Dict): string | null {
   try {
     const withoutScheme = url.slice('bunker://'.length)
     const [pubkeyPart] = withoutScheme.split('?')
-    if (!pubkeyPart || !/^[0-9a-f]{64}$/.test(pubkeyPart)) {
+    if (!pubkeyPart || !/^[0-9a-f]{64}$/i.test(pubkeyPart)) {
       return t.auth.bunkerBadPubkey
     }
     const params = new URLSearchParams(withoutScheme.split('?')[1] || '')
     if (!params.get('relay')) {
       return t.auth.bunkerNoRelay
+    }
+    if (!params.getAll('relay').every(isBunkerRelayUrl)) {
+      return t.auth.bunkerBadRelay
     }
   } catch {
     return t.auth.bunkerBadFormat
@@ -264,18 +415,35 @@ function isValidBunkerUrl(url: string, t: Dict): string | null {
   return null
 }
 
+function useReportBusy(busy: boolean, onBusyChange: (busy: boolean) => void) {
+  useEffect(() => {
+    onBusyChange(busy)
+    return () => onBusyChange(false)
+  }, [busy, onBusyChange])
+}
+
 function BunkerForm({
   onSuccess,
   submitLabel,
   loadingLabel,
   onSigner,
-  primary
+  persistSecret,
+  onAttempt,
+  primary,
+  busy,
+  onBusyChange,
+  signerAppLink
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
+  persistSecret: boolean
+  onAttempt?: NostrAttemptReporter
   primary: boolean
+  busy: boolean
+  onBusyChange: (busy: boolean) => void
+  signerAppLink?: boolean
 }) {
   const t = useT()
   const [mode, setMode] = useState<'qr' | 'paste'>('qr')
@@ -289,42 +457,53 @@ function BunkerForm({
     <div className="flex flex-col gap-5 pt-1">
       {/* The kit's segmented pill: the active segment is a glass thumb that
           slides (transform only) under the two labels. */}
-      <div className="relative flex rounded-pill bg-white/6 p-1 inset-ring inset-ring-white/10">
-        <span
-          aria-hidden
-          className={cn(
-            'lw-glass absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-pill transition-transform duration-300 ease-pop',
-            mode === 'paste' && 'translate-x-full'
-          )}
-        />
-        <button
-          type="button"
-          onClick={() => setMode('qr')}
-          aria-pressed={mode === 'qr'}
-          className={segment(mode === 'qr')}
-        >
-          <QrCode />
-          {t.auth.showQr}
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('paste')}
-          aria-pressed={mode === 'paste'}
-          className={segment(mode === 'paste')}
-        >
-          <Link />
-          {t.auth.pasteUrl}
-        </button>
-      </div>
+      {!busy && (
+        <div className="relative flex rounded-pill bg-white/6 p-1 inset-ring inset-ring-white/10">
+          <span
+            aria-hidden
+            className={cn(
+              'lw-glass absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-pill transition-transform duration-300 ease-pop',
+              mode === 'paste' && 'translate-x-full'
+            )}
+          />
+          <button
+            type="button"
+            onClick={() => setMode('qr')}
+            aria-pressed={mode === 'qr'}
+            className={segment(mode === 'qr')}
+          >
+            <QrCode />
+            {t.auth.showQr}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('paste')}
+            aria-pressed={mode === 'paste'}
+            className={segment(mode === 'paste')}
+          >
+            <Link />
+            {t.auth.pasteUrl}
+          </button>
+        </div>
+      )}
 
       {mode === 'qr' ? (
-        <BunkerQRMode onSuccess={onSuccess} onSigner={onSigner} />
+        <BunkerQRMode
+          onSuccess={onSuccess}
+          onSigner={onSigner}
+          onAttempt={onAttempt}
+          onBusyChange={onBusyChange}
+          signerAppLink={signerAppLink}
+        />
       ) : (
         <BunkerPasteMode
+          onBusyChange={onBusyChange}
           onSuccess={onSuccess}
           submitLabel={submitLabel}
           loadingLabel={loadingLabel}
           onSigner={onSigner}
+          persistSecret={persistSecret}
+          onAttempt={onAttempt}
           primary={primary}
         />
       )}
@@ -336,47 +515,58 @@ function BunkerForm({
 
 function BunkerQRMode({
   onSuccess,
-  onSigner
+  onSigner,
+  onAttempt,
+  onBusyChange,
+  signerAppLink
 }: {
   onSuccess?: () => void
   onSigner: NostrSignerHandler
+  onAttempt?: NostrAttemptReporter
+  onBusyChange: (busy: boolean) => void
+  signerAppLink?: boolean
 }) {
   const t = useT()
+  const isMobile = useIsMobile()
   const [uri, setUri] = useState<string | null>(null)
   const [status, setStatus] = useState<
     'generating' | 'waiting' | 'connecting' | 'error'
   >('generating')
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
-  const startConnection = useCallback(async () => {
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-
+  // Effect events, so that a parent rendering again (with new callbacks) does
+  // not drop the connection.
+  const handleSigner = useEffectEvent(onSigner)
+  const startConnection = useEffectEvent(async (signal: AbortSignal) => {
     setUri(null)
     setError(null)
     setStatus('generating')
     setCopied(false)
+    onAttempt?.('started', 'bunker', 'qr')
 
     try {
       const signer = await createNostrConnectSigner({
         timeout: 60_000,
-        signal: controller.signal,
+        signal,
         onURI: generatedUri => {
           setUri(generatedUri)
           setStatus('waiting')
         }
       })
 
-      if (controller.signal.aborted) return
-
-      setStatus('connecting')
-      await onSigner(signer, 'bunker')
-      onSuccess?.()
+      if (!signal.aborted) setStatus('connecting')
+      const signedIn = await signInWith(
+        signer,
+        signal,
+        proceed => handleSigner(signer, 'bunker', undefined, proceed),
+        t.auth.signerNoAnswer
+      )
+      if (signedIn) onSuccess?.()
     } catch (err) {
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
+      onAttempt?.('failed', 'bunker', 'qr')
       const message = err instanceof Error ? err.message : t.auth.connectFailed
       setError(
         message.includes('timed out') || message.includes('abort')
@@ -385,19 +575,25 @@ function BunkerQRMode({
       )
       setStatus('error')
     }
-  }, [onSigner, onSuccess, t])
+  })
 
   useEffect(() => {
-    const id = requestAnimationFrame(() => startConnection())
+    const controller = new AbortController()
+    const id = requestAnimationFrame(() => startConnection(controller.signal))
     return () => {
       cancelAnimationFrame(id)
-      abortRef.current?.abort()
+      controller.abort()
     }
-  }, [startConnection])
+  }, [attempt])
+
+  useReportBusy(status === 'connecting', onBusyChange)
 
   async function handleCopy() {
     if (!uri) return
-    await navigator.clipboard.writeText(uri)
+    if (!(await copyText(uri))) {
+      toast.error(t.shared.qr.copyFailed)
+      return
+    }
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -433,11 +629,18 @@ function BunkerQRMode({
   if (status === 'error') {
     return (
       <div className="flex flex-col items-center gap-4 py-8">
-        <p className="flex items-start gap-1.5 text-center text-sm leading-snug text-danger">
+        <p
+          role="alert"
+          className="flex items-start gap-1.5 text-center text-sm leading-snug text-danger"
+        >
           <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span>{error}</span>
         </p>
-        <Button variant="outline" size="sm" onClick={startConnection}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setAttempt(n => n + 1)}
+        >
           <RefreshCw />
           {t.auth.tryAgain}
         </Button>
@@ -452,6 +655,14 @@ function BunkerQRMode({
         <QRCodeSVG value={uri!} size={200} />
       </div>
 
+      {signerAppLink && isMobile && (
+        <Button asChild className="w-full">
+          <a href={uri!}>
+            <Smartphone />
+            {t.auth.loginWithAmber}
+          </a>
+        </Button>
+      )}
       <Button variant="ghost" size="sm" onClick={handleCopy}>
         {copied ? <Check className="animate-pop text-success" /> : <Copy />}
         {copied ? t.common.copied : t.auth.copyUri}
@@ -488,36 +699,69 @@ function BunkerPasteMode({
   submitLabel,
   loadingLabel,
   onSigner,
-  primary
+  persistSecret,
+  onAttempt,
+  primary,
+  onBusyChange
 }: {
   onSuccess?: () => void
   submitLabel: string
   loadingLabel: string
   onSigner: NostrSignerHandler
+  persistSecret: boolean
+  onAttempt?: NostrAttemptReporter
   primary: boolean
+  onBusyChange: (busy: boolean) => void
 }) {
   const t = useT()
+  const inputId = useId()
   const [bunkerUrl, setBunkerUrl] = useState('')
   const [showUrl, setShowUrl] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useReportBusy(loading, onBusyChange)
+
+  // Leaving the form (a closed dialog, another tab) ends a sign-in that has not
+  // finished: nothing is signed in, stored or linked afterwards.
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
 
-    const validationError = isValidBunkerUrl(bunkerUrl, t)
+    const url = bunkerUrl.trim()
+    const validationError = isValidBunkerUrl(url, t)
     if (validationError) {
       setError(validationError)
       return
     }
 
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoading(true)
+    onAttempt?.('started', 'bunker', 'paste')
     try {
-      const signer = await createBunkerSigner(bunkerUrl, { timeout: 30_000 })
-      await onSigner(signer, 'bunker', { secret: bunkerUrl.trim() })
-      onSuccess?.()
+      const signer = await createBunkerSigner(url, {
+        timeout: 30_000,
+        signal: controller.signal
+      })
+      const signedIn = await signInWith(
+        signer,
+        controller.signal,
+        proceed =>
+          onSigner(
+            signer,
+            'bunker',
+            persistSecret ? { secret: url } : undefined,
+            proceed
+          ),
+        t.auth.signerNoAnswer
+      )
+      if (signedIn) onSuccess?.()
     } catch (err) {
+      if (controller.signal.aborted) return
+      onAttempt?.('failed', 'bunker', 'paste')
       const message =
         err instanceof Error ? err.message : t.auth.bunkerConnectFailed
       setError(message)
@@ -530,8 +774,12 @@ function BunkerPasteMode({
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5">
       <div className="space-y-2">
+        <Label htmlFor={inputId} className="sr-only">
+          {t.auth.bunkerUrlLabel}
+        </Label>
         <div className="relative">
           <Input
+            id={inputId}
             type={showUrl ? 'text' : 'password'}
             placeholder="bunker://..."
             value={bunkerUrl}
@@ -550,6 +798,8 @@ function BunkerPasteMode({
           <button
             type="button"
             onClick={() => setShowUrl(!showUrl)}
+            aria-label={t.auth.toggleUrlVisibility}
+            aria-pressed={showUrl}
             className={FIELD_TOGGLE}
             tabIndex={-1}
           >
@@ -560,7 +810,7 @@ function BunkerPasteMode({
             )}
           </button>
         </div>
-        {error && <FieldError>{error}</FieldError>}
+        {error && <FieldError role="alert">{error}</FieldError>}
       </div>
 
       <Button
@@ -587,21 +837,25 @@ function BunkerPasteMode({
 
 function ExtensionButton({
   onSuccess,
-  onSigner
+  onSigner,
+  onAttempt
 }: {
   onSuccess?: () => void
   onSigner: NostrSignerHandler
+  onAttempt?: NostrAttemptReporter
 }) {
   const t = useT()
   const [loading, setLoading] = useState(false)
 
   async function handleConnect() {
     setLoading(true)
+    onAttempt?.('started', 'extension')
     try {
       const signer = createBrowserSigner()
       await onSigner(signer, 'extension')
       onSuccess?.()
     } catch (error) {
+      onAttempt?.('failed', 'extension')
       toast.error(
         error instanceof Error ? error.message : t.auth.extensionConnectFailed
       )

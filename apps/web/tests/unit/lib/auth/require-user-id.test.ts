@@ -25,6 +25,8 @@ describe('requireUserId', () => {
       user: { id: 'user-1', pubkey: 'a'.repeat(64), role: 'USER' }
     } as never)
     await expect(requireUserId(request)).resolves.toBe('user-1')
+    // No options: a device token must not start passing for an account route.
+    expect(authenticate).toHaveBeenCalledWith(request)
   })
 
   it('answers 404 when the caller has no account', async () => {

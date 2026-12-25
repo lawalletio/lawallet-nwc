@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowRight, Check, Copy, RefreshCw, Wallet, X } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import {
   Dialog,
   DialogContent,

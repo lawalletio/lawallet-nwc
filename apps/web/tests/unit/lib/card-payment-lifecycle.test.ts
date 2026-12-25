@@ -63,3 +63,69 @@ describe('card payment lifecycle transport guards', () => {
     )
   })
 })
+
+describe('proof of payment on an attempt that is no longer unresolved', () => {
+  const settle = () =>
+    succeedCardPaymentAttempt(
+      { id: 'attempt-1', paymentHash },
+      { preimage: '11'.repeat(32), feesPaidSats: 0, feesPaidMsats: 0 },
+      'LISTENER'
+    )
+
+  it('settles a REJECTED attempt, keeps its error code and says so', async () => {
+    vi.mocked(prismaMock.cardPaymentAttempt.updateMany)
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 })
+
+    expect(await settle()).toBe('after_rejection')
+
+    const [unresolved, rejected] = vi.mocked(
+      prismaMock.cardPaymentAttempt.updateMany
+    ).mock.calls
+    expect(unresolved[0].data).toMatchObject({ errorCode: null })
+    expect(rejected[0].where).toEqual({
+      id: 'attempt-1',
+      transport: 'LISTENER',
+      status: 'REJECTED'
+    })
+    expect(rejected[0].data).toMatchObject({
+      status: 'SUCCEEDED',
+      preimage: '11'.repeat(32)
+    })
+    expect(rejected[0].data).not.toHaveProperty('errorCode')
+  })
+
+  it.each([
+    [2_147_483_648, 2_147_483_647],
+    [1_500.9, 1_500],
+    [-1, 0]
+  ])('stores a fee of %s msats as %s', async (reported, stored) => {
+    await succeedCardPaymentAttempt(
+      { id: 'attempt-1', paymentHash },
+      { preimage: '11'.repeat(32), feesPaidSats: 0, feesPaidMsats: reported },
+      'LISTENER'
+    )
+    expect(
+      vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mock.lastCall?.[0]
+        .data
+    ).toMatchObject({ status: 'SUCCEEDED', feesPaidMsats: stored })
+  })
+
+  it('reports no transition when the attempt had already succeeded', async () => {
+    vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mockResolvedValue({
+      count: 0
+    })
+    expect(await settle()).toBe(false)
+  })
+
+  it('never settles any status on a preimage that does not prove the hash', async () => {
+    await expect(
+      succeedCardPaymentAttempt(
+        { id: 'attempt-1', paymentHash },
+        { preimage: '22'.repeat(32), feesPaidSats: 0, feesPaidMsats: 0 },
+        'LISTENER'
+      )
+    ).rejects.toThrow('does not match')
+    expect(prismaMock.cardPaymentAttempt.updateMany).not.toHaveBeenCalled()
+  })
+})

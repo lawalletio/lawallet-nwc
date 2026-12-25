@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import {
   integrationIdParam,
@@ -35,7 +34,6 @@ export const PUT = withErrorHandling(async (request: Request, ctx: Ctx) => {
     request,
     Permission.INTEGRATIONS_MANAGE
   )
-  await checkRequestLimits(request, 'json')
   const { id } = validateParams(await ctx.params, integrationIdParam)
   const body = await validateBody(request, updateIntegrationSchema)
   const meta = INTEGRATIONS[id]

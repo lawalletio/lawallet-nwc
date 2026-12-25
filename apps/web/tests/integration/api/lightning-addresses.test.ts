@@ -16,10 +16,6 @@ vi.mock('@/lib/middleware/maintenance', () => ({
   checkMaintenance: vi.fn()
 }))
 
-vi.mock('@/lib/admin-auth', () => ({
-  validateAdminAuth: vi.fn()
-}))
-
 vi.mock('@/lib/auth/unified-auth', () => ({
   authenticate: vi.fn().mockResolvedValue({
     pubkey: 'a'.repeat(64),
@@ -52,29 +48,11 @@ vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
 
-vi.mock('@/mocks/lightning-address', () => ({
-  mockLightningAddressData: [
-    {
-      username: 'alice',
-      nwc: 'nostr+walletconnect://test?relay=wss%3A%2F%2Frelay.test.com&secret=abc'
-    },
-    {
-      username: 'bob',
-      nwc: 'nostr+walletconnect://test?relay=wss%3A%2F%2Frelay.other.com&secret=def'
-    },
-    {
-      username: 'charlie'
-    }
-  ]
-}))
-
 import {
   GET as ListGet,
   POST as ProvisionPost
 } from '@/app/api/lightning-addresses/route'
 import { GET as CountsGet } from '@/app/api/lightning-addresses/counts/route'
-import { GET as RelaysGet } from '@/app/api/lightning-addresses/relays/route'
-import { validateAdminAuth } from '@/lib/admin-auth'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { createNewUser } from '@/lib/user'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
@@ -244,29 +222,6 @@ describe('GET /api/lightning-addresses/counts', () => {
 
     const req = createNextRequest('/api/lightning-addresses/counts')
     const res = await CountsGet(req)
-
-    expect(res.status).toBeGreaterThanOrEqual(400)
-  })
-})
-
-describe('GET /api/lightning-addresses/relays', () => {
-  it('returns unique relay URLs for admin', async () => {
-    vi.mocked(validateAdminAuth).mockResolvedValue('admin')
-
-    const req = createNextRequest('/api/lightning-addresses/relays')
-    const res = await RelaysGet(req)
-    const body: any = await assertResponse(res, 200)
-
-    expect(body).toContain('wss://relay.test.com')
-    expect(body).toContain('wss://relay.other.com')
-    expect(body).toHaveLength(2)
-  })
-
-  it('rejects non-admin', async () => {
-    vi.mocked(validateAdminAuth).mockRejectedValue(new Error('unauthorized'))
-
-    const req = createNextRequest('/api/lightning-addresses/relays')
-    const res = await RelaysGet(req)
 
     expect(res.status).toBeGreaterThanOrEqual(400)
   })

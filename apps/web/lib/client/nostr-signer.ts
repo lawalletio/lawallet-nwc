@@ -42,14 +42,19 @@ export function createBrowserSigner(): NostrSigner {
   return new NBrowserSigner()
 }
 
+/** A remote signer: `close()` ends its connection and its pending requests. */
+export type RemoteSigner = NostrSigner & { close: () => Promise<void> }
+
 /**
  * Creates a NostrSigner from a bunker:// URL (NIP-46 remote signing).
- * This establishes a relay connection to the remote signer.
+ * This establishes a relay connection to the remote signer. A timeout or an
+ * aborted `signal` rejects and closes the relay connections; once connected,
+ * the signal has no effect.
  */
 export async function createBunkerSigner(
   bunkerUrl: string,
-  opts?: { timeout?: number }
-): Promise<NostrSigner> {
+  opts?: { timeout?: number; signal?: AbortSignal }
+): Promise<RemoteSigner> {
   const { remoteUserPubkey, relays, secret } = parseBunkerUrl(bunkerUrl)
   const clientSecretKey = generateSecretKey()
 
@@ -60,22 +65,39 @@ export async function createBunkerSigner(
   })
 
   const timeoutMs = opts?.timeout ?? 30_000
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
 
   try {
     await Promise.race([
       signer.connect(),
       new Promise<never>((_, reject) => {
-        controller.signal.addEventListener('abort', () =>
-          reject(
-            new Error(`Bunker connection timed out after ${timeoutMs / 1000}s`)
-          )
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `Bunker connection timed out after ${timeoutMs / 1000}s`
+              )
+            ),
+          timeoutMs
         )
+        onAbort = () => {
+          reject(new Error('Connection aborted'))
+          // Now, not in the `catch`: a request may be about to be published.
+          void signer.close()
+        }
+        if (opts?.signal?.aborted) onAbort()
+        else opts?.signal?.addEventListener('abort', onAbort, { once: true })
       })
     ])
+  } catch (error) {
+    await signer.close()
+    throw error
   } finally {
     clearTimeout(timer)
+    // Once connected the signer belongs to the caller: a form that goes away
+    // after signing in aborts its signal, and must not close the session's.
+    if (onAbort) opts?.signal?.removeEventListener('abort', onAbort)
   }
 
   return wrapNip46Signer(signer)
@@ -94,7 +116,7 @@ export async function createNostrConnectSigner(opts: {
   timeout?: number
   onURI?: (uri: string) => void
   signal?: AbortSignal
-}): Promise<NostrSigner> {
+}): Promise<RemoteSigner> {
   const { createNostrConnectURI } = await import('nostr-tools/nip46')
 
   const clientSecretKey = generateSecretKey()
@@ -120,8 +142,9 @@ export async function createNostrConnectSigner(opts: {
 }
 
 /** Wraps our Nip46Signer to satisfy @nostrify NostrSigner interface */
-function wrapNip46Signer(signer: Nip46Signer): NostrSigner {
+function wrapNip46Signer(signer: Nip46Signer): RemoteSigner {
   return {
+    close: () => signer.close(),
     getPublicKey: () => signer.getPublicKey(),
     signEvent: event => signer.signEvent(event),
     nip04: {
@@ -136,7 +159,7 @@ function wrapNip46Signer(signer: Nip46Signer): NostrSigner {
       decrypt: (pubkey, ciphertext) =>
         signer.sendRequest('nip44_decrypt', [pubkey, ciphertext])
     }
-  } satisfies NostrSigner
+  } satisfies RemoteSigner
 }
 
 /**
@@ -177,6 +200,7 @@ class Nip46Signer {
   // nosemgrep: node_insecure_random_generator -- NIP-46 request-id correlation prefix, not a secret
   private idPrefix = Math.random().toString(36).substring(7)
   private isOpen = false
+  private closed = false
   private cachedPubKey?: string
   private encryptionVersion: EncryptionVersion = 'nip44'
 
@@ -245,6 +269,8 @@ class Nip46Signer {
   /** Set up subscription to receive responses from the remote signer */
   private async setupSubscription() {
     await this.ensurePool()
+    // Closed while the pool was loading: open nothing.
+    if (this.closed) throw new Error('Signer is closed')
     const clientPubkey = getPublicKey(this.secretKey)
 
     this.subCloser = this.pool.subscribe(
@@ -314,6 +340,8 @@ class Nip46Signer {
                 event.content,
                 event.pubkey
               )
+              // Given up while decrypting: do not connect again.
+              if (settled) return
               const response = JSON.parse(plaintext)
 
               if (response.result === expectedSecret) {
@@ -358,6 +386,7 @@ class Nip46Signer {
         if (!settled) {
           settled = true
           sub.close()
+          signer.pool.close(relays)
           reject(new Error('Connection timed out'))
         }
       }, timeoutMs)
@@ -366,6 +395,7 @@ class Nip46Signer {
         if (!settled) {
           settled = true
           sub.close()
+          signer.pool.close(relays)
           clearTimeout(timer)
           reject(new Error('Connection aborted'))
         }
@@ -394,6 +424,8 @@ class Nip46Signer {
       JSON.stringify({ id, method, params }),
       this.bp.pubkey
     )
+    // Closed while encrypting: publishing would open the relays again.
+    if (this.closed) throw new Error('Signer is closed')
 
     const event = finalizeEvent(
       {
@@ -425,8 +457,18 @@ class Nip46Signer {
     throw new Error('Event returned from bunker is improperly signed')
   }
 
+  /**
+   * Ends the subscription, the relay connections and the requests that wait
+   * for an answer; the signer is done.
+   */
   async close() {
+    this.closed = true
     this.isOpen = false
     this.subCloser?.close()
+    this.pool?.close(this.bp.relays)
+    for (const { reject } of Object.values(this.listeners)) {
+      reject(new Error('Signer is closed'))
+    }
+    this.listeners = {}
   }
 }

@@ -6,6 +6,8 @@ import { getDomainAvatarUrl } from '@/lib/client/lightning-address-suggestions'
 
 const STORAGE_KEY = 'lawallet-payment-destinations'
 const MAX_ENTRIES = 500
+// Pubkey of the account the entries were written under.
+const OWNER_KEY = 'lawallet-payment-destinations-owner'
 
 /**
  * What we knew about a Lightning Address payment when we sent it. NWC
@@ -131,7 +133,29 @@ export function splitPaymentDescription(description: string): {
     : { label: trimmed, comment: null }
 }
 
-/** Test-only. */
-export function __resetPaymentDestinationsForTests(): void {
+/**
+ * Called when an account signs in on this device. Destinations exist only
+ * here, so they outlive a session that merely expired; they go when the
+ * account signing in is not the one that wrote them.
+ */
+export function claimPaymentDestinations(pubkey: string): void {
+  try {
+    const owner = window.localStorage.getItem(OWNER_KEY)
+    if (owner && owner !== pubkey) clearPaymentDestinations()
+    window.localStorage.setItem(OWNER_KEY, pubkey)
+  } catch {
+    // Storage can be disabled in private browsing.
+  }
+}
+
+/** Forget every remembered destination: on logout, and between tests. */
+export function clearPaymentDestinations(): void {
   cache = null
+  try {
+    window.localStorage.removeItem(STORAGE_KEY)
+    window.localStorage.removeItem(OWNER_KEY)
+  } catch {
+    // Storage can be disabled in private browsing.
+  }
+  for (const listener of listeners) listener()
 }
