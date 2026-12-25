@@ -11,5 +11,5 @@ apps/web — don't copy class patterns blindly between the two).
 - Interactive code examples use Sandpack
 - This site is public-facing: SEO and accessibility matter here (the `seo` and
   `accessibility` skills apply to this app and the landing page only)
-- Long-form docs also exist at repo-root `docs/*.md`; when touching a topic
+- Contributor docs live at repo-root `docs/*.md`; when touching a topic
   covered in both, update both or note the drift

@@ -28,7 +28,8 @@ describe('CORS proxy', () => {
       const res = proxy(req('/api/jwt', method))
       expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
     }
-    const nested = proxy(req('/api/jwt/protected', 'OPTIONS'))
+    // No route lives under /api/jwt today; one added later is covered too.
+    const nested = proxy(req('/api/jwt/anything', 'OPTIONS'))
     expect(nested.headers.get('Access-Control-Allow-Origin')).toBeNull()
   })
 
