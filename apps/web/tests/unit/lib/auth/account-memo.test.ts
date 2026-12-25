@@ -38,7 +38,7 @@ describe('resolveAccountByPubkey per-request memo', () => {
       expect((await resolveAccountByPubkey(PK))?.id).toBe('u1')
     })
 
-    expect(prismaMock.nostrIdentity.findUnique).toHaveBeenCalledOnce()
+    expect(prismaMock.$queryRaw).toHaveBeenCalledOnce()
   })
 
   it('is scoped by withRequestLogging (every withErrorHandling route)', async () => {
@@ -55,7 +55,7 @@ describe('resolveAccountByPubkey per-request memo', () => {
     await handler(new Request('http://localhost/api/users/me'))
 
     // once per request, not once per lookup
-    expect(prismaMock.nostrIdentity.findUnique).toHaveBeenCalledTimes(2)
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2)
   })
 
   it('does not share the memo across requests', async () => {
@@ -66,7 +66,7 @@ describe('resolveAccountByPubkey per-request memo', () => {
     await inRequest(() => resolveAccountByPubkey(PK))
     await inRequest(() => resolveAccountByPubkey(PK))
 
-    expect(prismaMock.nostrIdentity.findUnique).toHaveBeenCalledTimes(2)
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2)
   })
 
   it('does not memoize outside a request scope', async () => {
@@ -77,7 +77,7 @@ describe('resolveAccountByPubkey per-request memo', () => {
     await resolveAccountByPubkey(PK)
     await resolveAccountByPubkey(PK)
 
-    expect(prismaMock.nostrIdentity.findUnique).toHaveBeenCalledTimes(2)
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2)
   })
 
   it('never memoizes a miss, so a user created mid-request is seen', async () => {

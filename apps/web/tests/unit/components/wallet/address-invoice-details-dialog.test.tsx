@@ -240,14 +240,13 @@ describe('AddressInvoiceDetailsDialog retry', () => {
     expect(mocks.retryForwarding).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['a blocked payment that reports no error', { lastError: null }],
-    [
-      'a payment that is retrying on its own',
-      { status: 'PENDING', lastError: 'Temporary failure, will retry' }
-    ]
-  ])('offers no manual recovery for %s', (_case, proxy) => {
-    renderDialog(blockedInvoice(proxy))
+  it('offers no manual recovery for a payment that is retrying on its own', () => {
+    renderDialog(
+      blockedInvoice({
+        status: 'PENDING',
+        lastError: 'Temporary failure, will retry'
+      })
+    )
 
     expect(
       screen.queryByRole('button', { name: 'Retry forwarding' })

@@ -73,6 +73,7 @@ import { rateLimit } from '@/lib/middleware/rate-limit'
 import { createNewUser } from '@/lib/user'
 import { resolveProfiles } from '@/lib/nostr/profile-cache'
 import { decryptNsec, encryptNsec } from '@/lib/auth/key-vault'
+import { getConfig } from '@/lib/config'
 import { getPublicKeyFromPrivate } from '@/lib/nostr'
 import { ServiceUnavailableError } from '@/types/server/errors'
 
@@ -93,6 +94,16 @@ beforeEach(() => {
   settings.current = { email_login_enabled: 'true' }
   db.emailLoginToken.deleteMany.mockResolvedValue({ count: 0 } as never)
 })
+
+/** Seals a key the way a server without KEY_VAULT_SECRET does. */
+function sealUnderJwtSecret(secret: string, userId: string) {
+  const config = getConfig()
+  vi.mocked(getConfig).mockReturnValueOnce({
+    ...config,
+    keyVault: { secret: undefined, enabled: false }
+  })
+  return encryptNsec(secret, userId)
+}
 
 describe('POST /api/auth/email/request', () => {
   it('sends the signup template to an unknown email and stores only the token hash', async () => {
@@ -362,6 +373,31 @@ describe('POST /api/auth/email/verify', () => {
       isNew: false
     })
     expect(createNewUser).not.toHaveBeenCalled()
+  })
+
+  it('re-seals the key of a returning account that JWT_SECRET sealed', async () => {
+    const secret = '1'.repeat(64)
+    const ciphertext = sealUnderJwtSecret(secret, 'u1')
+    db.emailLoginToken.updateMany.mockResolvedValue({ count: 1 } as never)
+    db.emailLoginToken.findUnique.mockResolvedValue({
+      email: 'old@example.com'
+    } as never)
+    db.emailIdentity.findUnique.mockResolvedValue({
+      user: {
+        id: 'u1',
+        pubkey: getPublicKeyFromPrivate(secret),
+        managedNostrKey: { ciphertext }
+      }
+    } as never)
+
+    const res = await verifyRoute(
+      post('/api/auth/email/verify', { token: TOKEN })
+    )
+
+    expect((await res.json()).secretHex).toBe(secret)
+    expect(db.managedNostrKey.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: 'u1', ciphertext } })
+    )
   })
 
   it('rejects a used or expired token', async () => {

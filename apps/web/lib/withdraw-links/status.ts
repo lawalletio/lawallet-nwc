@@ -5,12 +5,15 @@ import type { WithdrawLinkUrls } from './token'
 /**
  * EXPIRED is derived, never stored: an ACTIVE link past its expiry. A PENDING
  * claim keeps its status past expiry — its payment may still settle, and a
- * settled link is PAID however late we learn it.
+ * settled link is PAID however late we learn it. An ACTIVE link with
+ * `revokedAt` is a claim that a card recovery closed and the wallet then
+ * released: revoked.
  */
 export function effectiveStatus(
-  link: Pick<WithdrawLink, 'status' | 'expiresAt'>,
+  link: Pick<WithdrawLink, 'status' | 'expiresAt' | 'revokedAt'>,
   now: number = Date.now()
 ): WithdrawLinkEffectiveStatus {
+  if (link.status === 'ACTIVE' && link.revokedAt) return 'REVOKED'
   if (link.status === 'ACTIVE' && link.expiresAt.getTime() <= now) {
     return 'EXPIRED'
   }

@@ -60,8 +60,18 @@ describe('Bip353ValueCard availability', () => {
 
     expect(screen.getByText(SP)).toBeInTheDocument()
     expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
   })
+
+  // The server still takes a removal, but the card hides the button with the
+  // rest of the form, so the owner cannot withdraw the value.
+  it.fails(
+    'lets the owner remove a value after the operator turns it off',
+    () => {
+      renderCard({ enabled: false, current: SP })
+
+      expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled()
+    }
+  )
 
   it('shows the published value read-only to someone who is not the owner', () => {
     renderCard({ isOwner: false, current: SP })

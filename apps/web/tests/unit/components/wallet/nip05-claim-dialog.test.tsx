@@ -129,6 +129,9 @@ describe('Nip05ClaimDialog prompt', () => {
 
     expect(mocks.fetchIdentityClaims).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(200))
+    expect(mocks.fetchIdentityClaims).toHaveBeenCalledTimes(1)
   })
 
   it('remembers a claim that is already on the key without asking', async () => {
