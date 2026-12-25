@@ -259,6 +259,26 @@
           }
         }
       },
+      "ListPageQuery": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
       "ScanCardQuery": {
         "type": "object",
         "properties": {
@@ -1368,6 +1388,18 @@
         "required": [
           "userId",
           "permissions"
+        ]
+      },
+      "QrJwtRevokeRequest": {
+        "type": "object",
+        "properties": {
+          "jti": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "jti"
         ]
       },
       "PasskeyRegistrationOptionsRequest": {
@@ -3206,7 +3238,7 @@
           "Auth"
         ],
         "summary": "Mint a scoped device token (QR login)",
-        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a stateless JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. No session record, no revocation — validation is signature + exp + apiUrl only. Lifetimes have a 1-minute floor but no maximum, so prefer short expirations. Granted permissions must be a subset of the caller's RBAC.",
+        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. Lifetimes run from 1 minute to 30 days. Granted permissions must be a subset of the caller's RBAC, and on every request the token keeps only the scopes its issuer still holds. The returned `jti` revokes the token through `/api/auth/qr-jwt/revoke`; it is written to the activity log before the token is returned, and the mint fails if that write does. Tokens minted before `jti` existed are refused and must be issued again.",
         "operationId": "auth.qrJwt.generate",
         "security": [
           {
@@ -3235,6 +3267,10 @@
                   "properties": {
                     "jwt": {
                       "type": "string"
+                    },
+                    "jti": {
+                      "type": "string",
+                      "description": "Token id; pass it to the revoke endpoint."
                     },
                     "expiresIn": {
                       "anyOf": [
@@ -3285,6 +3321,7 @@
                   },
                   "required": [
                     "jwt",
+                    "jti",
                     "expiresIn",
                     "scopes",
                     "apiUrl",
@@ -3346,6 +3383,131 @@
           },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/qr-jwt/revoke": {
+      "post": {
+        "x-required-role": "ADMIN",
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revoke a device token",
+        "description": "Revokes a device token by the `jti` its mint returned (also in the mint's activity-log entry). The token is refused from its next REST request on; an event stream (`/api/events`) already open with it lasts until it reconnects, about 290 seconds at most. The id is matched in lowercase. Idempotent: issued tokens are not recorded, so an unknown `jti` answers the same as a known one.",
+        "operationId": "auth.qrJwt.revoke",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QrJwtRevokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device token revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "jti": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revoked",
+                    "jti"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13152,6 +13314,7 @@
         ],
         "summary": "List users.",
         "operationId": "users.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last row still exists or still matches `q`. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same permission check and filters apply whatever it holds. Users are never reordered, so a walk neither repeats nor skips one; a user created during it is not shown. `q` searches the pubkey and the primary lightning address, case-insensitively and literally (`%` and `_` are not wildcards).",
         "security": [
           {
             "BearerJWT": []
@@ -13160,15 +13323,46 @@
             "NIP98": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Users.",
+            "description": "Users: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -13202,10 +13396,151 @@
                         "additionalProperties": {},
                         "description": "User record."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "pubkey": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "enum": [
+                                  "ADMIN",
+                                  "OPERATOR",
+                                  "VIEWER",
+                                  "USER"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "pubkey",
+                              "role",
+                              "createdAt"
+                            ],
+                            "additionalProperties": {},
+                            "description": "User record."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/counts": {
+      "get": {
+        "x-required-role": "VIEWER",
+        "tags": [
+          "Users"
+        ],
+        "summary": "Count users.",
+        "operationId": "users.counts",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "admins": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "withAddress": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "withNwc": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [
-                    "data"
+                    "total",
+                    "admins",
+                    "withAddress",
+                    "withNwc"
                   ]
                 }
               }

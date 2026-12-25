@@ -63,6 +63,7 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/auth/passkey/registration/verify/route'),
   '/api/auth/qr-jwt/generate': () =>
     import('@/app/api/auth/qr-jwt/generate/route'),
+  '/api/auth/qr-jwt/revoke': () => import('@/app/api/auth/qr-jwt/revoke/route'),
   '/api/card-designs': () => import('@/app/api/card-designs/route'),
   '/api/card-designs/count': () => import('@/app/api/card-designs/count/route'),
   '/api/card-designs/import': () =>
@@ -181,6 +182,7 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/settings/lud16-proxy/test/route'),
   '/api/setup/status': () => import('@/app/api/setup/status/route'),
   '/api/users': () => import('@/app/api/users/route'),
+  '/api/users/counts': () => import('@/app/api/users/counts/route'),
   '/api/users/me': () => import('@/app/api/users/me/route'),
   '/api/users/me/account-transfer/dismiss': () =>
     import('@/app/api/users/me/account-transfer/dismiss/route'),

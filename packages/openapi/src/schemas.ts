@@ -12,6 +12,7 @@ import {
   accountSummaryResponseSchema,
   cardScanCallbackQuerySchema,
   cardListQuerySchema,
+  listPageQuerySchema,
   cardRecoverySettingSchema,
   cardBalanceSharingSettingSchema,
   claimActivationTokenSchema,
@@ -36,6 +37,7 @@ import {
   idParam,
   jwtRequestSchema,
   qrJwtGenerateSchema,
+  qrJwtRevokeSchema,
   lightningAddressModeSchema,
   lud16CallbackQuerySchema,
   lud16UsernameParam,
@@ -121,6 +123,7 @@ export const schemas = {
     })
   ),
   CardListQuery: registry.register('CardListQuery', cardListQuerySchema),
+  ListPageQuery: registry.register('ListPageQuery', listPageQuerySchema),
   ScanCardQuery: registry.register('ScanCardQuery', scanCardQuerySchema),
   PayActionQuery: registry.register('PayActionQuery', payActionQuerySchema),
   CardScanCallbackQuery: registry.register(
@@ -366,6 +369,10 @@ export const schemas = {
   QrJwtGenerateRequest: registry.register(
     'QrJwtGenerateRequest',
     qrJwtGenerateSchema
+  ),
+  QrJwtRevokeRequest: registry.register(
+    'QrJwtRevokeRequest',
+    qrJwtRevokeSchema
   ),
 
   // ── Passkeys ──────────────────────────────────────────────────────────
