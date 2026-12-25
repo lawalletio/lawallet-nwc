@@ -935,24 +935,86 @@ describe('an order paid from another tab', () => {
     expect(toast.success).toHaveBeenCalledWith('This invoice is already paid.')
   })
 
-  it('still gets its proof from the wallet, and is shown as paid', async () => {
-    // The first proof was lost: the invoice is paid, the order does not know.
-    elsewhere()
-    wallet.lookupInvoice.mockResolvedValue(settled())
-    let paidAt: string | null = null
-    respond('get', '/api/wallet/swaps/swap-1', () => swap({ paidAt }))
-    const reported = respond('post', '/api/wallet/swaps/swap-1/paid', () => {
-      paidAt = new Date().toISOString()
-      return swap({ paidAt })
+  /** The order as the server has it: it opens again with the proof. */
+  function order(status = 'PENDING') {
+    let state = { status, paidAt: null as string | null }
+    respond('get', '/api/wallet/swaps/swap-1', () => swap(state))
+    return respond('post', '/api/wallet/swaps/swap-1/paid', () => {
+      state = { status: 'PENDING', paidAt: new Date().toISOString() }
+      return swap(state)
     })
+  }
+  const PAID = 'You already paid this order.'
+
+  it.each(['PENDING', 'EXPIRED', 'CANCELED'])(
+    'still gets its proof from a wallet when it is %s, whatever the balance',
+    async status => {
+      // The first proof was lost: the invoice is paid, the order does not know.
+      elsewhere()
+      const reported = order(status)
+      respond('get', '/api/remote-wallets/w1/balance', { balanceSats: 0 })
+      // Another wallet does not answer, and holds nothing back.
+      respond('get', '/api/remote-wallets', [
+        { id: 'w0', name: 'Gone', type: 'NWC', isDefault: true },
+        { id: 'w1', name: 'Main', type: 'NWC', isDefault: false }
+      ])
+      respondError('get', '/api/remote-wallets/w0/connection-string', 404, 'x')
+      wallet.lookupInvoice.mockResolvedValue(settled())
+      render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+
+      await screen.findByText(PAID)
+      expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
+      await click('Check payment')
+
+      await screen.findByRole('heading', {
+        name: 'Sats sent. Pesos on the way.'
+      })
+      expect(screen.queryByText(PAID)).toBeNull()
+      expect(toast.success).toHaveBeenCalledWith('Payment confirmed')
+      expect(reported.map(r => r.body)).toEqual([
+        { preimage: invoice.preimage }
+      ])
+      expect(wallet.payInvoice).not.toHaveBeenCalled()
+    }
+  )
+
+  it('stays as it is when no wallet has the proof', async () => {
+    elsewhere()
+    const reported = order()
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click('Check payment')
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'None of your wallets answered with the proof'
+      )
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Check payment' })
+    ).toBeEnabled()
+    expect(reported).toEqual([])
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('says so when the proof could not be sent, and offers to send it', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    respondError('post', '/api/wallet/swaps/swap-1/paid', 503, 'Busy')
+    wallet.payInvoice.mockResolvedValue({ preimage: invoice.preimage })
+    wallet.lookupInvoice.mockResolvedValue(settled())
     render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
     await click(/^Pay 1,000/)
+    await screen.findByText(PAID)
+
+    await click('Check payment')
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
+      expect(toast.error).toHaveBeenCalledWith(
+        'The proof could not be sent: Busy'
+      )
     )
-    expect(reported.map(r => r.body)).toEqual([{ preimage: invoice.preimage }])
-    expect(wallet.payInvoice).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull()
+
+    order()
+    await click('Check payment')
+    await waitFor(() => expect(screen.queryByText(PAID)).toBeNull())
+    expect(wallet.payInvoice).toHaveBeenCalledOnce()
   })
 
   it('ends its check without a proof to report', async () => {
@@ -965,7 +1027,7 @@ describe('an order paid from another tab', () => {
     // The check itself reads it once, for what the provider knows.
     const before = orders.length + 1
     await click('Check payment')
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await screen.findByText(PAID)
     expect(toast.error).not.toHaveBeenCalled()
     expect(reported).toEqual([])
     // The order is read again.
