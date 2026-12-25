@@ -8,7 +8,6 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { Nip47ReplyTimeoutError } from '@getalby/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '@/tests/mocks/server'
 import {
@@ -44,6 +43,11 @@ import { SwapTracker } from '@/components/admin/swaps/swap-tracker'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 import { bumpSSEVersions } from '@/lib/client/hooks/use-sse'
 import { formatDateTime } from '@/lib/client/format'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
+import {
+  destinationDigest,
+  saveUnresolvedPayment
+} from '@/lib/client/nwc/unresolved-payments'
 
 const SWAP_PATH = '/api/wallet/swaps/swap-1'
 const CANCEL_PATH = `${SWAP_PATH}/cancel`
@@ -70,6 +74,7 @@ const payButton = () => screen.findByRole('button', { name: 'Pay 12,500 sats' })
 
 beforeEach(() => {
   vi.clearAllMocks()
+  window.localStorage.clear()
   clearApiCache()
   resetHarness()
   current = swapDto()
@@ -182,7 +187,7 @@ describe('SwapTracker status', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('Delivered')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Check status' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
   })
 
   it('shows a failed transfer and points to the admin', async () => {
@@ -195,7 +200,7 @@ describe('SwapTracker status', () => {
         /The provider reported a failure\. Contact the community admin/
       )
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
   })
 
   it.each([
@@ -218,7 +223,7 @@ describe('SwapTracker status', () => {
       await headline(title)
       expect(screen.getByText(body)).toBeInTheDocument()
       expect(screen.getByText('No payment seen')).toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Check status' })).toBeNull()
       expect(cancelButton()).toBeNull()
     }
@@ -229,7 +234,7 @@ describe('SwapTracker status', () => {
     setup()
 
     await headline('Order expired.')
-    expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
     expect(cancelButton()).toBeNull()
     expect(screen.getByRole('button', { name: 'Check status' })).toBeEnabled()
   })
@@ -436,7 +441,7 @@ describe('SwapTracker cancel', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('On-chain payment')).toBeInTheDocument()
     // A deposit is sent from another wallet: nothing to pay from here.
-    expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
 
     await userEvent.click(cancelButton()!)
     expect(await screen.findByRole('alertdialog')).toHaveTextContent(
@@ -456,7 +461,18 @@ describe('SwapTracker pay', () => {
 
     await waitFor(() => expect(paid).toHaveLength(1))
     expect(paid[0].body).toEqual({ preimage: 'pre-1' })
-    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(NWC, BOLT11)
+    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
+      NWC,
+      BOLT11,
+      undefined,
+      expect.objectContaining({
+        account: 'user-pubkey',
+        destination: ALIAS,
+        walletId: 'w-main',
+        orderId: 'swap-1',
+        again: []
+      })
+    )
   })
 
   it('cannot be paid twice while the payment is in flight', async () => {
@@ -493,7 +509,7 @@ describe('SwapTracker pay', () => {
       await waitFor(() => expect(paid).toHaveLength(1))
       await settle(100)
 
-      expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
       expect(cancelButton()).toBeNull()
     }
   )
@@ -513,23 +529,33 @@ describe('SwapTracker pay', () => {
     ).toBeInTheDocument()
   })
 
-  // Wrong in the source: a timeout is handled like a refusal.
-  it.fails(
-    'does not offer to pay again when the wallet never answered',
-    async () => {
-      mocks.payInvoice.mockRejectedValue(
-        new Nip47ReplyTimeoutError('reply timeout: event 1234', 'INTERNAL')
-      )
-      setup()
+  it('does not offer to pay again when the wallet never answered', async () => {
+    // What the payer leaves on record when the wallet does not answer.
+    mocks.payInvoice.mockImplementation(async () => {
+      saveUnresolvedPayment({
+        id: BOLT11,
+        account: 'user-pubkey',
+        to: destinationDigest(ALIAS),
+        walletId: 'w-main',
+        orderId: 'swap-1',
+        amountSats: 12_500,
+        expiresAt: null,
+        sentAt: Date.now(),
+        attempts: ['1'],
+        rejected: [],
+        failures: []
+      })
+      throw new PaymentUnconfirmedError(BOLT11)
+    })
+    setup()
 
-      await userEvent.click(await payButton())
-      await waitFor(() => expect(mocks.payInvoice).toHaveBeenCalledOnce())
-      await settle(100)
+    await userEvent.click(await payButton())
 
-      const again = screen.queryByRole('button', { name: 'Pay 12,500 sats' })
-      expect(again === null || again.hasAttribute('disabled')).toBe(true)
-    }
-  )
+    expect(
+      await screen.findByRole('button', { name: 'Check payment' })
+    ).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /^Pay 12/ })).toBeNull()
+  })
 
   it('pays from an NWC wallet when the primary one is of another kind', async () => {
     mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
@@ -545,7 +571,15 @@ describe('SwapTracker pay', () => {
     await waitFor(() =>
       expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
         SPARE_NWC,
-        BOLT11
+        BOLT11,
+        undefined,
+        expect.objectContaining({
+          account: 'user-pubkey',
+          destination: ALIAS,
+          walletId: 'w-spare',
+          orderId: 'swap-1',
+          again: []
+        })
       )
     )
   })

@@ -250,6 +250,7 @@ describe('GET /api/users/me', () => {
     expect(body.lightningAddress).toBeNull()
     expect(body.nwcString).toBe(lncurlUri)
     expect(body.nwcUpdatedAt).toBe('2026-10-18T00:00:00.000Z')
+    expect(body.walletId).toBe('courtesy-wallet')
     // effectiveNwcString stays address-based.
     expect(body.effectiveNwcString).toBeNull()
   })
@@ -462,6 +463,7 @@ describe('GET /api/users/me', () => {
 
     expect(body.primaryAddressMode).toBe('CUSTOM_NWC')
     expect(body.effectiveNwcString).toBe(addressConnUri)
+    expect(body.walletId).toBe('wallet-custom')
     // The primary wallet comes from the row already loaded, not a re-read.
     expect(body.nwcString).toBe(addressConnUri)
     expect(prismaMock.lightningAddress.findFirst).not.toHaveBeenCalled()

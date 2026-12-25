@@ -48,6 +48,9 @@ export const cashOut = {
     'We could not check whether this order was paid. If you did pay it, contact the community admin with the order id below.',
   depositBody:
     'This order is closed, but we saw a deposit for it. Contact the community admin with the order id below.',
+  orderExpired:
+    'This order has expired. Get a new one to pay at the current rate.',
+  newOrder: 'New order',
   reviewTitle: 'Transfer needs review',
   orderId: 'Order id',
   onchain: {

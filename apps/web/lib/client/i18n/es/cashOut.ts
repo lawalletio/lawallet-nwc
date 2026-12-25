@@ -51,6 +51,9 @@ export const cashOut: typeof En = {
     'No pudimos comprobar si esta orden se pagó. Si la pagaste, contactá al admin de la comunidad con el id de orden de abajo.',
   depositBody:
     'Esta orden está cerrada, pero vimos un depósito. Contactá al admin de la comunidad con el id de orden de abajo.',
+  orderExpired:
+    'La orden venció. Pedí una nueva para pagar a la cotización actual.',
+  newOrder: 'Nueva orden',
   reviewTitle: 'Transferencia en revisión',
   orderId: 'Id de orden',
   onchain: {
