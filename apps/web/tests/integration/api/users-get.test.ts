@@ -28,10 +28,6 @@ vi.mock('@/lib/auth/account', () => ({
   resolveAccountByPubkey: vi.fn()
 }))
 
-vi.mock('@/lib/wallet/primary-wallet', () => ({
-  getPrimaryRemoteWalletForUser: vi.fn(async () => null)
-}))
-
 import { GET } from '@/app/api/users/[userId]/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
@@ -47,10 +43,41 @@ const USER_ROW = {
   lightningAddresses: []
 }
 
-function callGet() {
-  return GET(createNextRequest('/api/users/user-1'), {
-    params: createParamsPromise({ userId: 'user-1' })
-  } as any)
+function callGet(userId = 'user-1') {
+  return GET(
+    createNextRequest(`/api/users/${userId}`),
+    createParamsPromise({ userId }) as any
+  )
+}
+
+const DAY = new Date('2026-01-02T00:00:00Z')
+const SECRET = 'nostr+walletconnect://wallet?secret=do-not-show'
+
+function addressRow(overrides: Record<string, unknown> = {}) {
+  return {
+    username: 'alice',
+    userId: 'user-1',
+    mode: 'CUSTOM_NWC',
+    redirect: null,
+    remoteWalletId: 'w-1',
+    remoteWallet: {
+      id: 'w-1',
+      name: 'Main wallet',
+      status: 'ACTIVE',
+      config: { mode: 'SEND_RECEIVE', connectionString: SECRET }
+    },
+    isPrimary: true,
+    silentPaymentAddress: null,
+    bolt12Offer: null,
+    usdtPolygonAddress: null,
+    createdAt: DAY,
+    updatedAt: DAY,
+    ...overrides
+  }
+}
+
+function signedInAs(role: Role, pubkey = OWNER_PUBKEY) {
+  vi.mocked(authenticate).mockResolvedValue({ pubkey, role, method: 'jwt' })
 }
 
 beforeEach(() => {
@@ -109,5 +136,140 @@ describe('GET /api/users/[userId]', () => {
     const res = await callGet()
 
     expect(res.status).toBe(200)
+  })
+
+  it('describes each address by its own wallet, and never shows the connection of that wallet', async () => {
+    signedInAs(Role.USER)
+    const disabled = {
+      ...addressRow().remoteWallet,
+      id: 'w-2',
+      name: 'Old wallet',
+      status: 'DISABLED'
+    }
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue({
+      ...USER_ROW,
+      lightningAddresses: [
+        addressRow(),
+        addressRow({
+          username: 'shop',
+          isPrimary: false,
+          remoteWalletId: 'w-2',
+          remoteWallet: disabled
+        }),
+        addressRow({
+          username: 'tips',
+          isPrimary: false,
+          mode: 'ALIAS',
+          redirect: 'bob@other.example',
+          remoteWalletId: null,
+          remoteWallet: null
+        })
+      ]
+    } as any)
+
+    const res = await callGet()
+    const text = await res.text()
+
+    expect(JSON.parse(text).addresses).toEqual([
+      {
+        username: 'alice',
+        mode: 'CUSTOM_NWC',
+        redirect: null,
+        remoteWalletId: 'w-1',
+        remoteWalletName: 'Main wallet',
+        isPrimary: true,
+        nwcMode: 'SEND_RECEIVE',
+        silentPaymentAddress: null,
+        bolt12Offer: null,
+        usdtPolygonAddress: null,
+        createdAt: DAY.toISOString(),
+        updatedAt: DAY.toISOString()
+      },
+      expect.objectContaining({
+        username: 'shop',
+        remoteWalletName: 'Old wallet',
+        nwcMode: 'NONE'
+      }),
+      expect.objectContaining({
+        username: 'tips',
+        mode: 'ALIAS',
+        redirect: 'bob@other.example',
+        remoteWalletName: null,
+        nwcMode: 'NONE'
+      })
+    ])
+    expect(text).not.toContain(SECRET)
+  })
+
+  it('reports what the user was paid, and zero when nothing was', async () => {
+    signedInAs(Role.USER)
+    expect((await (await callGet()).json()).transactions).toEqual({
+      total: 0,
+      paid: 0,
+      paidSats: 0
+    })
+
+    vi.mocked(prismaMock.invoice.count).mockResolvedValue(5)
+    vi.mocked(prismaMock.invoice.aggregate).mockResolvedValue({
+      _sum: { amountSats: 2100 },
+      _count: 3
+    } as any)
+
+    expect((await (await callGet()).json()).transactions).toEqual({
+      total: 5,
+      paid: 3,
+      paidSats: 2100
+    })
+  })
+
+  it.each([
+    ['a stored list', '["wss://a.example",7,"wss://b.example"]', 2],
+    ['text that is not JSON', 'wss://a.example', 0],
+    ['something other than a list', '{"a":1}', 0]
+  ])('answers with the relays of %s', async (_, relays, count) => {
+    signedInAs(Role.USER)
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue({
+      ...USER_ROW,
+      relays
+    } as any)
+
+    const { relays: listed } = await (await callGet()).json()
+
+    expect(listed).toEqual(
+      ['wss://a.example', 'wss://b.example'].slice(0, count)
+    )
+  })
+
+  it('finds the account behind a public key, whatever its case', async () => {
+    signedInAs(Role.USER)
+
+    const res = await callGet('A'.repeat(64))
+
+    expect((await res.json()).id).toBe('user-1')
+    expect(resolveAccountByPubkey).toHaveBeenCalledWith(OWNER_PUBKEY)
+    expect(
+      vi.mocked(prismaMock.user.findUnique).mock.calls[0][0].where
+    ).toEqual({ id: 'user-1' })
+  })
+
+  it('answers 404 for a public key without an account and for an unknown id', async () => {
+    signedInAs(Role.ADMIN)
+    vi.mocked(resolveAccountByPubkey).mockResolvedValue(null)
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(null)
+
+    expect((await callGet('b'.repeat(64))).status).toBe(404)
+    expect((await callGet('nobody')).status).toBe(404)
+  })
+
+  it('shows another user only to a role that may read users', async () => {
+    vi.mocked(resolveAccountByPubkey).mockResolvedValue({
+      id: 'user-2'
+    } as any)
+
+    signedInAs(Role.USER, 'b'.repeat(64))
+    expect((await callGet()).status).toBe(403)
+
+    signedInAs(Role.OPERATOR, 'b'.repeat(64))
+    expect((await callGet()).status).toBe(200)
   })
 })

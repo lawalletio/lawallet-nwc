@@ -175,7 +175,7 @@ export default function VouchersPage() {
           </div>
         </div>
 
-        {error ? (
+        {error && !vouchers ? (
           <EndpointError
             error={error}
             label="Couldn’t load your vouchers"

@@ -34,6 +34,11 @@ vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn(async () => ({ endpoint: 'https://app.test.com' }))
 }))
 
+// Device tokens are checked against the revocation table.
+vi.mock('@/lib/auth/device-token', () => ({
+  isDeviceTokenRevoked: vi.fn(async () => false)
+}))
+
 vi.mock('@/lib/auth/account', () => ({
   resolveAccountByPubkey: vi.fn(async () => ({ id: 'acct-1' }))
 }))
@@ -248,6 +253,8 @@ describe('GET /api/events — JWT trust rules', () => {
         role: 'ADMIN',
         kind: 'device',
         apiUrl: 'https://app.test.com',
+        jti: 'jti-1',
+        issuer: 'a'.repeat(64),
         scopes: ['cards:read']
       },
       header: {}

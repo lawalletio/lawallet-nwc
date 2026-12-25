@@ -4,22 +4,10 @@ export type ApiErrorPayload = {
   details?: unknown
 }
 
-export type ApiSuccessResponse<T> = {
-  success: true
-  data: T
-}
-
 export type ApiErrorResponse = {
   success: false
   error: ApiErrorPayload
 }
-
-export type ApiResponse<T> = ApiSuccessResponse<T> | ApiErrorResponse
-
-export const buildSuccessResponse = <T>(data: T): ApiSuccessResponse<T> => ({
-  success: true,
-  data
-})
 
 export const buildErrorResponse = (
   message: string,

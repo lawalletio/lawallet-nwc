@@ -107,9 +107,7 @@ describe('CreateWithdrawLinkDialog', () => {
     const { onCreated } = await openDialog(user)
     await screen.findByText('Balance: 5,000 sats')
 
-    // Anything that is not a digit is dropped as it is typed.
-    await user.type(screen.getByLabelText('Amount'), '2,1a00')
-    expect(screen.getByLabelText('Amount')).toHaveValue('2100')
+    await user.type(screen.getByLabelText('Amount'), '2100')
     await user.type(screen.getByLabelText(/Note/), '  Happy birthday  ')
     await user.click(screen.getByRole('button', { name: 'Create link' }))
 
@@ -123,6 +121,23 @@ describe('CreateWithdrawLinkDialog', () => {
     })
     expect(toast.success).toHaveBeenCalledWith('Withdraw link created')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('starts the next link from an empty form', async () => {
+    const user = userEvent.setup()
+    respond('post', '/api/withdraw-links', CREATED)
+    const { onCreated } = await openDialog(user)
+    await user.click(screen.getByRole('radio', { name: '7 days' }))
+    await user.type(screen.getByLabelText('Amount'), '2100')
+    await user.type(screen.getByLabelText(/Note/), 'Happy birthday')
+    await user.click(screen.getByRole('button', { name: 'Create link' }))
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+
+    await user.click(await screen.findByRole('button', { name: 'New link' }))
+
+    expect(await screen.findByLabelText('Amount')).toHaveValue('')
+    expect(screen.getByLabelText(/Note/)).toHaveValue('')
+    expect(screen.getByRole('radio', { name: '1 day' })).toBeChecked()
   })
 
   it('pays from the wallet picked instead of the primary one', async () => {
@@ -142,9 +157,19 @@ describe('CreateWithdrawLinkDialog', () => {
     expect(posts[0].body).toMatchObject({ remoteWalletId: 'w-second' })
   })
 
-  // The dot is dropped and its digits joined, so the link carries more sats
-  // than the person wrote.
-  it.fails.each([
+  it('keeps an unclear amount as it was typed and creates no link with it', async () => {
+    const user = userEvent.setup()
+    await openDialog(user)
+    await screen.findByText('Balance: 5,000 sats')
+
+    await user.type(screen.getByLabelText('Amount'), '2,1a00')
+
+    expect(screen.getByLabelText('Amount')).toHaveValue('2,1a00')
+    expect(screen.getByLabelText('Amount')).toBeInvalid()
+    expect(screen.getByRole('button', { name: 'Create link' })).toBeDisabled()
+  })
+
+  it.each([
     ['1000.00', '100000'],
     ['1.5', '15']
   ])('does not turn %s into %s sats', async (typed, joined) => {
@@ -244,8 +269,7 @@ describe('CreateWithdrawLinkDialog', () => {
     expect(screen.getByRole('button', { name: 'Create link' })).toBeEnabled()
   })
 
-  // The server says so with `reachable: false`; the form shows only the figure.
-  it.fails('does not show an unreachable wallet as empty', async () => {
+  it('does not show an unreachable wallet as empty', async () => {
     const user = userEvent.setup()
     const reads = respond('get', '/api/remote-wallets/w-main/balance', {
       balanceSats: 0,
@@ -256,6 +280,11 @@ describe('CreateWithdrawLinkDialog', () => {
     await settle()
 
     expect(screen.queryByText('Balance: 0 sats')).toBeNull()
+    expect(
+      screen.getByText('Balance unavailable: the wallet did not answer.')
+    ).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Amount'), '100')
+    expect(screen.queryByText(/More than this wallet holds/)).toBeNull()
   })
 
   it.each([

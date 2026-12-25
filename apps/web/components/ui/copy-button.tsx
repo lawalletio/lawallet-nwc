@@ -5,6 +5,7 @@ import { Check, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { cn } from '@/lib/utils'
 
 /** Copy-to-clipboard button with a transient confirmation. */
@@ -23,11 +24,12 @@ export function CopyButton({
   size?: 'icon' | 'sm'
 }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
 
   async function copy() {
     if (await copyText(value)) {
       setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
+      resetLater(() => setCopied(false), 1600)
       toast.success(`${label} copied`)
     } else {
       toast.error(`Could not copy ${label.toLowerCase()}`)

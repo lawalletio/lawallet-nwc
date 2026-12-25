@@ -1,6 +1,5 @@
 'use client'
 
-import * as React from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useBrandLogotypes } from '@/lib/client/hooks/use-brand'
 import { cn } from '@/lib/utils'

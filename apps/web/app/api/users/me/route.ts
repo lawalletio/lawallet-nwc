@@ -164,6 +164,8 @@ export const GET = withErrorHandling(async (request: Request) => {
     lightningAddress,
     nwcString,
     nwcUpdatedAt,
+    // The wallet both strings belong to.
+    walletId: primaryWallet?.id ?? null,
     effectiveNwcString,
     primaryAddressMode: primaryAddress?.mode ?? null,
     // Raw fields the dashboard needs to render the non-NWC (IDLE/ALIAS)

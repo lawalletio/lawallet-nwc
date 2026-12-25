@@ -13,10 +13,12 @@ import {
   Pencil,
   Radio,
   ShieldCheck,
-  Star
+  Star,
+  UserX
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { StatCard } from '@/components/admin/stat-card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -43,6 +45,7 @@ import {
   TableRow
 } from '@/components/ui/table'
 import { Spinner } from '@/components/ui/spinner'
+import { isNotFound } from '@/lib/client/api-client'
 import { useUser, useUserMutations } from '@/lib/client/hooks/use-users'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
@@ -99,11 +102,13 @@ export default function UserDetailPage({
 }) {
   const router = useRouter()
   const { userId } = use(params)
-  const { data: user, loading, refetch } = useUser(userId)
+  const { data: user, error, refetch } = useUser(userId)
   const { data: settings } = useSettings()
-  const { profile, updateProfile } = useNostrProfile(user?.pubkey ?? null, {
-    force: true
-  })
+  const {
+    profile,
+    retryLookup: retryProfileLookup,
+    updateProfile
+  } = useNostrProfile(user?.pubkey ?? null, { force: true })
   const { pubkey: callerPubkey, role: callerRole, isAuthorized } = useAuth()
   const { updateUserRole, loading: roleUpdating } = useUserMutations()
   const { setAsPrimary, settingPrimary } = useAddressMutations()
@@ -203,9 +208,22 @@ export default function UserDetailPage({
       />
 
       <div className="flex flex-col gap-6 px-4 pb-6 pt-4 sm:px-6 sm:pt-6">
-        {loading || !user ? (
+        {!user && !error ? (
           <div className="flex h-48 items-center justify-center">
             <Spinner size={24} />
+          </div>
+        ) : !user && !isNotFound(error) ? (
+          <EndpointError
+            error={error}
+            label="Could not load the user"
+            onRetry={() => void refetch()}
+          />
+        ) : !user ? (
+          <div className="flex animate-fade flex-col items-center gap-3 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
+            <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+              <UserX className="size-5" aria-hidden />
+            </span>
+            <p className="text-sm text-muted-foreground">User not found</p>
           </div>
         ) : (
           <>
@@ -611,6 +629,7 @@ export default function UserDetailPage({
           open={editingProfile}
           onOpenChange={setEditingProfile}
           profile={profile}
+          retryLookup={retryProfileLookup}
           pubkey={user.pubkey}
           onPublished={next => updateProfile(next)}
         />

@@ -1,9 +1,10 @@
 import { Suspense } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import { server } from '@/tests/mocks/server'
-import { respond } from '@/tests/helpers/client-hooks'
+import { respondError, respond } from '@/tests/helpers/client-hooks'
 import { resetPage } from '@/tests/helpers/admin-page'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 
@@ -71,6 +72,20 @@ describe('/admin/plugins/[plugin]', () => {
     respond('get', PLUGINS, { plugins: [row('badges', true)] })
     await renderPage('badges')
 
+    expect(
+      await screen.findByRole('heading', { name: 'Badges plugin page' })
+    ).toBeInTheDocument()
+  })
+
+  it('shows an error with a retry when the plugins fail to load, not "not enabled"', async () => {
+    respondError('get', PLUGINS, 500, 'database unavailable')
+    await renderPage('badges')
+
+    expect(await screen.findByText('database unavailable')).toBeInTheDocument()
+    expect(screen.queryByText(/is not enabled/)).toBeNull()
+
+    respond('get', PLUGINS, { plugins: [row('badges', true)] })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(
       await screen.findByRole('heading', { name: 'Badges plugin page' })
     ).toBeInTheDocument()
