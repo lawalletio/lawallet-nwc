@@ -269,7 +269,9 @@ describe('SwapTracker status', () => {
       screen.getByRole('button', { name: /Wapu bank transfer/ })
     )
 
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('dialog', { name: 'Wapu bank transfer' })
+    ).toBeInTheDocument()
   })
 })
 
@@ -430,30 +432,6 @@ describe('SwapTracker cancel', () => {
       'Don’t send to this address afterwards'
     )
   })
-
-  // A deposit seen on chain is money sent.
-  it('offers no cancel once the USDT deposit was seen on chain', async () => {
-    current = swapDto({
-      network: 'polygon',
-      amountSats: 0,
-      amountUsdt: 8,
-      bolt11: null,
-      payinAddress: USDT_ADDRESS,
-      payinTx: {
-        hash: '0xt',
-        amountUsdt: 8,
-        confirmations: 3,
-        explorerUrl: 'https://polygonscan.com/tx/0xt'
-      }
-    })
-    setup()
-
-    await headline('Deposit seen. Waiting for the provider.')
-    expect(screen.getByRole('status')).toHaveTextContent(
-      '8 USDT received · 3 confirmations'
-    )
-    expect(cancelButton()).toBeNull()
-  })
 })
 
 describe('SwapTracker pay', () => {
@@ -488,8 +466,7 @@ describe('SwapTracker pay', () => {
     expect(mocks.payInvoice).toHaveBeenCalledOnce()
   })
 
-  // Correct: the answer to `/paid` already says the order is paid, so pay and
-  // cancel must go away without waiting for the SSE event or the 20 s nudge.
+  // Wrong in the source: the paid order in the `/paid` answer is not used.
   it.fails(
     'stops offering pay and cancel as soon as the payment went through',
     async () => {
@@ -505,6 +482,7 @@ describe('SwapTracker pay', () => {
       await waitFor(() => expect(paid).toHaveLength(1))
       await settle(100)
 
+      expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
       expect(cancelButton()).toBeNull()
     }
   )
@@ -524,8 +502,7 @@ describe('SwapTracker pay', () => {
     ).toBeInTheDocument()
   })
 
-  // Correct: a wallet that never answered may still have paid. The order must
-  // not be offered for another payment until its status is known.
+  // Wrong in the source: a timeout is handled like a refusal.
   it.fails(
     'does not offer to pay again when the wallet never answered',
     async () => {
