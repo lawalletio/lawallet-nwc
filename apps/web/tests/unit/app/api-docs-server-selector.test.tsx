@@ -124,7 +124,9 @@ describe('ServerSelector', () => {
       await user.type(form.url, value)
       await user.click(form.save)
 
-      expect(screen.getByText('Enter a valid http(s) URL.')).toBeInTheDocument()
+      expect(
+        screen.getByText(/^Enter a valid http\(s\) URL/)
+      ).toBeInTheDocument()
       expect(form.url).toHaveAttribute('aria-invalid', 'true')
       expect(onChange).not.toHaveBeenCalled()
       expect(localStorage.getItem(CUSTOM_KEY)).toBeNull()
@@ -140,14 +142,13 @@ describe('ServerSelector', () => {
     await user.type(form.label, 'Only a label')
     await user.click(form.save)
 
-    expect(screen.getByText('Enter a valid http(s) URL.')).toBeInTheDocument()
+    expect(screen.getByText(/^Enter a valid http\(s\) URL/)).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
     expect(localStorage.getItem(CUSTOM_KEY)).toBeNull()
   })
 
-  // Correct: a URL with a username or password is refused like a bad scheme,
-  // so a credential is never stored, displayed or sent to the docs host.
-  it.fails('refuses a custom server URL that carries credentials', async () => {
+  // A credential is never stored, displayed or sent to the docs host.
+  it('refuses a custom server URL that carries credentials', async () => {
     const user = userEvent.setup()
     const onChange = renderSelector()
     const form = await openAddForm(user)
@@ -228,7 +229,7 @@ describe('ServerSelector', () => {
     expect(screen.getByPlaceholderText('https://api.example.com')).toHaveValue(
       ''
     )
-    expect(screen.queryByText('Enter a valid http(s) URL.')).toBeNull()
+    expect(screen.queryByText(/^Enter a valid http\(s\) URL/)).toBeNull()
     expect(onChange).not.toHaveBeenCalled()
     expect(localStorage.getItem(CUSTOM_KEY)).toBeNull()
   })
@@ -293,17 +294,13 @@ describe('ServerSelector', () => {
     ).toEqual([`Public beta${LOCAL}`, `Community${CUSTOM}`])
   })
 
-  // Correct: an entry read back from storage passes the same http(s) check
-  // as one typed in, or it is dropped.
-  it.fails(
-    'does not offer a stored custom server whose URL is not http(s)',
-    async () => {
+  it.each(['javascript:alert(1)', 'https://admin:hunter2@tampered.test'])(
+    'does not offer the stored custom server %s',
+    async url => {
       const user = userEvent.setup()
       localStorage.setItem(
         CUSTOM_KEY,
-        JSON.stringify([
-          { id: 'custom-1', label: 'Tampered', url: 'javascript:alert(1)' }
-        ])
+        JSON.stringify([{ id: 'custom-1', label: 'Tampered', url }])
       )
       renderSelector()
 

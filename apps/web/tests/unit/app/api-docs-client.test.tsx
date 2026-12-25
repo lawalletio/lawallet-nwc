@@ -21,11 +21,15 @@ import { settle } from '@/tests/helpers/client-hooks'
 // decorates. That markup is copied from what @scalar/api-reference 1.80
 // renders; `api-docs-scalar-renderer.test.tsx` checks it against the real one.
 const scalar = vi.hoisted(() => ({
-  configs: [] as Array<{ url: string; token: string | undefined }>
+  configs: [] as Array<{ url: string; token: string | undefined }>,
+  /** Where the reference may send requests. */
+  targets: [] as Array<{ servers: string[]; proxyUrl: string }>
 }))
 
 interface ScalarConfiguration {
   url: string
+  servers: Array<{ url: string }>
+  proxyUrl: string
   authentication?: {
     securitySchemes: { BearerJWT: { token: string } }
   }
@@ -38,6 +42,10 @@ vi.mock('@scalar/api-reference-react', () => ({
   }: {
     configuration: ScalarConfiguration
   }) => {
+    scalar.targets.push({
+      servers: configuration.servers.map(s => s.url),
+      proxyUrl: configuration.proxyUrl
+    })
     scalar.configs.push({
       url: configuration.url,
       token: configuration.authentication?.securitySchemes.BearerJWT.token
@@ -229,6 +237,7 @@ beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   scalar.configs.length = 0
+  scalar.targets.length = 0
   // The page swaps `window.fetch` while an extension is connected. A browser
   // allows that; Vitest's happy-dom global is read-only until it is stubbed.
   vi.stubGlobal('fetch', globalThis.fetch)
@@ -268,12 +277,10 @@ describe('ApiDocsClient: which server the docs talk to', () => {
     expect(seen.filter(r => new URL(r.url).origin === OTHER)).toEqual([])
   })
 
-  // Correct: a remembered selection passes the same http(s) check as a typed
-  // one, or the page falls back to the docs host.
-  it.fails(
-    'ignores a remembered server that is not an http(s) URL',
-    async () => {
-      localStorage.setItem(SELECTION_KEY, 'javascript:alert(1)')
+  it.each(['javascript:alert(1)', 'https://admin:hunter2@tampered.test'])(
+    'ignores the remembered server %s',
+    async stored => {
+      localStorage.setItem(SELECTION_KEY, stored)
       playServers()
 
       await openDocs()
@@ -282,6 +289,38 @@ describe('ApiDocsClient: which server the docs talk to', () => {
       expect(screen.getByRole('button', { name: ORIGIN })).toBeInTheDocument()
     }
   )
+
+  it('lets the reference call the selected server only, and directly', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(SELECTION_KEY, OTHER)
+    playServers()
+    await openDocs()
+    expect(scalar.targets.at(-1)).toEqual({ servers: [OTHER], proxyUrl: '' })
+
+    await user.click(screen.getByRole('button', { name: OTHER }))
+    await user.click(screen.getByRole('option', { name: /Public beta/ }))
+
+    await waitFor(() =>
+      expect(scalar.targets.at(-1)).toEqual({ servers: [ORIGIN], proxyUrl: '' })
+    )
+  })
+
+  it('starts on the server the operator pinned, until the user picks another', async () => {
+    playServers()
+
+    const { unmount } = render(<ApiDocsClient defaultServer={OTHER} />)
+    expect(
+      await screen.findByRole('button', { name: OTHER })
+    ).toBeInTheDocument()
+    await waitFor(() => expect(scalar.targets.at(-1)?.servers).toEqual([OTHER]))
+    unmount()
+
+    localStorage.setItem(SELECTION_KEY, 'https://picked.test')
+    render(<ApiDocsClient defaultServer={OTHER} />)
+    expect(
+      await screen.findByRole('button', { name: 'https://picked.test' })
+    ).toBeInTheDocument()
+  })
 
   it('switches the document to the server the user picks', async () => {
     const user = userEvent.setup()
@@ -472,34 +511,28 @@ describe('ApiDocsClient: what it adds to each operation', () => {
     ).toBeDisabled()
   })
 
-  // Correct: with another server selected, the signer signs for and calls
-  // that server (or is not offered), never the docs host behind the user's
-  // back.
-  it.fails(
-    'sends a request signed in the dialog to the selected server and nowhere else',
-    async () => {
-      const user = userEvent.setup()
-      installExtension()
-      localStorage.setItem(SELECTION_KEY, OTHER)
-      const seen = playServers()
-      await openDocs()
+  it('sends a request signed in the dialog to the selected server and nowhere else', async () => {
+    const user = userEvent.setup()
+    installExtension()
+    localStorage.setItem(SELECTION_KEY, OTHER)
+    const seen = playServers()
+    await openDocs()
 
-      await user.click(
-        within(panel('Create card')).getByRole('button', {
-          name: 'Sign with NIP-07'
-        })
-      )
-      await screen.findByText(/Connected as/)
-      await user.click(screen.getByRole('button', { name: 'Sign' }))
-      await screen.findByDisplayValue(/^Nostr /)
-      await user.click(screen.getByRole('button', { name: 'Send request' }))
-      await screen.findByText('200 OK')
+    await user.click(
+      within(panel('Create card')).getByRole('button', {
+        name: 'Sign with NIP-07'
+      })
+    )
+    await screen.findByText(/Connected as/)
+    await user.click(screen.getByRole('button', { name: 'Sign' }))
+    await screen.findByDisplayValue(/^Nostr /)
+    await user.click(screen.getByRole('button', { name: 'Send request' }))
+    await screen.findByText('200 OK')
 
-      const sent = seen.filter(r => r.method === 'POST')
-      expect(sent.map(r => r.url)).toEqual([`${OTHER}/api/cards`])
-      expect(readNip98(sent[0].authorization).url).toBe(`${OTHER}/api/cards`)
-    }
-  )
+    const sent = seen.filter(r => r.method === 'POST')
+    expect(sent.map(r => r.url)).toEqual([`${OTHER}/api/cards`])
+    expect(readNip98(sent[0].authorization).url).toBe(`${OTHER}/api/cards`)
+  })
 })
 
 describe('ApiDocsClient: a connected extension', () => {
@@ -638,28 +671,71 @@ describe('ApiDocsClient: a connected extension', () => {
     expect(extension.signEvent).not.toHaveBeenCalled()
   })
 
-  // Correct: the token minted for one server is cleared in the same update
-  // that changes the server, so the reference is never mounted with another
-  // server's document and this token.
-  it.fails(
-    'never hands the reference a session minted for one server together with another server’s document',
-    async () => {
-      const user = userEvent.setup()
-      installExtension()
-      localStorage.setItem(SELECTION_KEY, OTHER)
-      playServers()
-      await openDocs()
-      await connect(user)
+  it('never hands the reference a session minted for one server together with another server’s document', async () => {
+    const user = userEvent.setup()
+    installExtension()
+    localStorage.setItem(SELECTION_KEY, OTHER)
+    playServers()
+    await openDocs()
+    await connect(user)
 
-      await user.click(screen.getByRole('button', { name: OTHER }))
-      await user.click(screen.getByRole('option', { name: /Public beta/ }))
-      await screen.findByRole('button', { name: CONNECT })
+    await user.click(screen.getByRole('button', { name: OTHER }))
+    await user.click(screen.getByRole('option', { name: /Public beta/ }))
+    await screen.findByRole('button', { name: CONNECT })
 
-      expect(
-        scalar.configs.filter(c => c.token === JWT && c.url !== OTHER_SPEC)
-      ).toEqual([])
-    }
-  )
+    expect(
+      scalar.configs.filter(c => c.token === JWT && c.url !== OTHER_SPEC)
+    ).toEqual([])
+  })
+
+  it('does not use a session that arrives after the user moved to another server', async () => {
+    const user = userEvent.setup()
+    const extension = installExtension()
+    localStorage.setItem(SELECTION_KEY, OTHER)
+    let answer!: () => void
+    const gate = new Promise<void>(resolve => (answer = resolve))
+    const seen = captureRequests(async request => {
+      const { pathname } = new URL(request.url)
+      if (pathname === '/api/openapi.json') return HttpResponse.json(SPEC)
+      if (pathname !== '/api/jwt') return HttpResponse.json({ ok: true })
+      await gate
+      return HttpResponse.json({ token: JWT })
+    })
+    await openDocs()
+    await user.click(screen.getByRole('button', { name: CONNECT }))
+    await waitFor(() =>
+      expect(seen.map(r => r.url)).toContain(`${OTHER}/api/jwt`)
+    )
+
+    await user.click(screen.getByRole('button', { name: OTHER }))
+    await user.click(screen.getByRole('option', { name: /Public beta/ }))
+    answer()
+    await settle(60)
+
+    expect(screen.getByRole('button', { name: CONNECT })).toBeEnabled()
+    expect(scalar.configs.filter(c => c.token === JWT)).toEqual([])
+    seen.length = 0
+    extension.signEvent.mockClear()
+    await window.fetch(`${ORIGIN}/api/cards`, { method: 'POST' })
+    expect(seen.map(r => r.authorization)).toEqual([null])
+    expect(extension.signEvent).not.toHaveBeenCalled()
+  })
+
+  it('signs nothing for a server other than the selected one', async () => {
+    const user = userEvent.setup()
+    const extension = installExtension()
+    localStorage.setItem(SELECTION_KEY, OTHER)
+    const seen = playServers()
+    await openDocs()
+    await connect(user)
+    seen.length = 0
+    extension.signEvent.mockClear()
+
+    await window.fetch(`${ORIGIN}/api/cards`, { method: 'POST' })
+
+    expect(seen.map(r => r.authorization)).toEqual([null])
+    expect(extension.signEvent).not.toHaveBeenCalled()
+  })
 
   it('drops the session and stops signing on Disconnect', async () => {
     const user = userEvent.setup()

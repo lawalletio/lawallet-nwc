@@ -7,6 +7,9 @@ export const metadata: Metadata = {
     'Interactive OpenAPI 3.1 reference with a NIP-98 signer powered by browser extensions (NIP-07).'
 }
 
+// `OPENAPI_SERVER_URL` is read when the page is served, not when it is built.
+export const dynamic = 'force-dynamic'
+
 export default function ApiDocsPage() {
   return (
     <>
@@ -22,7 +25,7 @@ export default function ApiDocsPage() {
           display: none !important;
         }
       `}</style>
-      <ApiDocsClient />
+      <ApiDocsClient defaultServer={process.env.OPENAPI_SERVER_URL} />
     </>
   )
 }
