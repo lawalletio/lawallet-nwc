@@ -36,6 +36,7 @@ import { hexToNsec } from '@/lib/nostr'
 import { toNpub, truncateNpub } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 const SIGNER_SECRET_KEY = 'lawallet-signer-secret'
 
@@ -58,12 +59,8 @@ export function SecurityScreen() {
   async function handleCopyPubkey() {
     if (!pubkey) return
     const npub = toNpub(pubkey)
-    try {
-      await copyText(npub)
-      toast.success(s.npubCopied)
-    } catch {
-      toast.error(s.copyFailed)
-    }
+    if (await copyText(npub)) toast.success(s.npubCopied)
+    else toast.error(s.copyFailed)
   }
 
   async function handleVerifySigner() {
@@ -296,30 +293,4 @@ function StatusRow({
       </Badge>
     </div>
   )
-}
-
-async function copyText(value: string) {
-  if (copyWithSelection(value)) return
-
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value)
-    return
-  }
-
-  throw new Error('Clipboard unavailable')
-}
-
-function copyWithSelection(value: string) {
-  const textarea = document.createElement('textarea')
-  textarea.value = value
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.left = '-9999px'
-  document.body.appendChild(textarea)
-  textarea.select()
-  try {
-    return document.execCommand('copy')
-  } finally {
-    document.body.removeChild(textarea)
-  }
 }

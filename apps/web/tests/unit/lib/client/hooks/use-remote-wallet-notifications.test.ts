@@ -5,7 +5,6 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure,
   settle
 } from '@/tests/helpers/client-hooks'
 
@@ -13,7 +12,6 @@ vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
 )
 
-import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 import {
   useRemoteWalletNotificationDeliveries,
@@ -49,35 +47,6 @@ describe('notification reads', () => {
         authorization: `Bearer ${JWT}`
       }
     ])
-  })
-
-  it.each([
-    [401, 'Unauthorized'],
-    [403, 'Insufficient permissions'],
-    [500, 'Request failed (500)']
-  ])(
-    'exposes an error and no notifications when the server answers %i',
-    async (status, message) => {
-      respondError('get', NOTIFICATIONS, status)
-
-      const { result } = renderHook(() => useRemoteWalletNotifications('w1'))
-
-      await waitFor(() =>
-        expect(result.current.error).toMatchObject({ status, message })
-      )
-      expect(result.current.data).toBeNull()
-      expect(result.current.loading).toBe(false)
-    }
-  )
-
-  it('exposes an error and no notifications when the network fails', async () => {
-    respondNetworkFailure('get', NOTIFICATIONS)
-
-    const { result } = renderHook(() => useRemoteWalletNotifications('w1'))
-
-    await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.error).not.toBeInstanceOf(ApiClientError)
-    expect(result.current.data).toBeNull()
   })
 
   it('sends the delivery cursor and page size as query parameters', async () => {

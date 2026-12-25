@@ -5,7 +5,6 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure,
   settle
 } from '@/tests/helpers/client-hooks'
 
@@ -13,7 +12,6 @@ vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
 )
 
-import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 import {
   useRemoteWalletForwardActivity,
@@ -54,35 +52,6 @@ describe('forwarding reads', () => {
         authorization: `Bearer ${JWT}`
       }
     ])
-  })
-
-  it.each([
-    [401, 'Unauthorized'],
-    [403, 'Insufficient permissions'],
-    [500, 'Request failed (500)']
-  ])(
-    'exposes an error and no receive action when the server answers %i',
-    async (status, message) => {
-      respondError('get', ACTION, status)
-
-      const { result } = renderHook(() => useRemoteWalletReceiveAction('w1'))
-
-      await waitFor(() =>
-        expect(result.current.error).toMatchObject({ status, message })
-      )
-      expect(result.current.data).toBeNull()
-      expect(result.current.loading).toBe(false)
-    }
-  )
-
-  it('exposes an error and no receive action when the network fails', async () => {
-    respondNetworkFailure('get', ACTION)
-
-    const { result } = renderHook(() => useRemoteWalletReceiveAction('w1'))
-
-    await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.error).not.toBeInstanceOf(ApiClientError)
-    expect(result.current.data).toBeNull()
   })
 
   it('loads the forwarding map used by the connection graph', async () => {

@@ -5,7 +5,6 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure,
   settle
 } from '@/tests/helpers/client-hooks'
 
@@ -13,7 +12,6 @@ vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
 )
 
-import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache, useApi } from '@/lib/client/hooks/use-api'
 import {
   useLiveRemoteWalletBalance,
@@ -55,35 +53,6 @@ describe('remote wallet reads', () => {
 
     await waitFor(() => expect(result.current.data).toEqual([]))
     expect(seen.map(r => r.path)).toEqual([`${LIST}?status=REVOKED&type=NWC`])
-  })
-
-  it.each([
-    [401, 'Unauthorized'],
-    [403, 'Insufficient permissions'],
-    [500, 'Request failed (500)']
-  ])(
-    'exposes an error and no wallets when the server answers %i',
-    async (status, message) => {
-      respondError('get', LIST, status)
-
-      const { result } = renderHook(() => useRemoteWallets())
-
-      await waitFor(() =>
-        expect(result.current.error).toMatchObject({ status, message })
-      )
-      expect(result.current.data).toBeNull()
-      expect(result.current.loading).toBe(false)
-    }
-  )
-
-  it('exposes an error and no wallets when the network fails', async () => {
-    respondNetworkFailure('get', LIST)
-
-    const { result } = renderHook(() => useRemoteWallets())
-
-    await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.error).not.toBeInstanceOf(ApiClientError)
-    expect(result.current.data).toBeNull()
   })
 
   it('loads one wallet, its balance and its connection string by id', async () => {

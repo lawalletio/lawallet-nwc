@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { NotFoundError } from '@/types/server/errors'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
@@ -22,16 +20,14 @@ export const revalidate = 0
 export const POST = withErrorHandling(async (request: Request) => {
   await rateLimit(request, RateLimitPresets.sensitive)
   await checkRequestLimits(request, 'json')
-  const { pubkey } = await authenticate(request)
-  const account = await resolveAccountByPubkey(pubkey)
-  if (!account) throw new NotFoundError('User not found')
+  const userId = await requireUserId(request)
   const body = await validateBody(request, createUsdtSwapSchema)
-  const swap = await createSwap(account.id, { ...body, provider: 'wapu' })
+  const swap = await createSwap(userId, { ...body, provider: 'wapu' })
   logActivity.fireAndForget({
     category: 'USER',
     event: ActivityEvent.USER_SWAP_CREATED,
     message: `USDT (${body.network}) cash-out of ARS ${body.amountArs} via wapu`,
-    userId: account.id,
+    userId,
     metadata: {
       swapId: swap.id,
       provider: swap.provider,

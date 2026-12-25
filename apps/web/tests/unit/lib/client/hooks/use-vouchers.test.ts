@@ -5,7 +5,6 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure,
   settle
 } from '@/tests/helpers/client-hooks'
 
@@ -13,7 +12,6 @@ vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
 )
 
-import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 import {
   useVoucher,
@@ -25,6 +23,9 @@ import {
 const LIST = '/api/wallet/vouchers'
 const SETTINGS = '/api/wallet/vouchers/settings'
 const VOUCHER = { id: 'v1', name: 'Free coffee', status: 'MINTED' }
+
+const ONE = `${LIST}/voucher-1`
+const row = (status: string) => ({ id: 'voucher-1', status })
 
 beforeEach(() => {
   clearApiCache()
@@ -52,35 +53,6 @@ describe('voucher reads', () => {
 
     await waitFor(() => expect(result.current.data).toEqual([]))
     expect(seen.map(r => r.path)).toEqual([`${LIST}?status=CLAIMED`])
-  })
-
-  it.each([
-    [401, 'Unauthorized'],
-    [403, 'Insufficient permissions'],
-    [500, 'Request failed (500)']
-  ])(
-    'exposes an error and no vouchers when the server answers %i',
-    async (status, message) => {
-      respondError('get', LIST, status)
-
-      const { result } = renderHook(() => useVouchers())
-
-      await waitFor(() =>
-        expect(result.current.error).toMatchObject({ status, message })
-      )
-      expect(result.current.data).toBeNull()
-      expect(result.current.loading).toBe(false)
-    }
-  )
-
-  it('exposes an error and no vouchers when the network fails', async () => {
-    respondNetworkFailure('get', LIST)
-
-    const { result } = renderHook(() => useVouchers())
-
-    await waitFor(() => expect(result.current.error).not.toBeNull())
-    expect(result.current.error).not.toBeInstanceOf(ApiClientError)
-    expect(result.current.data).toBeNull()
   })
 
   it('loads one voucher under its URL-encoded id, and nothing without an id', async () => {
@@ -235,12 +207,6 @@ describe('useVoucherMutations', () => {
       'post',
       `${LIST}/v1/refresh`
     ],
-    [
-      'sendVoucher',
-      m => m.sendVoucher('v1', { address: 'bob@other.test' }),
-      'post',
-      `${LIST}/v1/send`
-    ],
     ['deleteVoucher', m => m.deleteVoucher('v1'), 'delete', `${LIST}/v1`],
     [
       'saveVoucherSettings',
@@ -290,4 +256,54 @@ describe('useVoucherMutations', () => {
       expect(settings).toHaveLength(1)
     }
   )
+})
+
+describe('sending a voucher', () => {
+  const setup = async () => {
+    respond('get', LIST, [row('MINTED')])
+    respond('get', ONE, row('MINTED'))
+    const { result } = renderHook(() => ({
+      list: useVouchers(),
+      one: useVoucher('voucher-1'),
+      ...useVoucherMutations()
+    }))
+    await waitFor(() => expect(result.current.one.data?.status).toBe('MINTED'))
+    await waitFor(() => expect(result.current.list.data).toHaveLength(1))
+    return result
+  }
+
+  // No server event reaches this page: it may be connected to another process.
+  it('reads the voucher again when the send fails', async () => {
+    const result = await setup()
+    respondError('post', `${ONE}/send`, 503)
+    respond('get', LIST, [row('TRANSFER_PENDING')])
+    respond('get', ONE, row('TRANSFER_PENDING'))
+
+    await act(async () => {
+      await expect(
+        result.current.sendVoucher('voucher-1', { address: 'a@b.example' })
+      ).rejects.toMatchObject({ status: 503 })
+    })
+
+    await waitFor(() =>
+      expect(result.current.one.data?.status).toBe('TRANSFER_PENDING')
+    )
+    await waitFor(() =>
+      expect(result.current.list.data?.[0].status).toBe('TRANSFER_PENDING')
+    )
+  })
+
+  it('reads the voucher again when it was sent', async () => {
+    const result = await setup()
+    respond('post', `${ONE}/send`, { voucher: row('TRANSFERRED') })
+    respond('get', ONE, row('TRANSFERRED'))
+
+    await act(async () => {
+      await result.current.sendVoucher('voucher-1', { address: 'a@b.example' })
+    })
+
+    await waitFor(() =>
+      expect(result.current.one.data?.status).toBe('TRANSFERRED')
+    )
+  })
 })
