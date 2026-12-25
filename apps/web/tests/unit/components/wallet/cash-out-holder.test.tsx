@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
-import { resetHarness, respond } from '@/tests/helpers/client-hooks'
+import { auth, resetHarness, respond } from '@/tests/helpers/client-hooks'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() })
@@ -15,6 +15,7 @@ vi.mock('@/lib/client/hooks/use-settings', () => ({
   useSettings: () => ({ data: { integration_alias: 'true' } })
 }))
 
+import { NewSwapDialog } from '@/components/admin/swaps/new-swap-dialog'
 import { CashOutScreen } from '@/components/wallet/cash-out/cash-out-screen'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 
@@ -65,4 +66,29 @@ it('forgets the account holder when the destination changes', async () => {
   // A name typed by hand still works.
   await user.type(field('holder'), 'Beto')
   expect(next()).toBeEnabled()
+})
+
+it('forgets a holder typed by hand when the destination changes', async () => {
+  const user = userEvent.setup()
+  render(<CashOutScreen />)
+  await user.type(field('destination'), '0'.repeat(22))
+  await user.type(field('holder'), 'Ana')
+
+  await user.type(field('destination'), '{Backspace}1')
+
+  expect(field('holder').value).toBe('')
+})
+
+// Another tab can sign in to another account while the form is open.
+it('starts the admin wizard again for another account', async () => {
+  const user = userEvent.setup()
+  const { rerender } = render(
+    <NewSwapDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
+  )
+  await user.type(screen.getByLabelText('Alias, CBU or CVU'), '0'.repeat(22))
+
+  auth.pubkey = 'another-pubkey'
+  rerender(<NewSwapDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />)
+
+  expect(screen.getByLabelText('Alias, CBU or CVU')).toHaveValue('')
 })
