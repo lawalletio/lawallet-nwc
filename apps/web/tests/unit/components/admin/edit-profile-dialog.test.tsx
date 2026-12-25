@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NostrProfile } from '@/lib/nostr/profile'
+import type { RetryProfileLookup } from '@/lib/client/nostr-profile'
 
 const upload = vi.hoisted(() => vi.fn())
 const auth = vi.hoisted(() => ({
@@ -97,13 +98,18 @@ const ANA = {
   fetchedAt: 1
 }
 
-function dialog(profile: NostrProfile | null, unread = false) {
+const retryLookup = vi.fn()
+
+function dialog(
+  profile: NostrProfile | null,
+  retryLookup?: RetryProfileLookup
+) {
   return (
     <EditProfileDialog
       open
       onOpenChange={() => {}}
       profile={profile}
-      unread={unread}
+      retryLookup={retryLookup}
       pubkey={PUBKEY}
       onPublished={() => {}}
     />
@@ -145,8 +151,7 @@ describe('saving', () => {
     expect(form).toEqual({
       pubkey: PUBKEY,
       filledWith: ANA,
-      latest: ANA,
-      unread: false
+      latest: ANA
     })
     expect(patch).toEqual({
       about: ANA.about,
@@ -180,7 +185,7 @@ describe('saving', () => {
   })
 
   it('fills in a profile that arrives after the dialog opened', async () => {
-    const { rerender } = render(dialog(null, true))
+    const { rerender } = render(dialog(null, retryLookup))
     await userEvent.type(screen.getByLabelText('Username'), 'Ana Maria')
     rerender(dialog(ANA))
 
@@ -268,10 +273,45 @@ describe('saving', () => {
     })
   })
 
-  it('says so when the profile could not be looked up', async () => {
-    render(dialog(null, true))
+  it('hands over how to look the profile up again when that failed', async () => {
+    render(dialog(null, retryLookup))
 
-    expect((await save())[1]).toMatchObject({ filledWith: null, unread: true })
+    expect((await save())[1]).toMatchObject({ filledWith: null, retryLookup })
+  })
+
+  it('does not clear a field that is filled while the signer is unlocked', async () => {
+    let unlock = (_: object) => {}
+    auth.signer = null
+    auth.requestSigner.mockReturnValue(
+      new Promise(resolve => (unlock = resolve))
+    )
+    const { rerender } = render(dialog(null))
+    await userEvent.type(screen.getByLabelText('Username'), 'Ana Maria')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    rerender(dialog(ANA))
+
+    unlock({})
+
+    await waitFor(() => expect(publishProfile).toHaveBeenCalled())
+    const [, form, patch] = vi.mocked(publishProfile).mock.calls[0]
+    expect(patch).toMatchObject({ about: '' })
+    expect(form).toMatchObject({ filledWith: null })
+  })
+
+  it('takes one image at a time', async () => {
+    let fail = (_: Error) => {}
+    upload.mockReturnValue(new Promise((_, reject) => (fail = reject)))
+    render(dialog(ANA))
+    const images = () => [
+      screen.getByRole('button', { name: 'Change cover image' }),
+      screen.getByRole('button', { name: 'Change avatar' })
+    ]
+
+    await pickImage(1)
+
+    await waitFor(() => images().forEach(i => expect(i).toBeDisabled()))
+    fail(new Error('The server refused the file'))
+    await waitFor(() => images().forEach(i => expect(i).toBeEnabled()))
   })
 
   it.each([

@@ -21,7 +21,10 @@ import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import { useTimeout } from '@/lib/client/hooks/use-timeout'
-import type { NostrProfile } from '@/lib/client/nostr-profile'
+import type {
+  NostrProfile,
+  RetryProfileLookup
+} from '@/lib/client/nostr-profile'
 import {
   fetchIdentityClaims,
   publishProfile,
@@ -67,8 +70,8 @@ interface EditProfileDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   profile: NostrProfile | null
-  /** `profile` is missing because it could not be looked up. */
-  unread?: boolean
+  /** Present when `profile` is missing because it could not be looked up. */
+  retryLookup?: RetryProfileLookup
   pubkey: string
   onPublished: (next: NostrProfile) => void
 }
@@ -110,7 +113,7 @@ export function EditProfileDialog({
   open,
   onOpenChange,
   profile,
-  unread,
+  retryLookup,
   pubkey,
   onPublished
 }: EditProfileDialogProps) {
@@ -139,6 +142,7 @@ export function EditProfileDialog({
   // lets us tick smoothly through the preload phase even though the
   // upload hook stops reporting once the PUT resolves.
   const [phaseProgress, setPhaseProgress] = useState(0)
+  const [preloading, setPreloading] = useState(false)
 
   // Crop pipeline state. `sourceImage` is the data URL from the file
   // picker; `cropKind` tells the modal which aspect ratio + output size
@@ -163,6 +167,19 @@ export function EditProfileDialog({
       return scaled > prev && prev < 75 ? scaled : prev
     })
   }, [uploadProgress, uploadingKind])
+
+  // Ease from 75 → ~97 over the preload window. We can't drive a real
+  // download-progress value without hand-rolling a fetch+ReadableStream (and
+  // the returned blob would still need to be re-decoded), so we approximate
+  // with a linear tick that the transition smooths into something that feels
+  // like a progress bar rather than a jump.
+  useEffect(() => {
+    if (!preloading) return
+    const timer = setInterval(() => {
+      setPhaseProgress(p => (p < 97 ? Math.min(97, p + 2) : p))
+    }, 80)
+    return () => clearInterval(timer)
+  }, [preloading])
 
   // Reset the form state each time the dialog opens so a cancelled edit
   // doesn't carry over to the next open.
@@ -243,8 +260,6 @@ export function EditProfileDialog({
   }
 
   const endUploadLater = useTimeout()
-  const preloadTimerRef = useRef<ReturnType<typeof setInterval>>(undefined)
-  useEffect(() => () => clearInterval(preloadTimerRef.current), [])
 
   async function handleCropped(blob: Blob) {
     const kind = cropKind
@@ -268,14 +283,7 @@ export function EditProfileDialog({
       // from a stable anchor regardless of where the hook's last tick landed.
       setPhaseProgress(75)
 
-      // Ease from 75 → ~97 over the preload window. We can't drive a real
-      // download-progress value without hand-rolling a fetch+ReadableStream
-      // (and the returned blob would still need to be re-decoded), so we
-      // approximate with a linear tick that the transition smooths into
-      // something that feels like a progress bar rather than a jump.
-      preloadTimerRef.current = setInterval(() => {
-        setPhaseProgress(p => (p < 97 ? Math.min(97, p + 2) : p))
-      }, 80)
+      setPreloading(true)
 
       // Preload the remote image before swapping the src and revoking the
       // blob URL — otherwise the <img>/background would briefly flash empty
@@ -287,7 +295,6 @@ export function EditProfileDialog({
         // loader will take over and the user at worst sees a blank frame.
       })
 
-      clearInterval(preloadTimerRef.current)
       setPhaseProgress(100)
 
       setImage(url)
@@ -298,7 +305,7 @@ export function EditProfileDialog({
       const msg = err instanceof Error ? err.message : 'Upload failed'
       toast.error(msg)
     } finally {
-      clearInterval(preloadTimerRef.current)
+      setPreloading(false)
       // Let the 100% frame paint for a beat so users see the bar hit the
       // end before the overlay disappears — 250ms is long enough to read,
       // short enough not to feel like lag.
@@ -315,19 +322,21 @@ export function EditProfileDialog({
 
   async function handleSave() {
     setSaving(true)
+    // Read together with the fields: a profile that arrives while the signer
+    // is being unlocked fills a form that this save no longer sees.
+    const filled = filledWith.current
     try {
       const activeSigner = signer ?? (await requestSigner())
       // NIP-01 kind-0 convention: `name` is the short username, `display_name`
       // is the longer human label. The one field here stands for both, so both
       // follow it when edited, and neither is touched otherwise.
-      const filled = filledWith.current
       const trimmed = displayName.trim()
       const renamed =
         trimmed &&
         trimmed !== (filled?.displayName || filled?.name || '').trim()
       const next = await publishProfile(
         activeSigner,
-        { pubkey, filledWith: filled, latest: profile, unread },
+        { pubkey, filledWith: filled, latest: profile, retryLookup },
         {
           ...(renamed && { displayName: trimmed, name: trimmed }),
           about: about.trim(),
@@ -374,6 +383,7 @@ export function EditProfileDialog({
             <button
               type="button"
               onClick={() => openPicker('banner')}
+              disabled={uploadingKind !== null}
               aria-label="Change cover image"
               className="group relative block h-28 w-full bg-linear-to-br from-primary/40 via-primary/15 to-primary/5 -outline-offset-2 sm:h-36"
               style={
@@ -430,6 +440,7 @@ export function EditProfileDialog({
               <button
                 type="button"
                 onClick={() => openPicker('avatar')}
+                disabled={uploadingKind !== null}
                 aria-label="Change avatar"
                 className="group absolute -top-10 left-[26px] size-20 overflow-hidden rounded-full ring-4 ring-card"
               >

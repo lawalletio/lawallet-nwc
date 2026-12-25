@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import {
   NostrProfileProvider,
   useNostrProfile,
+  type RetryProfileLookup,
   useNostrProfiles
 } from '@/lib/client/nostr-profile'
 import { clearNostrProfileCache } from '@/lib/client/cache/nostr-profile-cache'
@@ -254,14 +255,24 @@ describe('useNostrProfiles', () => {
     warn.mockRestore()
   })
 
+  // Outside React: showing it must not be what renders the form again.
+  let retried: Awaited<ReturnType<RetryProfileLookup>> | undefined
+
   /** Shows what a form gets, and saves a profile published at `createdAt`. */
   function FormProbe({ createdAt = 0 }: { createdAt?: number }) {
-    const { profile, unread, updateProfile } = useNostrProfile(PK_A)
+    const { profile, retryLookup, updateProfile } = useNostrProfile(PK_A)
     return (
       <>
         <div data-testid="form">
-          {`${profile?.name ?? 'none'} ${profile?.createdAt} unread:${unread}`}
+          {`${profile?.name ?? 'none'} ${profile?.createdAt} unread:${Boolean(retryLookup)}`}
         </div>
+        <button
+          onClick={async () => {
+            retried = await retryLookup!()
+          }}
+        >
+          retry
+        </button>
         <button
           onClick={() =>
             updateProfile({ ...apiProfile(PK_A, 'published'), createdAt })
@@ -294,6 +305,25 @@ describe('useNostrProfiles', () => {
       expect(screen.getByTestId('form')).toHaveTextContent('unread:false')
     )
     expect(screen.getByTestId('form')).toHaveTextContent('none')
+  })
+
+  it('looks a profile up again after a failed lookup', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    apiPostMock.mockRejectedValue(new Error('database not ready'))
+    renderForm()
+    await waitFor(() => expect(apiPostMock).toHaveBeenCalledTimes(1))
+    const retry = () => screen.getByRole('button', { name: 'retry' }).click()
+
+    retry()
+    await waitFor(() =>
+      expect(retried).toEqual({ profile: null, unread: true })
+    )
+
+    apiPostMock.mockResolvedValue({ profiles: [apiProfile(PK_A, 'alice')] })
+    retry()
+    // The form gets it too.
+    await screen.findByText(/^alice/)
+    expect(retried).toMatchObject({ profile: { name: 'alice' }, unread: false })
   })
 
   it('forgets what it looked up when the session ends', async () => {

@@ -237,18 +237,9 @@ it('leaves no timer behind: the lightning address, copied after leaving', async 
   expect(running(3000)).toBe(0)
 })
 
-it.each([
-  ['while the new image loads', 80, false],
-  ['once the image is up', 250, true]
-])('leaves no timer behind: the profile dialog %s', async (_, ms, loads) => {
-  upload.mockResolvedValue({ url: 'https://img.test/new.jpg' })
-  class FakeImage extends window.Image {
-    set src(_: string) {
-      if (loads) queueMicrotask(() => this.onload?.(new Event('load')))
-    }
-  }
-  vi.stubGlobal('Image', FakeImage)
-  const { unmount } = render(
+/** Opens the profile dialog and picks a cover, which starts its upload. */
+async function cropAnImage() {
+  const view = render(
     <EditProfileDialog
       open
       onOpenChange={() => {}}
@@ -264,6 +255,33 @@ it.each([
     new File(['image'], 'me.png', { type: 'image/png' })
   )
   fireEvent.click(await screen.findByText('Crop'))
+  return view
+}
+
+it('starts no progress ticker when an upload ends after the dialog is gone', async () => {
+  let uploaded = (_: { url: string }) => {}
+  upload.mockReturnValue(new Promise(done => (uploaded = done)))
+  const { unmount } = await cropAnImage()
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(1))
+  unmount()
+
+  await act(async () => uploaded({ url: 'https://img.test/new.jpg' }))
+
+  expect(running(80)).toBe(0)
+})
+
+it.each([
+  ['while the new image loads', 80, false],
+  ['once the image is up', 250, true]
+])('leaves no timer behind: the profile dialog %s', async (_, ms, loads) => {
+  upload.mockResolvedValue({ url: 'https://img.test/new.jpg' })
+  class FakeImage extends window.Image {
+    set src(_: string) {
+      if (loads) queueMicrotask(() => this.onload?.(new Event('load')))
+    }
+  }
+  vi.stubGlobal('Image', FakeImage)
+  const { unmount } = await cropAnImage()
   await waitFor(() => expect(running(ms)).toBe(1))
 
   unmount()
