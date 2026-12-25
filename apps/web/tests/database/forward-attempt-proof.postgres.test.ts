@@ -73,6 +73,7 @@ vi.mock('@/lib/remote-wallet-forwarding/capture-sweep', () => ({
   sweepMissedPayments: vi.fn()
 }))
 
+import { getListenerConfig } from '@/lib/listener-config'
 import { prisma } from '@/lib/prisma'
 import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { reconcileRemoteWalletForwarding } from '@/lib/remote-wallet-forwarding/reconcile'
@@ -113,6 +114,8 @@ const unknown = {
 }
 /** Nobody knows whether the request reached the listener. */
 const lost = { ...unknown }
+/** The listener has it and waits for the wallet. */
+const waiting = { ...unknown, status: 'pending' }
 const paid = { ok: true, status: 'succeeded', feesPaidMsats: 0 }
 
 /** What the wallet answers to a lookup. */
@@ -148,6 +151,7 @@ interface Row {
   unpaidProof: string | null
   inDoubt: boolean
   paymentHash: string
+  expiresAt: Date
 }
 interface Forward {
   pass(): Promise<{ completed: number; failed: number }>
@@ -200,9 +204,14 @@ describe.skipIf(!runDatabaseTests)(
         async (_config, requestId: string) => journal.get(requestId) ?? null
       )
       bridge.listenerNwcPayment.mockReset()
+      vi.mocked(getListenerConfig).mockReset()
+      vi.mocked(getListenerConfig).mockResolvedValue(listener)
       payments = []
       whileAskingForInvoice = async () => {}
       bridge.listenerNwcPayment.mockImplementation(async (_config, request) => {
+        // It submits a request once, however often it is asked to.
+        const known = journal.get(request.requestId)
+        if (known) return known
         payments.push(request.invoice)
         const answer = answers.shift() ?? paid
         const stored =
@@ -235,6 +244,10 @@ describe.skipIf(!runDatabaseTests)(
       })
     })
 
+    const listener = {
+      enabled: true,
+      url: 'http://l'
+    } as Awaited<ReturnType<typeof getListenerConfig>>
     let payments: string[] = []
     let answers: unknown[] = []
     let whileAskingForInvoice: () => Promise<unknown> = async () => {}
@@ -762,6 +775,90 @@ describe.skipIf(!runDatabaseTests)(
         expect(payments).toHaveLength(2)
       })
 
+      describe('when a worker takes longer than its lease', () => {
+        /** Once the attempt is stored, and before it is sent. */
+        const beforeSending = (meanwhile: () => Promise<unknown>) =>
+          vi.mocked(getListenerConfig).mockImplementationOnce(async () => {
+            await meanwhile()
+            return listener
+          })
+        /** It has sent it, and never got to the listener. */
+        const whileSending = (meanwhile: () => Promise<unknown>) =>
+          bridge.listenerNwcPayment.mockImplementationOnce(async () => {
+            await meanwhile()
+            return notStarted
+          })
+
+        it('sends nothing, and the next one does', async () => {
+          beforeSending(() => forward.expireLease())
+          expect(await pass(notFound)).toBe(false)
+          expect(payments).toHaveLength(0)
+          expect(await pass(notFound)).toBe(true)
+          expect(payments).toHaveLength(1)
+        })
+
+        it('makes no attempt', async () => {
+          whileAskingForInvoice = () => forward.expireLease()
+          expect(await pass(notFound)).toBe(false)
+          expect(await forward.attempts()).toHaveLength(0)
+        })
+
+        it.each([
+          ['before sending', beforeSending, waiting],
+          ['before sending', beforeSending, lost],
+          ['while sending', whileSending, waiting],
+          ['while sending', whileSending, lost]
+        ])(
+          'does not say that an attempt was never sent, %s, when another worker sent it',
+          async (_when, stall, answer) => {
+            stall(async () => {
+              await forward.expireLease()
+              answers = [answer]
+              await pass(pending())
+              answers = [notStarted]
+            })
+            await pass(pending())
+            expect((await states())[0][2]).toBeNull()
+            expect(payments).toHaveLength(1)
+
+            await expireInvoice()
+            answers = []
+            expect(await pass(pending())).toBe(false)
+            expect(payments).toHaveLength(1)
+            // Whatever was in doubt, the wallet can still put an end to it.
+            expect(await pass(failed())).toBe(true)
+            expect(payments).toHaveLength(2)
+          }
+        )
+      })
+
+      it('lets go of an expired attempt that an earlier version left open', async () => {
+        answers = [rejected('PAYMENT_FAILED'), rejected('PAYMENT_FAILED')]
+        await pass(failed())
+        await expireInvoice()
+        await pass(failed())
+        expect(payments).toHaveLength(2)
+        await expireInvoice()
+        await forward.update(1, { status: 'UNKNOWN', unpaidProof: null })
+        expect(await pass(expired)).toBe(false)
+        await forward.update(1, { inDoubt: false })
+        expect(await pass(notFound)).toBe(true)
+        expect(payments).toHaveLength(3)
+      })
+
+      it('believes the wallet when it has a payment that we never sent', async () => {
+        answers = [notStarted]
+        await pass(pending())
+        expect((await states())[0].slice(2)).toEqual(['NOT_DISPATCHED', false])
+        await expectSameInvoice()
+        expect(await pass(pending())).toBe(false)
+        await expireInvoice()
+        expect(await pass(pending())).toBe(false)
+        expect(payments).toHaveLength(1)
+        expect(await pass(notFound)).toBe(true)
+        expect(payments).toHaveLength(2)
+      })
+
       /**
        * A wallet that answers anything at any time, also against what it said
        * before, with webhooks and a second worker in between. Whatever has been
@@ -814,6 +911,26 @@ describe.skipIf(!runDatabaseTests)(
               if (told.size > 0) {
                 violations.push(`${payments.length}: ${[...told.values()]}`)
               }
+              // It takes so long that another worker goes on without it.
+              const before = payments.length
+              if (!nested && random(4) === 0) {
+                nested = true
+                await forward.expireLease()
+                if (random(2) === 0) await expireInvoice()
+                await forward.pass()
+                nested = false
+              }
+              const { expiresAt } = (await forward.attempts()).find(
+                row => row.paymentHash === request.paymentHash
+              )!
+              if (expiresAt <= new Date()) {
+                return { ...rejected('PAYMENT_FAILED') }
+              }
+              if (
+                payments.slice(before).some(other => other !== request.invoice)
+              ) {
+                violations.push(`${payments.length}: overtaken`)
+              }
               if (answers[0] !== notStarted) sent.add(request.paymentHash)
               const result = await submit(config, request)
               if (result.ok) told.set(request.paymentHash, 'settled')
@@ -849,6 +966,11 @@ describe.skipIf(!runDatabaseTests)(
             }
           )
 
+          vi.mocked(getListenerConfig).mockImplementation(async () => {
+            await interrupt()
+            return listener
+          })
+
           for (let step = 0; step < 12; step++) {
             answers = [
               pick([
@@ -871,6 +993,7 @@ describe.skipIf(!runDatabaseTests)(
 
           // Nothing waits for ever once the wallet knows of no payment.
           answers = []
+          nested = true
           walletSays(notFound)
           let completed = told.size > 0
           for (let i = 0; i < 4 && !completed; i++) {
@@ -950,6 +1073,7 @@ describe.skipIf(!runDatabaseTests)(
           whileAskingForInvoice = () => forward.update(1, { inDoubt: true })
           await pass(expired)
           expect(payments).toHaveLength(1)
+          expect(await forward.attempts()).toHaveLength(1)
         })
 
         it('pays once when another worker gets there first', async () => {
