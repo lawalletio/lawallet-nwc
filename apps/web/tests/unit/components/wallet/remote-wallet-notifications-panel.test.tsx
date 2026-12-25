@@ -446,7 +446,7 @@ describe('RemoteWalletNotificationsPanel · delivery journal', () => {
     expect(journal[0]).toBe('?limit=8')
     expect(
       screen.getByRole('button', { name: 'Previous deliveries page' })
-    ).toBeDisabled()
+    ).toHaveAttribute('aria-disabled', 'true')
 
     await user.click(
       screen.getByRole('button', { name: 'Next deliveries page' })
@@ -457,7 +457,7 @@ describe('RemoteWalletNotificationsPanel · delivery journal', () => {
     expect(journal.at(-1)).toBe('?cursor=cursor-2&limit=8')
     expect(
       screen.getByRole('button', { name: 'Next deliveries page' })
-    ).toBeDisabled()
+    ).toHaveAttribute('aria-disabled', 'true')
 
     await user.click(
       screen.getByRole('button', { name: 'Previous deliveries page' })

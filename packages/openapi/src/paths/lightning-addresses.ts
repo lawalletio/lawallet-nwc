@@ -29,11 +29,34 @@ registry.registerPath({
   tags: [TAG],
   summary: 'List lightning addresses.',
   operationId: 'lightningAddresses.list',
+  description:
+    'Without `limit` the whole list is returned as an array. With `limit` the ' +
+    'response is one page, `{ items, nextCursor }`: pass `nextCursor` back as ' +
+    '`cursor` for the next page; `null` means there is none. The cursor is ' +
+    'opaque and holds a position in the order (primary addresses first, then ' +
+    'the newest), not a row: the next page is right whether or not the last ' +
+    'row still exists or still matches `q`. A `cursor` without `limit`, or ' +
+    'one this list did not issue, is a 400. It is not signed and grants ' +
+    'nothing: the same permission check and filters apply whatever it ' +
+    'holds. An address whose primary flag changes between two requests ' +
+    'moves in the order and can itself be missed or shown twice; no other ' +
+    'address is affected. `q` searches the username and the owner pubkey, ' +
+    'case-insensitively and literally (`%` and `_` are not wildcards). Two ' +
+    'pasted forms are also accepted: `name@domain` searches the username ' +
+    'by `name`, whatever the domain, and a complete `npub1…` searches the ' +
+    'pubkey by the hex it encodes.',
   security: protectedSecurity,
+  request: { query: schemas.ListPageQuery },
   responses: {
     200: inlineJsonResponse(
-      'Addresses.',
-      z.object({ data: z.array(addressSchema) })
+      'Addresses: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(addressSchema),
+        z.object({
+          items: z.array(addressSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
     ),
     ...commonErrorResponses
   }
