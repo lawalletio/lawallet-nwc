@@ -296,8 +296,27 @@ describe('payInvoice', () => {
     ).rejects.toMatchObject(UNCONFIRMED)
   })
 
+  it.each([
+    ['of the same time', [1], 1],
+    ['without a date', [null], undefined],
+    ['without a date after the word of the user', [1, null], undefined]
+  ])(
+    'does not take a failure %s for an attempt in flight',
+    async (_, failures, created_at) => {
+      // The wallet called the first one failed, refused the second and lists it.
+      stored({ attempts: ['1', '2'], rejected: ['1', '2'], failures })
+      wallet.lookupInvoice.mockResolvedValue(
+        lookedUp({ state: 'failed', created_at })
+      )
+      await expect(
+        checkPayment(unresolvedPayments('ana')[0], async () => NWC)
+      ).rejects.toMatchObject(UNCONFIRMED)
+      expect(unresolvedPayments('ana')).toHaveLength(1)
+    }
+  )
+
   it('does not take the same failure for the end of an unanswered one', async () => {
-    stored({ attempts: ['1', '2'], rejected: ['2'], failures: [1000] })
+    stored({ attempts: ['1'], failures: [1] })
     wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
     await expect(
       checkPayment(unresolvedPayments('ana')[0], async () => NWC)
@@ -619,7 +638,7 @@ describe('an invoice that is already paid', () => {
     ).rejects.toMatchObject(ALREADY_PAID)
     await expect(
       payWithWebLn(extension, invoice.bolt11, order)
-    ).resolves.toEqual({ preimage: '', feesPaidSats: 0 })
+    ).rejects.toMatchObject(ALREADY_PAID)
     expect(extension.sendPayment).not.toHaveBeenCalled()
     expect(wallet.payInvoice).toHaveBeenCalledOnce()
     expect(unresolvedPayments('ana')).toEqual([])
@@ -636,13 +655,24 @@ describe('an invoice that is already paid', () => {
     await expect(send(false, invoice)).rejects.toMatchObject(ALREADY_PAID)
   })
 
-  it('ends the payment of its order', async () => {
-    wallet.payInvoice.mockImplementation(
-      paidElsewhere(refusal('INSUFFICIENT_BALANCE'))
+  it('gives the proof for its order again when the wallet has it', async () => {
+    paymentMade(stored())
+    const { preimage } = invoice
+    wallet.lookupInvoice.mockResolvedValue(
+      lookedUp({ state: 'settled', preimage, fees_paid: 3000 })
     )
     await expect(
       payInvoice(NWC, invoice.bolt11, undefined, order)
-    ).resolves.toEqual({ preimage: '', feesPaidSats: 0 })
+    ).resolves.toEqual({ preimage, feesPaidSats: 3 })
+    // Without an order nobody waits for it, and nothing is paid now.
+    await expect(pay()).rejects.toMatchObject(ALREADY_PAID)
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+
+    wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
+    await expect(
+      payInvoice(NWC, invoice.bolt11, undefined, order)
+    ).rejects.toMatchObject(ALREADY_PAID)
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
   })
 
   it.each([

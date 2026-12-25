@@ -177,15 +177,13 @@ function rulesOut(
   // The wallet itself answered each of them with an error.
   const refused = attempts.every(a => before.rejected.includes(a))
   if (answer.state === 'failed') {
-    // A failure from before them: the wallet has listed nothing since.
-    if (refused && failures.includes(answer.at)) return true
-    // One failure is about one attempt, and only when it is news.
+    // One failure is about one attempt. When it is no news it is about an
+    // earlier one: the wallet has listed nothing since, so it must have
+    // answered this one itself.
+    if (attempts.length !== 1) return false
+    if (failures.includes(answer.at)) return refused
     return (
-      attempts.length === 1 &&
-      !failures.includes(null) &&
-      (answer.at === null
-        ? failures.length === 0
-        : !failures.includes(answer.at))
+      !failures.includes(null) && (answer.at !== null || failures.length === 0)
     )
   }
   return (
@@ -296,8 +294,8 @@ export interface PayOptions extends Partial<PaymentContext> {
  * earlier attempt out.
  *
  * An invoice that was paid from this browser is not sent again, whatever the
- * wallet says of it: this throws `InvoicePaidError`, or resolves without a
- * preimage when it is the invoice of an order.
+ * wallet says of it: this throws `InvoicePaidError`. Only for an order is the
+ * wallet asked first, since its provider may still need the preimage.
  *
  * Note: this resolves only when the wallet returns the `pay_invoice` response,
  * which some wallets (LNCurl/Alby) deliver slowly or drop. Callers that need
@@ -310,13 +308,18 @@ export function payInvoice(
   amountSats?: number,
   options: PayOptions = {}
 ): Promise<PayResult> {
-  return startPayment(bolt11, amountSats, options, payment =>
-    sendPayment(
-      nwcString,
-      { invoice: bolt11, amount: amountSats && amountSats * 1000 },
-      payment,
-      options.again
-    )
+  return startPayment(
+    bolt11,
+    amountSats,
+    options,
+    payment =>
+      sendPayment(
+        nwcString,
+        { invoice: bolt11, amount: amountSats && amountSats * 1000 },
+        payment,
+        options.again
+      ),
+    nwcString
   )
 }
 
@@ -356,7 +359,9 @@ function startPayment(
   bolt11: string,
   amountSats: number | undefined,
   options: PayOptions,
-  send: (payment: UnresolvedPayment) => Promise<PayResult>
+  send: (payment: UnresolvedPayment) => Promise<PayResult>,
+  /** The wallet that can be asked about it; an extension cannot. */
+  nwcString?: string
 ): Promise<PayResult> {
   const invoice = readInvoice(bolt11)
   const id = invoiceId(bolt11)
@@ -384,9 +389,11 @@ function startPayment(
       : Promise.reject(new PaymentUnconfirmedError(id))
   }
   const result = send(payment)
-    .catch(err => {
+    .catch(async err => {
       if (!wasInvoicePaid(id)) throw err
-      if (options.orderId) return PAID_BEFORE
+      const answer =
+        nwcString && options.orderId && (await lookupPayment(nwcString, id))
+      if (answer && answer.state === 'paid') return answer.result
       throw new InvoicePaidError()
     })
     .finally(() => running.delete(key))

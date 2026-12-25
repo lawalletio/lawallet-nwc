@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   back: vi.fn(),
   payInvoice: vi.fn(),
-  toastError: vi.fn()
+  toastError: vi.fn(),
+  toastSuccess: vi.fn()
 }))
 
 vi.mock('next/navigation', () => ({
@@ -32,7 +33,7 @@ vi.mock('@/components/admin/auth-context', async () =>
 )
 
 vi.mock('sonner', () => ({
-  toast: { error: mocks.toastError, success: vi.fn() }
+  toast: { error: mocks.toastError, success: mocks.toastSuccess }
 }))
 
 vi.mock('@/lib/client/nwc', async importOriginal => ({
@@ -45,6 +46,7 @@ import {
   CashOutScreen
 } from '@/components/wallet/cash-out/cash-out-screen'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
+import { InvoicePaidError } from '@/lib/client/nwc/errors'
 
 const NWC = 'nostr+walletconnect://wallet-of-the-user'
 const BOLT11 = 'lnbc125u1cashoutorder'
@@ -432,7 +434,7 @@ describe('CashOutScreen payment', () => {
   })
 
   it('goes on without a proof when the invoice was already paid', async () => {
-    mocks.payInvoice.mockResolvedValue({ preimage: '', feesPaidSats: 0 })
+    mocks.payInvoice.mockRejectedValue(new InvoicePaidError())
     const reported = respond('post', '/api/wallet/swaps/swap-1/paid', SWAP)
     const user = setup()
 
@@ -441,6 +443,9 @@ describe('CashOutScreen payment', () => {
       await screen.findByRole('heading', { name: 'Transfer in progress' })
     ).toBeInTheDocument()
     expect(reported).toEqual([])
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      'This invoice is already paid.'
+    )
   })
 
   it('pays once when Pay is tapped again while the wallet is still answering', async () => {

@@ -932,19 +932,44 @@ describe('an order paid from another tab', () => {
     await openWizardToSend(onDone)
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('swap-1'))
     expect(screen.queryByText(/safe to retry/)).toBeNull()
+    expect(toast.success).toHaveBeenCalledWith('This invoice is already paid.')
+  })
+
+  it('still gets its proof from the wallet, and is shown as paid', async () => {
+    // The first proof was lost: the invoice is paid, the order does not know.
+    elsewhere()
+    wallet.lookupInvoice.mockResolvedValue(settled())
+    let paidAt: string | null = null
+    respond('get', '/api/wallet/swaps/swap-1', () => swap({ paidAt }))
+    const reported = respond('post', '/api/wallet/swaps/swap-1/paid', () => {
+      paidAt = new Date().toISOString()
+      return swap({ paidAt })
+    })
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
+    )
+    expect(reported.map(r => r.body)).toEqual([{ preimage: invoice.preimage }])
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull()
   })
 
   it('ends its check without a proof to report', async () => {
-    respond('get', '/api/wallet/swaps/swap-1', swap())
+    const orders = respond('get', '/api/wallet/swaps/swap-1', swap())
     const reported = reports()
     render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
     await click(/^Pay 1,000/)
     await screen.findByRole('alert')
     elsewhere()
+    // The check itself reads it once, for what the provider knows.
+    const before = orders.length + 1
     await click('Check payment')
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(toast.error).not.toHaveBeenCalled()
     expect(reported).toEqual([])
+    // The order is read again.
+    await waitFor(() => expect(orders.length).toBeGreaterThan(before))
   })
 
   it('is said to be paid in the wallet panel', async () => {

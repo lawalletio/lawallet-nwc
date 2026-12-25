@@ -26,6 +26,7 @@ import {
   isPaidButClosed
 } from '@/lib/integrations/swap-provider'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
+import { InvoicePaidError } from '@/lib/client/nwc/errors'
 import { cn } from '@/lib/utils'
 import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import {
@@ -353,14 +354,17 @@ export function CashOutScreen() {
         again
       })
       // Best effort: tracking still works off the provider status without it.
-      if (preimage) {
-        await apiClient
-          .post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
-          .then(setSwap)
-          .catch(() => {})
-      }
+      await apiClient
+        .post<Swap>(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
+        .then(setSwap)
+        .catch(() => {})
       setStep('status')
     } catch (err) {
+      if (err instanceof InvoicePaidError) {
+        toast.success(nwcErrorText(t, err))
+        setStep('status')
+        return
+      }
       toast.error(nwcErrorText(t, err, t.cashOut.paymentFailed))
     } finally {
       setBusy(null)

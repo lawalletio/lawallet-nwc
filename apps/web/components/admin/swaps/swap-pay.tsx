@@ -131,7 +131,7 @@ export function useSwapPayment(swap: Swap | null) {
     }
     onStep(3)
     // Paid either way; the provider check catches up if this proof fails.
-    // Without a preimage the provider, or this browser, knew it was paid.
+    // Without a preimage it was the provider who said so.
     if (preimage) {
       await apiClient
         .post(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
