@@ -37,6 +37,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import { toast } from 'sonner'
 import {
+  dismissPayment,
   saveUnresolvedPayment,
   unresolvedPayments
 } from '@/lib/client/nwc/unresolved-payments'
@@ -79,6 +80,11 @@ const settled = () => ({
   type: 'outgoing',
   state: 'settled',
   preimage: invoice.preimage
+})
+const failed = () => ({
+  type: 'outgoing',
+  state: 'failed',
+  payment_hash: invoice.paymentHash
 })
 const click = async (name: string | RegExp) =>
   userEvent.click(await screen.findByRole('button', { name }))
@@ -176,6 +182,58 @@ describe('an unconfirmed payment in the admin', () => {
     expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
   })
 
+  it('is on record with the account, the wallet and the order', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await screen.findByRole('alert')
+    expect(unresolvedPayments('user-pubkey')).toMatchObject([
+      { walletId: 'w1', orderId: 'swap-1', id: invoice.paymentHash }
+    ])
+  })
+
+  it.each(['EXPIRED', 'CANCELED'])(
+    'can still be checked when the order is %s',
+    async status => {
+      respond('get', '/api/wallet/swaps/swap-1', swap())
+      const { unmount } = render(
+        <SwapTracker swapId="swap-1" onNew={vi.fn()} />
+      )
+      await click(/^Pay 1,000/)
+      await screen.findByRole('alert')
+      unmount()
+      clearApiCache()
+
+      respond('get', '/api/wallet/swaps/swap-1', swap({ status }))
+      render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+      expect(
+        await screen.findByRole('button', { name: 'Check payment' })
+      ).toBeEnabled()
+      expect(screen.queryByRole('button', { name: 'Pay again' })).toBeNull()
+      await accept(NOT_PAID)
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: NOT_PAID })).toBeNull()
+      )
+    }
+  )
+
+  it('only has its own history once the wallet was removed', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    const record = unresolvedPayments('user-pubkey')[0]
+    // Another page asked: this one has to read the connection.
+    saveUnresolvedPayment({ ...record, walletId: 'gone' })
+    respondError('get', '/api/remote-wallets/gone/connection-string', 404, 'x')
+    await click('Check payment')
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenLastCalledWith(
+        expect.stringContaining('own history')
+      )
+    )
+    expect(screen.getByRole('button', { name: NOT_PAID })).toBeEnabled()
+  })
+
   it('is looked up from the swap wizard', async () => {
     const onDone = vi.fn()
     await openWizardToSend(onDone)
@@ -257,6 +315,9 @@ describe('an unconfirmed payment in the admin', () => {
       expect(
         await screen.findByRole('alert', {}, { timeout: 4000 })
       ).toHaveTextContent('may still go through')
+      expect(unresolvedPayments('user-pubkey')).toMatchObject([
+        { walletId: 'w1' }
+      ])
 
       wallet.lookupInvoice.mockResolvedValue(settled())
       await click('Check payment')
@@ -272,15 +333,17 @@ describe('an unconfirmed payment in the admin', () => {
   }, 15_000)
 })
 
+/** Presses `name` and accepts its warning. */
+const accept = async (name: string) => {
+  await click(name)
+  await userEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', { name })
+  )
+}
+const again = () => accept('Pay again')
+const NOT_PAID = 'I checked, it was not paid'
+
 describe('paying again in the admin', () => {
-  const again = async () => {
-    await click('Pay again')
-    await userEvent.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', {
-        name: 'Pay again'
-      })
-    )
-  }
   beforeEach(() =>
     respond('get', '/api/remote-wallets/w1/balance', {
       reachable: true,
@@ -295,10 +358,7 @@ describe('paying again in the admin', () => {
     await click('Check payment')
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
 
-    wallet.lookupInvoice.mockResolvedValue({
-      type: 'outgoing',
-      state: 'failed'
-    })
+    wallet.lookupInvoice.mockResolvedValue(failed())
     await click('Check payment')
     expect(
       await screen.findByRole('button', { name: /^Pay 1,000/ })
@@ -331,7 +391,7 @@ describe('paying again in the admin', () => {
 
     // Two attempts are on record: only the end of the invoice rules both out.
     const [record] = unresolvedPayments('user-pubkey')
-    saveUnresolvedPayment({ ...record, expiresAt: 0 })
+    saveUnresolvedPayment({ ...record, expiresAt: 0, sentAt: 0 })
     wallet.lookupInvoice.mockRejectedValue(
       new Nip47WalletError('not found', 'NOT_FOUND')
     )
@@ -371,13 +431,75 @@ describe('paying again in the admin', () => {
     expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
   }, 15_000)
 
+  it('is not what a first press does in the wizard', async () => {
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await screen.findByRole('alert')
+    cleanup()
+
+    // Another order to the same account.
+    invoice = signedInvoice()
+    await openWizardToSend()
+    expect(
+      await screen.findByRole('heading', { name: 'Payment not confirmed.' })
+    ).toBeInTheDocument()
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+  })
+
+  it('is only for the destination it was accepted for', async () => {
+    const [first, second] = [signedInvoice(), signedInvoice()]
+    for (const { bolt11 } of [first, second]) {
+      await openPanelToSend(bolt11)
+      await screen.findByRole('alert', {}, { timeout: 4000 })
+      cleanup()
+    }
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+    expect(unresolvedPayments('user-pubkey')).toMatchObject([
+      { walletId: 'w1' },
+      { walletId: 'w1' }
+    ])
+
+    await openPanelToSend(first.bolt11)
+    await again()
+    await screen.findByRole('button', { name: 'Continue' })
+    const field = screen.getByPlaceholderText('Lightning address or invoice')
+    await userEvent.clear(field)
+    await userEvent.type(field, second.bolt11)
+    await click('Continue')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+  }, 20_000)
+
+  it('takes the word of the user that it was not paid', async () => {
+    await openWizardToSend()
+    await accept(NOT_PAID)
+    expect(await screen.findByRole('button', { name: /^Send/ })).toBeEnabled()
+    expect(screen.queryByText(/safe to retry/)).toBeNull()
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    respond('get', '/api/wallet/swaps/swap-1', swap())
+    render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
+    await click(/^Pay 1,000/)
+    await accept(NOT_PAID)
+    expect(
+      await screen.findByRole('button', { name: /^Pay 1,000/ })
+    ).toBeEnabled()
+    cleanup()
+
+    await openPanelToSend(invoice.bolt11)
+    await screen.findByRole('alert', {}, { timeout: 4000 })
+    await accept(NOT_PAID)
+    expect(
+      await screen.findByRole('button', { name: 'Continue' })
+    ).toBeEnabled()
+  }, 20_000)
+
   it('is offered by the wallet panel once the payment is ruled out', async () => {
     await openPanelToSend(invoice.bolt11)
     await screen.findByRole('alert', {}, { timeout: 4000 })
-    wallet.lookupInvoice.mockResolvedValue({
-      type: 'outgoing',
-      state: 'failed'
-    })
+    wallet.lookupInvoice.mockResolvedValue(failed())
     await click('Check payment')
     expect(
       await screen.findByRole('button', { name: 'Continue' })
@@ -395,7 +517,9 @@ describe('paying again in the admin', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      await vi.advanceTimersByTimeAsync(120_000)
+      await vi.advanceTimersByTimeAsync(119_000)
+      expect(toast.error).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
       expect(toast.error).toHaveBeenCalledWith(
         'Your browser extension did not answer'
       )
@@ -452,13 +576,39 @@ describe('a payment by the browser extension', () => {
     expect(screen.queryByRole('button', { name: /^Pay 1,000/ })).toBeNull()
   })
 
-  it('that the user rejected can be tried again', async () => {
+  it('that says the user rejected it is not safe to repeat', async () => {
     sendPayment.mockRejectedValue(new Error('User rejected'))
+    respond('get', '/api/wallet/swaps/swap-1', swap())
     await openWizardToSend()
     expect(
-      await screen.findByRole('heading', { name: 'Payment failed.' })
+      await screen.findByRole('heading', { name: 'Payment not confirmed.' })
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+    expect(screen.queryByText(/safe to retry/)).toBeNull()
+  })
+
+  it('is over when the provider of the order got it', async () => {
+    sendPayment.mockRejectedValue(new Error('User rejected'))
+    respond(
+      'get',
+      '/api/wallet/swaps/swap-1',
+      swap({ paidAt: new Date().toISOString() })
+    )
+    const onDone = vi.fn()
+    await openWizardToSend(onDone)
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('swap-1'))
+    expect(unresolvedPayments('user-pubkey')).toEqual([])
+  })
+
+  it('is never called safe to repeat, also without a record', async () => {
+    sendPayment.mockImplementation(async () => {
+      unresolvedPayments('user-pubkey').forEach(dismissPayment)
+      throw new Error('timeout')
+    })
+    await openWizardToSend()
+    expect(
+      await screen.findByRole('heading', { name: 'Payment not confirmed.' })
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/safe to retry/)).toBeNull()
   })
 })
 
@@ -481,6 +631,21 @@ describe('the order of the swap wizard', () => {
       expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
     )
     expect(orders).toHaveLength(2)
+  })
+
+  it('lives from its arrival, whatever the clock of the device', async () => {
+    const hours = (n: number) =>
+      new Date(Date.now() + n * 3600_000).toISOString()
+    respond(
+      'post',
+      '/api/wallet/swaps',
+      swap({ createdAt: hours(-3), expiresAt: hours(-2) })
+    )
+    await openWizardToReview()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
+    )
+    expect(screen.queryByText(/order has expired/)).toBeNull()
   })
 
   it('is replaced on coming back to it expired', async () => {

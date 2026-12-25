@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   Nip47NetworkError,
+  Nip47PublishError,
   Nip47ReplyTimeoutError,
   Nip47UnsupportedEncryptionError,
   Nip47WalletError
 } from '@getalby/sdk'
+import { blockStorage } from '@/tests/helpers/blocked-storage'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 
 const wallet = vi.hoisted(() => ({
@@ -17,6 +19,7 @@ vi.mock('@/lib/client/nwc/nwc-client', () => ({ getNwcClient }))
 import { clearSessionCaches } from '@/lib/client/cache/session-cache'
 import { checkPayment, payInvoice, payWithWebLn } from '@/lib/client/nwc/pay'
 import {
+  dismissPayment,
   saveUnresolvedPayment,
   unresolvedPayments,
   type UnresolvedPayment
@@ -30,9 +33,26 @@ const UNCONFIRMED = { name: 'PaymentUnconfirmedError' }
 const HOUR = 3600_000
 
 let invoice: ReturnType<typeof signedInvoice>
+const preimages = new Map<string, string>()
+/** An invoice that `pays` can settle. */
+function issue(options?: Parameters<typeof signedInvoice>[0]) {
+  const made = signedInvoice(options)
+  preimages.set(made.bolt11, made.preimage)
+  return made
+}
+/** The wallet's answer to pay_invoice once it paid. */
+const pays = async (request: { invoice: string }) => ({
+  preimage: preimages.get(request.invoice)
+})
+const lookedUp = (over: object) => ({
+  type: 'outgoing',
+  payment_hash: invoice.paymentHash,
+  created_at: 1,
+  ...over
+})
 const pay = (nwc = NWC) => payInvoice(nwc, invoice.bolt11)
 /** A payment to an address by a signed-in account. */
-const send = (again = false, made = signedInvoice()) =>
+const send = (again = false, made = issue()) =>
   payInvoice(NWC, made.bolt11, undefined, {
     account: 'ana',
     destination: 'bob@example.com',
@@ -49,6 +69,9 @@ function stored(over: Partial<UnresolvedPayment> = {}): UnresolvedPayment {
     amountSats: 1000,
     expiresAt: Date.now() + HOUR,
     sentAt: Date.now(),
+    attempts: ['1'],
+    rejected: [],
+    failures: [],
     ...over
   }
   saveUnresolvedPayment(payment)
@@ -57,17 +80,19 @@ function stored(over: Partial<UnresolvedPayment> = {}): UnresolvedPayment {
 
 beforeEach(() => {
   window.localStorage.clear()
-  invoice = signedInvoice()
+  invoice = issue()
   wallet.payInvoice.mockReset()
   wallet.lookupInvoice.mockReset()
   getNwcClient.mockReset().mockResolvedValue(wallet)
 })
+afterEach(() => vi.unstubAllGlobals())
 
 describe('payInvoice', () => {
   it('returns what the wallet answered, without a lookup', async () => {
-    wallet.payInvoice.mockResolvedValue({ preimage: 'ab', fees_paid: 2500 })
+    const { preimage } = invoice
+    wallet.payInvoice.mockResolvedValue({ preimage, fees_paid: 2500 })
 
-    await expect(pay()).resolves.toEqual({ preimage: 'ab', feesPaidSats: 2 })
+    await expect(pay()).resolves.toEqual({ preimage, feesPaidSats: 2 })
     expect(wallet.lookupInvoice).not.toHaveBeenCalled()
   })
 
@@ -179,26 +204,57 @@ describe('payInvoice', () => {
   it('sends the invoice again once the wallet says the payment failed', async () => {
     const error = timeout()
     wallet.payInvoice.mockRejectedValue(error)
-    wallet.lookupInvoice.mockResolvedValue({
-      type: 'outgoing',
-      state: 'failed',
-      created_at: Math.floor(Date.now() / 1000)
-    })
+    // Whatever the wallet's clock says: its date is far in the past.
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
     await expect(pay()).rejects.toBe(error)
 
-    // The same record says nothing about the second attempt.
+    // The same record says nothing about the second attempt, nor does it
+    // after a reload.
     await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
     expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+    vi.resetModules()
+    const reloaded = await import('@/lib/client/nwc/pay')
+    await expect(
+      reloaded.checkPayment(unresolvedPayments('')[0], async () => NWC)
+    ).rejects.toMatchObject(UNCONFIRMED)
+
+    // The one of the second attempt does.
+    wallet.lookupInvoice.mockResolvedValue(
+      lookedUp({ state: 'failed', created_at: 2 })
+    )
+    await expect(
+      checkPayment(unresolvedPayments('')[0], async () => NWC)
+    ).resolves.toBeNull()
   })
 
-  it('does not take the failure of an older attempt for this one', async () => {
-    wallet.payInvoice.mockRejectedValue(timeout())
-    wallet.lookupInvoice.mockResolvedValue({
-      type: 'outgoing',
-      state: 'failed',
-      created_at: Math.floor(Date.now() / 1000) - 120
-    })
+  it.each([undefined, 'ab'.repeat(32)])(
+    'does not take the failure of the payment %s for this one',
+    async payment_hash => {
+      wallet.payInvoice.mockRejectedValue(timeout())
+      wallet.lookupInvoice.mockResolvedValue(
+        lookedUp({ state: 'failed', payment_hash })
+      )
+      await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
+    }
+  )
+
+  it.each([undefined, {}, { preimage: '' }, { preimage: 'ab'.repeat(32) }])(
+    'does not take the answer %j for a payment',
+    async answer => {
+      wallet.payInvoice.mockResolvedValue(answer)
+      wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
+      await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
+      expect(unresolvedPayments('')).toHaveLength(1)
+    }
+  )
+
+  it('leaves a payment open that no relay acknowledged', async () => {
+    wallet.payInvoice.mockRejectedValue(
+      new Nip47PublishError('failed to publish', 'INTERNAL')
+    )
+    wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
     await expect(pay()).rejects.toMatchObject(UNCONFIRMED)
+    expect(unresolvedPayments('')).toHaveLength(1)
   })
 
   it('believes a wallet that rejected the payment only when its records agree', async () => {
@@ -232,12 +288,13 @@ describe('payInvoice', () => {
         answer = resolve
       })
     )
+    const { preimage } = invoice
     const [first, second] = [pay(), pay('nostr+walletconnect://other')]
     await vi.waitFor(() => expect(wallet.payInvoice).toHaveBeenCalled())
-    answer({ preimage: 'ab' })
+    answer({ preimage })
 
-    await expect(first).resolves.toMatchObject({ preimage: 'ab' })
-    await expect(second).resolves.toMatchObject({ preimage: 'ab' })
+    await expect(first).resolves.toMatchObject({ preimage })
+    await expect(second).resolves.toMatchObject({ preimage })
     expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
   })
 
@@ -266,11 +323,11 @@ describe('payInvoice', () => {
 describe('a payment to a destination with one that has no outcome', () => {
   it('is on record while the wallet pays, without a secret', async () => {
     let seen = ''
-    wallet.payInvoice.mockImplementation(async () => {
+    wallet.payInvoice.mockImplementation(request => {
       seen = JSON.stringify({ ...window.localStorage })
-      return { preimage: 'ab' }
+      return pays(request)
     })
-    const made = signedInvoice()
+    const made = issue()
     await send(false, made)
 
     expect(seen).toContain(made.paymentHash)
@@ -284,17 +341,20 @@ describe('a payment to a destination with one that has no outcome', () => {
   it('is not sent, whatever its invoice, until the user says so', async () => {
     wallet.payInvoice.mockRejectedValueOnce(timeout())
     wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
-    const first = signedInvoice()
+    const first = issue()
     await expect(send(false, first)).rejects.toMatchObject(UNCONFIRMED)
 
-    wallet.payInvoice.mockResolvedValue({ preimage: 'ab' })
+    wallet.payInvoice.mockImplementation(pays)
     await expect(send()).rejects.toMatchObject(UNCONFIRMED)
     expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
 
-    // On purpose; the first one still has no outcome.
-    await expect(send(true)).resolves.toMatchObject({ preimage: 'ab' })
-    expect(unresolvedPayments('ana').map(p => p.id)).toEqual([
-      first.paymentHash
+    // On purpose; then the first one stops warning, but it is not unpaid.
+    await send(true)
+    await send()
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(3)
+    await expect(send(false, first)).rejects.toMatchObject(UNCONFIRMED)
+    expect(unresolvedPayments('ana')).toMatchObject([
+      { id: first.paymentHash, passed: true }
     ])
   })
 
@@ -303,13 +363,12 @@ describe('a payment to a destination with one that has no outcome', () => {
     wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
     await expect(send()).rejects.toMatchObject(UNCONFIRMED)
 
-    wallet.payInvoice.mockResolvedValue({ preimage: 'ab' })
-    const { bolt11 } = signedInvoice()
-    await payInvoice(NWC, bolt11, undefined, {
+    wallet.payInvoice.mockImplementation(pays)
+    await payInvoice(NWC, issue().bolt11, undefined, {
       account: 'eva',
       destination: 'bob@example.com'
     })
-    await payInvoice(NWC, signedInvoice().bolt11, undefined, {
+    await payInvoice(NWC, issue().bolt11, undefined, {
       account: 'ana',
       destination: 'carol@example.com'
     })
@@ -321,15 +380,15 @@ describe('a payment to a destination with one that has no outcome', () => {
     ['never sent', new Nip47NetworkError('offline', 'OTHER')]
   ])(
     'keeps the first attempt on record when a second is %s',
-    async (_, error) => {
+    async (_label, error) => {
       wallet.payInvoice.mockRejectedValueOnce(timeout())
       wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
       await expect(send(false, invoice)).rejects.toMatchObject(UNCONFIRMED)
-      const before = unresolvedPayments('ana')
+      const [{ sentAt: _, ...before }] = unresolvedPayments('ana')
 
       wallet.payInvoice.mockRejectedValue(error)
       await expect(send(true, invoice)).rejects.toBe(error)
-      expect(unresolvedPayments('ana')).toEqual(before)
+      expect(unresolvedPayments('ana')).toMatchObject([before])
     }
   )
 
@@ -338,14 +397,69 @@ describe('a payment to a destination with one that has no outcome', () => {
     wallet.lookupInvoice.mockResolvedValueOnce({ state: 'pending' })
     await expect(send(false, invoice)).rejects.toMatchObject(UNCONFIRMED)
 
-    wallet.lookupInvoice.mockResolvedValue({ state: 'failed' })
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
     await expect(send(true, invoice)).rejects.toMatchObject(UNCONFIRMED)
-    expect(unresolvedPayments('ana')).toMatchObject([{ repeated: true }])
+    expect(unresolvedPayments('ana')).toMatchObject([
+      { attempts: [expect.any(String), expect.any(String)] }
+    ])
+  })
+
+  it('needs an answer to both attempts when the wallet knows neither', async () => {
+    wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
+    wallet.payInvoice.mockRejectedValueOnce(timeout())
+    await expect(send(false, invoice)).rejects.toMatchObject(UNCONFIRMED)
+
+    const error = refusal('PAYMENT_FAILED')
+    wallet.payInvoice.mockRejectedValue(error)
+    await expect(send(true, invoice)).rejects.toMatchObject(UNCONFIRMED)
+    dismissPayment(unresolvedPayments('ana')[0])
+    await expect(send(false, invoice)).rejects.toBe(error)
+  })
+
+  it('keeps the payment that another tab sent again meanwhile', async () => {
+    const tab = async () => {
+      vi.resetModules()
+      const { payInvoice: payThere } = await import('@/lib/client/nwc/pay')
+      return (again: boolean) =>
+        payThere(NWC, invoice.bolt11, undefined, {
+          account: 'ana',
+          destination: 'bob@example.com',
+          walletId: 'w1',
+          again
+        })
+    }
+    const [here, there] = [await tab(), await tab()]
+    const answers: ((error: Error) => void)[] = []
+    wallet.payInvoice.mockImplementation(
+      () => new Promise((_, reject) => answers.push(reject))
+    )
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
+    const first = here(false).catch(error => error)
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    const second = there(true).catch(error => error)
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+
+    answers[0](refusal('PAYMENT_FAILED'))
+    await expect(first).resolves.toMatchObject(UNCONFIRMED)
+    expect(unresolvedPayments('ana')).toHaveLength(1)
+
+    // One that was never sent takes back only itself.
+    const offline = new Nip47NetworkError('offline', 'OTHER')
+    answers[1](offline)
+    await expect(second).resolves.toBe(offline)
+    expect(unresolvedPayments('ana')).toMatchObject([
+      { attempts: [expect.any(String)] }
+    ])
   })
 
   it('is found after a reload, by the wallet that was asked', async () => {
     stored()
-    window.localStorage.setItem('lawallet-unresolved-payment:ana:x', '{broken')
+    for (const broken of ['{broken', 'null', '{}']) {
+      window.localStorage.setItem(
+        `lawallet-unresolved-payment:ana:${broken}`,
+        broken
+      )
+    }
     wallet.lookupInvoice.mockResolvedValue({
       type: 'outgoing',
       state: 'settled',
@@ -369,26 +483,72 @@ describe('a payment to a destination with one that has no outcome', () => {
   })
 
   it('is recorded when storage is not available', async () => {
-    const setItem = vi
-      .spyOn(Storage.prototype, 'setItem')
-      .mockImplementation(() => {
-        throw new Error('QuotaExceededError')
+    blockStorage('localStorage', ['getItem', 'setItem', 'removeItem', 'key'])
+    wallet.payInvoice.mockRejectedValue(timeout())
+    wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
+    await expect(send()).rejects.toMatchObject(UNCONFIRMED)
+    await expect(send()).rejects.toMatchObject(UNCONFIRMED)
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+    unresolvedPayments('ana').forEach(dismissPayment)
+    expect(unresolvedPayments('ana')).toEqual([])
+  })
+
+  it('keeps what a full storage refused over what it has', async () => {
+    const payment = stored()
+    blockStorage('localStorage', ['setItem'])
+    saveUnresolvedPayment({ ...payment, attempts: ['1', '2'] })
+    expect(unresolvedPayments('ana')).toMatchObject([{ attempts: ['1', '2'] }])
+    unresolvedPayments('ana').forEach(dismissPayment)
+  })
+
+  it('is forgotten once it warns of nothing and cannot be paid', () => {
+    const old = { expiresAt: Date.now() - 2 * HOUR, sentAt: 1 }
+    const others = ['closed', 'passed', 'open', 'valid', 'recent']
+    others.forEach(id =>
+      stored({
+        id,
+        ...(id === 'valid' ? {} : old),
+        ...(id === 'recent' && { sentAt: Date.now() }),
+        ...(id === 'open' ? {} : { attempts: [], failures: [1] }),
+        ...(id === 'passed' && { attempts: ['1'], passed: true })
       })
-    try {
-      wallet.payInvoice.mockRejectedValue(timeout())
-      wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
-      await expect(send()).rejects.toMatchObject(UNCONFIRMED)
-      await expect(send()).rejects.toMatchObject(UNCONFIRMED)
-      expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
-    } finally {
-      setItem.mockRestore()
-    }
+    )
+    stored()
+    const left = Object.keys({ ...window.localStorage }).join()
+    expect(others.filter(id => left.includes(id))).toEqual([
+      'open',
+      'valid',
+      'recent'
+    ])
+  })
+})
+
+describe('the word of the user', () => {
+  it('ends the attempts they were shown, and makes failures no proof', async () => {
+    wallet.payInvoice.mockRejectedValue(timeout())
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'pending' }))
+    await expect(send(false, invoice)).rejects.toMatchObject(UNCONFIRMED)
+    dismissPayment(unresolvedPayments('ana')[0])
+    expect(unresolvedPayments('ana')).toEqual([])
+
+    // The wallet may be speaking of the first attempt.
+    wallet.lookupInvoice.mockResolvedValue(lookedUp({ state: 'failed' }))
+    await expect(send(false, invoice)).rejects.toMatchObject(UNCONFIRMED)
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reach an attempt sent since, nor one that is over', () => {
+    const shown = stored()
+    saveUnresolvedPayment({ ...shown, attempts: ['1', '2'] })
+    dismissPayment(shown)
+    expect(unresolvedPayments('ana')).toMatchObject([{ attempts: ['2'] }])
+    dismissPayment({ ...shown, id: 'gone' })
+    expect(unresolvedPayments('ana')).toHaveLength(1)
   })
 })
 
 describe('payWithWebLn', () => {
   const extension = { sendPayment: vi.fn() }
-  const paid = { preimage: 'ab' }
   const order = {
     account: 'ana',
     destination: 'bob@example.com',
@@ -405,9 +565,12 @@ describe('payWithWebLn', () => {
       expect(unresolvedPayments('ana')).toMatchObject([
         { id: invoice.paymentHash, walletId: null, orderId: 'swap-1' }
       ])
-      return paid
+      return { preimage: invoice.preimage }
     })
-    await expect(push()).resolves.toEqual({ ...paid, feesPaidSats: 0 })
+    await expect(push()).resolves.toEqual({
+      preimage: invoice.preimage,
+      feesPaidSats: 0
+    })
     expect(unresolvedPayments('ana')).toEqual([])
   })
 
@@ -417,7 +580,13 @@ describe('payWithWebLn', () => {
       'had its prompt closed',
       async () => Promise.reject(new Error('Prompt was closed'))
     ],
+    // Alby's text, also when its prompt is canceled after a payment failed.
+    [
+      'says that the user rejected it',
+      async () => Promise.reject(new Error('User rejected'))
+    ],
     ['gives no preimage', async () => ({})],
+    ['gives another preimage', async () => ({ preimage: 'ab'.repeat(32) })],
     ['gives nothing', async () => undefined]
   ])('stays unconfirmed when the extension %s', async (_, answer) => {
     extension.sendPayment.mockImplementation(answer)
@@ -437,27 +606,8 @@ describe('payWithWebLn', () => {
     ).rejects.toMatchObject(UNCONFIRMED)
   })
 
-  it.each([
-    new Error('User rejected'),
-    Object.assign(new Error('no'), { name: 'RejectionError' })
-  ])('is ruled out when the user rejects it: %s', async rejection => {
-    extension.sendPayment.mockRejectedValueOnce(rejection)
-    await expect(push()).rejects.toBe(rejection)
-    expect(unresolvedPayments('ana')).toEqual([])
-  })
-
-  it('keeps an earlier attempt on record when the next is rejected', async () => {
-    extension.sendPayment.mockRejectedValueOnce(new Error('timeout'))
-    await expect(push()).rejects.toMatchObject(UNCONFIRMED)
-    const [first] = unresolvedPayments('ana')
-
-    extension.sendPayment.mockRejectedValueOnce(new Error('User rejected'))
-    await expect(push(true)).rejects.toThrow('User rejected')
-    expect(unresolvedPayments('ana')).toEqual([first])
-  })
-
   it('is one payment for two calls at once', async () => {
-    extension.sendPayment.mockResolvedValue(paid)
+    extension.sendPayment.mockResolvedValue({ preimage: invoice.preimage })
     await Promise.all([push(), push()])
     expect(extension.sendPayment).toHaveBeenCalledOnce()
   })
@@ -482,13 +632,18 @@ describe('checkPayment', () => {
   })
 
   it.each([
-    ['before the invoice expires', HOUR, false],
-    ['less than an hour after it expired', -HOUR + 60_000, false],
-    ['more than an hour after it expired', -HOUR - 60_000, true]
+    ['before the invoice expires', HOUR, -2 * HOUR, false],
+    ['less than an hour after it expired', -HOUR + 60_000, -2 * HOUR, false],
+    ['more than an hour after it expired', -HOUR - 60_000, -2 * HOUR, true],
+    // The invoice only looks expired: this device's clock is ahead.
+    ['less than an hour after sending it', -3 * HOUR, -HOUR + 60_000, false]
   ])(
     'weighs a payment the wallet does not know %s',
-    async (_, expiresIn, ruledOut) => {
-      const payment = stored({ expiresAt: Date.now() + expiresIn })
+    async (_, expiresIn, sentIn, ruledOut) => {
+      const payment = stored({
+        expiresAt: Date.now() + expiresIn,
+        sentAt: Date.now() + sentIn
+      })
       wallet.lookupInvoice.mockRejectedValue(refusal('NOT_FOUND'))
 
       const result = checkPayment(payment, connection)
@@ -509,24 +664,26 @@ describe('checkPayment', () => {
   })
 
   it.each([
-    ['pays', { preimage: 'ab' }, { preimage: 'ab', feesPaidSats: 0 }],
-    ['refuses', refusal('INSUFFICIENT_BALANCE'), null]
+    ['pays', null],
+    ['refuses', refusal('INSUFFICIENT_BALANCE')]
   ])(
     'waits for the running payment, which the wallet %s',
-    async (_, answer, outcome) => {
+    async (_, refused) => {
+      const { preimage } = invoice
       let settle = () => {}
       wallet.payInvoice.mockReturnValue(
         new Promise((resolve, reject) => {
-          settle = () =>
-            answer instanceof Error ? reject(answer) : resolve(answer)
+          settle = () => (refused ? reject(refused) : resolve({ preimage }))
         })
       )
-      const sent = send().catch(() => null)
+      const sent = send(false, invoice).catch(() => null)
       await vi.waitFor(() => expect(wallet.payInvoice).toHaveBeenCalled())
       const checked = checkPayment(unresolvedPayments('ana')[0], connection)
       settle()
 
-      await expect(checked).resolves.toEqual(outcome)
+      await expect(checked).resolves.toEqual(
+        refused ? null : { preimage, feesPaidSats: 0 }
+      )
       await sent
       expect(wallet.lookupInvoice).not.toHaveBeenCalled()
     }

@@ -77,11 +77,7 @@ export function SendPreviewStep() {
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const effectiveNwc = resolveUserNwc(me)
   const [paying, setPaying] = useState(false)
-  const { account, to, check } = useUnresolvedPayments()
-  // While this screen is paying, the record is its own payment.
-  const unresolved = paying
-    ? null
-    : to(flow.recipient && destinationKey(flow.recipient.destination))
+  const { account, to, check, dismiss } = useUnresolvedPayments()
   const [hydratedContact, setHydratedContact] = useState<Contact | null>(null)
   const [quoteState, setQuoteState] = useState<QuoteState | null>(null)
   const lightningAddress = getLightningAddress(flow.recipient)
@@ -123,6 +119,16 @@ export function SendPreviewStep() {
     }
     return { status: 'error', message: quoteState.message }
   }, [quoteKey, quoteState])
+
+  // While this screen is paying, the record is its own payment.
+  const unresolved = paying
+    ? null
+    : to(
+        flow.recipient && destinationKey(flow.recipient.destination),
+        currentQuote.status === 'ready'
+          ? paymentHashFromBolt11(currentQuote.quote.paymentRequest)
+          : null
+      )
 
   useEffect(() => {
     if (!flow.recipient || flow.amountSats === null) {
@@ -401,6 +407,10 @@ export function SendPreviewStep() {
             onCheck={() => checkUnresolved(unresolved)}
             onPayAgain={() => confirm(true)}
             payAgainDisabled={!canPay}
+            onDismiss={() => {
+              dismiss(unresolved)
+              sendActions.setError(null)
+            }}
           />
         ) : (
           <>

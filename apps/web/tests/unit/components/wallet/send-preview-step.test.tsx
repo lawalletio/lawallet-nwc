@@ -214,6 +214,9 @@ describe('SendPreviewStep payer note', () => {
         amountSats: 1000,
         expiresAt: null,
         sentAt: Date.now(),
+        attempts: ['1'],
+        rejected: [],
+        failures: [],
         ...over
       })
       throw new PaymentUnconfirmedError(PAID.paymentHash)
@@ -233,6 +236,9 @@ describe('SendPreviewStep payer note', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'A payment of 1,000 sats is not confirmed'
     )
+    // The button that was pressed is gone: its place is kept.
+    expect(document.activeElement).toContainElement(screen.getByRole('alert'))
+    expect(document.body).not.toHaveFocus()
     unmount()
 
     sendActions.setComment('Another note')
@@ -277,7 +283,10 @@ describe('SendPreviewStep payer note', () => {
         walletId: 'w1',
         amountSats: 5,
         expiresAt: null,
-        sentAt: 1
+        sentAt: 1,
+        attempts: ['1'],
+        rejected: [],
+        failures: []
       })
     )
     fireEvent(window, new StorageEvent('storage'))
@@ -308,7 +317,11 @@ describe('SendPreviewStep payer note', () => {
     await pay()
 
     apiGet.mockResolvedValue({ connectionString: 'nostr+walletconnect://w1' })
-    lookupInvoice.mockResolvedValue({ type: 'outgoing', state: 'failed' })
+    lookupInvoice.mockResolvedValue({
+      type: 'outgoing',
+      state: 'failed',
+      payment_hash: PAID.paymentHash
+    })
     await userEvent.click(
       await screen.findByRole('button', { name: 'Check payment' })
     )
@@ -318,12 +331,40 @@ describe('SendPreviewStep payer note', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('takes the word of the user that it was not paid', async () => {
+    quotePaymentMock.mockResolvedValue(quote(null))
+    leavesUnresolved()
+    render(<SendPreviewStep />)
+    await pay()
+    const label = { name: 'I checked, it was not paid' }
+    await userEvent.click(await screen.findByRole('button', label))
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', label)
+    )
+    expect(
+      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
+    ).toBeEnabled()
+    expect(payQuotedInvoiceMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns about the invoice on screen also after a later payment', async () => {
+    quotePaymentMock.mockResolvedValue({
+      ...quote(null),
+      paymentRequest: PAID.bolt11
+    })
+    leavesUnresolved({ passed: true })
+    render(<SendPreviewStep />)
+    await pay()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+  })
+
   it('pays again only after the warning is accepted', async () => {
     quotePaymentMock.mockResolvedValue(quote(null))
     leavesUnresolved()
     render(<SendPreviewStep />)
     await pay()
     expect(payQuotedInvoiceMock.mock.lastCall?.[2]).toMatchObject({
+      account: '',
       destination: ADDRESS,
       walletId: 'w1',
       again: false

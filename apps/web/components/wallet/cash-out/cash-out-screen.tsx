@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
-import { useExpired } from '@/lib/client/hooks/use-expired'
+import { deadlineOnArrival, useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { payInvoice } from '@/lib/client/nwc'
 import { resolvePayingWallet } from '@/lib/client/wallet-nwc'
@@ -64,6 +64,7 @@ interface Swap {
   payinAddress: string | null
   bip21: string | null
   payinTx: PayinTx | null
+  createdAt: string
   expiresAt: string | null
   paidAt: string | null
   status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'CANCELED'
@@ -125,8 +126,9 @@ export function CashOutScreen() {
   const [swap, setSwap] = useState<Swap | null>(null)
   const [step, setStep] = useState<'form' | 'confirm' | 'status'>('form')
   const [busy, setBusy] = useState<'order' | 'pay' | null>(null)
-  const expired = useExpired(swap?.expiresAt)
-  const { account, payments, to, check } = useUnresolvedPayments()
+  const [deadline, setDeadline] = useState<number | null>(null)
+  const expired = useExpired(deadline)
+  const { account, payments, to, check, dismiss } = useUnresolvedPayments()
 
   const amountArs = Number(amount)
   const dest = destination.trim()
@@ -294,6 +296,7 @@ export function CashOutScreen() {
               provider
             })
       setSwap(created)
+      setDeadline(deadlineOnArrival(created))
       setStep('confirm')
     } catch (err) {
       toast.error(errorText(t, err, t.cashOut.createFailed))
@@ -459,7 +462,7 @@ export function CashOutScreen() {
       ]
     ]
     const deposit = swap.network !== 'lightning' && !!swap.payinAddress
-    const unresolved = busy === 'pay' ? null : to(swap.destination)
+    const unresolved = busy === 'pay' ? null : to(swap.destination, swap.id)
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
         <div className="min-h-0 flex-1 animate-fade space-y-4 overflow-y-auto overscroll-y-contain pb-4">
@@ -519,6 +522,7 @@ export function CashOutScreen() {
                 labels={t.shared.unresolvedPayment}
                 onCheck={() => checkUnresolved(unresolved)}
                 onPayAgain={expired ? undefined : () => pay(true)}
+                onDismiss={() => dismiss(unresolved)}
               />
             )}
             {expired && busy !== 'pay' ? (
@@ -560,7 +564,7 @@ export function CashOutScreen() {
     )
   }
 
-  const unresolvedOrder = payments.find(p => p.orderId)
+  const unresolvedOrder = payments.findLast(p => p.orderId && !p.passed)
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
       <div className="-mx-1 min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-1 pb-4 pt-2">
@@ -569,6 +573,7 @@ export function CashOutScreen() {
             payment={unresolvedOrder}
             labels={t.shared.unresolvedPayment}
             onCheck={() => checkUnresolved(unresolvedOrder)}
+            onDismiss={() => dismiss(unresolvedOrder)}
           />
         )}
         <div className="space-y-2">

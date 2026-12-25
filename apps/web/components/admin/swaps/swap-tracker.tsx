@@ -387,10 +387,17 @@ export function SwapTracker({
                 </div>
               )}
             </div>
-            {phase === 'awaiting' && (
+            {phase === 'awaiting' ? (
               <div className="order-2">
                 <PayPanel swap={swap} />
               </div>
+            ) : (
+              swap.bolt11 &&
+              !paid && (
+                <div className="order-2 empty:hidden">
+                  <LightningPayPanel swap={swap} closed />
+                </div>
+              )
             )}
             {/* The stepper: done = success with a check, current = the tone
                 with one quiet live dot, upcoming = an empty rim. */}
@@ -561,7 +568,8 @@ function PayPanel({ swap }: { swap: Swap }) {
   return <LightningPayPanel swap={swap} />
 }
 
-function LightningPayPanel({ swap }: { swap: Swap }) {
+/** Of a `closed` order only a payment without an outcome is left to settle. */
+function LightningPayPanel({ swap, closed }: { swap: Swap; closed?: boolean }) {
   const payment = useSwapPayment(swap)
   const [step, setStep] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -596,6 +604,19 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
     }
   }
 
+  const notice = payment.unresolved && !paying && (
+    <UnresolvedPaymentNotice
+      payment={payment.unresolved}
+      onCheck={() => checkUnresolved(payment.unresolved!)}
+      onPayAgain={closed ? undefined : () => pay(true)}
+      payAgainDisabled={!payment.canPay}
+      onDismiss={() => payment.dismiss(payment.unresolved!)}
+    />
+  )
+  if (closed) {
+    return payment.unresolved?.orderId === swap.id ? notice : null
+  }
+
   return (
     <div className="lw-inset flex animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
       <p className="text-[13px] leading-relaxed text-muted-foreground">
@@ -608,15 +629,8 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
           {error}
         </p>
       )}
-      {payment.unresolved && !paying ? (
-        <UnresolvedPaymentNotice
-          payment={payment.unresolved}
-          onCheck={() => checkUnresolved(payment.unresolved!)}
-          onPayAgain={() => pay(true)}
-          payAgainDisabled={!payment.canPay}
-        />
-      ) : (
-        payment.method !== INVOICE && (
+      {notice ||
+        (payment.method !== INVOICE && (
           <Button
             size="lg"
             className="w-full"
@@ -626,8 +640,7 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
             {paying ? <Spinner size={16} /> : <Zap />}
             {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
           </Button>
-        )
-      )}
+        ))}
       {swap.expiresAt && (
         <p className="text-center text-xs tabular-nums text-subtle">
           Invoice expires {formatDateTime(swap.expiresAt)}

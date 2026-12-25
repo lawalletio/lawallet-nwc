@@ -49,6 +49,10 @@ export const shared: typeof En = {
     confirmTitle: '¿Pagar por segunda vez?',
     confirmBody: (sats: string) =>
       `El pago anterior de ${sats} sats todavía puede completarse. En ese caso habrás pagado dos veces, y un pago por Lightning no se puede deshacer.`,
+    dismiss: 'Ya lo comprobé, no se pagó',
+    dismissTitle: '¿No se pagó?',
+    dismissBody: (sats: string) =>
+      `Busca el pago de ${sats} sats en el historial de la billetera que lo envió. Si aparece ahí o sigue pendiente y vuelves a pagar, habrás pagado dos veces.`,
     cancel: 'Cancelar',
     paid: 'Ese pago sí se completó.',
     notPaid: 'Ese pago no se completó. Ya puedes pagar.'

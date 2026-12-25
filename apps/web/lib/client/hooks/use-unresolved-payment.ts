@@ -2,11 +2,14 @@
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useAuth } from '@/components/admin/auth-context'
+import { ApiClientError } from '@/lib/client/api-client'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 import { checkPayment, type PayResult } from '@/lib/client/nwc/pay'
 import {
   destinationDigest,
+  dismissPayment,
   parseUnresolved,
-  resolvePayment,
+  paymentMade,
   subscribeUnresolved,
   unresolvedSnapshot,
   type UnresolvedPayment
@@ -23,11 +26,21 @@ export function useUnresolvedPayments() {
   )
   const payments = useMemo(() => parseUnresolved(snapshot), [snapshot])
 
-  /** The oldest one to `destination`. */
-  function to(destination: string | null | undefined) {
+  /**
+   * The latest one to `destination` that still warns, or the one of the invoice
+   * or order `id`, which cannot be paid without settling it first.
+   */
+  function to(
+    destination: string | null | undefined,
+    id?: string | null
+  ): UnresolvedPayment | null {
     if (!destination) return null
     const digest = destinationDigest(destination)
-    return payments.find(p => p.to === digest) ?? null
+    return (
+      payments.findLast(p => id && (p.id === id || p.orderId === id)) ??
+      payments.findLast(p => p.to === digest && !p.passed) ??
+      null
+    )
   }
 
   /**
@@ -43,7 +56,7 @@ export function useUnresolvedPayments() {
           .get<{ paidAt: string | null; status: string }>(order)
           .catch(() => null)
         if (seen?.paidAt || seen?.status === 'COMPLETED') {
-          resolvePayment(payment)
+          paymentMade(payment)
           return { preimage: '', feesPaidSats: 0 }
         }
       }
@@ -53,6 +66,12 @@ export function useUnresolvedPayments() {
             `/api/remote-wallets/${walletId}/connection-string`
           )
           .then(wallet => wallet.connectionString)
+          .catch(err => {
+            // The wallet was removed: only its own history can tell.
+            throw err instanceof ApiClientError && err.status === 404
+              ? new PaymentUnconfirmedError(payment.id, { cause: err })
+              : err
+          })
       )
       if (paid && order) {
         // Paid either way; the provider check catches up without the proof.
@@ -65,5 +84,5 @@ export function useUnresolvedPayments() {
     [apiClient]
   )
 
-  return { account, payments, to, check }
+  return { account, payments, to, check, dismiss: dismissPayment }
 }

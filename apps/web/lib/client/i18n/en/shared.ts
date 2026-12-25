@@ -48,6 +48,10 @@ export const shared = {
     confirmTitle: 'Pay a second time?',
     confirmBody: (sats: string) =>
       `The earlier payment of ${sats} sats may still go through. Then you will have paid twice, and a Lightning payment cannot be undone.`,
+    dismiss: 'I checked, it was not paid',
+    dismissTitle: 'Was it not paid?',
+    dismissBody: (sats: string) =>
+      `Look for the payment of ${sats} sats in the history of the wallet that sent it. If it is there or still pending and you pay again, you will have paid twice.`,
     cancel: 'Cancel',
     paid: 'That payment did go through.',
     notPaid: 'That payment did not go through. You can pay now.'

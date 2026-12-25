@@ -11,10 +11,11 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
-import { useExpired } from '@/lib/client/hooks/use-expired'
+import { deadlineOnArrival, useExpired } from '@/lib/client/hooks/use-expired'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { cn } from '@/lib/utils'
 import en from '@/lib/client/i18n/en'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
 import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import { swapRecipients } from '@/lib/client/swap-recipients-store'
@@ -243,6 +244,7 @@ export function SwapWizard({
   const [order, setOrder] = useState<{
     key: string
     swap: Swap | null
+    deadline?: number | null
     error?: string
   } | null>(null)
   const ordering = useRef(false)
@@ -267,7 +269,11 @@ export function SwapWizard({
         : apiClient.post<Swap>('/api/wallet/swaps', { ...base, provider })
     )
       .then(
-        swap => ({ key: orderKey, swap }),
+        swap => ({
+          key: orderKey,
+          swap,
+          deadline: deadlineOnArrival(swap)
+        }),
         err => ({
           key: orderKey,
           swap: null,
@@ -284,7 +290,7 @@ export function SwapWizard({
   }, [step, orderKey, order])
   const currentOrder = order?.key === orderKey ? order : null
   const swap = currentOrder?.swap ?? null
-  const expired = useExpired(swap?.expiresAt)
+  const expired = useExpired(currentOrder?.deadline)
   const review = (dir?: 'back') => {
     if (expired) setOrder(null)
     go('review', dir)
@@ -296,6 +302,7 @@ export function SwapWizard({
   /* ----------------------------- processing ---------------------------- */
   const [phase, setPhase] = useState(0)
   const [failure, setFailure] = useState<string | null>(null)
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const sending = useRef(false)
   const PHASES = [
     `Order locked with ${provider ? PROVIDER_NAMES[provider] : 'provider'}`,
@@ -309,7 +316,10 @@ export function SwapWizard({
       const paid = await payment.checkUnresolved(unresolved)
       // The order that was paid: an earlier one to this account, maybe.
       if (paid) onDone(unresolved.orderId!)
-      else setFailure(en.shared.unresolvedPayment.notPaid)
+      else {
+        setUnconfirmed(false)
+        setFailure(en.shared.unresolvedPayment.notPaid)
+      }
     } catch (err) {
       toast.error(errMessage(err, 'Could not check the payment'))
     }
@@ -325,6 +335,7 @@ export function SwapWizard({
       setPhase(4)
       onDone(swap.id)
     } catch (err) {
+      setUnconfirmed(err instanceof PaymentUnconfirmedError)
       setFailure(errMessage(err, 'The payment did not go through'))
       go('error')
     } finally {
@@ -788,7 +799,7 @@ export function SwapWizard({
           >
             <ErrorMark />
             <h2 className="mt-5 text-2xl font-extrabold tracking-tight">
-              {payment.unresolved
+              {payment.unresolved || unconfirmed
                 ? 'Payment not confirmed.'
                 : 'Payment failed.'}
             </h2>
@@ -800,16 +811,22 @@ export function SwapWizard({
                   // An expired order cannot be paid: "New order" goes on.
                   onPayAgain={expired ? undefined : () => send(true)}
                   payAgainDisabled={!payment.canPay}
+                  onDismiss={() => {
+                    payment.dismiss(payment.unresolved!)
+                    review('back')
+                  }}
                 />
               </div>
             ) : (
               <>
                 <p className="mt-3 max-w-sm text-sm text-danger">{failure}</p>
-                <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">
-                  Lightning payments can&apos;t go through twice, so it&apos;s
-                  safe to retry. If you&apos;re unsure, check the swap status
-                  first.
-                </p>
+                {!unconfirmed && (
+                  <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">
+                    Lightning payments can&apos;t go through twice, so it&apos;s
+                    safe to retry. If you&apos;re unsure, check the swap status
+                    first.
+                  </p>
+                )}
               </>
             )}
           </div>

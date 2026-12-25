@@ -6,9 +6,12 @@ import { PaymentUnconfirmedError } from './errors'
 import { getNwcClient } from './nwc-client'
 import { parseDestination, type ParsedDestination } from './parse-destination'
 import {
+  closePayment,
   destinationDigest,
+  isOver,
+  paymentMade,
+  readPayment,
   recordKey,
-  resolvePayment,
   saveUnresolvedPayment,
   unresolvedPayments,
   type PaymentContext,
@@ -58,15 +61,6 @@ const NWC_FEE_QUOTE_UNAVAILABLE =
 /** How long a payment lookup may keep the user waiting. */
 const LOOKUP_WAIT_MS = 10_000
 
-/**
- * How long after its expiry an invoice can still be paid by a request sent
- * before it. The server waits as long for a cash-out order.
- */
-const EXPIRY_MARGIN_MS = 3600_000
-
-/** How far the wallet's clock may be behind ours. */
-const CLOCK_SKEW_MS = 60_000
-
 /** Running payments by record: a second call for one joins it. */
 const running = new Map<
   string,
@@ -74,8 +68,6 @@ const running = new Map<
 >()
 /** Who was asked, for this page: a stored record has only the wallet's id. */
 const asked = new Map<string, string>()
-/** Dates of the failures seen by record: old news for a new attempt. */
-const failures = new Map<string, Set<number | undefined>>()
 
 function readInvoice(bolt11: string) {
   try {
@@ -89,70 +81,118 @@ function readInvoice(bolt11: string) {
 const invoiceId = (bolt11: string) =>
   (readInvoice(bolt11)?.paymentHash ?? bolt11).toLowerCase()
 
-/** The one spelling of a destination that payments to it are recorded under. */
+/**
+ * The one spelling of a destination that payments to it are recorded under. A
+ * Lightning Address and an LNURL of the same service count as two: only the
+ * service knows that they are one.
+ */
 export function destinationKey(destination: ParsedDestination): string {
   if (destination.kind === 'invoice') return invoiceId(destination.bolt11)
   if (destination.kind === 'npub') return destination.npub
   return destination.address ?? destination.lnurlpUrl
 }
 
+const HASH = /^[0-9a-f]{64}$/
+
+/** Whether `preimage` is the receipt of the payment `id`. */
+function provesPayment(preimage: unknown, id: string): preimage is string {
+  if (typeof preimage !== 'string' || !HASH.test(preimage.toLowerCase())) {
+    return false
+  }
+  // An invoice that could not be read has no hash to compare with.
+  return !HASH.test(id) || bytesToHex(sha256(hexToBytes(preimage))) === id
+}
+
+type WalletAnswer =
+  | { state: 'paid'; result: PayResult }
+  | { state: 'failed'; at: number | null }
+  | { state: 'not-found' | 'unknown' }
+
 /**
- * Asks the wallet what became of a payment.
- *
- * - `not-paid`: it says that this payment failed; or it knows no such payment,
- *   once it had answered it or once the invoice can no longer be paid. Before
- *   that the request may not have reached it yet.
- * - `unknown`: anything else. `expired` is about the invoice: a payment of it
- *   can still be in flight.
+ * Asks the wallet what became of a payment. `expired` is about the invoice: a
+ * payment of it can still be in flight.
  */
 async function lookupPayment(
   nwcString: string,
-  payment: UnresolvedPayment
-): Promise<PayResult | 'not-paid' | 'unknown'> {
-  if (!/^[0-9a-f]{64}$/.test(payment.id)) return 'unknown'
+  id: string
+): Promise<WalletAnswer> {
+  if (!HASH.test(id)) return { state: 'unknown' }
   try {
     const client = await getNwcClient(nwcString)
     const tx = await waitAtMost(
-      client.lookupInvoice({ payment_hash: payment.id }),
+      client.lookupInvoice({ payment_hash: id }),
       LOOKUP_WAIT_MS
     )
-    if (tx === TIMED_OUT) return 'unknown'
+    if (tx === TIMED_OUT) return { state: 'unknown' }
     const state: string | undefined = tx.state
     if (state === 'failed') {
-      const key = recordKey(payment)
-      const seen = failures.get(key) ?? new Set()
-      // A wallet can answer with an earlier attempt at the same invoice.
-      const earlier =
-        seen.has(tx.created_at) ||
-        tx.created_at * 1000 < payment.sentAt - CLOCK_SKEW_MS
-      if (payment.repeated || earlier) return 'unknown'
-      failures.set(key, seen.add(tx.created_at))
-      return 'not-paid'
+      return tx.payment_hash?.toLowerCase() === id
+        ? { state, at: tx.created_at ?? null }
+        : { state: 'unknown' }
     }
     if (
       state === 'pending' ||
       // The invoice itself, when this wallet also issued it.
       (tx.type === 'incoming' && state !== 'settled') ||
-      !tx.preimage ||
-      bytesToHex(sha256(hexToBytes(tx.preimage))) !== payment.id
+      !provesPayment(tx.preimage, id)
     ) {
-      return 'unknown'
+      return { state: 'unknown' }
     }
     return {
-      preimage: tx.preimage,
-      feesPaidSats: Math.floor((tx.fees_paid ?? 0) / 1000)
+      state: 'paid',
+      result: {
+        preimage: tx.preimage,
+        feesPaidSats: Math.floor((tx.fees_paid ?? 0) / 1000)
+      }
     }
   } catch (err) {
     const { Nip47WalletError } = await import('@getalby/sdk')
-    const noSuchPayment =
-      err instanceof Nip47WalletError && err.code === 'NOT_FOUND'
-    const over =
-      payment.expiresAt !== null &&
-      payment.expiresAt + EXPIRY_MARGIN_MS < Date.now()
-    return noSuchPayment && (over || (payment.rejected && !payment.repeated))
-      ? 'not-paid'
-      : 'unknown'
+    return err instanceof Nip47WalletError && err.code === 'NOT_FOUND'
+      ? { state: 'not-found' }
+      : { state: 'unknown' }
   }
+}
+
+/** Whether the wallet's answer speaks for every open attempt of a payment. */
+function rulesOut(payment: UnresolvedPayment, answer: WalletAnswer): boolean {
+  const { attempts, rejected, failures } = payment
+  if (answer.state === 'failed') {
+    // One failure is about one attempt, and only when it is news.
+    return (
+      attempts.length === 1 &&
+      !failures.includes(null) &&
+      (answer.at === null
+        ? failures.length === 0
+        : !failures.includes(answer.at))
+    )
+  }
+  return (
+    answer.state === 'not-found' &&
+    // A request without an answer may not have reached the wallet yet.
+    (isOver(payment) || attempts.every(a => rejected.includes(a)))
+  )
+}
+
+/**
+ * Applies the wallet's answer to the record as it is now: while we waited,
+ * another tab may have sent the payment again. Returns what was paid, or null
+ * when it was not; throws `PaymentUnconfirmedError` when nobody can tell.
+ */
+function conclude(
+  payment: UnresolvedPayment,
+  answer: WalletAnswer,
+  cause?: unknown
+): PayResult | null {
+  if (answer.state === 'paid') {
+    paymentMade(payment)
+    return answer.result
+  }
+  const current = readPayment(payment)
+  if (!current?.attempts.length || !rulesOut(current, answer)) {
+    throw new PaymentUnconfirmedError(payment.id, { cause })
+  }
+  closePayment(current, answer.state === 'failed' ? answer.at : undefined)
+  return null
 }
 
 type ReadConnection = (walletId: string) => Promise<string>
@@ -164,16 +204,18 @@ async function askAbout(
   const nwcString =
     asked.get(recordKey(payment)) ??
     (payment.walletId ? await connection(payment.walletId) : null)
-  const found = nwcString ? await lookupPayment(nwcString, payment) : 'unknown'
-  if (found === 'unknown') throw new PaymentUnconfirmedError(payment.id)
-  resolvePayment(payment)
-  return found === 'not-paid' ? null : found
+  return conclude(
+    payment,
+    nwcString
+      ? await lookupPayment(nwcString, payment.id)
+      : { state: 'unknown' }
+  )
 }
 
 /**
  * Finds out about a payment without an outcome; never sends one. Resolves with
- * what was paid, or with null once the wallet has ruled the payment out, and
- * then the record is gone. Throws `PaymentUnconfirmedError` until then.
+ * what was paid, or with null once the wallet has ruled the payment out. Throws
+ * `PaymentUnconfirmedError` until then.
  *
  * `connection` reads the connection of the wallet that was asked to pay.
  */
@@ -231,8 +273,9 @@ export function payInvoice(
 
 /**
  * Pays an invoice through a WebLN browser extension that is already enabled,
- * under the same record as `payInvoice`. An extension offers no lookup, so
- * without a preimage only the user's own rejection rules the payment out.
+ * under the same record as `payInvoice`. An extension offers no lookup, and no
+ * error of it is proof: Alby says "User rejected" also when its prompt is
+ * canceled after a payment that failed or timed out.
  */
 export function payWithWebLn(
   webln: { sendPayment(bolt11: string): Promise<{ preimage: string }> },
@@ -240,40 +283,24 @@ export function payWithWebLn(
   options: Omit<PayOptions, 'walletId'>
 ): Promise<PayResult> {
   return startPayment(bolt11, undefined, options, async payment => {
-    const earlier = openPayments(payment)
-    if (!options.again && earlier.length > 0) {
-      throw new PaymentUnconfirmedError(payment.id)
+    const { id } = payment
+    if (!options.again && openPayments(payment).length > 0) {
+      throw new PaymentUnconfirmedError(id)
     }
-    const key = recordKey(payment)
-    const repeats = earlier.find(p => recordKey(p) === key)
-    saveUnresolvedPayment(repeats ? { ...repeats, repeated: true } : payment)
+    beginAttempt(payment)
     let cause: unknown
     try {
       const preimage = (await webln.sendPayment(bolt11))?.preimage
-      if (preimage) {
-        resolvePayment(payment)
+      if (provesPayment(preimage, id)) {
+        paymentMade(payment)
         return { preimage, feesPaidSats: 0 }
       }
     } catch (error) {
-      if (isWebLnRejection(error)) {
-        // It says nothing about the attempts before it.
-        if (repeats) saveUnresolvedPayment(repeats)
-        else resolvePayment(payment)
-        throw error
-      }
       cause = error
     }
-    throw new PaymentUnconfirmedError(payment.id, { cause })
+    throw new PaymentUnconfirmedError(id, { cause })
   })
 }
-
-/**
- * The user said no in the extension: its text in Alby, its name in the WebLN
- * libraries. A prompt that was closed is not one: it may have been paying.
- */
-const isWebLnRejection = (error: unknown) =>
-  error instanceof Error &&
-  (error.name === 'RejectionError' || /^user rejected\b/i.test(error.message))
 
 /** Joins the running payment of an invoice, or starts one. */
 function startPayment(
@@ -292,7 +319,10 @@ function startPayment(
     ...(options.orderId && { orderId: options.orderId }),
     amountSats: amountSats ?? invoice?.amountSats ?? null,
     expiresAt: invoice?.expiresAt ?? null,
-    sentAt: Date.now()
+    sentAt: Date.now(),
+    attempts: [],
+    rejected: [],
+    failures: []
   }
   const key = recordKey(payment)
   // Whichever wallet pays it: one payment per invoice at a time.
@@ -311,7 +341,31 @@ function startPayment(
 
 /** The account's payments without an outcome that a new one could repeat. */
 const openPayments = ({ account, id, to }: UnresolvedPayment) =>
-  unresolvedPayments(account).filter(p => p.id === id || p.to === to)
+  unresolvedPayments(account).filter(
+    p => p.id === id || (p.to === to && !p.passed)
+  )
+
+/** Puts a new attempt on record, next to those before it. */
+function beginAttempt(payment: UnresolvedPayment): string {
+  const before = readPayment(payment)
+  const attempt = `${Date.now()}-${Math.random()}`
+  saveUnresolvedPayment({
+    ...payment,
+    attempts: [...(before?.attempts ?? []), attempt],
+    rejected: before?.rejected ?? [],
+    failures: before?.failures ?? []
+  })
+  return attempt
+}
+
+/** Takes back an attempt that was never sent. It says nothing of the others. */
+function withdrawAttempt(payment: UnresolvedPayment, attempt: string): void {
+  const current = readPayment(payment)
+  if (!current) return
+  const attempts = current.attempts.filter(a => a !== attempt)
+  if (attempts.length > 0) saveUnresolvedPayment({ ...current, attempts })
+  else closePayment(current)
+}
 
 async function sendPayment(
   nwcString: string,
@@ -320,7 +374,6 @@ async function sendPayment(
   again = false
 ): Promise<PayResult> {
   const { id } = payment
-  const key = recordKey(payment)
   const open = () => openPayments(payment)
 
   for (const earlier of again ? [] : open().filter(p => p.id === id)) {
@@ -341,19 +394,18 @@ async function sendPayment(
   } = await import('@getalby/sdk')
   // Nothing is awaited from here to the record: another tab may have paid.
   if (!again && open().length > 0) throw new PaymentUnconfirmedError(id)
-  const repeats = open().find(p => recordKey(p) === key)
-  let record: UnresolvedPayment = repeats
-    ? { ...repeats, rejected: false, repeated: true }
-    : payment
-  saveUnresolvedPayment(record)
-  asked.set(key, nwcString)
+  const attempt = beginAttempt(payment)
+  asked.set(recordKey(payment), nwcString)
 
+  let cause: unknown = new Error('The wallet gave no proof of the payment')
   try {
     const res = await client.payInvoice(request)
-    resolvePayment(record)
-    return {
-      preimage: res.preimage,
-      feesPaidSats: Math.floor((res.fees_paid ?? 0) / 1000)
+    if (provesPayment(res?.preimage, id)) {
+      paymentMade(payment)
+      return {
+        preimage: res.preimage,
+        feesPaidSats: Math.floor((res.fees_paid ?? 0) / 1000)
+      }
     }
   } catch (error) {
     const rejected = error instanceof Nip47WalletError
@@ -366,23 +418,21 @@ async function sendPayment(
       // Refused by the wallet before it sent anything.
       (rejected && isPreFlightCode(error.code))
     ) {
-      // It says nothing about the attempts before it.
-      if (repeats) saveUnresolvedPayment(repeats)
-      else resolvePayment(record)
+      withdrawAttempt(payment, attempt)
       throw error
     }
-    if (rejected && !repeats) {
-      record = { ...record, rejected: true }
-      saveUnresolvedPayment(record)
+    const current = rejected && readPayment(payment)
+    if (current) {
+      saveUnresolvedPayment({
+        ...current,
+        rejected: [...current.rejected, attempt]
+      })
     }
-    const found = await lookupPayment(nwcString, record)
-    if (found === 'unknown') {
-      throw new PaymentUnconfirmedError(id, { cause: error })
-    }
-    resolvePayment(record)
-    if (found === 'not-paid') throw error
-    return found
+    cause = error
   }
+  const found = conclude(payment, await lookupPayment(nwcString, id), cause)
+  if (!found) throw cause
+  return found
 }
 
 /**

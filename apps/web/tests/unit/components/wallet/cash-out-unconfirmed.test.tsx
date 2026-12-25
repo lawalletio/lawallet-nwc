@@ -45,6 +45,7 @@ const swap = (over = {}) => ({
   payinAddress: null,
   bip21: null,
   payinTx: null,
+  createdAt: new Date().toISOString(),
   expiresAt: null,
   paidAt: null,
   status: 'PENDING',
@@ -160,8 +161,9 @@ it('warns about the earlier payment before another order is paid', async () => {
     })
   )
   await waitFor(() => expect(paid).toHaveLength(1))
+  // The first one stops warning, but it is not taken for unpaid.
   expect(unresolvedPayments('user-pubkey')).toMatchObject([
-    { orderId: 'swap-1' }
+    { orderId: 'swap-1', walletId: 'w1', passed: true }
   ])
 })
 
@@ -174,7 +176,11 @@ it('offers to pay once the wallet rules the payment out', async () => {
     )
   )
 
-  wallet.lookupInvoice.mockResolvedValue({ type: 'outgoing', state: 'failed' })
+  wallet.lookupInvoice.mockResolvedValue({
+    type: 'outgoing',
+    state: 'failed',
+    payment_hash: invoice.paymentHash
+  })
   await click('Check payment')
   expect(
     await screen.findByRole('button', { name: 'Pay 1,000 sats' })
@@ -209,4 +215,30 @@ it('checks the payment of an expired order, which cannot be paid again', async (
   await screen.findByRole('button', { name: 'New order' }, { timeout: 3000 })
   expect(screen.getByRole('button', { name: 'Check payment' })).toBeEnabled()
   expect(screen.queryByRole('button', { name: 'Pay again' })).toBeNull()
+})
+
+it('takes the word of the user that it was not paid', async () => {
+  await payWithoutAnswer()
+  await click('I checked, it was not paid')
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent('you will have paid twice')
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'I checked, it was not paid' })
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Pay 1,000 sats' })
+  ).toBeEnabled()
+  expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+})
+
+it('counts the life of an order from its arrival, whatever the clock', async () => {
+  const hours = (n: number) => new Date(Date.now() + n * 3600_000).toISOString()
+  respond('post', '/api/wallet/swaps', () =>
+    swap({ createdAt: hours(-3), expiresAt: hours(-2) })
+  )
+  await openOrder()
+  expect(
+    await screen.findByRole('button', { name: 'Pay 1,000 sats' })
+  ).toBeEnabled()
+  expect(screen.queryByText(/order has expired/)).toBeNull()
 })
