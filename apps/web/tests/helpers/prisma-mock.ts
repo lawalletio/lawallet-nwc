@@ -100,6 +100,7 @@ function createPrismaMock(): PrismaClient {
     poll: createModelMock(),
     pollResponse: createModelMock(),
     accountRecovery: createModelMock(),
+    revokedDeviceToken: createModelMock(),
     $transaction: vi.fn(fn => {
       if (typeof fn === 'function') {
         return fn(prismaMock)

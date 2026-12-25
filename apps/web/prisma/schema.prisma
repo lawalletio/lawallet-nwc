@@ -1688,3 +1688,12 @@ model WithdrawLinkAttempt {
 
   @@index([linkId])
 }
+
+/// A device token (QR login) revoked before it expired, keyed by the token's
+/// `jti` claim. Device tokens live at most 30 days, so an older row is dead
+/// weight: the token it names has expired anyway.
+model RevokedDeviceToken {
+  jti       String   @id
+  revokedBy String
+  createdAt DateTime @default(now())
+}

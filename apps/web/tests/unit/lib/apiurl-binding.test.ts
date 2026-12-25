@@ -32,7 +32,8 @@ vi.mock('@/lib/prisma', async () => {
   const { accountLookupFrom } = await import('@/tests/helpers/account-lookup')
   const prisma = {
     user: { findUnique: vi.fn() },
-    nostrIdentity: { findUnique: vi.fn() }
+    nostrIdentity: { findUnique: vi.fn() },
+    revokedDeviceToken: { findUnique: vi.fn(async () => null) }
   }
   return {
     prisma: { ...prisma, $queryRaw: vi.fn(accountLookupFrom(prisma)) }
@@ -90,6 +91,8 @@ function mintDeviceTokenFor(apiUrl: string, role: Role = Role.ADMIN): string {
     userId: 'user-1',
     role,
     scopes: [Permission.SETTINGS_WRITE],
+    jti: 'jti-1',
+    issuer: PUBKEY,
     expiresIn: '1h',
     apiUrl,
     secret: TEST_SECRET
@@ -178,10 +181,18 @@ describe('device-token apiUrl binding — Host-header spoofing (real resolveApiU
       userId: 'user-1',
       role: Role.OPERATOR,
       scopes: [Permission.CARDS_READ],
+      jti: 'jti-1',
+      issuer: PUBKEY,
       expiresIn: '1h',
       apiUrl: 'https://a.example.com',
       secret: TEST_SECRET
     })
+    // Self-minted: the scopes stand on the owner's role today.
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: 'user-1',
+      pubkey: PUBKEY,
+      role: 'OPERATOR'
+    } as any)
 
     const auth = await authenticate(bearerRequest(token, 'a.example.com'), {
       allowDeviceToken: true
