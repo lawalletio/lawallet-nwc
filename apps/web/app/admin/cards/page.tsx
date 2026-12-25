@@ -29,6 +29,7 @@ import { CreateCardDialog } from '@/components/admin/create-card-dialog'
 import { BulkCardGuideDialog } from '@/components/admin/bulk-card-guide-dialog'
 import { DevRemoveAllCards } from '@/components/admin/dev-remove-all-cards'
 import { EmptyState } from '@/components/admin/empty-state'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { UploadDesignDialog } from '@/components/admin/upload-design-dialog'
 import { DesignImage } from '@/components/admin/design-image'
 import { PermissionGuard } from '@/components/admin/permission-guard'
@@ -60,7 +61,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Permission, Role } from '@/lib/auth/permissions'
 import { useAuth } from '@/components/admin/auth-context'
 import {
-  useCards,
+  useCardsPage,
   useMyCards,
   useCardCounts,
   useCardMutations,
@@ -76,6 +77,11 @@ import {
   type DesignData
 } from '@/lib/client/hooks/use-designs'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
+import {
+  CursorPagination,
+  useCursorPagination
+} from '@/components/wallet/shared/cursor-pagination'
 import {
   truncateNpub,
   formatRelativeTime,
@@ -103,10 +109,27 @@ export default function CardsPage() {
   const [showAll, setShowAll] = useState(false)
   const viewingAll = canReadAll && showAll
   const { data: settings } = useSettings()
-  const adminCards = useCards(undefined, { enabled: viewingAll })
+  const [search, setSearch] = useState('')
+  const [designFilter, setDesignFilter] = useState('all')
+  const [page, setPage] = useState(1)
+  // All-cards view: the server searches, filters and pages. Wait for a pause
+  // in typing before asking it.
+  const query = useDebouncedValue(search, 250)
+  const pagination = useCursorPagination()
+  const adminCards = useCardsPage(
+    {
+      limit: PAGE_SIZE,
+      cursor: pagination.cursor,
+      q: query,
+      designId: designFilter === 'all' ? undefined : designFilter
+    },
+    { enabled: viewingAll }
+  )
+  // Own-cards view: one user's cards, held whole and filtered in the browser.
   const ownCards = useMyCards({ enabled: !viewingAll })
-  const cards = viewingAll ? adminCards.data : ownCards.data
+  const cards = ownCards.data
   const cardsLoading = viewingAll ? adminCards.loading : ownCards.loading
+  const cardsError = viewingAll ? adminCards.error : ownCards.error
   const refetchCards = viewingAll ? adminCards.refetch : ownCards.refetch
   const {
     data: counts,
@@ -134,9 +157,6 @@ export default function CardsPage() {
     removingVeintiuno
   } = useDesignMutations()
 
-  const [search, setSearch] = useState('')
-  const [designFilter, setDesignFilter] = useState('all')
-  const [page, setPage] = useState(1)
   const [designTab, setDesignTab] = useState('active')
   const [designSearch, setDesignSearch] = useState('')
   const [designPage, setDesignPage] = useState(1)
@@ -164,16 +184,24 @@ export default function CardsPage() {
     return result
   }, [cards, search, designFilter])
 
-  const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const rows = viewingAll
+    ? (adminCards.data?.items ?? [])
+    : filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+
+  /** A cursor belongs to the search and filter it was issued for. */
+  function resetPaging() {
+    setPage(1)
+    pagination.reset()
+  }
 
   function handleSearchChange(value: string) {
     setSearch(value)
-    setPage(1)
+    resetPaging()
   }
 
   function handleDesignFilterChange(value: string) {
     setDesignFilter(value)
-    setPage(1)
+    resetPaging()
   }
 
   async function handleSyncDesigns() {
@@ -319,8 +347,9 @@ export default function CardsPage() {
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle" />
             <Input
-              placeholder="Search cards by title or pubkey..."
+              placeholder="Search cards by ID, pubkey or address..."
               className="pl-11"
+              maxLength={200}
               value={search}
               onChange={e => handleSearchChange(e.target.value)}
             />
@@ -357,7 +386,7 @@ export default function CardsPage() {
                   checked={viewingAll}
                   onCheckedChange={next => {
                     setShowAll(next)
-                    setPage(1)
+                    resetPaging()
                   }}
                 />
               </div>
@@ -390,9 +419,20 @@ export default function CardsPage() {
         )}
 
         {/* Cards Table */}
+        {/* The error goes above whatever rows are still on screen, never instead
+            of them: a failed page or search is not an empty one. */}
+        <EndpointError
+          error={cardsError}
+          label={
+            rows.length > 0
+              ? 'Couldn’t load the cards. These are the last ones that loaded.'
+              : 'Couldn’t load the cards'
+          }
+          onRetry={refetchCards}
+        />
         {cardsLoading ? (
           <TableSkeleton rows={5} columns={5} />
-        ) : !paginated.length ? (
+        ) : cardsError && !rows.length ? null : !rows.length ? (
           <EmptyState icon={<CreditCard className="size-5" />}>
             {search || designFilter !== 'all'
               ? 'No cards match your filters'
@@ -416,7 +456,7 @@ export default function CardsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paginated.map(card => {
+                  {rows.map(card => {
                     const isPaired = !!card.lightningAddress
 
                     return (
@@ -523,13 +563,31 @@ export default function CardsPage() {
               </Table>
             </div>
 
-            <Pagination
-              page={page}
-              total={filtered.length}
-              pageSize={PAGE_SIZE}
-              onPage={setPage}
-            />
+            {!viewingAll && (
+              <Pagination
+                page={page}
+                total={filtered.length}
+                pageSize={PAGE_SIZE}
+                onPage={setPage}
+              />
+            )}
           </>
+        )}
+
+        {/* Outside the branches above so it stays mounted (and keeps keyboard
+            focus) while a page loads, and under the empty state too: a page
+            emptied by a delete must still offer the way back. */}
+        {viewingAll && (
+          <CursorPagination
+            label="cards"
+            page={pagination.page}
+            hasNext={Boolean(adminCards.data?.nextCursor)}
+            // The cursor on screen belongs to `query`: until the debounce
+            // catches up, Next would pair it with a different search.
+            loading={adminCards.loading || search !== query}
+            onPrevious={pagination.previous}
+            onNext={() => pagination.next(adminCards.data?.nextCursor)}
+          />
         )}
 
         {/* Designs Section — instance-wide template management, shown only in

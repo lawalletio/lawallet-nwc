@@ -243,6 +243,21 @@
       "CardListQuery": {
         "type": "object",
         "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
           "paired": {
             "type": "string",
             "enum": [
@@ -256,6 +271,11 @@
               "true",
               "false"
             ]
+          },
+          "designId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
           }
         }
       },
@@ -5589,6 +5609,7 @@
         ],
         "summary": "List cards.",
         "operationId": "cards.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last row still exists or still matches the filters. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same permission check and filters apply whatever it holds. Cards are never reordered, so a walk neither repeats nor skips a card that exists and matches throughout it; a card created during it is not shown. `q` searches the card id, the owner pubkey and the owner’s primary lightning address, case-insensitively and literally (`%` and `_` are not wildcards). `paired`, `used` and `designId` filter either shape.",
         "security": [
           {
             "BearerJWT": []
@@ -5598,6 +5619,36 @@
           }
         ],
         "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string",
@@ -5621,17 +5672,26 @@
             "required": false,
             "name": "used",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "designId",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Paginated list of cards.",
+            "description": "Cards: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -5639,21 +5699,79 @@
                           "id": {
                             "type": "string"
                           },
-                          "designId": {
+                          "design": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "imageUrl": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "imageUrl",
+                              "description",
+                              "createdAt"
+                            ]
+                          },
+                          "ntag424": {
+                            "type": "object",
+                            "properties": {
+                              "cid": {
+                                "type": "string"
+                              },
+                              "ctr": {
+                                "type": "integer"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "cid",
+                              "ctr",
+                              "createdAt"
+                            ],
+                            "description": "Chip UID and tap counter; never the keys."
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "pubkey": {
+                            "type": "string",
+                            "description": "Owner pubkey; absent on an unpaired card."
+                          },
+                          "username": {
+                            "type": "string",
+                            "description": "Owner’s primary lightning address, when they have one."
+                          },
+                          "otc": {
+                            "type": "string"
+                          },
+                          "remoteWalletId": {
                             "type": [
                               "string",
                               "null"
-                            ]
-                          },
-                          "paired": {
-                            "type": "boolean"
-                          },
-                          "used": {
-                            "type": "boolean"
-                          },
-                          "blocked": {
-                            "type": "boolean",
-                            "description": "True once the card’s reset (wipe) keys were exported — decommissioned and pending delete; can no longer be re-used."
+                            ],
+                            "description": "Wallet the card spends from; null when unbound."
                           },
                           "kind": {
                             "type": "string",
@@ -5670,27 +5788,162 @@
                             ],
                             "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                           },
-                          "otc": {
-                            "type": "string",
-                            "description": "Activation code. Present only for callers with `cards:write`."
+                          "blocked": {
+                            "type": "boolean",
+                            "description": "True once the card’s reset (wipe) keys were exported — decommissioned and pending delete; can no longer be re-used."
                           },
-                          "createdAt": {
-                            "type": "string",
-                            "format": "date-time"
+                          "disabled": {
+                            "type": "boolean",
+                            "description": "True while the owner has paused tap-to-pay."
                           }
                         },
                         "required": [
                           "id",
-                          "paired",
-                          "used",
-                          "createdAt"
+                          "design",
+                          "createdAt",
+                          "remoteWalletId",
+                          "kind",
+                          "masterCardId",
+                          "blocked",
+                          "disabled"
                         ],
-                        "description": "Card resource as returned by /api/cards endpoints."
+                        "description": "Card as listed by GET /api/cards."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "design": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "imageUrl": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "createdAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "imageUrl",
+                                  "description",
+                                  "createdAt"
+                                ]
+                              },
+                              "ntag424": {
+                                "type": "object",
+                                "properties": {
+                                  "cid": {
+                                    "type": "string"
+                                  },
+                                  "ctr": {
+                                    "type": "integer"
+                                  },
+                                  "createdAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  }
+                                },
+                                "required": [
+                                  "cid",
+                                  "ctr",
+                                  "createdAt"
+                                ],
+                                "description": "Chip UID and tap counter; never the keys."
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "lastUsedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "pubkey": {
+                                "type": "string",
+                                "description": "Owner pubkey; absent on an unpaired card."
+                              },
+                              "username": {
+                                "type": "string",
+                                "description": "Owner’s primary lightning address, when they have one."
+                              },
+                              "otc": {
+                                "type": "string"
+                              },
+                              "remoteWalletId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Wallet the card spends from; null when unbound."
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "SIMPLE",
+                                  "MASTER"
+                                ],
+                                "description": "MASTER designates the holder’s account-recovery card. At most one per holder."
+                              },
+                              "masterCardId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                              },
+                              "blocked": {
+                                "type": "boolean",
+                                "description": "True once the card’s reset (wipe) keys were exported — decommissioned and pending delete; can no longer be re-used."
+                              },
+                              "disabled": {
+                                "type": "boolean",
+                                "description": "True while the owner has paused tap-to-pay."
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "design",
+                              "createdAt",
+                              "remoteWalletId",
+                              "kind",
+                              "masterCardId",
+                              "blocked",
+                              "disabled"
+                            ],
+                            "description": "Card as listed by GET /api/cards."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
                     }
-                  },
-                  "required": [
-                    "data"
                   ]
                 }
               }

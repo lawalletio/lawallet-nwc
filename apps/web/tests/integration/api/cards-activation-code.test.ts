@@ -101,6 +101,10 @@ describe.each([
     (token: string) => listCards(request('/api/cards', token))
   ],
   [
+    'GET /api/cards?limit=5',
+    (token: string) => listCards(request('/api/cards?limit=5', token))
+  ],
+  [
     'GET /api/cards/[id]',
     (token: string) =>
       getCard(
@@ -134,8 +138,11 @@ describe.each([
     ]
   ])('returns the code to %s', async (_who, role, token) => {
     roleIs(role)
-    const body = await assertResponse(await call(token()), 200)
-    expect([body].flat()[0]).toMatchObject({ id: card.id, otc: CODE })
+    const body: any = await assertResponse(await call(token()), 200)
+    expect((body.items ?? [body].flat())[0]).toMatchObject({
+      id: card.id,
+      otc: CODE
+    })
   })
 })
 
