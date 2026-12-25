@@ -82,6 +82,15 @@ import * as proxyWebhook from '@/app/api/webhooks/nwc/payment-sent/proxy-forward
 import * as walletWebhook from '@/app/api/webhooks/nwc/payment-sent/remote-wallet-forward'
 import { putReceiveAction } from '@/lib/remote-wallet-forwarding/service'
 
+/** Sequences of the random run. The last ones each found a gap once. */
+const SEEDS = [
+  ...Array.from({ length: 40 }, (_, i) => i + 1),
+  153,
+  443,
+  457,
+  838
+]
+
 const sha256 = (input: string | Buffer) =>
   createHash('sha256').update(input).digest('hex')
 const past = () => new Date(Date.now() - 60_000)
@@ -102,6 +111,8 @@ const unknown = {
   status: 'unknown',
   error: { code: 'outcome_unknown', message: 'timeout' }
 }
+/** Nobody knows whether the request reached the listener. */
+const lost = { ...unknown }
 const paid = { ok: true, status: 'succeeded', feesPaidMsats: 0 }
 
 /** What the wallet answers to a lookup. */
@@ -201,7 +212,9 @@ describe.skipIf(!runDatabaseTests)(
               }
             : { ...answer, requestId: request.requestId }
         // As when this process never reached the listener: no journal entry.
-        if (answer !== notStarted) journal.set(request.requestId, stored)
+        if (answer !== notStarted && answer !== lost) {
+          journal.set(request.requestId, stored)
+        }
         return stored
       })
       requestDestinationInvoice.mockImplementation(async ({ amountMsats }) => {
@@ -669,6 +682,210 @@ describe.skipIf(!runDatabaseTests)(
         expect(payments).toHaveLength(1)
       })
 
+      describe('with a retry on a new invoice that may never have been sent', () => {
+        beforeEach(async () => {
+          answers = [rejected('PAYMENT_FAILED'), lost]
+          await pass(failed())
+          await expireInvoice()
+          await pass(expired)
+          expect(hashes()).toBe(2)
+        })
+
+        it('completes when the webhook settles the first one', async () => {
+          const [{ paymentHash }] = await forward.attempts()
+          await forward.webhook(paymentHash)
+          expect(await pass(expired)).toBe(true)
+          expect(payments).toHaveLength(2)
+        })
+
+        it.each([
+          ['a doubt about the first one is stored', expired],
+          ['the wallet says that the first one is pending', pending()]
+        ])('does not send it while %s', async (_when, lookup) => {
+          await forward.update(1, { inDoubt: lookup === expired })
+          await pass(lookup)
+          await pass(refused)
+          await pass(expired)
+          expect(payments).toHaveLength(2)
+
+          expect(await pass(failed())).toBe(true)
+          expect(payments).toHaveLength(3)
+          expect(hashes()).toBe(2)
+        })
+
+        it('does not send it again when it turns out to be settled', async () => {
+          const [, { paymentHash }] = await forward.attempts()
+          await pass(async () => {
+            await forward.webhook(paymentHash)
+            return failed()()
+          })
+          expect(payments).toHaveLength(2)
+          expect(await pass(refused)).toBe(true)
+          expect(payments).toHaveLength(2)
+        })
+
+        it('does not send it when the first one settles at the last moment', async () => {
+          const [{ paymentHash }] = await forward.attempts()
+          expect(
+            await pass(() => forward.webhook(paymentHash).then(() => expired()))
+          ).toBe(false)
+          expect(payments).toHaveLength(2)
+          expect(await pass(refused)).toBe(true)
+          expect(payments).toHaveLength(2)
+        })
+      })
+
+      it('completes when an earlier attempt settles and the wallet refuses lookups', async () => {
+        answers = [rejected('PAYMENT_FAILED'), rejected('PAYMENT_FAILED')]
+        await pass(failed())
+        await expireInvoice()
+        await pass(expired)
+        const [{ paymentHash }] = await forward.attempts()
+        await forward.webhook(paymentHash)
+        expect(await pass(refused)).toBe(true)
+        expect(payments).toHaveLength(2)
+      })
+
+      /**
+       * A wallet that answers anything at any time, also against what it said
+       * before, with webhooks and a second worker in between. Whatever has been
+       * learned by the time of a submission has to allow it.
+       */
+      it.each(SEEDS)(
+        'never pays against what it has been told (seed %i)',
+        async seed => {
+          let state = seed * 7919
+          const random = (below: number) => {
+            state = (state * 1103515245 + 12345) % 2147483648
+            return Math.floor((state / 2147483648) * below)
+          }
+          const pick = <T>(options: T[]) => options[random(options.length)]
+          /** Hashes the wallet last called pending, or settled for good. */
+          const told = new Map<string, 'pending' | 'settled'>()
+          const violations: string[] = []
+          let nested = false
+          const sent = new Set<string>()
+
+          const settle = async () => {
+            if (sent.size === 0) return
+            const paymentHash = pick([...sent])
+            told.set(paymentHash, 'settled')
+            await forward.webhook(paymentHash)
+          }
+          const interrupt = async () => {
+            if (nested || random(6) > 0) return
+            nested = true
+            await pick([
+              settle,
+              async () => {
+                await forward.expireLease()
+                await forward.pass()
+              },
+              async () => {
+                if (!('changeDestination' in forward)) return
+                await forward.expireLease()
+                await (forward as WalletForward)
+                  .changeDestination()
+                  .catch(() => {})
+              }
+            ])()
+            nested = false
+          }
+
+          const submit = bridge.listenerNwcPayment.getMockImplementation()!
+          bridge.listenerNwcPayment.mockImplementation(
+            async (config, request) => {
+              if (told.size > 0) {
+                violations.push(`${payments.length}: ${[...told.values()]}`)
+              }
+              if (answers[0] !== notStarted) sent.add(request.paymentHash)
+              const result = await submit(config, request)
+              if (result.ok) told.set(request.paymentHash, 'settled')
+              return result
+            }
+          )
+          bridge.listenerNwcRequest.mockImplementation(
+            async (_config, { params }) => {
+              const hash = params.payment_hash
+              const nothing = [notFound, refused, unreachable]
+              const answer = pick(
+                sent.has(hash)
+                  ? [
+                      ...nothing,
+                      failed(),
+                      failed(new Date()),
+                      expired,
+                      pending()
+                    ]
+                  : nothing
+              )
+              await interrupt()
+              if (told.get(hash) !== 'settled') {
+                const says = await Promise.resolve()
+                  .then(answer)
+                  .catch(() => null)
+                if (says?.state === 'pending') told.set(hash, 'pending')
+                if (says?.state === 'failed' || answer === notFound) {
+                  told.delete(hash)
+                }
+              }
+              return answer()
+            }
+          )
+
+          for (let step = 0; step < 12; step++) {
+            answers = [
+              pick([
+                rejected('PAYMENT_FAILED'),
+                rejected('PAYMENT_FAILED'),
+                rejected('QUOTA_EXCEEDED'),
+                notStarted,
+                lost,
+                lost,
+                unknown,
+                paid
+              ])
+            ]
+            whileAskingForInvoice = interrupt
+            if (random(3) === 0) await expireInvoice()
+            await forward.pass()
+            if (random(10) === 0) await settle()
+          }
+          expect(violations).toEqual([])
+
+          // Nothing waits for ever once the wallet knows of no payment.
+          answers = []
+          walletSays(notFound)
+          let completed = told.size > 0
+          for (let i = 0; i < 4 && !completed; i++) {
+            await expireInvoice()
+            completed = (await forward.pass()).completed > 0
+          }
+          expect(completed).toBe(true)
+        }
+      )
+
+      it('keeps a doubt that arrives after another worker removed it', async () => {
+        answers = [rejected('PAYMENT_FAILED'), rejected('QUOTA_EXCEEDED')]
+        await pass(pending())
+        await expireInvoice()
+        bridge.listenerNwcRequest
+          .mockImplementation(async () => failed()())
+          .mockImplementationOnce(async () => {
+            await forward.expireLease()
+            await forward.pass()
+            return pending()()
+          })
+        await forward.pass()
+        expect(hashes()).toBe(2)
+        expect((await states())[0].slice(2)).toEqual(['CONFIRMED_FAILED', true])
+
+        await pass(pending())
+        expect(payments).toHaveLength(2)
+        expect(await pass(notFound)).toBe(true)
+        expect(payments).toHaveLength(3)
+      })
+
       it.each(['destination_changed', 'NOT_SENT', 'not-sent'])(
         'does not take %s from the wallet for one of our own codes',
         async code => {
@@ -788,6 +1005,64 @@ describe.skipIf(!runDatabaseTests)(
         await forward.pass()
         await forward.changeDestination()
         expect((await forward.leg()).status).toBe('SUPERSEDED')
+      })
+
+      it('keeps the change when a slower worker comes back afterwards', async () => {
+        walletSays(failed())
+        await forward.pass()
+        await forward.update(1, { expiresAt: past() })
+        bridge.listenerNwcRequest.mockImplementationOnce(async () => {
+          await forward.expireLease()
+          await forward.changeDestination()
+          return failed()()
+        })
+        await forward.pass()
+        expect((await forward.leg()).status).toBe('SUPERSEDED')
+
+        await forward.pass()
+        await forward.pass()
+        expect(payments).toHaveLength(2)
+      })
+
+      it('holds the money that did reach the earlier destination', async () => {
+        walletSays(failed())
+        await forward.pass()
+        await forward.changeDestination()
+        const [{ paymentHash }] = await forward.attempts()
+        await forward.webhook(paymentHash)
+        for (let i = 0; i < 2; i++) await forward.pass()
+        expect(payments).toHaveLength(1)
+
+        // Only that receipt: the next one goes to the new destination.
+        expect((await forward.another()).completed).toBe(1)
+        expect(payments).toHaveLength(2)
+      })
+
+      it('waits while a payment to the earlier destination is in doubt', async () => {
+        walletSays(failed())
+        await forward.pass()
+        await forward.changeDestination()
+        await forward.update(1, { status: 'UNKNOWN', inDoubt: true })
+        walletSays(pending())
+        await forward.pass()
+        await forward.pass()
+        expect(payments).toHaveLength(1)
+
+        walletSays(failed())
+        expect((await forward.pass()).completed).toBe(1)
+        expect(payments).toHaveLength(2)
+      })
+
+      it('does not send a retry when the earlier destination gets paid', async () => {
+        walletSays(failed())
+        await forward.pass()
+        await forward.changeDestination()
+        answers = [lost]
+        await forward.pass()
+        const [first] = payments
+        await forward.webhook(first.replace('lnbc-', ''))
+        await forward.pass()
+        expect(payments).toHaveLength(2)
       })
 
       it('still has the next receipts forwarded', async () => {

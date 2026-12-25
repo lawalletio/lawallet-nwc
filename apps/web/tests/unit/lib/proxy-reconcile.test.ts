@@ -437,6 +437,7 @@ describe('proxy reconciler', () => {
   })
 
   it('requests and pays the destination invoice only after source settlement', async () => {
+    attemptTable(prismaMock.proxyForwardAttempt, [])
     vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
       payment() as never
     )
@@ -1332,8 +1333,8 @@ describe('proxy reconciler', () => {
   // journal out of reach an earlier one may have been, so the outcome is
   // unknown: the attempt stays as it is until the wallet rules the payment out.
   describe('an attempt the listener reports as not started', () => {
-    const notStarted = (expiresAt: Date) => {
-      const rows = stored(attempt({ expiresAt }))
+    const notStarted = (expiresAt: Date, inDoubt = false) => {
+      const rows = stored(attempt({ expiresAt, inDoubt }))
       listenerNwcPayment.mockResolvedValue({
         ok: false,
         status: 'not_started',
@@ -1397,8 +1398,7 @@ describe('proxy reconciler', () => {
     })
 
     it('rotates to a new attempt for the same invoice once the wallet rules it out', async () => {
-      const rows = notStarted(future())
-      rows[0].inDoubt = true
+      const rows = notStarted(future(), true)
       listenerNwcRequest.mockImplementation(async () => unknownToWallet())
 
       await reconcileProxyPayments({ workerId: 'worker-from-claim' })

@@ -949,18 +949,7 @@ describe('remote wallet forwarding safety', () => {
   it('never fails a receipt whose destination was already paid when the batch drifted', async () => {
     // The settled attempt covers less than the members now claim, which used to
     // throw and re-block the receipt forever with the money already gone.
-    vi.mocked(
-      prismaMock.remoteWalletForwardReceipt.findUnique
-    ).mockResolvedValue(
-      receipt({
-        legs: [
-          leg({
-            status: 'PENDING',
-            attempts: [attempt({ status: 'SUCCEEDED', preimage })]
-          })
-        ]
-      }) as never
-    )
+    stored('PENDING', attempt({ status: 'SUCCEEDED', preimage }))
     vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([
       leg({ status: 'PENDING', requestedAmountMsats: BigInt(500_000) })
     ] as never)
@@ -1786,18 +1775,7 @@ describe('remote wallet forwarding safety', () => {
   })
 
   it('reports a settled batch that has no members left', async () => {
-    vi.mocked(
-      prismaMock.remoteWalletForwardReceipt.findUnique
-    ).mockResolvedValue(
-      receipt({
-        legs: [
-          leg({
-            status: 'PENDING',
-            attempts: [attempt({ status: 'SUCCEEDED', preimage })]
-          })
-        ]
-      }) as never
-    )
+    stored('PENDING', attempt({ status: 'SUCCEEDED', preimage }))
     vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue(
       [] as never
     )
@@ -1811,19 +1789,43 @@ describe('remote wallet forwarding safety', () => {
     expect(listenerNwcPayment).not.toHaveBeenCalled()
   })
 
-  it('reports and rejects a settled attempt with no provable preimage', async () => {
-    vi.mocked(
-      prismaMock.remoteWalletForwardReceipt.findUnique
-    ).mockResolvedValue(
-      receipt({
-        legs: [
-          leg({
-            status: 'PENDING',
-            attempts: [attempt({ status: 'SUCCEEDED', preimage: null })]
-          })
-        ]
-      }) as never
+  it('holds and reports money that already reached an earlier destination', async () => {
+    attemptTable(prismaMock.remoteWalletForwardAttempt, [
+      attempt({ legId: 'leg-old', status: 'SUCCEEDED', preimage })
+    ])
+    vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockImplementation(
+      (async ({ where }: { where: { status?: string } }) =>
+        where.status === 'SUPERSEDED'
+          ? [
+              leg({
+                id: 'leg-old',
+                status: 'SUPERSEDED',
+                batchAnchorId: 'leg-old'
+              })
+            ]
+          : []) as never
     )
+
+    await reconcileRemoteWalletForwarding({ workerId: 'worker-1' })
+
+    expect(requestDestinationInvoice).not.toHaveBeenCalled()
+    expect(listenerNwcPayment).not.toHaveBeenCalled()
+    expect(prismaMock.remoteWalletForwardLeg.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'UNKNOWN',
+          batchAnchorId: null
+        })
+      })
+    )
+    expect(reportError).toHaveBeenCalledWith(
+      'remote_wallet_forwarding.paid_to_earlier_destination',
+      'forwarding-reconcile'
+    )
+  })
+
+  it('reports and rejects a settled attempt with no provable preimage', async () => {
+    stored('PENDING', attempt({ status: 'SUCCEEDED', preimage: null }))
     vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([
       leg({ status: 'PENDING' })
     ] as never)
