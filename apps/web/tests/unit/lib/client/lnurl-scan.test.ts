@@ -226,6 +226,7 @@ describe('submitLnurlWithdraw', () => {
   it.each([
     ['a gateway page', 502, null, true],
     ['a 500 with a message', 500, { error: { message: 'boom' } }, true],
+    ['a timeout (408)', 408, { error: { message: 'Request timeout' } }, true],
     ['a 200 that is neither OK nor ERROR', 200, {}, true],
     ['a refusal', 200, { status: 'ERROR', reason: 'Used' }, false],
     [
@@ -248,6 +249,30 @@ describe('submitLnurlWithdraw', () => {
       expect(isWithdrawAnswerLost(err)).toBe(lost)
     }
   )
+
+  it('gives up on a service that never answers, and does not call it a refusal', async () => {
+    const clock = new AbortController()
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(clock.signal)
+    stubFetch(
+      (_url: string, { signal }: RequestInit) =>
+        new Promise((_, reject) =>
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        )
+    )
+    const sent = submitLnurlWithdraw(
+      'https://example.com/cb',
+      'k',
+      'lnbc1'
+    ).catch(e => e)
+
+    clock.abort()
+
+    expect(isWithdrawAnswerLost(await sent)).toBe(true)
+    expect(timeout).toHaveBeenCalledWith(60_000)
+    timeout.mockRestore()
+  })
 
   it('surfaces an API error message from a non-ok callback', async () => {
     mockFetchOnce(

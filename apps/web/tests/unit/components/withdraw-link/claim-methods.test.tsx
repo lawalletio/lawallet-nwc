@@ -68,12 +68,14 @@ const WALLETS = [
 function renderMethods() {
   const onClaimed = vi.fn()
   const onStale = vi.fn()
+  const onSending = vi.fn()
   const methods = (activeAt: number) => (
     <ClaimMethods
       token={TOKEN}
       amountSats={1000}
       lnurl={LNURL}
       activeAt={activeAt}
+      onSending={onSending}
       onClaimed={onClaimed}
       onStale={onStale}
     />
@@ -483,7 +485,11 @@ describe('ClaimMethods · when the server refuses the claim', () => {
         'the server fails without a reason',
         () => void respondError('post', CLAIM_PATH, 500, 'x', 'INTERNAL_ERROR')
       ],
-      ['a gateway fails', () => void respondError('post', CLAIM_PATH, 504)]
+      ['a gateway fails', () => void respondError('post', CLAIM_PATH, 504)],
+      [
+        'the request times out',
+        () => void respondError('post', CLAIM_PATH, 408)
+      ]
     ])(
       'says the outcome is not known, and takes no other claim, when %s',
       async (_label, fail) => {

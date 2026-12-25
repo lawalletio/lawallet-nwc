@@ -56,6 +56,8 @@ export function ClaimLanding({ token }: { token: string }) {
   const [accepted, setAccepted] = useState<'own' | 'outside' | null>(null)
   // We saw the link become PAID, though maybe by somebody else's claim.
   const [sawPaid, setSawPaid] = useState(false)
+  // A claim made here has no answer yet.
+  const [sending, setSending] = useState(false)
   const now = useNow()
 
   const refresh = useCallback(async () => {
@@ -64,12 +66,16 @@ export function ClaimLanding({ token }: { token: string }) {
       const link = await apiClient.get<WithdrawLinkPublicDto>(
         `/api/withdraw-links/claim/${token}`
       )
-      setLoad({
+      const next: Load = {
         state: 'ready',
         link,
         offset: Date.parse(link.serverNow) - Date.now(),
         askedAt
-      })
+      }
+      // Asked before what is shown now: it would undo a newer answer.
+      setLoad(prev =>
+        prev.state === 'ready' && askedAt < prev.askedAt ? prev : next
+      )
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 404) {
         setLoad({ state: 'notFound' })
@@ -89,38 +95,44 @@ export function ClaimLanding({ token }: { token: string }) {
     load.state === 'ready' && now !== null ? now + load.offset : null
   const remainingMs =
     link && serverNow !== null ? Date.parse(link.expiresAt) - serverNow : null
+  const serverStatus = link?.status ?? null
   const status =
-    link?.status === 'ACTIVE' && remainingMs !== null && remainingMs <= 0
+    serverStatus === 'ACTIVE' && remainingMs !== null && remainingMs <= 0
       ? 'EXPIRED'
-      : (link?.status ?? null)
+      : serverStatus
 
-  // Watching ACTIVE too: a claim from an external wallet lands here.
+  // Watching ACTIVE too: a claim from an external wallet lands here. By the
+  // server's word, not the countdown's: a claim may have made it in time.
   useEffect(() => {
-    if (status !== 'ACTIVE' && status !== 'PENDING') return
+    if (serverStatus !== 'ACTIVE' && serverStatus !== 'PENDING') return
     const id = setInterval(() => {
       if (!document.hidden) void refresh()
     }, POLL_MS)
     return () => clearInterval(id)
-  }, [status, refresh])
+  }, [serverStatus, refresh])
 
-  const [prevStatus, setPrevStatus] = useState(status)
-  if (status !== prevStatus) {
-    setPrevStatus(status)
+  const [prevStatus, setPrevStatus] = useState(serverStatus)
+  if (serverStatus !== prevStatus) {
+    setPrevStatus(serverStatus)
     if (
-      status === 'PAID' &&
+      serverStatus === 'PAID' &&
       (prevStatus === 'ACTIVE' || prevStatus === 'PENDING')
     ) {
       setSawPaid(true)
     }
     // Back to ACTIVE: the wallet refused the accepted claim, nothing was sent.
-    if (status === 'ACTIVE') setAccepted(null)
+    if (serverStatus === 'ACTIVE') setAccepted(null)
   }
 
   const onClaimed = (next: ClaimStatus, ownWallet: boolean) => {
     setAccepted(ownWallet ? 'own' : 'outside')
     setLoad(prev =>
       prev.state === 'ready'
-        ? { ...prev, link: { ...prev.link, status: next } }
+        ? {
+            ...prev,
+            link: { ...prev.link, status: next },
+            askedAt: Date.now()
+          }
         : prev
     )
   }
@@ -128,11 +140,14 @@ export function ClaimLanding({ token }: { token: string }) {
   const view =
     load.state !== 'ready'
       ? load.state
-      : status === 'PAID'
-        ? accepted
-          ? 'paid'
-          : 'claimed'
-        : (status as 'ACTIVE' | 'PENDING' | 'EXPIRED' | 'REVOKED')
+      : status === 'PAID' && accepted
+        ? 'paid'
+        : sending && (status === 'PAID' || status === 'EXPIRED')
+          ? // It may be the claim made here: wait for its answer.
+            'PENDING'
+          : status === 'PAID'
+            ? 'claimed'
+            : (status as 'ACTIVE' | 'PENDING' | 'EXPIRED' | 'REVOKED')
 
   return (
     // The activation page's frame: full-bleed Night under the community's
@@ -181,6 +196,7 @@ export function ClaimLanding({ token }: { token: string }) {
                     amountSats={link.amountSats}
                     lnurl={link.lnurl}
                     activeAt={load.state === 'ready' ? load.askedAt : 0}
+                    onSending={setSending}
                     onClaimed={onClaimed}
                     onStale={() => void refresh()}
                   />

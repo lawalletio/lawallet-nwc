@@ -69,6 +69,7 @@ export function ClaimMethods({
   amountSats,
   lnurl,
   activeAt,
+  onSending,
   onClaimed,
   onStale
 }: {
@@ -77,6 +78,8 @@ export function ClaimMethods({
   lnurl: string
   /** When the link was last seen ACTIVE (client clock, ms). */
   activeAt: number
+  /** A claim was sent (true), or its answer came or was lost (false). */
+  onSending: (sending: boolean) => void
   onClaimed: (status: ClaimStatus, toOwnWallet: boolean) => void
   onStale: () => void
 }) {
@@ -101,6 +104,7 @@ export function ClaimMethods({
   async function claim(body: ClaimWithdrawLinkRequest) {
     if (locked) return
     setBusy(true)
+    onSending(true)
     setError(null)
     setLostAt(null)
     try {
@@ -118,6 +122,7 @@ export function ClaimMethods({
       onStale()
     } finally {
       setBusy(false)
+      onSending(false)
     }
   }
 
@@ -245,8 +250,11 @@ function errorMessage(
     case 'UNAVAILABLE':
       return errors[code]
     default:
-      // No answer, or a 5xx nobody explained: the claim may be running.
-      return err instanceof ApiClientError && err.status < 500
+      // No answer, a timeout (408) or a 5xx nobody explained: the claim may be
+      // running.
+      return err instanceof ApiClientError &&
+        err.status < 500 &&
+        err.status !== 408
         ? errors.generic
         : null
   }
