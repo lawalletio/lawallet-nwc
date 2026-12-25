@@ -49,9 +49,8 @@ describe('NpubIdentity', () => {
     expect(screen.getByText('cafe')).toBeInTheDocument()
   })
 
-  // The NIP-05 name comes from the profile the key published about itself;
-  // nothing here or on the server asks the domain whether it agrees.
-  it.fails('does not call verified a name the key only claims', () => {
+  // The name comes from the published profile; the label should say only that.
+  it.fails('shows a NIP-05 name as published, not as checked', () => {
     profile.current = { name: 'cafe', nip05: 'cafe@satoshi.example' }
     render(<NpubIdentity pubkey={PUBKEY} role="Merchant" />)
 
