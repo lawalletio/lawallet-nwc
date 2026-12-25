@@ -306,41 +306,36 @@ describe('WithdrawScreen · claiming', () => {
     expect(mocks.submitLnurlWithdraw).toHaveBeenCalledTimes(2)
   })
 
-  // withdraw-screen.tsx treats a lost answer as a refusal: it never looks at the
-  // invoice it handed in, and the next press hands in another one.
-  it.fails(
-    'watches the invoice it handed in when the answer is lost',
-    async () => {
-      mocks.submitLnurlWithdraw.mockRejectedValueOnce(
-        new LnurlError(
-          'Could not reach the withdraw service',
-          'withdrawUnreachable'
-        )
+  it('watches the invoice it handed in when the answer is lost', async () => {
+    mocks.submitLnurlWithdraw.mockRejectedValueOnce(
+      new LnurlError(
+        'Could not reach the withdraw service',
+        'withdrawUnreachable'
       )
-      open()
+    )
+    open()
 
-      await userEvent.click(withdrawButton())
-      await waitFor(() => expect(mocks.submitLnurlWithdraw).toHaveBeenCalled())
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 50))
-      })
+    await userEvent.click(withdrawButton())
+    await waitFor(() => expect(mocks.submitLnurlWithdraw).toHaveBeenCalled())
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    })
 
-      expect(mocks.lookupInvoice).toHaveBeenCalledWith(NWC, 'hash-1')
-    }
-  )
+    expect(mocks.lookupInvoice).toHaveBeenCalledWith(NWC, 'hash-1')
+  })
 
   it('does not read a voucher service failure as a wallet relay problem', async () => {
     const user = userEvent.setup()
     // The word "timeout" in a service answer must not become wallet copy.
     mocks.submitLnurlWithdraw.mockRejectedValueOnce(
-      new LnurlError('gateway timeout', 'withdrawStatus', 504)
+      new LnurlError('gateway timeout', 'withdrawStatus', 404)
     )
     open()
 
     await user.click(withdrawButton())
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Withdraw service returned 504'
+      'Withdraw service returned 404'
     )
     expect(screen.queryByText(/Your wallet didn't respond in time/)).toBeNull()
   })
@@ -466,6 +461,66 @@ describe('WithdrawScreen · waiting for the sats', () => {
     expect(screen.queryByRole('heading', { name: 'You won.' })).toBeNull()
     expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
     expect(mocks.submitLnurlWithdraw).toHaveBeenCalledTimes(1)
+  })
+
+  describe('when the voucher service gives no answer', () => {
+    const LOST = [
+      ['the connection drops', new LnurlError('x', 'withdrawUnreachable')],
+      ['a gateway times out', new LnurlError('x', 'withdrawStatus', 504)],
+      ['the answer cannot be read', new LnurlError('x', 'invalidResponse')]
+    ] as const
+    const UNKNOWN = 'We don’t know if it went through yet.'
+
+    it.each(LOST)(
+      'says the outcome is not known when %s, and offers no new claim',
+      async (_label, lost) => {
+        useClock()
+        mocks.submitLnurlWithdraw.mockRejectedValue(lost)
+        mocks.lookupInvoice.mockResolvedValue({ settled: false })
+        open()
+
+        fireEvent.click(withdrawButton())
+        await pass(48_000)
+
+        expect(screen.getByRole('alert')).toHaveTextContent(UNKNOWN)
+        expect(screen.queryByRole('button', { name: /^Withdraw/ })).toBeNull()
+        expect(screen.queryByRole('heading', { name: 'You won.' })).toBeNull()
+        expect(screen.queryByText('Prize on its way')).toBeNull()
+        expect(mocks.toast.error).not.toHaveBeenCalled()
+        expect(
+          screen.getByRole('link', { name: 'Back to wallet' })
+        ).toHaveAttribute('href', '/wallet')
+      }
+    )
+
+    it('checks again with the same invoice, and takes no refusal as proof that the first try failed', async () => {
+      useClock()
+      mocks.submitLnurlWithdraw
+        .mockRejectedValueOnce(LOST[0][1])
+        .mockRejectedValue(new LnurlError('This voucher was already used'))
+      mocks.lookupInvoice.mockResolvedValue({ settled: false })
+      open()
+      fireEvent.click(withdrawButton())
+      await pass(48_000)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+      await pass(48_000)
+
+      expect(screen.getByRole('alert')).toHaveTextContent(UNKNOWN)
+      expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
+      expect(
+        mocks.submitLnurlWithdraw.mock.calls.map(([, , bolt11]) => bolt11)
+      ).toEqual(['lnbc1claim', 'lnbc1claim'])
+
+      mocks.lookupInvoice.mockResolvedValue({ settled: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+      await pass(100)
+
+      expect(
+        screen.getByRole('heading', { name: 'You won.' })
+      ).toBeInTheDocument()
+      expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('stays quiet when the user left before the claim failed', async () => {
