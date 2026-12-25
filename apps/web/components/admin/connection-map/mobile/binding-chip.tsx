@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { ChevronDown, Star, Wallet } from 'lucide-react'
 import { cn } from '@/lib/utils'
 

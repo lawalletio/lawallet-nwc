@@ -1,7 +1,6 @@
 import { ServiceUnavailableError, ValidationError } from '@/types/server/errors'
-import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import type { SwapProvider } from './swap-provider'
-import { normalizeSwapStatus } from './swap-provider'
+import { TRANSFER_UNCONFIRMED, normalizeSwapStatus } from './swap-provider'
 import { isUsdtNetwork } from './usdt-chain'
 import { createLogger } from '@/lib/logger'
 
@@ -176,7 +175,7 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/
  * Wapu timestamps: transactions use naive "YYYY-MM-DD HH:mm:ss" in Argentina
  * time; tentatives use ISO 8601 UTC ("…Z").
  */
-export function artToMs(s: unknown): number | null {
+function artToMs(s: unknown): number | null {
   if (typeof s !== 'string' || !s) return null
   const iso = s.replace(' ', 'T')
   const t = Date.parse(/(Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}-03:00`)
@@ -188,52 +187,16 @@ function artToDate(s: unknown): Date | null {
   return ms == null ? null : new Date(ms)
 }
 
-export interface WapuTx {
+interface WapuTx {
   transactionId: string
   type: string
   status: string
-  paymentAmount: number
-  paymentCurrency: string
-  createdAt: string | null
   expiresAt: string | null
   receiptImageUrl: string | null
 }
 
-/**
- * A payout yields two Wapu transactions (Lightning `deposit` + the
- * `fiat_transfer`) that Wapu does not link. Match the transfer by its known
- * id, else by ARS amount (±0.1%) and the creation time closest to the swap,
- * skipping transfers another swap already claimed.
- */
-export function matchFiatTransfer(
-  txs: WapuTx[],
-  swap: { externalId: string; amountArs: number; createdAt: Date },
-  taken: ReadonlySet<string>
-): WapuTx | null {
-  const byId = txs.find(
-    t => t.transactionId === swap.externalId && /fiat/i.test(t.type)
-  )
-  if (byId) return byId
-  const swapMs = swap.createdAt.getTime()
-  const tol = Math.max(1, swap.amountArs * 0.001)
-  return (
-    txs
-      .filter(
-        t =>
-          /fiat_transfer/i.test(t.type) &&
-          t.paymentCurrency === 'ARS' &&
-          !taken.has(t.transactionId) &&
-          Math.abs(t.paymentAmount - swap.amountArs) <= tol
-      )
-      .map(t => ({ t, ms: artToMs(t.createdAt) }))
-      .filter(({ ms }) => ms == null || ms >= swapMs - 15 * 60_000)
-      .sort(
-        (a, b) =>
-          Math.abs((a.ms ?? swapMs) - swapMs) -
-          Math.abs((b.ms ?? swapMs) - swapMs)
-      )[0]?.t ?? null
-  )
-}
+/** Wapu quotes up to 2 h for the bank transfer; past twice that, someone looks. */
+const REVIEW_AFTER_MS = 4 * 3600_000
 
 /**
  * The deposit states that say nobody has paid: an open one, seen on real
@@ -248,9 +211,6 @@ async function listTransactions(apiKey: string): Promise<WapuTx[]> {
     transactionId: String(t.transaction_id ?? ''),
     type: String(t.type ?? ''),
     status: String(t.status ?? ''),
-    paymentAmount: Number(t.payment_amount ?? 0),
-    paymentCurrency: String(t.payment_currency ?? ''),
-    createdAt: (t.created_at as string) ?? null,
     expiresAt: (t.expires_at as string) ?? null,
     receiptImageUrl: (t.receipt_image_url as string) ?? null
   }))
@@ -276,11 +236,7 @@ async function findTentative(
   )
 }
 
-export function wapuProvider(
-  apiKey: string,
-  /** Fiat-transfer ids already matched to other swaps. */
-  takenIds: () => Promise<ReadonlySet<string>> = async () => new Set()
-): SwapProvider {
+export function wapuProvider(apiKey: string): SwapProvider {
   return {
     quote: amountArs => quote(apiKey, amountArs),
 
@@ -377,9 +333,8 @@ export function wapuProvider(
     },
 
     async status(swap) {
-      const [txs, taken, tentative] = await Promise.all([
+      const [txs, tentative] = await Promise.all([
         listTransactions(apiKey),
-        takenIds(),
         findTentative(apiKey, swap.externalId)
       ])
       // The order's deposit (our externalId, Lightning or USDT) tells paid /
@@ -389,35 +344,40 @@ export function wapuProvider(
       )
       const state = deposit && normalizeSwapStatus(deposit.status)
       const unpaid = !!deposit && DEPOSIT_UNPAID.test(deposit.status.trim())
-      // Once Wapu executes the order it names the bank transfer; before that
-      // (or if it doesn't), fall back to matching by amount and time. An order
-      // nobody has paid has no transfer.
+      // The account's transfers belong to every customer, so one is this
+      // order's only if Wapu names it on the order, or once we hold its id.
+      // Never by its amount or time.
       const executedId = tentative?.executed_transaction_id
-      const match =
-        (typeof executedId === 'string' &&
-          txs.find(t => t.transactionId === executedId)) ||
-        (unpaid ? null : matchFiatTransfer(txs, swap, taken))
-      if (match) {
+      const transfer = txs.find(
+        t =>
+          t.transactionId === (executedId || swap.externalId) &&
+          /fiat/i.test(t.type)
+      )
+      if (transfer) {
         return {
-          status: normalizeSwapStatus(match.status),
-          providerStatus: match.status,
-          externalId: match.transactionId,
-          receiptUrl: match.receiptImageUrl,
-          paid: true,
-          paidByMatch:
-            match.transactionId !== executedId &&
-            match.transactionId !== swap.externalId &&
-            state !== 'COMPLETED'
+          status: normalizeSwapStatus(transfer.status),
+          providerStatus: transfer.status,
+          externalId: transfer.transactionId,
+          receiptUrl: transfer.receiptImageUrl,
+          paid: true
         }
       }
+      // Paid long ago and still no transfer of its own: it stays open, and
+      // someone has to look. A status that says more than "pending" is kept.
+      const overdue =
+        !!swap.paidAt && Date.now() - swap.paidAt.getTime() > REVIEW_AFTER_MS
+      const pending = (raw: string) =>
+        overdue && normalizeSwapStatus(raw) === 'PENDING'
+          ? TRANSFER_UNCONFIRMED
+          : raw
       const expiresAt =
         artToDate(tentative?.expires_at) ?? artToDate(deposit?.expiresAt)
       if (state === 'COMPLETED') {
         return {
           status: 'PENDING',
-          providerStatus: isUsdtNetwork(swap.network)
-            ? 'USDT received'
-            : 'Sats received',
+          providerStatus: pending(
+            isUsdtNetwork(swap.network) ? 'USDT received' : 'Sats received'
+          ),
           paid: true,
           expiresAt
         }
@@ -426,7 +386,7 @@ export function wapuProvider(
       if (!unpaid || executedId) {
         return {
           status: 'PENDING',
-          providerStatus: deposit?.status || 'Unknown',
+          providerStatus: pending(deposit?.status || 'Unknown'),
           payin: 'unknown',
           expiresAt
         }
@@ -437,7 +397,7 @@ export function wapuProvider(
       }
       return {
         status: 'PENDING',
-        providerStatus: 'Awaiting transfer',
+        providerStatus: pending('Awaiting transfer'),
         expiresAt
       }
     },

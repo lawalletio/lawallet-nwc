@@ -9,6 +9,7 @@ const afterMock = vi.hoisted(() =>
 )
 const putReceiveActionMock = vi.hoisted(() => vi.fn())
 const setReceiveActionEnabledMock = vi.hoisted(() => vi.fn())
+const getViewableReceiveActionDtoMock = vi.hoisted(() => vi.fn())
 const reconcileRemoteWalletForwardingMock = vi.hoisted(() => vi.fn())
 
 vi.mock('next/server', async importActual => ({
@@ -26,7 +27,7 @@ vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
 vi.mock('@/lib/remote-wallet-forwarding/service', () => ({
-  getReceiveActionDto: vi.fn(),
+  getViewableReceiveActionDto: getViewableReceiveActionDtoMock,
   putReceiveAction: putReceiveActionMock,
   setReceiveActionEnabled: setReceiveActionEnabledMock
 }))
@@ -50,7 +51,12 @@ vi.mock('@/lib/middleware/maintenance', () => ({
   checkMaintenance: vi.fn()
 }))
 
-import { PATCH, PUT } from '@/app/api/remote-wallets/[id]/receive-action/route'
+import {
+  GET,
+  PATCH,
+  PUT
+} from '@/app/api/remote-wallets/[id]/receive-action/route'
+import { NotFoundError } from '@/types/server/errors'
 
 const walletId = '9ade2025-e923-4128-8335-b1db582d4020'
 const action = {
@@ -125,5 +131,48 @@ describe('RemoteWallet receive-action wake-up', () => {
     expect(reconcileRemoteWalletForwardingMock).toHaveBeenCalledWith({
       walletIds: [walletId]
     })
+  })
+
+  it('does not run forwarding after editing a paused plan', async () => {
+    putReceiveActionMock.mockResolvedValue({ ...action, enabled: false })
+
+    const response = await PUT(
+      createNextRequest(`/api/remote-wallets/${walletId}/receive-action`, {
+        method: 'PUT',
+        body: {
+          feeBps: 0,
+          baseFeeSats: 0,
+          destinations: [
+            { address: 'agustin@primal.net', allocationBps: 10_000 }
+          ]
+        }
+      }),
+      createParamsPromise({ id: walletId })
+    )
+
+    expect(response.status).toBe(200)
+    expect(reconcileRemoteWalletForwardingMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /api/remote-wallets/[id]/receive-action', () => {
+  const read = () =>
+    GET(
+      createNextRequest(`/api/remote-wallets/${walletId}/receive-action`),
+      createParamsPromise({ id: walletId })
+    )
+
+  it('returns the plan of the wallet, or the refusal of who may not see it', async () => {
+    getViewableReceiveActionDtoMock.mockResolvedValue(action)
+    expect(await (await read()).json()).toEqual(action)
+    expect(getViewableReceiveActionDtoMock).toHaveBeenCalledWith(
+      walletId,
+      expect.any(Request)
+    )
+
+    getViewableReceiveActionDtoMock.mockRejectedValue(
+      new NotFoundError('Wallet not found')
+    )
+    expect((await read()).status).toBe(404)
   })
 })

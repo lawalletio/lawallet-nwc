@@ -5,10 +5,7 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowRight,
-  Check,
-  CheckCircle2,
   Clock3,
-  Copy,
   PencilLine,
   ReceiptText,
   RefreshCw,
@@ -27,7 +24,6 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import type {
   AddressInvoice,

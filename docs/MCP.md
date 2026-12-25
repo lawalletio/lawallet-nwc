@@ -66,7 +66,8 @@ address in your browser's address bar.
   instance endpoint**) to the instance's public URL, exactly as clients reach
   it: scheme, host and port. The MCP URL, the OAuth issuer and metadata, and
   every access token are derived from it.
-  - When `endpoint` is unset, each request's `Host` header is used instead,
+  - When `endpoint` is unset, `PUBLIC_URL` is used. With neither set, each
+    request's `Host` header is used instead,
     with `https://` unless the host is `localhost`. That works for an instance
     served under a single hostname, but set the value explicitly.
   - For an instance served over plain HTTP on a local network (other than
@@ -850,9 +851,14 @@ only covers OAuth connections; payments are recorded per connection.
   only for agents that must change things, and `spend` only with a limit you
   can afford to lose. `write` is broad: besides addresses and invoices it can,
   for example, change which of your wallets is the default, remove a wallet
-  from the account, or create an LNCurl wallet and make it the default. An admin who connects an agent hands it their
-  admin permissions (except what is [not exposed](#not-exposed)); use a
-  separate member account for day-to-day agent use.
+  from the account, or create an LNCurl wallet and make it the default. An
+  agent can only remove a wallet that is empty, answers, has no payment or
+  automatic forward in progress, and has none of the account's cards or
+  addresses on it; anything else is refused with a 409. Only the web app can
+  confirm leaving a balance behind, or an old payment with no result, or move
+  the cards and addresses. An admin who connects an agent hands it their admin
+  permissions (except what is [not exposed](#not-exposed)); use a separate
+  member account for day-to-day agent use.
 - **Prompt injection.** Text that arrives through tools — payment comments,
   invoice descriptions, names, activity messages, anything fetched from other
   servers — is untrusted and may contain instructions. The server tells
@@ -907,7 +913,7 @@ The `error_description` in the 401 body says why:
 - `Device tokens cannot be used here; connect through OAuth or use a session token`
   — a device token was sent. `/api/mcp` refuses device tokens; connect through
   OAuth or use a session JWT. (A device token can also fail an earlier check
-  with ``Device tokens cannot be verified until `endpoint` is configured`` or
+  with ``Device tokens cannot be verified until `endpoint` or PUBLIC_URL is configured`` or
   `Token is not valid for this instance`; the fix is the same.)
 - `Authorization required` — no token reached the instance. A reverse proxy
   may be dropping the `Authorization` header, or the URL redirects to another

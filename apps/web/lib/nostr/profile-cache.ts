@@ -180,7 +180,8 @@ async function refreshProfiles(
       }
 
       const parsed = parseKind0ContentWithRaw(pubkey, event.content, {
-        fetchedAt: attemptAt.getTime()
+        fetchedAt: attemptAt.getTime(),
+        createdAt: event.created_at
       })
       if (!parsed) {
         writes.push(
@@ -269,6 +270,9 @@ export function profileFromCacheRow(
     nip05: row.nip05 ?? undefined,
     lud16: row.lud16 ?? undefined,
     website: row.website ?? undefined,
+    createdAt: row.kind0CreatedAt
+      ? row.kind0CreatedAt.getTime() / 1000
+      : undefined,
     fetchedAt: row.fetchedAt.getTime(),
     stale: !isFresh(row, now)
   }

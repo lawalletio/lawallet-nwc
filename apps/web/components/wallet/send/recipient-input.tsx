@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowRight, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
@@ -28,6 +28,15 @@ export function RecipientInput() {
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+
+  // A lookup can outlive this screen; its answer is then no longer wanted.
+  const left = useRef(false)
+  useEffect(() => {
+    left.current = false
+    return () => {
+      left.current = true
+    }
+  }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -83,6 +92,7 @@ export function RecipientInput() {
         }
       }
 
+      if (left.current) return
       sendActions.setRecipient(recipient)
 
       if (destination.kind === 'lnurl-pay' && destination.address) {

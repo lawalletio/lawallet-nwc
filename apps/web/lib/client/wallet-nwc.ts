@@ -30,6 +30,7 @@ export function resolveUserNwc(
 type UserNwcFields = {
   effectiveNwcString?: string | null
   nwcString?: string | null
+  walletId?: string | null
 }
 
 /**
@@ -45,4 +46,13 @@ export async function resolveFreshUserNwc(
   const fresh = await load()
   if (!fresh) return cached
   return resolveUserNwc(fresh)
+}
+
+/** The same, for a payment: it is recorded with the id of its wallet. */
+export async function resolvePayingWallet(
+  load: () => Promise<UserNwcFields | null | undefined>,
+  cached: UserNwcFields | null | undefined
+): Promise<{ nwc: string | null; walletId: string | null }> {
+  const me = (await load()) ?? cached
+  return { nwc: resolveUserNwc(me), walletId: me?.walletId ?? null }
 }

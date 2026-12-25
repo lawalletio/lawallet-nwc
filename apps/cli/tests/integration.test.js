@@ -7,6 +7,7 @@ import {
   chmod,
   mkdtemp,
   mkdir,
+  readdir,
   readFile,
   rm,
   stat,
@@ -490,7 +491,18 @@ test(
     }
     assert.match(rootEnv, new RegExp(`^POSTGRES_PORT=${postgresPort}$`, 'm'))
     assert.match(rootEnv, /^NWC_VAULT_SECRET=.{32,}$/m)
+    // Sign-in is accepted on the one address the install was given, and
+    // LAN-looking request hosts are not trusted wholesale.
+    assert.match(
+      rootEnv,
+      new RegExp(`^PUBLIC_URL=http://127\\.0\\.0\\.1:${appPort}$`, 'm')
+    )
+    assert.doesNotMatch(rootEnv, /NIP98_ALLOW_LAN_ORIGINS/)
     assert.match(webEnv, new RegExp(`^PORT="${appPort}"$`, 'm'))
+    assert.match(
+      webEnv,
+      new RegExp(`^PUBLIC_URL="http://127\\.0\\.0\\.1:${appPort}"$`, 'm')
+    )
     assert.match(webEnv, /^NWC_VAULT_SECRET=".{32,}"$/m)
     assert.equal(state.nwcVaultSecret.length >= 32, true)
 
@@ -576,6 +588,28 @@ test(
     )
   }
 )
+
+test('CLI install refuses a public URL it could not write to .env as it is', async t => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'lawallet-cli-url-'))
+  t.after(() => rm(tempRoot, { recursive: true, force: true }))
+
+  for (const [url, message] of [
+    ['wallet.example.com', /must be an http\(s\) address/],
+    ['https://a$HOME.example.com', /may only have letters/],
+    ['https://a`id`.example.com', /may only have letters/]
+  ]) {
+    const install = await runProcess(
+      process.execPath,
+      [cliEntry, 'install', '--yes', '--public-url', url],
+      // No git, docker or pnpm to find: if the check is ever missing, this must
+      // not turn into a real install.
+      { cwd: tempRoot, allowFailure: true, env: { PATH: tempRoot } }
+    )
+    assert.notEqual(install.code, 0, url)
+    assert.match(install.stderr + install.stdout, message)
+  }
+  assert.deepEqual(await readdir(tempRoot), [])
+})
 
 test(
   'CLI install exercises the native Postgres flow and service lifecycle',

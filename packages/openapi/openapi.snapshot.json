@@ -1322,6 +1322,12 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-f0-9]+$"
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "pattern": "^[a-z0-9]+$"
           }
         },
         "required": [
@@ -1362,6 +1368,18 @@
         "required": [
           "userId",
           "permissions"
+        ]
+      },
+      "QrJwtRevokeRequest": {
+        "type": "object",
+        "properties": {
+          "jti": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "jti"
         ]
       },
       "PasskeyRegistrationOptionsRequest": {
@@ -3200,7 +3218,7 @@
           "Auth"
         ],
         "summary": "Mint a scoped device token (QR login)",
-        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a stateless JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. No session record, no revocation — validation is signature + exp + apiUrl only. Lifetimes have a 1-minute floor but no maximum, so prefer short expirations. Granted permissions must be a subset of the caller's RBAC.",
+        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. Lifetimes run from 1 minute to 30 days. Granted permissions must be a subset of the caller's RBAC, and on every request the token keeps only the scopes its issuer still holds. The returned `jti` revokes the token through `/api/auth/qr-jwt/revoke`; it is written to the activity log before the token is returned, and the mint fails if that write does. Tokens minted before `jti` existed are refused and must be issued again.",
         "operationId": "auth.qrJwt.generate",
         "security": [
           {
@@ -3229,6 +3247,10 @@
                   "properties": {
                     "jwt": {
                       "type": "string"
+                    },
+                    "jti": {
+                      "type": "string",
+                      "description": "Token id; pass it to the revoke endpoint."
                     },
                     "expiresIn": {
                       "anyOf": [
@@ -3279,6 +3301,7 @@
                   },
                   "required": [
                     "jwt",
+                    "jti",
                     "expiresIn",
                     "scopes",
                     "apiUrl",
@@ -3340,6 +3363,131 @@
           },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/qr-jwt/revoke": {
+      "post": {
+        "x-required-role": "ADMIN",
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revoke a device token",
+        "description": "Revokes a device token by the `jti` its mint returned (also in the mint's activity-log entry). The token is refused from its next REST request on; an event stream (`/api/events`) already open with it lasts until it reconnects, about 290 seconds at most. The id is matched in lowercase. Idempotent: issued tokens are not recorded, so an unknown `jti` answers the same as a known one.",
+        "operationId": "auth.qrJwt.revoke",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QrJwtRevokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device token revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "jti": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revoked",
+                    "jti"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5502,6 +5650,10 @@
                             ],
                             "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                           },
+                          "otc": {
+                            "type": "string",
+                            "description": "Activation code. Present only for callers with `cards:write`."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -5632,6 +5784,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -5865,6 +6021,10 @@
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                     },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -6010,6 +6170,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -11477,6 +11641,16 @@
           },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21159,6 +21333,7 @@
           "Remote Wallets"
         ],
         "summary": "Update a remote wallet (rename, flip default, change status).",
+        "description": "Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.update",
         "security": [
           {
@@ -21177,6 +21352,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -21367,6 +21564,7 @@
           "Remote Wallets"
         ],
         "summary": "Revoke a remote wallet (soft delete — status flips to REVOKED).",
+        "description": "Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.delete",
         "security": [
           {
@@ -21385,6 +21583,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "responses": {
@@ -21423,6 +21643,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23909,7 +24139,7 @@
           "Vouchers"
         ],
         "summary": "Remove a voucher from the caller’s stash.",
-        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours.",
+        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours. Refused with 409 while the voucher is being sent.",
         "operationId": "wallet.vouchers.delete",
         "security": [
           {
@@ -23980,6 +24210,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27296,7 +27536,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -27878,7 +28118,7 @@
                           },
                           "externalId": {
                             "type": "string",
-                            "description": "Provider order (or matched transfer) id."
+                            "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                           },
                           "destination": {
                             "type": "string"
@@ -28156,7 +28396,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28448,7 +28688,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -28741,7 +28981,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29022,7 +29262,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"
@@ -29285,7 +29525,7 @@
                     },
                     "externalId": {
                       "type": "string",
-                      "description": "Provider order (or matched transfer) id."
+                      "description": "Provider order id. For Wapu, the id of the bank transfer once Wapu names it."
                     },
                     "destination": {
                       "type": "string"

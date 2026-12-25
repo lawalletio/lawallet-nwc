@@ -1,11 +1,12 @@
 'use client'
 
-import React, { Suspense, useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { Spinner } from '@/components/ui/spinner'
+import { SettingsGate } from '@/components/admin/settings/settings-gate'
 import { InfrastructureTab } from '@/components/admin/settings/infrastructure-tab'
 import { useAuth } from '@/components/admin/auth-context'
 import { Role } from '@/lib/auth/permissions'
@@ -109,11 +110,16 @@ function SettingsContent() {
         ]}
       />
 
-      {activeTab === 'infrastructure' && <InfrastructureTab />}
-      {activeTab === 'branding' && <BrandingTab />}
-      {activeTab === 'wallet' && <WalletTab />}
-      {activeTab === 'nwc-services' && <NwcServicesTab />}
-      {activeTab === 'backup' && <BackupTab />}
+      {activeTab === 'backup' ? (
+        <BackupTab />
+      ) : (
+        <SettingsGate>
+          {activeTab === 'infrastructure' && <InfrastructureTab />}
+          {activeTab === 'branding' && <BrandingTab />}
+          {activeTab === 'wallet' && <WalletTab />}
+          {activeTab === 'nwc-services' && <NwcServicesTab />}
+        </SettingsGate>
+      )}
     </div>
   )
 }

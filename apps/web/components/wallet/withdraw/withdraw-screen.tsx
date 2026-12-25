@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
-import { ArrowDownToLine, CircleAlert, Wallet } from 'lucide-react'
+import { ArrowDownToLine, CircleAlert, CircleHelp, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useWalletNwcOptional } from '@/components/wallet/nwc-provider'
@@ -19,7 +19,11 @@ import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useAuth } from '@/components/admin/auth-context'
 import { makeInvoice, lookupInvoice } from '@/lib/client/nwc'
-import { submitLnurlWithdraw, LnurlError } from '@/lib/client/lnurl-scan'
+import {
+  isWithdrawAnswerLost,
+  submitLnurlWithdraw,
+  LnurlError
+} from '@/lib/client/lnurl-scan'
 import {
   useWithdrawFlow,
   withdrawActions
@@ -49,7 +53,15 @@ const ClaimCelebration = dynamic(loadClaimCelebration, { ssr: false })
 const SETTLE_TIMEOUT_MS = 45_000
 const SETTLE_POLL_MS = 3_000
 
-type Phase = 'confirm' | 'claiming' | 'success'
+type Phase = 'confirm' | 'claiming' | 'unknown' | 'success'
+
+/** What the voucher service was given, while its outcome is not known. */
+interface HandedIn {
+  nwc: string
+  bolt11: string
+  paymentHash: string
+  amountSats: number
+}
 
 // Deferred so React Strict Mode's sync unmount/remount in development does
 // not wipe a freshly scanned voucher before the confirm screen can read it.
@@ -86,6 +98,9 @@ export function WithdrawScreen() {
   const [isPreview, setIsPreview] = useState(false)
   const cancelledRef = useRef(false)
   const claimingRef = useRef(false)
+  // Set once the service's answer is lost. From then on only this invoice is
+  // handed in: it can be paid once, a second one could be paid as well.
+  const handedInRef = useRef<HandedIn | null>(null)
 
   // Warm the 220KB claim chest while the user reviews the voucher, so the
   // celebration plays the moment the claim lands.
@@ -155,6 +170,23 @@ export function WithdrawScreen() {
 
   if (!params) return null
 
+  async function mintInvoice(sats: number): Promise<HandedIn> {
+    const liveNwc = await resolveFreshUserNwc(
+      () => apiClient.get<UserMeResponse>('/api/users/me'),
+      nwc
+    )
+    invalidateApiPath('/api/users/me')
+    if (!liveNwc) {
+      throw new Error(t.withdraw.noWallet)
+    }
+    const { bolt11, paymentHash } = await makeInvoice(
+      liveNwc,
+      sats,
+      params?.defaultDescription || 'LNURL withdraw'
+    )
+    return { nwc: liveNwc, bolt11, paymentHash, amountSats: sats }
+  }
+
   async function claim() {
     if (!params || amountSats === null || !amountValid) return
     if (flow.result || claimingRef.current) return
@@ -168,22 +200,31 @@ export function WithdrawScreen() {
     withdrawActions.setAmount(amountSats)
 
     try {
-      const liveNwc = await resolveFreshUserNwc(
-        () => apiClient.get<UserMeResponse>('/api/users/me'),
-        nwc
-      )
-      invalidateApiPath('/api/users/me')
-      if (!liveNwc) {
-        throw new Error(t.withdraw.noWallet)
+      const retry = handedInRef.current
+      const handedIn = retry ?? (await mintInvoice(amountSats))
+      let lost = false
+      try {
+        await submitLnurlWithdraw(params.callback, params.k1, handedIn.bolt11)
+      } catch (err) {
+        // On a retry even a refusal ("already used") proves nothing: the first
+        // try may be what used it.
+        if (!retry && !isWithdrawAnswerLost(err)) throw err
+        lost = true
+        handedInRef.current = handedIn
       }
-      const description = params.defaultDescription || 'LNURL withdraw'
-      const invoice = await makeInvoice(liveNwc, amountSats, description)
-      await submitLnurlWithdraw(params.callback, params.k1, invoice.bolt11)
 
-      const settled = await waitForSettlement(liveNwc, invoice.paymentHash)
+      const settled = await waitForSettlement(
+        handedIn.nwc,
+        handedIn.paymentHash
+      )
       if (cancelledRef.current) return
+      if (lost && !settled) {
+        claimingRef.current = false
+        setPhase('unknown')
+        return
+      }
 
-      withdrawActions.setResult({ amountSats, settled })
+      withdrawActions.setResult({ amountSats: handedIn.amountSats, settled })
       setPhase('success')
       trackEvent(AnalyticsEvent.WALLET_RECEIVE_COMPLETED)
     } catch (err) {
@@ -226,7 +267,9 @@ export function WithdrawScreen() {
         description={params.defaultDescription}
       />
 
-      {!nwc ? (
+      {phase === 'unknown' ? (
+        <UnknownOutcome onRetry={() => void claim()} />
+      ) : !nwc ? (
         <NoWalletNotice />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-between gap-5">
@@ -355,6 +398,32 @@ function VoucherPreview({
         </div>
       </div>
     </section>
+  )
+}
+
+/** The service never answered: neither a win nor a refusal. */
+function UnknownOutcome({ onRetry }: { onRetry: () => void }) {
+  const t = useT()
+  return (
+    <div className="flex flex-1 animate-fade flex-col items-center justify-center gap-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-center">
+      <span className="flex size-14 items-center justify-center rounded-full bg-white/8 text-warning">
+        <CircleHelp className="size-6" aria-hidden />
+      </span>
+      <div role="alert" className="flex flex-col items-center gap-4">
+        <h2 className="text-xl font-bold tracking-tight text-foreground">
+          {t.withdraw.unknown.title}
+        </h2>
+        <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
+          {t.withdraw.unknown.body}
+        </p>
+      </div>
+      <Button className="mt-1" onClick={onRetry}>
+        {t.withdraw.unknown.retry}
+      </Button>
+      <Button asChild variant="ghost">
+        <Link href="/wallet">{t.withdraw.unknown.leave}</Link>
+      </Button>
+    </div>
   )
 }
 
