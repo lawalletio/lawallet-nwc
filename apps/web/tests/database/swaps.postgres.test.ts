@@ -414,10 +414,15 @@ describe.skipIf(!runDatabaseTests)(
     describe('two orders for the same amount, of which one was paid', () => {
       let unpaid: Swap
       let paid: Swap
+      let unpaidDeposit: string
+      /** Whether Wapu names the transfer on the paid order. */
+      let named: boolean
 
       beforeEach(async () => {
         await prisma.swap.deleteMany({ where: { userId } })
         realWapu = true
+        unpaidDeposit = 'Pending'
+        named = true
         const lapsed = new Date(Date.now() - 60_000)
         // First in the pass: the one checked longest ago.
         unpaid = await newOrder({
@@ -427,14 +432,22 @@ describe.skipIf(!runDatabaseTests)(
         paid = await newOrder({ expiresAt: lapsed })
         server.use(
           http.get('*/transactions/direct-fiat/tentatives', () =>
-            HttpResponse.json({ tentatives: [] })
+            HttpResponse.json({
+              tentatives: [
+                { funding_transaction_id: unpaid.externalId },
+                {
+                  funding_transaction_id: paid.externalId,
+                  executed_transaction_id: named ? `fiat-${paid.id}` : null
+                }
+              ]
+            })
           ),
           http.get('*/transactions/my_transactions', () =>
             HttpResponse.json([
               {
                 transaction_id: unpaid.externalId,
                 type: 'deposit',
-                status: 'Pending'
+                status: unpaidDeposit
               },
               {
                 transaction_id: paid.externalId,
@@ -470,6 +483,38 @@ describe.skipIf(!runDatabaseTests)(
           externalId: `fiat-${paid.id}`,
           receiptUrl: 'https://receipts.example/1'
         })
+      })
+
+      it('gives it only to the order that names it when both were paid', async () => {
+        unpaidDeposit = 'Completed'
+
+        await swaps.reconcilePendingSwaps()
+
+        expect(await stored(unpaid.id)).toMatchObject({
+          status: 'PENDING',
+          providerStatus: 'Sats received',
+          paidAt: expect.any(Date),
+          externalId: unpaid.externalId,
+          receiptUrl: null
+        })
+        expect(await stored(paid.id)).toMatchObject({
+          status: 'COMPLETED',
+          externalId: `fiat-${paid.id}`
+        })
+      })
+
+      it('gives it to neither while no order names it', async () => {
+        named = false
+
+        await swaps.reconcilePendingSwaps()
+
+        expect(await stored(paid.id)).toMatchObject({
+          status: 'PENDING',
+          paidAt: expect.any(Date),
+          externalId: paid.externalId,
+          receiptUrl: null
+        })
+        expect((await stored(unpaid.id)).receiptUrl).toBeNull()
       })
 
       it('leaves the unpaid one canceled when it was canceled during the pass', async () => {
