@@ -106,47 +106,57 @@ export async function createProxyPayRequest(input: {
       mode: 'SEND_RECEIVE'
     }
   })
-  let made
-  try {
-    made = await driver.makeInvoice(walletConfig, {
+  // Whatever goes wrong from here to a checked invoice, the payer never gets
+  // one, so the intent written above must not stay behind as outstanding.
+  const mint = async () => {
+    const made = await driver.makeInvoice(walletConfig, {
       amountMsats: input.amountMsats,
       description,
       descriptionHash
     })
-  } catch (error) {
+    let decodedInvoice
+    try {
+      decodedInvoice = parseExactPaymentInvoice(made.bolt11)
+    } catch {
+      throw new ServiceUnavailableError(
+        'Proxy wallet returned an invalid invoice'
+      )
+    }
+    if (decodedInvoice.amountMsats !== input.amountMsats) {
+      throw new ServiceUnavailableError(
+        'Proxy wallet returned an invoice with the wrong amount'
+      )
+    }
+    if (
+      descriptionHash &&
+      decodedInvoice.descriptionHash !== descriptionHash.toLowerCase()
+    ) {
+      throw new ServiceUnavailableError(
+        'Proxy wallet did not commit the zap request into the invoice'
+      )
+    }
+    if (!/^[0-9a-f]{64}$/.test(decodedInvoice.paymentHash)) {
+      throw new ServiceUnavailableError(
+        'Proxy wallet returned an invalid payment hash'
+      )
+    }
+    if (
+      made.paymentHash &&
+      made.paymentHash.toLowerCase() !== decodedInvoice.paymentHash
+    ) {
+      throw new ServiceUnavailableError(
+        'Proxy wallet returned inconsistent payment hashes'
+      )
+    }
+    return { made, decodedInvoice }
+  }
+  const { made, decodedInvoice } = await mint().catch(async error => {
     await prisma.proxyInvoiceIntent
       .delete({ where: { id: intent.id } })
       .catch(() => {})
     throw error
-  }
-  const decodedInvoice = parseExactPaymentInvoice(made.bolt11)
-  if (decodedInvoice.amountMsats !== input.amountMsats) {
-    throw new ServiceUnavailableError(
-      'Proxy wallet returned an invoice with the wrong amount'
-    )
-  }
-  if (
-    descriptionHash &&
-    decodedInvoice.descriptionHash !== descriptionHash.toLowerCase()
-  ) {
-    throw new ServiceUnavailableError(
-      'Proxy wallet did not commit the zap request into the invoice'
-    )
-  }
+  })
   const paymentHash = decodedInvoice.paymentHash
-  if (!/^[0-9a-f]{64}$/.test(paymentHash)) {
-    throw new ServiceUnavailableError(
-      'Proxy wallet returned an invalid payment hash'
-    )
-  }
-  if (
-    made.paymentHash &&
-    made.paymentHash.toLowerCase() !== decodedInvoice.paymentHash
-  ) {
-    throw new ServiceUnavailableError(
-      'Proxy wallet returned inconsistent payment hashes'
-    )
-  }
   const expiresAt = new Date(decodedInvoice.expiresAt)
 
   const invoiceMetadata = {

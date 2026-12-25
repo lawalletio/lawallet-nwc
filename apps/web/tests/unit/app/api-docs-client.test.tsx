@@ -204,7 +204,9 @@ const lastConfig = () => scalar.configs[scalar.configs.length - 1]
 /** Renders the page and waits until the document has been read. */
 async function openDocs() {
   render(<ApiDocsClient />)
-  await within(panel('Create card')).findByText('ADMIN')
+  await within(
+    await screen.findByRole('region', { name: 'Create card' })
+  ).findByText('ADMIN')
 }
 
 async function connect(user: ReturnType<typeof userEvent.setup>) {

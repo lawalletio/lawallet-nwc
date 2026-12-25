@@ -72,6 +72,7 @@ import { WhatsNewDialog } from '@/components/admin/whats-new-dialog'
 import { truncateNpub, npubInitials, toNpub } from '@/lib/client/format'
 import { toast } from 'sonner'
 import packageJson from '../../package.json'
+import { copyText } from '@/components/ui/copy-text'
 
 interface NavItem {
   title: string
@@ -392,11 +393,10 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
     )
   }
 
-  function copyPubkey() {
-    if (pubkey) {
-      navigator.clipboard.writeText(toNpub(pubkey))
-      toast.success('npub copied')
-    }
+  async function copyPubkey() {
+    if (!pubkey) return
+    if (await copyText(toNpub(pubkey))) toast.success('npub copied')
+    else toast.error('Could not copy')
   }
 
   // Enabled plugins contribute nav items; the same permission filter below

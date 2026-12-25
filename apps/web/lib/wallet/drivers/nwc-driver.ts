@@ -4,6 +4,7 @@ import { withSpan } from '@/lib/observability/timing'
 import { logger } from '@/lib/logger'
 import {
   DriverRemoteError,
+  NOT_SENT,
   PaymentOutcomeUnknownError,
   PaymentRejectedError
 } from './errors'
@@ -14,7 +15,11 @@ import {
   ListenerUnavailableError,
   resolveListenerBridge
 } from './listener-transport'
-import { getServerNwcClient, isNip47WalletError } from './nwc-client-cache'
+import {
+  getServerNwcClient,
+  isNip47NetworkError,
+  isNip47WalletError
+} from './nwc-client-cache'
 import type {
   LookupPaymentResult,
   BalanceResult,
@@ -479,6 +484,16 @@ async function executeDirectPayInvoice(
         transport: 'DIRECT'
       })
     }
+    if (await isNip47NetworkError(err)) {
+      throw new PaymentRejectedError(
+        'NWC relay unreachable, nothing was sent',
+        {
+          cause: err,
+          code: NOT_SENT,
+          transport: 'DIRECT'
+        }
+      )
+    }
     throw new PaymentOutcomeUnknownError(
       'Direct NWC payment outcome is unknown',
       'DIRECT',
@@ -530,15 +545,31 @@ export async function reconcileDirectNwcPayment(
   connectionString: string,
   paymentHash: string
 ): Promise<PayInvoiceResult | 'rejected' | null> {
+  const found = await lookupDirectNwcPayment(connectionString, paymentHash)
+  return found === 'recorded' ? null : found
+}
+
+/**
+ * As `reconcileDirectNwcPayment`, but tells apart a wallet that has a record of
+ * the payment without a proven end (`'recorded'`) and one that has none or did
+ * not answer (null).
+ */
+export async function lookupDirectNwcPayment(
+  connectionString: string,
+  paymentHash: string
+): Promise<PayInvoiceResult | 'rejected' | 'recorded' | null> {
   try {
     const client = await getServerNwcClient(connectionString)
     const tx = await client.lookupInvoice({ payment_hash: paymentHash })
+    // The invoice this wallet issued, not our payment of it: when both sides
+    // share a wallet service, that row says nothing about what we sent.
+    if (tx.type === 'incoming') return null
     if (tx.state === 'failed') return 'rejected'
-    if (tx.state !== 'settled' || !tx.preimage) return null
+    if (tx.state !== 'settled' || !tx.preimage) return 'recorded'
     const actualHash = createHash('sha256')
       .update(Buffer.from(tx.preimage, 'hex'))
       .digest('hex')
-    if (actualHash !== paymentHash.toLowerCase()) return null
+    if (actualHash !== paymentHash.toLowerCase()) return 'recorded'
     return {
       preimage: tx.preimage,
       feesPaidSats: Math.floor((tx.fees_paid ?? 0) / 1000),

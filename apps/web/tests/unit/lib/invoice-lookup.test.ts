@@ -53,7 +53,9 @@ describe('lookupInvoice', () => {
       remoteWallet: { id: 'w1', name: 'Main', type: 'NWC', status: 'ACTIVE' }
     } as never)
 
-    const result = await lookupInvoice(`lightning:${makeInvoice().toUpperCase()}`)
+    const result = await lookupInvoice(
+      `lightning:${makeInvoice().toUpperCase()}`
+    )
 
     expect(prismaMock.invoice.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { paymentHash } })

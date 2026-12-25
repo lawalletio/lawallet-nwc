@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { Camera } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
-import { ImageCropDialog } from '@/components/admin/image-crop-dialog'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,6 +17,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import type { NostrProfile } from '@/lib/client/nostr-profile'
@@ -33,6 +34,33 @@ import {
 } from '@/lib/client/nip05-claim-status'
 import { hasNip05Claim } from '@/lib/nostr/identity-claims'
 import { cn } from '@/lib/utils'
+
+// The cropper (react-image-crop and its stylesheet) is only needed once an
+// image has been picked, so it downloads then. Its dialog opens at once with
+// a spinner, so the pick is answered while the chunk is on its way. The
+// spinner's dialog is uncontrolled: it can be dismissed, and the cropper
+// still opens when it arrives.
+const ImageCropDialog = dynamic(
+  () =>
+    import('@/components/admin/image-crop-dialog').then(m => m.ImageCropDialog),
+  {
+    ssr: false,
+    loading: () => (
+      <Dialog defaultOpen>
+        <DialogContent className="max-w-xl" aria-describedby={undefined}>
+          <DialogTitle className="sr-only">Crop image</DialogTitle>
+          <div
+            role="status"
+            aria-label="Loading image cropper"
+            className="flex justify-center py-24"
+          >
+            <Spinner />
+          </div>
+        </DialogContent>
+      </Dialog>
+    )
+  }
+)
 
 interface EditProfileDialogProps {
   open: boolean
@@ -110,7 +138,9 @@ export function EditProfileDialog({
 
   // Crop pipeline state. `sourceImage` is the data URL from the file
   // picker; `cropKind` tells the modal which aspect ratio + output size
-  // to enforce and which field to fill on success.
+  // to enforce and which field to fill on success. `cropKind` outlives the
+  // crop: it is what mounts the cropper, which has to stay mounted to
+  // animate out.
   const [sourceImage, setSourceImage] = useState<string | null>(null)
   const [cropKind, setCropKind] = useState<CropKind | null>(null)
 
@@ -198,7 +228,6 @@ export function EditProfileDialog({
 
   async function handleCropped(blob: Blob) {
     const kind = cropKind
-    setCropKind(null)
     setSourceImage(null)
     if (!kind) return
     // Optimistically swap the displayed image to the freshly-cropped blob
@@ -516,33 +545,32 @@ export function EditProfileDialog({
         </DialogContent>
       </Dialog>
 
-      <ImageCropDialog
-        open={!!sourceImage && !!cropKind}
-        onOpenChange={o => {
-          if (!o) {
-            setSourceImage(null)
-            setCropKind(null)
+      {cropKind && (
+        <ImageCropDialog
+          open={!!sourceImage}
+          onOpenChange={o => {
+            if (!o) setSourceImage(null)
+          }}
+          image={sourceImage}
+          aspect={
+            cropKind === 'avatar' ? AVATAR_OUTPUT.aspect : BANNER_OUTPUT.aspect
           }
-        }}
-        image={sourceImage}
-        aspect={
-          cropKind === 'avatar' ? AVATAR_OUTPUT.aspect : BANNER_OUTPUT.aspect
-        }
-        outputWidth={
-          cropKind === 'avatar' ? AVATAR_OUTPUT.width : BANNER_OUTPUT.width
-        }
-        outputHeight={
-          cropKind === 'avatar' ? AVATAR_OUTPUT.height : BANNER_OUTPUT.height
-        }
-        kind={cropKind ?? 'banner'}
-        title={cropKind === 'avatar' ? 'Crop avatar' : 'Crop cover'}
-        description={
-          cropKind === 'avatar'
-            ? 'Saved at 512×512. The visible area is circular.'
-            : 'Saved at 1500×500 (3:1).'
-        }
-        onCropped={handleCropped}
-      />
+          outputWidth={
+            cropKind === 'avatar' ? AVATAR_OUTPUT.width : BANNER_OUTPUT.width
+          }
+          outputHeight={
+            cropKind === 'avatar' ? AVATAR_OUTPUT.height : BANNER_OUTPUT.height
+          }
+          kind={cropKind}
+          title={cropKind === 'avatar' ? 'Crop avatar' : 'Crop cover'}
+          description={
+            cropKind === 'avatar'
+              ? 'Saved at 512×512. The visible area is circular.'
+              : 'Saved at 1500×500 (3:1).'
+          }
+          onCropped={handleCropped}
+        />
+      )}
     </>
   )
 }

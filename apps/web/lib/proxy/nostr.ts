@@ -2,6 +2,7 @@ import { finalizeEvent, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { nip19, SimplePool } from 'nostr-tools'
 import type { Event } from 'nostr-tools'
 import { ValidationError } from '@/types/server/errors'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 const HEX_64 = /^[0-9a-f]{64}$/i
 const MAX_ZAP_SKEW_SECONDS = 10 * 60
@@ -84,15 +85,7 @@ export function validateZapRequest(input: {
   // money goes: the invoice is always minted on this address' own wallet.
   // Every tag is preserved verbatim in the stored request, which is what the
   // receipt's description commits to.
-  const relays = [
-    ...new Set(
-      event.tags
-        .find(tag => tag[0] === 'relays')
-        ?.slice(1)
-        .filter(isRelayUrl)
-        .slice(0, 8) ?? []
-    )
-  ]
+  const relays = receiptRelays(event.tags)
   if (relays.length === 0) {
     throw new ValidationError('Zap request must include at least one relay')
   }
@@ -152,34 +145,28 @@ export async function publishZapReceipt(input: {
   privateKeyHex: string
   createdAtSeconds: number
 }): Promise<PublishedZapReceipt> {
-  const relays =
-    input.zapRequest.tags
-      .find(tag => tag[0] === 'relays')
-      ?.slice(1)
-      .filter(isRelayUrl)
-      .slice(0, 8) ?? []
+  const relays = receiptRelays(input.zapRequest.tags)
   if (relays.length === 0) throw new Error('Zap request has no publish relays')
 
   const event = createZapReceipt(input)
 
   const pool = new SimplePool()
-  let timeout: ReturnType<typeof setTimeout> | null = null
   try {
-    await Promise.race([
+    await withTimeout(
       Promise.any(pool.publish(relays, event)),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new Error('Zap receipt relay publication timed out')),
-          30_000
-        )
-        timeout.unref?.()
-      })
-    ])
+      30_000,
+      'Zap receipt relay publication timed out'
+    )
   } finally {
-    if (timeout) clearTimeout(timeout)
     pool.close(relays)
   }
   return { event, json: JSON.stringify(event) }
+}
+
+/** The first eight distinct relays the zap request asks the receipt on. */
+function receiptRelays(tags: string[][]): string[] {
+  const listed = tags.find(tag => tag[0] === 'relays')?.slice(1) ?? []
+  return [...new Set(listed.filter(isRelayUrl))].slice(0, 8)
 }
 
 function isRelayUrl(value: string): boolean {

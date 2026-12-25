@@ -34,10 +34,7 @@ describe('card-emulator-crypto helpers', () => {
     )
     expect(inspectPayLink({ tag: 'withdrawRequest' }, cardId).ok).toBe(false)
     expect(
-      inspectPayLink(
-        { payLink: `lnurl1qq${'q'.repeat(20)}` },
-        cardId
-      ).reason
+      inspectPayLink({ payLink: `lnurl1qq${'q'.repeat(20)}` }, cardId).reason
     ).toMatch(/bech32/)
     expect(
       inspectPayLink(
@@ -68,10 +65,8 @@ describe('card-emulator-crypto helpers', () => {
       ).ok
     ).toBe(true)
     expect(
-      inspectPayRequest(
-        { status: 'ERROR', reason: 'Card is blocked' },
-        cardId
-      ).reason
+      inspectPayRequest({ status: 'ERROR', reason: 'Card is blocked' }, cardId)
+        .reason
     ).toBe('Card is blocked')
   })
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateBody } from '@/lib/validation/middleware'
@@ -17,7 +18,7 @@ import { sendEmail } from '@/lib/email/send'
  */
 export const POST = withErrorHandling(async (request: NextRequest) => {
   await checkRequestLimits(request, 'json')
-  await authenticateSettingsWriteRequest(request)
+  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
   await rateLimit(request, RateLimitPresets.sensitive)
 
   const { provider, to } = await validateBody(request, emailTestRequestSchema)

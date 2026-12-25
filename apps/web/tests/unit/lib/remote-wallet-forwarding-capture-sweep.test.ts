@@ -2,13 +2,17 @@ import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 
-const { listenerNwcRequest, resolveListenerBridge, getServerNwcClient, captureForwardingReceipt } =
-  vi.hoisted(() => ({
-    listenerNwcRequest: vi.fn(),
-    resolveListenerBridge: vi.fn(),
-    getServerNwcClient: vi.fn(),
-    captureForwardingReceipt: vi.fn()
-  }))
+const {
+  listenerNwcRequest,
+  resolveListenerBridge,
+  getServerNwcClient,
+  captureForwardingReceipt
+} = vi.hoisted(() => ({
+  listenerNwcRequest: vi.fn(),
+  resolveListenerBridge: vi.fn(),
+  getServerNwcClient: vi.fn(),
+  captureForwardingReceipt: vi.fn()
+}))
 
 vi.mock('@/lib/wallet/drivers/listener-transport', async importActual => ({
   ...(await importActual<
@@ -38,6 +42,7 @@ import { ListenerUnavailableError } from '@/lib/wallet/drivers/listener-transpor
 const receiveAction = prismaMock.remoteWalletReceiveAction as unknown as {
   findMany: Mock
   update: Mock
+  updateMany: Mock
 }
 
 const HOUR = 60 * 60 * 1000
@@ -50,6 +55,7 @@ function action(overrides: Record<string, unknown> = {}) {
     remoteWalletId: 'wallet-1',
     enabledAt: new Date(Date.now() - 2 * HOUR),
     lastSweepAt: null,
+    sweptThroughAt: null,
     remoteWallet: {
       id: 'wallet-1',
       type: 'NWC',
@@ -83,11 +89,15 @@ describe('sweepMissedPayments', () => {
   beforeEach(() => {
     resetPrismaMock()
     vi.clearAllMocks()
-    resolveListenerBridge.mockResolvedValue({ enabled: true, url: 'http://listener' })
+    resolveListenerBridge.mockResolvedValue({
+      enabled: true,
+      url: 'http://listener'
+    })
     listenerNwcRequest.mockResolvedValue({ transactions: [] })
     captureForwardingReceipt.mockResolvedValue('receipt-1')
     receiveAction.findMany.mockResolvedValue([])
     receiveAction.update.mockResolvedValue({})
+    receiveAction.updateMany.mockResolvedValue({ count: 1 })
   })
 
   it('captures a settled payment the webhook never delivered', async () => {
@@ -167,18 +177,28 @@ describe('sweepMissedPayments', () => {
     expect(floorMs).toBeLessThanOrEqual(Date.now() - 7 * DAY + 5000)
   })
 
-  it('re-scans one hour behind the cursor to absorb settle-time skew', async () => {
-    const lastSweepAt = new Date(Date.now() - 10 * 60 * 1000)
-    receiveAction.findMany.mockResolvedValue([
-      action({ enabledAt: new Date(Date.now() - 30 * DAY), lastSweepAt })
-    ])
+  it.each([
+    ['its cursor', { lastSweepAt: 10 * 60_000, sweptThroughAt: 3 * HOUR }, 3],
+    ['its last sweep, if it has no cursor yet', { lastSweepAt: 2 * HOUR }, 2]
+  ])(
+    'starts one hour behind %s, to absorb settle-time skew',
+    async (_label, ago, hours) => {
+      const now = Date.now()
+      const at = Object.entries(ago).map(([k, ms]) => [k, new Date(now - ms)])
+      receiveAction.findMany.mockResolvedValue([
+        action({
+          enabledAt: new Date(now - 30 * DAY),
+          ...Object.fromEntries(at)
+        })
+      ])
 
-    await sweepMissedPayments()
+      await sweepMissedPayments()
 
-    expect(requestedWindow().from).toBe(
-      Math.floor((lastSweepAt.getTime() - HOUR) / 1000)
-    )
-  })
+      expect(requestedWindow().from).toBe(
+        Math.floor((now - (hours + 1) * HOUR) / 1000)
+      )
+    }
+  )
 
   it('falls back to the direct relay when the listener bridge is the broken part', async () => {
     receiveAction.findMany.mockResolvedValue([action()])
@@ -202,7 +222,7 @@ describe('sweepMissedPayments', () => {
     expect(receiveAction.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'action-1' },
-        data: { lastSweepAt: expect.any(Date) }
+        data: { sweptThroughAt: expect.any(Date) }
       })
     )
   })
@@ -221,15 +241,15 @@ describe('sweepMissedPayments', () => {
 
   it('throttles by cursor age unless forced', async () => {
     await sweepMissedPayments()
-    expect(
-      receiveAction.findMany.mock.calls[0][0].where.OR
-    ).toBeDefined()
+    expect(receiveAction.findMany.mock.calls[0][0].where.OR).toBeDefined()
 
     vi.clearAllMocks()
     receiveAction.findMany.mockResolvedValue([])
     await sweepMissedPayments({ walletIds: ['wallet-1'], force: true })
-    const where = receiveAction.findMany.mock.calls[0][0]
-      .where as Record<string, unknown>
+    const where = receiveAction.findMany.mock.calls[0][0].where as Record<
+      string,
+      unknown
+    >
     expect(where.OR).toBeUndefined()
     expect(where.remoteWalletId).toEqual({ in: ['wallet-1'] })
   })
