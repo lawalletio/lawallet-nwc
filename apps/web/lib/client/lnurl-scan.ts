@@ -291,7 +291,12 @@ export async function submitLnurlWithdraw(
   }
   const json = (await res.json().catch(() => null)) as LnurlCallbackBody | null
   if (!res.ok) {
-    const reason = callbackErrorMessage(json)
+    // A 5xx explains a refusal only in the protocol's own words: any other text
+    // is about the failure, and the invoice may have been taken.
+    const reason =
+      res.status < 500 || json?.status === 'ERROR'
+        ? callbackErrorMessage(json)
+        : null
     throw reason
       ? new LnurlError(reason)
       : new LnurlError(
@@ -312,6 +317,20 @@ export async function submitLnurlWithdraw(
       'invalidResponse'
     )
   }
+}
+
+/**
+ * The voucher service neither accepted nor refused (a dropped connection, a
+ * gateway error, an answer that cannot be read): it may have taken the invoice,
+ * and may still pay it.
+ */
+export function isWithdrawAnswerLost(err: unknown): boolean {
+  return (
+    err instanceof LnurlError &&
+    (err.code === 'withdrawUnreachable' ||
+      err.code === 'invalidResponse' ||
+      (err.code === 'withdrawStatus' && (err.status ?? 0) >= 500))
+  )
 }
 
 interface LnurlCallbackBody {

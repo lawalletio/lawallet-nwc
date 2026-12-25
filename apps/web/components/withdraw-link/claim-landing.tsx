@@ -21,8 +21,14 @@ type Load =
   | { state: 'loading' }
   | { state: 'notFound' }
   | { state: 'failed' }
-  /** `offset` = server clock − client clock, so the countdown ignores a skewed phone clock. */
-  | { state: 'ready'; link: WithdrawLinkPublicDto; offset: number }
+  | {
+      state: 'ready'
+      link: WithdrawLinkPublicDto
+      /** Server clock − client clock, so the countdown ignores a skewed phone clock. */
+      offset: number
+      /** When this state was asked for, on the client clock. */
+      askedAt: number
+    }
 
 const POLL_MS = 3000
 
@@ -39,18 +45,21 @@ function useNow(): number | null {
 
 /**
  * The public claim page. Its view follows the link's server status; the only
- * local states are "we are submitting" (inside ClaimMethods) and "we watched
- * it become PAID here" (the celebration). Opening it never claims anything.
+ * local states are "we are submitting" (inside ClaimMethods) and "the claim
+ * made here was accepted" (the celebration). Opening it never claims anything.
  */
 export function ClaimLanding({ token }: { token: string }) {
   const { apiClient } = useAuth()
   const [load, setLoad] = useState<Load>({ state: 'loading' })
-  const [celebrate, setCelebrate] = useState(false)
-  // Only a claim into one of the visitor's own wallets earns the wallet CTA.
-  const [toOwnWallet, setToOwnWallet] = useState(false)
+  // The claim made here that the server accepted. Only one into the visitor's
+  // own wallet earns the wallet CTA.
+  const [accepted, setAccepted] = useState<'own' | 'outside' | null>(null)
+  // We saw the link become PAID, though maybe by somebody else's claim.
+  const [sawPaid, setSawPaid] = useState(false)
   const now = useNow()
 
   const refresh = useCallback(async () => {
+    const askedAt = Date.now()
     try {
       const link = await apiClient.get<WithdrawLinkPublicDto>(
         `/api/withdraw-links/claim/${token}`
@@ -58,7 +67,8 @@ export function ClaimLanding({ token }: { token: string }) {
       setLoad({
         state: 'ready',
         link,
-        offset: Date.parse(link.serverNow) - Date.now()
+        offset: Date.parse(link.serverNow) - Date.now(),
+        askedAt
       })
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 404) {
@@ -93,7 +103,6 @@ export function ClaimLanding({ token }: { token: string }) {
     return () => clearInterval(id)
   }, [status, refresh])
 
-  // Celebrate only a claim we saw happen, not a link opened already-paid.
   const [prevStatus, setPrevStatus] = useState(status)
   if (status !== prevStatus) {
     setPrevStatus(status)
@@ -101,12 +110,14 @@ export function ClaimLanding({ token }: { token: string }) {
       status === 'PAID' &&
       (prevStatus === 'ACTIVE' || prevStatus === 'PENDING')
     ) {
-      setCelebrate(true)
+      setSawPaid(true)
     }
+    // Back to ACTIVE: the wallet refused the accepted claim, nothing was sent.
+    if (status === 'ACTIVE') setAccepted(null)
   }
 
   const onClaimed = (next: ClaimStatus, ownWallet: boolean) => {
-    setToOwnWallet(ownWallet)
+    setAccepted(ownWallet ? 'own' : 'outside')
     setLoad(prev =>
       prev.state === 'ready'
         ? { ...prev, link: { ...prev.link, status: next } }
@@ -118,7 +129,7 @@ export function ClaimLanding({ token }: { token: string }) {
     load.state !== 'ready'
       ? load.state
       : status === 'PAID'
-        ? celebrate
+        ? accepted
           ? 'paid'
           : 'claimed'
         : (status as 'ACTIVE' | 'PENDING' | 'EXPIRED' | 'REVOKED')
@@ -147,10 +158,12 @@ export function ClaimLanding({ token }: { token: string }) {
             {link && view === 'paid' && (
               <ClaimSuccess
                 amountSats={link.amountSats}
-                showWallet={toOwnWallet}
+                showWallet={accepted === 'own'}
               />
             )}
-            {link && view === 'claimed' && <ClaimTerminal kind="claimed" />}
+            {link && view === 'claimed' && (
+              <ClaimTerminal kind={sawPaid ? 'justClaimed' : 'claimed'} />
+            )}
             {link && view === 'EXPIRED' && <ClaimTerminal kind="expired" />}
             {link && view === 'REVOKED' && <ClaimTerminal kind="revoked" />}
             {link && (view === 'ACTIVE' || view === 'PENDING') && (
@@ -167,6 +180,7 @@ export function ClaimLanding({ token }: { token: string }) {
                     token={token}
                     amountSats={link.amountSats}
                     lnurl={link.lnurl}
+                    activeAt={load.state === 'ready' ? load.askedAt : 0}
                     onClaimed={onClaimed}
                     onStale={() => void refresh()}
                   />
