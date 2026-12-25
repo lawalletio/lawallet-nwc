@@ -107,6 +107,18 @@ describe('/wallet/claim-username', () => {
     })
   })
 
+  it('takes the first username when the URL repeats it', async () => {
+    render(
+      await ClaimUsernamePage({
+        searchParams: Promise.resolve({ username: ['satoshi', 'hal'] })
+      })
+    )
+
+    expect(given('claim username')).toMatchObject({
+      initialUsername: 'satoshi'
+    })
+  })
+
   it('grants no bonus or activation context unless the URL says exactly so', async () => {
     render(
       await ClaimUsernamePage({

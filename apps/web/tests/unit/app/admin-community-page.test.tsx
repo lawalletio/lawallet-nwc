@@ -100,6 +100,23 @@ describe('/admin/community', () => {
       expect(screen.getByRole('img', { name: 'Isotypo' })).toBeInTheDocument()
     })
 
+    it('shows an error with a retry when the settings fail to load, not an unnamed community', async () => {
+      respondError('get', SETTINGS, 500, 'database unavailable')
+      render(<CommunityAboutPage />)
+
+      expect(
+        await screen.findByText('database unavailable')
+      ).toBeInTheDocument()
+      expect(screen.queryByText('Unnamed community')).toBeNull()
+      expect(screen.queryByText(/No contact links configured/)).toBeNull()
+
+      respond('get', SETTINGS, { community_name: 'La Crypta' })
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByRole('heading', { name: 'La Crypta' })
+      ).toBeInTheDocument()
+    })
+
     it('points to Branding settings when no contact link is configured', async () => {
       await showCommunity()
 

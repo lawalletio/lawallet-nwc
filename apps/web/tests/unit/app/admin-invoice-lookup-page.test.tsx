@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import { server } from '@/tests/mocks/server'
 import { respond, respondError, settle } from '@/tests/helpers/client-hooks'
-import { nav, resetPage } from '@/tests/helpers/admin-page'
+import { nav, resetPage, signInAs } from '@/tests/helpers/admin-page'
+import { SESSION_PUBKEY } from '@/tests/helpers/admin-session'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 
 vi.mock('next/navigation', async () =>
@@ -27,6 +28,7 @@ vi.mock('@/components/ui/qr-scanner', () => ({
 
 import InvoiceLookupPage from '@/app/admin/tools/invoice-lookup/page'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
+import { Role } from '@/lib/auth/permissions'
 import { truncateNpub } from '@/lib/client/format'
 
 const LOOKUP = '/api/admin/tools/invoice'
@@ -339,11 +341,13 @@ describe('/admin/tools/invoice-lookup', () => {
       expect(
         paid.getByRole('link', { name: 'card-7 · Succeeded · DIRECT' })
       ).toHaveAttribute('href', '/admin/cards/card-7')
-      // An attempt whose outcome is unknown is shown as unknown, not as paid.
+      // An attempt whose outcome is unknown is not among the payers.
+      const other = section('Other attempts')
       expect(
-        paid.getByRole('link', { name: 'Bar tab · Unknown · LISTENER' })
+        other.getByRole('link', { name: 'Bar tab · Unknown · LISTENER' })
       ).toHaveAttribute('href', '/admin/cards/card-8')
-      expect(paid.getByText('TIMEOUT')).toBeInTheDocument()
+      expect(other.getByText('TIMEOUT')).toBeInTheDocument()
+      expect(paid.queryByText(/Bar tab/)).toBeNull()
       expect(
         paid.getByRole('link', { name: `${truncateNpub(PUBKEY)} · Operator` })
       ).toHaveAttribute('href', `/admin/users/${PUBKEY}`)
@@ -363,48 +367,89 @@ describe('/admin/tools/invoice-lookup', () => {
       expect(screen.queryByText('Received here')).toBeNull()
     })
 
-    // The server returns every attempt, whatever its outcome, and the page
-    // puts them all under "Local cards or swaps that paid this invoice."
-    it.fails(
-      'does not say a card paid the invoice when its only attempt failed',
-      async () => {
-        const invoice = signedInvoice()
-        respond(
-          'get',
-          LOOKUP,
-          found(invoice, {
-            local: {
-              invoice: null,
-              cardPayments: [
-                {
-                  id: 'cp-1',
-                  walletId: 'w-9',
-                  amountMsats: '1000000',
-                  status: 'FAILED',
-                  transport: 'DIRECT',
-                  preimage: null,
-                  feesPaidMsats: null,
-                  errorCode: 'NO_ROUTE',
-                  createdAt: '2026-10-01T10:00:00.000Z',
-                  resolvedAt: '2026-10-01T10:00:01.000Z',
-                  card: {
-                    id: 'card-7',
-                    title: null,
-                    username: null,
-                    user: null
-                  }
+    it('does not say a card paid the invoice when its only attempt failed', async () => {
+      const invoice = signedInvoice()
+      respond(
+        'get',
+        LOOKUP,
+        found(invoice, {
+          local: {
+            invoice: null,
+            cardPayments: [
+              {
+                id: 'cp-1',
+                walletId: 'w-9',
+                amountMsats: '1000000',
+                status: 'REJECTED',
+                transport: 'DIRECT',
+                preimage: null,
+                feesPaidMsats: null,
+                errorCode: 'NO_ROUTE',
+                createdAt: '2026-10-01T10:00:00.000Z',
+                resolvedAt: '2026-10-01T10:00:01.000Z',
+                card: {
+                  id: 'card-7',
+                  title: null,
+                  username: null,
+                  user: null
                 }
-              ],
-              swaps: []
-            }
-          })
-        )
-        await paste(invoice.bolt11)
-        await screen.findByText('External', undefined, SLOW)
+              }
+            ],
+            swaps: []
+          }
+        })
+      )
+      await paste(invoice.bolt11)
+      await screen.findByText('External', undefined, SLOW)
 
-        expect(screen.queryByText(/that paid this invoice/)).toBeNull()
+      expect(screen.queryByText(/that paid this invoice/)).toBeNull()
+      expect(
+        section('Other attempts').getByText('card-7 · Rejected · DIRECT')
+      ).toBeInTheDocument()
+    })
+
+    it('links wallets and swaps only for whoever can open them', async () => {
+      const invoice = signedInvoice()
+      const swap = {
+        id: 'swap-3',
+        provider: 'WAPU',
+        status: 'EXPIRED',
+        amountArs: '15000',
+        destination: 'alias.mp',
+        paidAt: null,
+        createdAt: '2026-10-01T09:00:00.000Z',
+        user: { id: 'u-3', pubkey: SWAPPER, role: 'USER', primaryAddress: null }
       }
-    )
+      const reader = { ...swap.user, pubkey: SESSION_PUBKEY }
+      respond(
+        'get',
+        LOOKUP,
+        found(invoice, {
+          isLocal: true,
+          local: {
+            invoice: received(),
+            cardPayments: [],
+            swaps: [
+              swap,
+              { ...swap, id: 'swap-4', destination: 'mine.mp', user: reader }
+            ]
+          }
+        })
+      )
+      signInAs(Role.VIEWER)
+      await paste(invoice.bolt11)
+
+      await screen.findByText('Received here', undefined, SLOW)
+      expect(screen.getByText('Main · NWC · Active').closest('a')).toBeNull()
+      // A swap opens for its owner alone, and an unpaid one paid nothing.
+      const other = section('Other attempts')
+      expect(other.getByText(/→ alias\.mp/).closest('a')).toBeNull()
+      expect(other.getByRole('link', { name: /→ mine\.mp/ })).toHaveAttribute(
+        'href',
+        '/admin/swaps/swap-4'
+      )
+      expect(screen.queryByText('Paid from here')).toBeNull()
+    })
 
     it('shows the public node behind an external invoice', async () => {
       const invoice = signedInvoice()

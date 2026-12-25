@@ -137,19 +137,14 @@ describe('/admin/tools/polls', () => {
   })
 
   describe('loading', () => {
-    // A failed load leaves a blank page under the title: no polls, no empty
-    // state, no error. It should show the failure and a retry.
-    it.fails(
-      'shows an error with a retry when the polls fail to load',
-      async () => {
-        respondError('get', POLLS, 500, 'database unavailable')
-        render(<PollsPage />)
+    it('shows an error with a retry when the polls fail to load', async () => {
+      respondError('get', POLLS, 500, 'database unavailable')
+      render(<PollsPage />)
 
-        expect(
-          await screen.findByRole('button', { name: /retry|try again/i })
-        ).toBeInTheDocument()
-      }
-    )
+      expect(
+        await screen.findByRole('button', { name: /retry|try again/i })
+      ).toBeInTheDocument()
+    })
 
     it('invites the admin to create the first poll when there are none', async () => {
       const user = userEvent.setup()

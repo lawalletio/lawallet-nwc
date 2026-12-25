@@ -15,12 +15,14 @@ import {
   ShieldCheck
 } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { useAuth } from '@/components/admin/auth-context'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { CopyButton } from '@/components/ui/copy-button'
 import { InputWithQrScanner } from '@/components/ui/input-with-qr-scanner'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Permission } from '@/lib/auth/permissions'
 import { useApi, withQuery } from '@/lib/client/hooks/use-api'
 import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
 import {
@@ -302,6 +304,7 @@ function DetailsCard({
 }
 
 function LookupResult({ data }: { data: InvoiceLookupResult }) {
+  const canOpen = useCanOpen()
   const { local, node } = data
   const received = local.invoice
   const hasPayments = local.cardPayments.length > 0 || local.swaps.length > 0
@@ -326,7 +329,9 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
             }
             href={
               received.remoteWallet &&
-              `/admin/remote-wallets/${received.remoteWallet.id}`
+              canOpen(received.user, Permission.REMOTE_WALLETS_READ)
+                ? `/admin/remote-wallets/${received.remoteWallet.id}`
+                : null
             }
           />
           <Field label="Purpose" value={humanizeStatus(received.purpose)} />
@@ -359,53 +364,18 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
         </Section>
       )}
 
-      {hasPayments && (
-        <Section
-          icon={<ArrowUpRight className="size-4" />}
-          title="Paid from here"
-          description="Local cards or swaps that paid this invoice."
-        >
-          {local.cardPayments.map(p => (
-            <React.Fragment key={p.id}>
-              <Field
-                label="Card"
-                value={`${p.card.title ?? p.card.id} · ${humanizeStatus(p.status)} · ${p.transport}`}
-                href={`/admin/cards/${p.card.id}`}
-              />
-              <UserField user={p.card.user} />
-              <Field
-                label="Wallet"
-                value={p.walletId}
-                href={`/admin/remote-wallets/${p.walletId}`}
-                mono
-              />
-              <Field label="Amount" value={formatMsats(p.amountMsats)} />
-              <Field
-                label="Fees"
-                value={
-                  p.feesPaidMsats !== null
-                    ? formatMsats(String(p.feesPaidMsats))
-                    : null
-                }
-              />
-              <Field label="Preimage" value={p.preimage} mono copy />
-              <Field label="Error" value={p.errorCode} />
-              <Field label="Tapped" value={formatDateTime(p.createdAt, '')} />
-            </React.Fragment>
-          ))}
-          {local.swaps.map(s => (
-            <React.Fragment key={s.id}>
-              <Field
-                label="Swap"
-                value={`${s.provider} · ${humanizeStatus(s.status)} · ARS ${s.amountArs} → ${s.destination}`}
-                href={`/admin/swaps/${s.id}`}
-              />
-              <UserField user={s.user} />
-              <Field label="Paid" value={formatDateTime(s.paidAt, '')} />
-            </React.Fragment>
-          ))}
-        </Section>
-      )}
+      <PaymentsSection
+        title="Paid from here"
+        description="Local cards or swaps that paid this invoice."
+        cardPayments={local.cardPayments.filter(p => p.status === 'SUCCEEDED')}
+        swaps={local.swaps.filter(s => s.paidAt)}
+      />
+      <PaymentsSection
+        title="Other attempts"
+        description="Local cards or swaps that used this invoice, with no confirmed payment."
+        cardPayments={local.cardPayments.filter(p => p.status !== 'SUCCEEDED')}
+        swaps={local.swaps.filter(s => !s.paidAt)}
+      />
 
       {node && <NodeSection node={node} />}
 
@@ -420,6 +390,86 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
       )}
     </>
   )
+}
+
+function PaymentsSection({
+  title,
+  description,
+  cardPayments,
+  swaps
+}: {
+  title: string
+  description: string
+} & Pick<InvoiceLookupResult['local'], 'cardPayments' | 'swaps'>) {
+  const { isAuthorized } = useAuth()
+  const canOpen = useCanOpen()
+  if (cardPayments.length === 0 && swaps.length === 0) return null
+  return (
+    <Section
+      icon={<ArrowUpRight className="size-4" />}
+      title={title}
+      description={description}
+    >
+      {cardPayments.map(p => (
+        <React.Fragment key={p.id}>
+          <Field
+            label="Card"
+            value={`${p.card.title ?? p.card.id} · ${humanizeStatus(p.status)} · ${p.transport}`}
+            href={
+              isAuthorized(Permission.CARDS_READ)
+                ? `/admin/cards/${p.card.id}`
+                : null
+            }
+          />
+          <UserField user={p.card.user} />
+          <Field
+            label="Wallet"
+            value={p.walletId}
+            href={
+              canOpen(p.card.user, Permission.REMOTE_WALLETS_READ)
+                ? `/admin/remote-wallets/${p.walletId}`
+                : null
+            }
+            mono
+          />
+          <Field label="Amount" value={formatMsats(p.amountMsats)} />
+          <Field
+            label="Fees"
+            value={
+              p.feesPaidMsats !== null
+                ? formatMsats(String(p.feesPaidMsats))
+                : null
+            }
+          />
+          <Field label="Preimage" value={p.preimage} mono copy />
+          <Field label="Error" value={p.errorCode} />
+          <Field label="Tapped" value={formatDateTime(p.createdAt, '')} />
+        </React.Fragment>
+      ))}
+      {swaps.map(s => (
+        <React.Fragment key={s.id}>
+          <Field
+            label="Swap"
+            value={`${s.provider} · ${humanizeStatus(s.status)} · ARS ${s.amountArs} → ${s.destination}`}
+            href={canOpen(s.user) ? `/admin/swaps/${s.id}` : null}
+          />
+          <UserField user={s.user} />
+          <Field label="Paid" value={formatDateTime(s.paidAt, '')} />
+        </React.Fragment>
+      ))}
+    </Section>
+  )
+}
+
+/**
+ * Whether the reader can open something that belongs to `owner`. Anybody
+ * else's is reported as missing, unless the route also accepts `permission`.
+ */
+function useCanOpen() {
+  const { pubkey, isAuthorized } = useAuth()
+  return (owner: LookupUser | null, permission?: Permission) =>
+    (!!owner && owner.pubkey === pubkey) ||
+    (!!permission && isAuthorized(permission))
 }
 
 function NodeSection({

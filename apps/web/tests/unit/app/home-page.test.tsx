@@ -200,20 +200,11 @@ describe('landing page', () => {
       }
     )
 
-    // The settings read before the login are dropped the moment the session
-    // appears, so the page no longer knows that the setup is pending.
-    it.fails(
-      'takes whoever logs in to the dashboard while the instance still needs its setup',
-      async () => {
-        await logIn(
-          await showLanding({ hasRoot: false }),
-          Role.USER,
-          'Setup now'
-        )
+    it('takes whoever logs in to the dashboard while the instance still needs its setup', async () => {
+      await logIn(await showLanding({ hasRoot: false }), Role.USER, 'Setup now')
 
-        expect(nav.router.push).toHaveBeenCalledExactlyOnceWith('/admin')
-      }
-    )
+      expect(nav.router.push).toHaveBeenCalledExactlyOnceWith('/admin')
+    })
 
     it.each(['Set up on lacrypta.ar', 'Get started'])(
       'opens the login from "%s" while the instance needs its setup',

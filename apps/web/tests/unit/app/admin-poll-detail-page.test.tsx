@@ -209,18 +209,32 @@ describe('/admin/tools/polls/[id]', () => {
   })
 
   describe('loading', () => {
-    // A deleted or mistyped poll leaves the title "Poll" over skeletons that
-    // never resolve. It should say the poll was not found.
-    it.fails(
-      'says the poll was not found for an id that does not exist',
-      async () => {
-        respondError('get', POLL, 404, 'Poll not found')
-        respondError('get', RESULTS, 404, 'Poll not found')
-        await renderPage()
+    it('says the poll was not found for an id that does not exist', async () => {
+      respondError('get', POLL, 404, 'Poll not found')
+      respondError('get', RESULTS, 404, 'Poll not found')
+      await renderPage()
 
-        expect(await screen.findByText(/not found/i)).toBeInTheDocument()
-      }
-    )
+      expect(await screen.findByText(/not found/i)).toBeInTheDocument()
+    })
+
+    it('shows an error with a retry when only the results fail to load', async () => {
+      respond('get', POLL, poll())
+      respondError('get', RESULTS, 500, 'database unavailable')
+      await renderPage()
+
+      expect(
+        await screen.findByText('database unavailable')
+      ).toBeInTheDocument()
+      expect(screen.getByText('What should we build next?')).toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'Responses' })).toBeNull()
+
+      respond('get', RESULTS, results())
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByRole('group', { name: 'Responses' })
+      ).toBeInTheDocument()
+      expect(screen.queryByText('database unavailable')).toBeNull()
+    })
 
     it('never shows a tally before the results have loaded', async () => {
       respond('get', POLL, poll())
