@@ -61,7 +61,7 @@ const envSchema = z.object({
       .min(32, 'KEY_VAULT_SECRET must be at least 32 characters long')
       .optional()
       .describe(
-        'Master secret encrypting server-custodied Nostr keys (email-login accounts). Optional: unset, keys are sealed with a key derived from JWT_SECRET, and such a key is lost if JWT_SECRET ever changes; setting this later does not re-seal it. Losing it makes the keys it sealed unrecoverable.'
+        'Master secret encrypting server-custodied Nostr keys (email-login accounts). Optional: unset, keys are sealed with a key derived from JWT_SECRET. Once it is set, each of those keys is re-sealed under it the next time the key is opened, and the server logs at boot how many remain: keep JWT_SECRET unchanged until it reports none left. Set the same value on every instance. Once a key is re-sealed, removing or changing it makes that key unreadable, including after a rollback.'
       )
   ),
 

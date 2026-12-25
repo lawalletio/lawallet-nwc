@@ -1403,6 +1403,8 @@ model VoucherTransfer {
   idempotencyKey String
   /// The voucher row created once the swap completed.
   voucherId      String?
+  /// When the latest swap attempt started. Another recipient may take over an
+  /// incomplete row only once that attempt can no longer land.
   createdAt      DateTime  @default(now())
   completedAt    DateTime?
 
