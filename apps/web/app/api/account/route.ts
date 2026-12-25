@@ -5,7 +5,8 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { prisma } from '@/lib/prisma'
 import { toCredentialSummary } from '@/lib/auth/passkey'
-import { decryptNsec, isVaultConfigured } from '@/lib/auth/key-vault'
+import { isVaultConfigured } from '@/lib/auth/key-vault'
+import { openManagedKey } from '@/lib/auth/managed-key'
 import { getPublicKeyFromPrivate } from '@/lib/nostr'
 import { logger } from '@/lib/logger'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
@@ -57,7 +58,7 @@ export const GET = withErrorHandling(async (request: Request) => {
   let custodiedPubkey: string | null = null
   if (user.managedNostrKey && isVaultConfigured()) {
     try {
-      const hex = decryptNsec(user.managedNostrKey.ciphertext, user.id)
+      const hex = await openManagedKey(user.id, user.managedNostrKey.ciphertext)
       custodiedPubkey = getPublicKeyFromPrivate(hex)
     } catch (err) {
       logger.error(

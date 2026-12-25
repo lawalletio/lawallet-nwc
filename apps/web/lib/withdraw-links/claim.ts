@@ -89,7 +89,10 @@ export async function claimWithdrawLink(
   }
   assertClaimable(link)
 
-  const source = await loadSourceWallet(link.walletId, { requireSend: true })
+  const source = await loadSourceWallet(link.walletId, {
+    requireSend: true,
+    ownerId: link.userId
+  })
   if (!source) {
     throw new ClaimRejection(
       'UNAVAILABLE',

@@ -494,6 +494,19 @@ export async function getListenerNwcPayment(
   bridge: ResolvedListenerConfig,
   requestId: string
 ): Promise<NwcPaymentResponse | null> {
+  const journal = await readListenerJournal(bridge, requestId)
+  return journal === 'no_record' ? null : journal
+}
+
+/**
+ * The listener's journal row for a payment. `'no_record'` is the listener's own
+ * word that it has none; null means nobody knows: no contact, an error, or a
+ * 404 that is not about this payment (another service, a wrong path).
+ */
+export async function readListenerJournal(
+  bridge: ResolvedListenerConfig,
+  requestId: string
+): Promise<NwcPaymentResponse | 'no_record' | null> {
   // Existing LISTENER attempts remain pinned to their original operation even
   // if the operator disables acceleration for new payments.
   if (!bridge.url || !bridge.secret) return null
@@ -513,12 +526,15 @@ export async function getListenerNwcPayment(
   } catch {
     return null
   }
-  if (res.status === 404) return null
   const body = await res.json().catch(() => null)
   const parsed = nwcPaymentResponseSchema.safeParse(body)
   if (!parsed.success) return null
-  return parsed.data.requestId.toLowerCase() === requestId.toLowerCase()
-    ? parsed.data
+  if (parsed.data.requestId.toLowerCase() !== requestId.toLowerCase()) {
+    return null
+  }
+  if (res.status !== 404) return parsed.data
+  return !parsed.data.ok && parsed.data.error?.code === 'request_not_found'
+    ? 'no_record'
     : null
 }
 
