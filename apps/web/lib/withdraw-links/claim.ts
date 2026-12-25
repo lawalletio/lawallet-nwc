@@ -125,7 +125,12 @@ export async function claimWithdrawLink(
     // paid, even in the instant before its row says so.
     // ponytail: expiry compared on the app clock (NTP-synced hosts); move to
     // a raw `now()` predicate if hosts ever drift meaningfully.
-    won = await prisma.$queryRaw<{ attempt: number }[]>`
+    // The transaction is for a reply we stop waiting for (pg's `query_timeout`
+    // rejects the call, the statement runs on): no COMMIT follows, so it rolls
+    // back. Sent on its own it would still commit a claim nobody pays, and no
+    // lookup can release a hash the wallet never saw.
+    won = await prisma.$transaction(
+      tx => tx.$queryRaw<{ attempt: number }[]>`
       WITH gate AS (
         UPDATE "WithdrawLink"
            SET "status" = 'PENDING',
@@ -152,6 +157,7 @@ export async function claimWithdrawLink(
         SELECT "paymentHash", "id", "attempt", "claimedAt" FROM gate
       )
       SELECT "attempt" FROM gate`
+    )
   } catch (err) {
     if (isUniqueViolation(err)) {
       throw new ClaimRejection(

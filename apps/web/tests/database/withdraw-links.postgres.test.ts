@@ -71,20 +71,20 @@ describe.skipIf(!runDatabaseTests)(
     }
 
     /**
-     * Only the app clock is faked: the next gate statement really commits, then
-     * its reply reaches the request a reconcile delay after the claim's stamp.
+     * Only the app clock is faked: the next gate really commits, then its reply
+     * reaches the request a reconcile delay after the claim's stamp.
      */
     function gateRepliesTooLate() {
       vi.useFakeTimers({ toFake: ['Date'] })
-      const gate = prisma.$queryRaw.bind(prisma) as (
+      const gate = prisma.$transaction.bind(prisma) as (
         ...args: unknown[]
       ) => Promise<unknown>
-      vi.spyOn(prisma, '$queryRaw').mockImplementationOnce(((
+      vi.spyOn(prisma, '$transaction').mockImplementationOnce(((
         ...args: unknown[]
       ) =>
-        gate(...args).then(rows => {
+        gate(...args).then(won => {
           vi.setSystemTime(Date.now() + RECONCILE_AFTER_MS)
-          return rows
+          return won
         })) as never)
     }
 

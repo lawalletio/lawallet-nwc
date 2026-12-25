@@ -100,7 +100,7 @@ describe('claimWithdrawLink', () => {
     })
   })
 
-  it('wins the gate in one statement and pays without reading the row back', async () => {
+  it('wins the gate in one statement, in a transaction, and pays without reading the row back', async () => {
     const store = withdrawLinkStore()
     const inv = signedInvoice()
     driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
@@ -108,11 +108,13 @@ describe('claimWithdrawLink', () => {
     await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe('PAID')
 
     expect(prismaMock.$queryRaw).toHaveBeenCalledOnce()
-    // The only transaction is the PAID write, after the wallet was asked.
-    expect(prismaMock.$transaction).toHaveBeenCalledOnce()
-    expect(driver.payInvoice).toHaveBeenCalledBefore(
-      vi.mocked(prismaMock.$transaction)
-    )
+    // One for the gate, one for the PAID write after the wallet answered.
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
+    const [gate, paid] = vi.mocked(prismaMock.$transaction).mock
+      .invocationCallOrder
+    const [asked] = driver.payInvoice.mock.invocationCallOrder
+    expect(gate).toBeLessThan(asked)
+    expect(asked).toBeLessThan(paid)
     expect(prismaMock.withdrawLink.findUnique).not.toHaveBeenCalled()
 
     // The store's fake applies the guard itself, so the statement's own

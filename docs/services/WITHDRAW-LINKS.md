@@ -54,8 +54,10 @@ other gets `ALREADY_CLAIMED`. Every later transition is guarded on
 `status=PENDING AND attempt=<this claim> AND paymentHash=<this claim>`.
 
 The same statement records the winner's invoice hash in `WithdrawLinkAttempt`
-(primary key), so the two writes commit or fail together without a
-transaction of their own. A wallet lookup by hash can't tell two attempts
+(primary key), so the two writes commit or fail together. It still runs in a
+transaction: if the request stops waiting for it (`query_timeout`, 10 s, which
+does not cancel the statement), no `COMMIT` follows, the claim rolls back and
+the link stays `ACTIVE`. A wallet lookup by hash can't tell two attempts
 apart, so a hash tried once, on any link, is never paid again: a reused
 invoice violates the primary key, the whole statement fails, the link stays
 `ACTIVE`, and the claim is refused as `INVOICE_ALREADY_USED`. `attempt`
