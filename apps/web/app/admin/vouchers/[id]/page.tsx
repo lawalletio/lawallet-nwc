@@ -30,8 +30,10 @@ import { DesignImage } from '@/components/admin/design-image'
 import { QrDisplay } from '@/components/wallet/shared/qr-display'
 import { NpubIdentity } from '@/components/admin/vouchers/npub-identity'
 import {
+  canRefresh,
   canSend,
   isSpent,
+  uncheckedMessage,
   VoucherStatusBadge
 } from '@/components/admin/vouchers/voucher-status-badge'
 import { SendVoucherDialog } from '@/components/admin/vouchers/send-voucher-dialog'
@@ -55,9 +57,10 @@ export default function VoucherDetailPage() {
     if (!voucher) return
     setRefreshing(true)
     try {
-      const { checked } = await refreshVoucher(voucher.id)
+      const { voucher: updated, checked } = await refreshVoucher(voucher.id)
       await refetch()
-      toast.success(checked ? 'Status refreshed' : 'Already up to date')
+      if (checked) toast.success('Status refreshed')
+      else toast.info(uncheckedMessage(updated.status))
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Could not reach the service'
@@ -126,9 +129,9 @@ export default function VoucherDetailPage() {
 
             <div className="flex flex-wrap items-center gap-2 border-t pt-6 lw-hairline">
               {canSend(voucher) ? (
-                <SendVoucherDialog voucher={voucher} onSent={refetch} />
+                <SendVoucherDialog voucher={voucher} />
               ) : null}
-              {isSpent(voucher.status) ? null : (
+              {canRefresh(voucher.status) ? (
                 <Button
                   variant="outline"
                   onClick={handleRefresh}
@@ -141,7 +144,7 @@ export default function VoucherDetailPage() {
                   )}
                   Refresh status
                 </Button>
-              )}
+              ) : null}
               <Button
                 variant="ghost"
                 className="text-danger sm:ml-auto"
@@ -279,8 +282,9 @@ function NonceSection({ voucher }: { voucher: Voucher }) {
       <section className="lw-inset flex items-start gap-3 rounded-2xl p-4 text-sm text-muted-foreground">
         <Info className="mt-0.5 size-4 shrink-0 text-subtle" aria-hidden />
         <p>
-          This coupon has been {voucher.status.toLowerCase()}, so its code is no
-          longer shown.
+          {voucher.status === 'TRANSFER_PENDING'
+            ? 'This coupon is being sent, so its code is hidden. If it stays like this, refresh its status to see whether it arrived.'
+            : `This coupon has been ${voucher.status.toLowerCase()}, so its code is no longer shown.`}
         </p>
       </section>
     )

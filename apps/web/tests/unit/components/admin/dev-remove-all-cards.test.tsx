@@ -82,7 +82,7 @@ describe('DevRemoveAllCards', () => {
     )
   })
 
-  it('cannot be confirmed twice or cancelled while the wipe is in flight', async () => {
+  it('locks both buttons while the wipe is in flight', async () => {
     const user = userEvent.setup()
     let release: () => void = () => {}
     const gate = new Promise<void>(resolve => {
