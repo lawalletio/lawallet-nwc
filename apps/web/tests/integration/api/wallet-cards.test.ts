@@ -285,6 +285,9 @@ describe('PATCH /api/wallet/cards/[id]', () => {
       blockedAt: null,
       disabledAt: null
     } as any)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+      status: 'ACTIVE'
+    } as any)
     vi.mocked(prismaMock.card.update).mockResolvedValue(
       makeCardRow({ remoteWalletId: 'wallet-default' }) as any
     )

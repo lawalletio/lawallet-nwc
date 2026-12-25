@@ -11,8 +11,6 @@ import {
   assertNoForwardingCycle,
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
-import { isRuledOut } from '@/lib/wallet/outgoing-payment-lookup'
-import { FINISHED, loadAttempts } from './coverage'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import {
   ConflictError,
@@ -268,21 +266,22 @@ export async function putReceiveAction(
       const reconciling =
         !!existingAction.leaseExpiresAt &&
         existingAction.leaseExpiresAt > new Date()
-      const open = await tx.remoteWalletForwardLeg.findMany({
-        where: { receipt: { actionId }, status: { notIn: FINISHED } }
+      const open = {
+        status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] }
+      } satisfies Prisma.RemoteWalletForwardLegWhereInput
+      const uncertain = await tx.remoteWalletForwardAttempt.count({
+        where: {
+          leg: { receipt: { actionId } },
+          OR: [
+            { status: { in: ['PENDING', 'UNKNOWN'] } },
+            // A settled attempt whose batch has not been credited yet would
+            // lose its payment if we superseded those legs now.
+            { status: 'SUCCEEDED', leg: open },
+            ...(reconciling ? [{ status: 'REJECTED' as const, leg: open }] : [])
+          ]
+        }
       })
-      // Only what may have paid for a leg that would be replaced: an attempt
-      // whose legs are all over is still followed, and holds nothing back.
-      const attempts = await loadAttempts(open, tx)
-      // One that is closed but not ruled out may still settle, and one that
-      // settled and is not credited yet would lose its payment.
-      if (
-        attempts.some(
-          attempt =>
-            !isRuledOut(attempt) ||
-            (reconciling && attempt.status === 'REJECTED')
-        )
-      ) {
+      if (uncertain > 0) {
         throw new ConflictError(
           'A forwarding payment still has an unknown outcome; wait for it to resolve'
         )

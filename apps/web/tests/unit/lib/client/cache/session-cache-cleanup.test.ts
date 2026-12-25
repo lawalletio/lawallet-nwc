@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
+// Real functions, observed.
+vi.mock('@/lib/client/cache/key', { spy: true })
+
 import {
   clearSessionCaches,
   waitForSessionCacheCleanup
 } from '@/lib/client/cache/session-cache'
 import { readRecent, upsertMany } from '@/lib/client/cache/activity-cache'
 import { __resetIdbForTests } from '@/lib/client/cache/idb'
+import { readAvatar, writeAvatar } from '@/lib/client/cache/avatar-cache'
+import { clearNwcCacheKeyMemo } from '@/lib/client/cache/key'
 import { readBalance, writeBalance } from '@/lib/client/cache/balance-cache'
 import { swapRecipients } from '@/lib/client/swap-recipients-store'
 import { blockStorage } from '@/tests/helpers/blocked-storage'
@@ -64,6 +69,21 @@ describe('clearSessionCaches', () => {
     await clearSessionCaches()
 
     expect(window.localStorage.getItem('lawallet-swap-recipients')).toBeNull()
+  })
+
+  it('forgets the profiles looked up, the currencies chosen and the wallet secrets in memory', async () => {
+    writeAvatar('ana@example.com', { avatarUrl: null, name: 'Ana' })
+    window.localStorage.setItem(
+      'lawallet-active-currencies',
+      JSON.stringify({ active: ['SAT', 'ARS'], selected: 'ARS' })
+    )
+
+    await clearSessionCaches()
+
+    expect(readAvatar('ana@example.com')).toBeNull()
+    expect(window.localStorage.getItem('lawallet-active-currencies')).toBeNull()
+    // The memo is private to its module: that it is dropped is all one can see.
+    expect(clearNwcCacheKeyMemo).toHaveBeenCalled()
   })
 
   it('removes the account data in session storage and keeps the rest', async () => {

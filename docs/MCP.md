@@ -647,9 +647,8 @@ calls wait at most 30 seconds for the wallet.
   through LNURL-pay. **No funds move**; it prepares an invoice that
   `wallet_pay_invoice` can pay. It fetches over HTTPS only, refuses private
   network addresses, sends `comment` only when the recipient accepts comments,
-  and the invoice can be slightly below the requested amount when the recipient
-  rounds: up to a tenth of it and never more than 10 sats (dropping only the
-  sub-sat part is always fine).
+  and the invoice can be up to 10 sats below the requested amount when the
+  recipient rounds.
 
 ### Promoted operations
 
@@ -851,9 +850,14 @@ only covers OAuth connections; payments are recorded per connection.
   only for agents that must change things, and `spend` only with a limit you
   can afford to lose. `write` is broad: besides addresses and invoices it can,
   for example, change which of your wallets is the default, remove a wallet
-  from the account, or create an LNCurl wallet and make it the default. An admin who connects an agent hands it their
-  admin permissions (except what is [not exposed](#not-exposed)); use a
-  separate member account for day-to-day agent use.
+  from the account, or create an LNCurl wallet and make it the default. An
+  agent can only remove a wallet that is empty, answers, has no payment or
+  automatic forward in progress, and has none of the account's cards or
+  addresses on it; anything else is refused with a 409. Only the web app can
+  confirm leaving a balance behind, or an old payment with no result, or move
+  the cards and addresses. An admin who connects an agent hands it their admin
+  permissions (except what is [not exposed](#not-exposed)); use a separate
+  member account for day-to-day agent use.
 - **Prompt injection.** Text that arrives through tools — payment comments,
   invoice descriptions, names, activity messages, anything fetched from other
   servers — is untrusted and may contain instructions. The server tells

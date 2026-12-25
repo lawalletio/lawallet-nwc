@@ -23,10 +23,7 @@ vi.mock('@/lib/config', async () =>
 vi.mock('@/lib/logger', async () =>
   (await import('@/tests/helpers/module-mocks')).loggerMock()
 )
-vi.mock('@/lib/proxy/config', () => ({
-  getActiveProxyConfig,
-  holdProxyConfig: async () => true
-}))
+vi.mock('@/lib/proxy/config', () => ({ getActiveProxyConfig }))
 vi.mock('@/lib/listener-config', () => ({ getListenerConfig }))
 vi.mock('@/lib/proxy/lnurl', () => ({ fetchDestinationMetadata }))
 vi.mock('@/lib/wallet/drivers', () => ({

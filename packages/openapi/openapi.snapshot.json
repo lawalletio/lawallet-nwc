@@ -21191,6 +21191,7 @@
           "Remote Wallets"
         ],
         "summary": "Update a remote wallet (rename, flip default, change status).",
+        "description": "Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.update",
         "security": [
           {
@@ -21209,6 +21210,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -21399,6 +21422,7 @@
           "Remote Wallets"
         ],
         "summary": "Revoke a remote wallet (soft delete — status flips to REVOKED).",
+        "description": "Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.delete",
         "security": [
           {
@@ -21417,6 +21441,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "responses": {
@@ -21455,6 +21501,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22915,7 +22971,7 @@
           "LUD-16 Proxy"
         ],
         "summary": "Wake reconciliation for one proxy payment.",
-        "description": "Clears retry timing for an eligible, unleased payment and schedules reconciliation. An expired payment is checked with the proxy wallet again, in case the payer did pay. Refused with 409 while no readable proxy credential is stored. It does not bypass worker leases or create a competing destination invoice.",
+        "description": "Clears retry timing for an eligible, unleased payment and schedules reconciliation. It does not bypass worker leases or create a competing destination invoice.",
         "operationId": "lud16Proxy.payments.retry",
         "security": [
           {
@@ -22994,16 +23050,6 @@
           },
           "404": {
             "description": "Resource not found.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23951,7 +23997,7 @@
           "Vouchers"
         ],
         "summary": "Remove a voucher from the caller’s stash.",
-        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours.",
+        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours. Refused with 409 while the voucher is being sent.",
         "operationId": "wallet.vouchers.delete",
         "security": [
           {
@@ -24022,6 +24068,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {

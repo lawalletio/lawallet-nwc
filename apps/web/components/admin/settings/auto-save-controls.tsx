@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
 import { InputGroup, InputGroupText } from '@/components/ui/input-group'
 import { useMutation, invalidateApiPath } from '@/lib/client/hooks/use-api'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { cn } from '@/lib/utils'
@@ -92,15 +93,19 @@ function useDebouncedSave(
   }
 ) {
   const [status, setStatus] = useState<SaveStatus>('idle')
-  // Seed with the initial committed value so a blur with no edits is a no-op.
-  const lastSavedRef = useRef<string>(value)
+  // The last value sent or loaded, so typing it again sends nothing. Null after
+  // a failed save: what the server holds is not known then.
+  const lastSavedRef = useRef<string | null>(value)
+  const lastTypedRef = useRef<string>(value)
+  const valueRef = useRef(value)
   const pendingRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const resetLater = useTimeout()
   // Keep callbacks fresh without re-creating handlers on every render.
   const saveRef = useRef(save)
   const invalidRef = useRef(isInvalid)
   useEffect(() => {
+    valueRef.current = value
     saveRef.current = save
     invalidRef.current = isInvalid
   })
@@ -112,25 +117,37 @@ function useDebouncedSave(
     }
   }
 
-  const runSave = useCallback(async (next: string) => {
-    pendingRef.current = null
-    if (invalidRef.current?.(next)) return
-    if (lastSavedRef.current === next) return
-    setStatus('saving')
-    try {
-      await saveRef.current(next)
+  const runSave = useCallback(
+    async (next: string) => {
+      pendingRef.current = null
+      if (invalidRef.current?.(next)) return
+      if (lastSavedRef.current === next) return
+      // Before the answer: the previous value typed back meanwhile is a change.
       lastSavedRef.current = next
-      setStatus('saved')
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
-      savedTimerRef.current = setTimeout(() => setStatus('idle'), 1500)
-    } catch (err) {
-      setStatus('error')
-      toast.error(err instanceof Error ? err.message : 'Failed to save setting')
-    }
-  }, [])
+      setStatus('saving')
+      try {
+        await saveRef.current(next)
+        setStatus('saved')
+        resetLater(() => setStatus('idle'), 1500)
+      } catch (err) {
+        if (lastSavedRef.current === next) lastSavedRef.current = null
+        setStatus('error')
+        toast.error(
+          err instanceof Error ? err.message : 'Failed to save setting'
+        )
+      }
+    },
+    [resetLater]
+  )
 
   const handleChange = useCallback(
     (next: string) => {
+      // A value on screen that was not typed here came from the loaded
+      // settings: it is the one stored, whatever the field held at mount.
+      if (valueRef.current !== lastTypedRef.current) {
+        lastSavedRef.current = valueRef.current
+      }
+      lastTypedRef.current = next
       pendingRef.current = next
       clearTimer()
       // Drop any lingering "saved" check while the user is editing again.
@@ -143,8 +160,8 @@ function useDebouncedSave(
     [debounceMs, runSave]
   )
 
-  // Flush a pending edit immediately (used on blur) so leaving a field never
-  // strands an unsaved value behind the debounce window.
+  // Save a pending edit immediately (on blur, and when the field goes away) so
+  // leaving a field never strands an unsaved value behind the debounce window.
   const flush = useCallback(() => {
     if (timerRef.current) {
       clearTimer()
@@ -152,13 +169,7 @@ function useDebouncedSave(
     }
   }, [runSave])
 
-  useEffect(
-    () => () => {
-      clearTimer()
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
-    },
-    []
-  )
+  useEffect(() => flush, [flush])
 
   return { status, handleChange, flush }
 }
@@ -381,27 +392,24 @@ export function SettingSwitch({
  */
 export function useSaveStatus() {
   const [status, setStatus] = useState<SaveStatus>('idle')
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const resetLater = useTimeout()
 
-  useEffect(
-    () => () => {
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
+  const run = useCallback(
+    async (fn: () => Promise<void>) => {
+      setStatus('saving')
+      try {
+        await fn()
+        setStatus('saved')
+        resetLater(() => setStatus('idle'), 1500)
+      } catch (err) {
+        setStatus('error')
+        toast.error(
+          err instanceof Error ? err.message : 'Failed to save setting'
+        )
+      }
     },
-    []
+    [resetLater]
   )
-
-  const run = useCallback(async (fn: () => Promise<void>) => {
-    setStatus('saving')
-    try {
-      await fn()
-      setStatus('saved')
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
-      savedTimerRef.current = setTimeout(() => setStatus('idle'), 1500)
-    } catch (err) {
-      setStatus('error')
-      toast.error(err instanceof Error ? err.message : 'Failed to save setting')
-    }
-  }, [])
 
   return { status, run }
 }
@@ -409,7 +417,8 @@ export function useSaveStatus() {
 /**
  * Debounce an arbitrary callback (used for array-valued settings like relays /
  * blossom servers, where a single field maps to a serialized list rather than
- * one key). Returns a stable debounced function plus a `cancel` for cleanup.
+ * one key). Returns a stable debounced function. A call still waiting when the
+ * owner unmounts runs then.
  */
 export function useDebouncedCallback<A extends unknown[]>(
   fn: (...args: A) => void,
@@ -419,27 +428,28 @@ export function useDebouncedCallback<A extends unknown[]>(
   useEffect(() => {
     fnRef.current = fn
   })
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingRef = useRef<{
+    timer: ReturnType<typeof setTimeout>
+    args: A
+  } | null>(null)
 
-  const cancel = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
+  const run = useCallback(() => {
+    const pending = pendingRef.current
+    if (!pending) return
+    clearTimeout(pending.timer)
+    pendingRef.current = null
+    fnRef.current(...pending.args)
   }, [])
 
   const debounced = useCallback(
     (...args: A) => {
-      cancel()
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null
-        fnRef.current(...args)
-      }, delay)
+      if (pendingRef.current) clearTimeout(pendingRef.current.timer)
+      pendingRef.current = { timer: setTimeout(run, delay), args }
     },
-    [cancel, delay]
+    [run, delay]
   )
 
-  useEffect(() => cancel, [cancel])
+  useEffect(() => run, [run])
 
   return debounced
 }

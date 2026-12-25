@@ -14,7 +14,6 @@ import { logger } from '@/lib/logger'
 import { publishInvoiceZapReceipt } from '@/lib/nostr/zap-receipts'
 import { prisma } from '@/lib/prisma'
 import { getProxySettlementConfig } from '@/lib/proxy/config'
-import { settleSourceInvoice } from '@/lib/proxy/source-settlement'
 import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import type { LookupInvoiceResult } from '@/lib/wallet/drivers/types'
@@ -188,14 +187,28 @@ export async function settleInvoiceFromWallet(
 
   if (invoice.proxyPayment) {
     const proxyPaymentId = invoice.proxyPayment.id
-    await prisma.$transaction(tx =>
-      settleSourceInvoice(tx, {
-        invoiceId: invoice.id,
-        proxyPaymentId,
-        preimage,
-        paidAt
+    await prisma.$transaction(async database => {
+      await database.invoice.update({
+        where: { paymentHash: invoice.paymentHash },
+        data: { status: 'PAID', preimage, paidAt }
       })
-    )
+      await database.proxyPayment.update({
+        where: { id: proxyPaymentId },
+        data: {
+          sourcePaidAt: paidAt,
+          sourcePreimage: preimage,
+          nextRetryAt: new Date(),
+          lastError: null
+        }
+      })
+      await database.proxyPayment.updateMany({
+        where: {
+          id: proxyPaymentId,
+          status: { in: ['PENDING_INBOUND', 'BLOCKED'] }
+        },
+        data: { status: 'READY_TO_FORWARD' }
+      })
+    })
     schedule(async () => {
       await reconcileProxyPayments({ ids: [proxyPaymentId] })
     })

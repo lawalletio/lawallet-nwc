@@ -140,12 +140,11 @@ describe('destination invoice amount check', () => {
     )
   })
 
-  it('compares database bigints against numbers at the boundary', () => {
-    // A tenth of the request: 9,950 msats.
-    expect(isDestinationInvoiceAmountAcceptable(BigInt(99_500), 89_550)).toBe(
+  it('compares database bigints against numbers at the 10-sat boundary', () => {
+    expect(isDestinationInvoiceAmountAcceptable(BigInt(99_500), 89_500)).toBe(
       true
     )
-    expect(isDestinationInvoiceAmountAcceptable(99_500, BigInt(89_549))).toBe(
+    expect(isDestinationInvoiceAmountAcceptable(99_500, BigInt(89_499))).toBe(
       false
     )
     expect(isDestinationInvoiceAmountAcceptable(BigInt(99_500), 99_501)).toBe(

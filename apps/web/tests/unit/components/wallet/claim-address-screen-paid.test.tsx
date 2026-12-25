@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { ApiClientError } from '@/lib/client/api-client'
 import { toast } from 'sonner'
 
+const replace = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
-    replace: vi.fn(),
+    replace,
     push: vi.fn(),
     back: vi.fn(),
     prefetch: vi.fn()
@@ -129,6 +130,29 @@ describe('ClaimAddressScreen — paid registration', () => {
     ).toBeTruthy()
 
     unmount() // see above — stop the poller before globals are restored
+  })
+
+  it.each([false, true])(
+    'goes back from the invoice to the name, not out of the page (after a card: %s)',
+    async fromActivate => {
+      postMock.mockResolvedValue(INVOICE)
+      const { unmount } = render(
+        <ClaimAddressScreen fromActivate={fromActivate} />
+      )
+      await submitUsername()
+      await screen.findByRole('heading', { name: /pay 21 sats/i })
+
+      await userEvent.click(screen.getByRole('button', { name: /back/i }))
+      expect(screen.getByLabelText('Username')).toHaveValue('satoshi')
+      expect(replace).not.toHaveBeenCalled()
+      unmount()
+    }
+  )
+
+  it('returns to the wallet when the name step is closed', async () => {
+    render(<ClaimAddressScreen />)
+    await userEvent.click(screen.getByRole('button', { name: /back/i }))
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/wallet')
   })
 
   it('says so when the invoice could not be copied', async () => {

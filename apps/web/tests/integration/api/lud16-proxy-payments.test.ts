@@ -14,40 +14,23 @@ vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   withRequestLogging: (fn: unknown) => fn
 }))
-vi.mock('next/server', async importActual => ({
-  ...(await importActual<typeof import('next/server')>()),
-  after: vi.fn()
-}))
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
 vi.mock('@/lib/auth/unified-auth', () => ({
   authenticateWithPermission: vi.fn()
 }))
 vi.mock('@/lib/proxy/reconcile', () => ({ reconcileProxyPayments: vi.fn() }))
-vi.mock('@/lib/proxy/config', () => ({ getProxySettlementConfig: vi.fn() }))
-vi.mock('@/lib/activity-log', async importActual => ({
-  ...(await importActual<typeof import('@/lib/activity-log')>()),
-  logActivity: { fireAndForget: vi.fn() }
-}))
 
 import { GET } from '@/app/api/settings/lud16-proxy/payments/route'
 import { POST } from '@/app/api/settings/lud16-proxy/payments/[id]/retry/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
-import { getProxySettlementConfig } from '@/lib/proxy/config'
-import { logActivity } from '@/lib/activity-log'
 
 const LIST = '/api/settings/lud16-proxy/payments'
 const RETRY = `${LIST}/pay-1/retry`
 
 beforeEach(() => {
   resetPrismaMock()
-  vi.mocked(authenticateWithPermission)
-    .mockReset()
-    .mockResolvedValue({ pubkey: 'admin-pubkey' } as never)
-  vi.mocked(getProxySettlementConfig)
-    .mockReset()
-    .mockResolvedValue({ connectionString: 'nwc' } as never)
-  vi.mocked(logActivity.fireAndForget).mockClear()
+  vi.mocked(authenticateWithPermission).mockReset()
 })
 
 describe('GET /api/settings/lud16-proxy/payments', () => {
@@ -92,77 +75,6 @@ describe('POST /api/settings/lud16-proxy/payments/[id]/retry', () => {
     expect(authenticateWithPermission).toHaveBeenCalledWith(
       expect.anything(),
       Permission.SETTINGS_WRITE
-    )
-  })
-
-  it('has the wallet asked again about an expired payment', async () => {
-    vi.mocked(prismaMock.proxyPayment.updateMany)
-      .mockResolvedValueOnce({ count: 0 })
-      .mockResolvedValueOnce({ count: 1 })
-
-    const res = await POST(
-      createNextRequest(RETRY, { method: 'POST' }),
-      createParamsPromise({ id: 'pay-1' })
-    )
-
-    expect(res.status).toBe(200)
-    expect(prismaMock.proxyPayment.updateMany).toHaveBeenLastCalledWith({
-      where: expect.objectContaining({ id: 'pay-1', status: 'EXPIRED' }),
-      data: expect.objectContaining({ status: 'PENDING_INBOUND' })
-    })
-    expect(logActivity.fireAndForget).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: 'proxy.forward_retry_requested',
-        level: 'WARN',
-        metadata: {
-          proxyPaymentId: 'pay-1',
-          expired: true,
-          requestedBy: 'admin-pubkey'
-        }
-      })
-    )
-  })
-
-  it('retries an open payment without touching what the payer paid', async () => {
-    vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
-      count: 1
-    })
-
-    const res = await POST(
-      createNextRequest(RETRY, { method: 'POST' }),
-      createParamsPromise({ id: 'pay-1' })
-    )
-
-    expect(res.status).toBe(200)
-    expect(prismaMock.proxyPayment.updateMany).toHaveBeenCalledOnce()
-    const [{ data }] = vi.mocked(prismaMock.proxyPayment.updateMany).mock
-      .calls[0]
-    expect(data).not.toHaveProperty('status')
-    expect(data).not.toHaveProperty('sourcePaidAt')
-    expect(logActivity.fireAndForget).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: 'proxy.forward_retry_requested',
-        level: 'INFO',
-        metadata: expect.objectContaining({ expired: false })
-      })
-    )
-  })
-
-  it.each([
-    ['is not set', () => Promise.resolve(null)],
-    ['cannot be read', () => Promise.reject(new Error('wrong vault key'))]
-  ])('leaves the payment alone when the credential %s', async (_case, read) => {
-    vi.mocked(getProxySettlementConfig).mockImplementation(read)
-
-    const res = await POST(
-      createNextRequest(RETRY, { method: 'POST' }),
-      createParamsPromise({ id: 'pay-1' })
-    )
-
-    expect(res.status).toBe(409)
-    expect(prismaMock.proxyPayment.updateMany).not.toHaveBeenCalled()
-    expect(logActivity.fireAndForget).not.toHaveBeenCalledWith(
-      expect.objectContaining({ event: 'proxy.forward_retry_requested' })
     )
   })
 

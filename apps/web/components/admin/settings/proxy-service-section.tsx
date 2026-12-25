@@ -12,16 +12,6 @@ import {
   SettingRow,
   SettingsSection
 } from '@/components/admin/settings/settings-layout'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -101,7 +91,6 @@ export function ProxyServiceSection() {
   const [loadError, setLoadError] = useState<Error | null>(null)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [confirming, setConfirming] = useState<ProxyPaymentRow | null>(null)
 
   const load = useCallback(async () => {
     const [nextConfig, queue] = await Promise.all([
@@ -472,15 +461,11 @@ export function ProxyServiceSection() {
                       )}
                     </TableCell>
                     <TableCell className="text-right">
-                      {payment.status !== 'COMPLETED' && (
+                      {!['COMPLETED', 'EXPIRED'].includes(payment.status) && (
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() =>
-                            payment.status === 'EXPIRED'
-                              ? setConfirming(payment)
-                              : void retry(payment.id)
-                          }
+                          onClick={() => void retry(payment.id)}
                         >
                           <RotateCw />
                           Retry
@@ -494,36 +479,6 @@ export function ProxyServiceSection() {
           </Table>
         </div>
       </SettingsSection>
-      <AlertDialog
-        open={confirming !== null}
-        onOpenChange={open => {
-          if (!open) setConfirming(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Retry an expired payment?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The proxy wallet is asked again whether the payer paid. If it
-              confirms,{' '}
-              {confirming && formatSats(confirming.destinationAmountMsats)} sats
-              are forwarded to {confirming?.destination}. If you already
-              refunded or settled this payment by hand, it may be forwarded
-              again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (confirming) void retry(confirming.id)
-              }}
-            >
-              Retry payment
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   )
 }

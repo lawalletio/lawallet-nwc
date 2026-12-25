@@ -44,23 +44,16 @@ export const PRE_FLIGHT_REJECTIONS: ReadonlySet<string> = new Set([
   NOT_SENT
 ])
 
-/** A wallet's error code as we compare it: `not-sent` reads `NOT_SENT`. */
-export const normalizeCode = (code: string | null | undefined) =>
+const normalizeCode = (code?: string) =>
   (code ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, '_')
-
-/** The normalized code when it is one of `PRE_FLIGHT_REJECTIONS`, else null. */
-export function asPreFlightCode(raw: string | null | undefined): string | null {
-  const code = normalizeCode(raw)
-  return PRE_FLIGHT_REJECTIONS.has(code) ? code : null
-}
 
 /** True when a wallet's error code proves nothing was sent. */
 export function isPreFlightCode(code?: string): boolean {
-  return asPreFlightCode(code) !== null
+  return PRE_FLIGHT_REJECTIONS.has(normalizeCode(code))
 }
 
 /** The rejection code when `error` proves nothing was sent, else null. */
 export function preFlightRejectionCode(error: unknown): string | null {
   if (!(error instanceof PaymentRejectedError)) return null
-  return asPreFlightCode(error.code)
+  return isPreFlightCode(error.code) ? normalizeCode(error.code) : null
 }

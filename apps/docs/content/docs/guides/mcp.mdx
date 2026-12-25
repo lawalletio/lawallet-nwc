@@ -497,8 +497,10 @@ that check shows it failed.
   repeated or leaked, and a connection string spends without any limit.
 - **Grant the least you can.** Connect with `read` when that is enough. `write`
   is broad: it can, for example, change your default wallet or remove a wallet
-  from your account. Add `spend` only with a limit you can afford to
-  lose. Admins hand their admin powers to the agent; use a separate member
+  from your account. It cannot remove a wallet that holds sats or does not
+  answer, that has a payment or an automatic forward in progress, or that any
+  of your cards or addresses uses. Add `spend` only with a limit you can afford
+  to lose. Admins hand their admin powers to the agent; use a separate member
   account for everyday agent use.
 - **Treat what tools return as untrusted.** Payment comments, invoice
   descriptions, names and anything from other servers can contain text written

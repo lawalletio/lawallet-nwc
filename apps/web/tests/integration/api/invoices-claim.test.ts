@@ -47,6 +47,7 @@ vi.mock('@/lib/silent-payments', () => ({
 }))
 
 import { POST } from '@/app/api/invoices/[id]/claim/route'
+import { eventBus } from '@/lib/events/event-bus'
 import { unpublishBip353 } from '@/lib/silent-payments'
 import { logger } from '@/lib/logger'
 import { getSettings } from '@/lib/settings'
@@ -220,6 +221,59 @@ describe('POST /api/invoices/[id]/claim', () => {
     const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
 
     expect(res.status).toBe(400)
+  })
+
+  it('marks an invoice that buys no address as paid, once', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+      ...baseInvoice,
+      purpose: 'LUD16_PAYMENT'
+    } as any)
+    const claim = () =>
+      POST(
+        createNextRequest('/api/invoices/inv-1/claim', {
+          method: 'POST',
+          body: { preimage: PREIMAGE }
+        }),
+        createParamsPromise({ id: 'inv-1' })
+      )
+
+    expect((await claim()).status).toBe(200)
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'inv-1', status: 'PENDING' },
+      data: { status: 'PAID', preimage: PREIMAGE, paidAt: expect.any(Date) }
+    })
+    expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
+    expect(
+      vi.mocked(eventBus.emit).mock.calls.map(([event]) => event.type)
+    ).toEqual(['invoices:updated'])
+
+    // A second request finds the row no longer pending.
+    vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({
+      count: 0
+    } as any)
+    expect((await claim()).status).toBe(409)
+  })
+
+  it('answers 409 when the username is taken while the address is being created', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(
+      baseInvoice as any
+    )
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
+    vi.mocked(prismaMock.lightningAddress.findFirst).mockResolvedValue(null)
+    vi.mocked(prismaMock.lightningAddress.create).mockRejectedValue(
+      Object.assign(new Error('Unique constraint'), { code: 'P2002' })
+    )
+
+    const res = await POST(
+      createNextRequest('/api/invoices/inv-1/claim', {
+        method: 'POST',
+        body: { preimage: PREIMAGE }
+      }),
+      createParamsPromise({ id: 'inv-1' })
+    )
+
+    expect(res.status).toBe(409)
+    expect(JSON.stringify(await res.json())).toMatch(/Username was taken/)
   })
 
   it('rejects preimage that does not hash to paymentHash', async () => {

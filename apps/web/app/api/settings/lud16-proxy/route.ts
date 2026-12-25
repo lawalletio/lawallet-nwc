@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import type { TransactionClient } from '@/lib/prisma-transaction'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { getListenerConfig } from '@/lib/listener-config'
@@ -16,10 +15,6 @@ import {
   PROXY_CONFIG_ID,
   PROXY_WALLET_ID
 } from '@/lib/proxy/constants'
-import {
-  countOutstandingProxyPayments,
-  lockProxyConfig
-} from '@/lib/proxy/config'
 import {
   decryptProxySecret,
   encryptProxySecret,
@@ -69,11 +64,17 @@ function readStoredSecret(
 
 export const GET = withErrorHandling(async (request: NextRequest) => {
   await authenticateWithPermission(request, Permission.SETTINGS_READ)
-  const [config, outstandingPayments, listener] = await Promise.all([
-    prisma.proxyServiceConfig.findUnique({ where: { id: PROXY_CONFIG_ID } }),
-    countOutstandingProxyPayments(prisma),
-    getListenerConfig()
-  ])
+  const [config, outstandingPayments, pendingIntents, listener] =
+    await Promise.all([
+      prisma.proxyServiceConfig.findUnique({ where: { id: PROXY_CONFIG_ID } }),
+      prisma.proxyPayment.count({
+        where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
+      }),
+      prisma.proxyInvoiceIntent.count({
+        where: { expiresAt: { gt: new Date() } }
+      }),
+      getListenerConfig()
+    ])
   return NextResponse.json({
     enabled: config?.enabled ?? false,
     feeBps: config?.feeBps ?? DEFAULT_PROXY_FEE_BPS,
@@ -83,7 +84,7 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
     receiptPubkey: config?.receiptPubkey ?? null,
     vaultConfigured: isProxyVaultConfigured(),
     listenerEnabled: listener.enabled,
-    outstandingPayments,
+    outstandingPayments: outstandingPayments + pendingIntents,
     capabilities: config?.capabilities ?? null,
     balanceMsats: config?.balanceMsats?.toString() ?? null,
     lastProbeAt: config?.lastProbeAt?.toISOString() ?? null,
@@ -97,17 +98,28 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
   })
 })
 
-/** Reads, checks and writes under the lock, so no invoice is issued in between. */
-async function saveConfig(
-  tx: TransactionClient,
-  body: z.infer<typeof updateSchema>,
-  listenerEnabled: boolean
-) {
-  await lockProxyConfig(tx)
-  const current = await tx.proxyServiceConfig.findUnique({
+export const PUT = withErrorHandling(async (request: NextRequest) => {
+  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
+  const body = await validateBody(request, updateSchema)
+  if (
+    (body.nwcUri !== undefined || body.receiptNsec !== undefined) &&
+    !isProxyVaultConfigured()
+  ) {
+    throw new ValidationError('NWC_VAULT_SECRET is not configured')
+  }
+
+  const current = await prisma.proxyServiceConfig.findUnique({
     where: { id: PROXY_CONFIG_ID }
   })
-  const outstanding = await countOutstandingProxyPayments(tx)
+  const [outstandingPayments, pendingIntents] = await Promise.all([
+    prisma.proxyPayment.count({
+      where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
+    }),
+    prisma.proxyInvoiceIntent.count({
+      where: { expiresAt: { gt: new Date() } }
+    })
+  ])
+  const outstanding = outstandingPayments + pendingIntents
   const currentNwc = current
     ? readStoredSecret(current.nwcCiphertext, current.id, 'nwc')
     : null
@@ -135,11 +147,7 @@ async function saveConfig(
 
   if (
     outstanding > 0 &&
-    // With no credential stored there is nothing to rotate, and nothing can
-    // move until there is one.
-    ((body.nwcUri !== undefined &&
-      current?.nwcCiphertext &&
-      nextNwc !== currentNwc) ||
+    ((body.nwcUri !== undefined && nextNwc !== currentNwc) ||
       (body.receiptNsec !== undefined && nextNsec !== currentNsec))
   ) {
     throw new ConflictError(
@@ -158,13 +166,14 @@ async function saveConfig(
   }
 
   const enabled = body.enabled ?? current?.enabled ?? false
-  if (enabled && (!listenerEnabled || !nextNwc || !nextNsec)) {
+  const listener = await getListenerConfig()
+  if (enabled && (!listener.enabled || !nextNwc || !nextNsec)) {
     throw new ValidationError(
       'Enabling requires the listener, a proxy NWC URI, and a zap receipt signer'
     )
   }
 
-  const config = await tx.proxyServiceConfig.upsert({
+  const config = await prisma.proxyServiceConfig.upsert({
     where: { id: PROXY_CONFIG_ID },
     create: {
       id: PROXY_CONFIG_ID,
@@ -204,23 +213,6 @@ async function saveConfig(
         : {})
     }
   })
-  return { config, currentNwc, nextNwc }
-}
-
-export const PUT = withErrorHandling(async (request: NextRequest) => {
-  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
-  const body = await validateBody(request, updateSchema)
-  if (
-    (body.nwcUri !== undefined || body.receiptNsec !== undefined) &&
-    !isProxyVaultConfigured()
-  ) {
-    throw new ValidationError('NWC_VAULT_SECRET is not configured')
-  }
-
-  const listener = await getListenerConfig()
-  const { config, currentNwc, nextNwc } = await prisma.$transaction(tx =>
-    saveConfig(tx, body, listener.enabled)
-  )
   if (body.nwcUri !== undefined && currentNwc && currentNwc !== nextNwc) {
     closeServerNwcClient(currentNwc)
   }

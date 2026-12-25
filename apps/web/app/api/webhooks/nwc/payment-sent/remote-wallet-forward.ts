@@ -62,7 +62,7 @@ export async function settleFromPaymentSent(
     if (updated.count === 0) return false
     await tx.remoteWalletForwardReceipt.update({
       where: { id: receiptId },
-      data: { nextRetryAt: new Date() }
+      data: { nextRetryAt: new Date(), lastError: null }
     })
     return true
   })

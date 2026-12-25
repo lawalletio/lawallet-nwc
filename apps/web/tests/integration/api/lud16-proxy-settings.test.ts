@@ -164,40 +164,6 @@ describe('admin LUD-16 proxy settings', () => {
     )
   })
 
-  it('takes a credential when none is stored, whatever is outstanding', async () => {
-    vi.mocked(prismaMock.proxyServiceConfig.findUnique).mockResolvedValue({
-      ...config,
-      nwcCiphertext: null
-    } as never)
-    vi.mocked(prismaMock.proxyServiceConfig.upsert).mockResolvedValue(
-      config as never
-    )
-    vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(1)
-
-    const response = await PUT(
-      createNextRequest('/api/settings/lud16-proxy', {
-        method: 'PUT',
-        body: { nwcUri: 'nostr+walletconnect://new' }
-      })
-    )
-
-    expect(response.status).toBe(200)
-    expect(prismaMock.proxyServiceConfig.upsert).toHaveBeenCalledOnce()
-  })
-
-  it('does not hold the credential for a payment its wallet does not confirm', async () => {
-    await GET(createNextRequest('/api/settings/lud16-proxy'))
-
-    expect(prismaMock.proxyPayment.count).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        NOT: expect.objectContaining({
-          sourcePaidAt: null,
-          invoice: { status: 'PAID' }
-        })
-      })
-    })
-  })
-
   it('lets the operator rotate the auto-generated receipt signer', async () => {
     const nextSigner = 'b'.repeat(64)
     vi.mocked(prismaMock.proxyServiceConfig.upsert).mockResolvedValue({

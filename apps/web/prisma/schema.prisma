@@ -810,12 +810,8 @@ model RemoteWalletForwardLeg {
 
 model RemoteWalletForwardAttempt {
   id                  String                           @id @default(cuid())
-  /// The leg it is filed under: the one that anchors the batch.
   legId               String
   leg                 RemoteWalletForwardLeg           @relation(fields: [legId], references: [id], onDelete: Cascade)
-  /// Every leg it pays, written before it is sent and never changed. Empty on
-  /// older rows: see `lib/remote-wallet-forwarding/coverage.ts`.
-  coveredLegIds       String[]                         @default([])
   attemptNo           Int
   bolt11              String
   paymentHash         String
@@ -828,13 +824,6 @@ model RemoteWalletForwardAttempt {
   routingReserveMsats BigInt                           @default(0)
   errorCode           String?
   errorMessage        String?
-  /// Why no money left with this attempt. Never removed. The rule is in
-  /// `lib/wallet/outgoing-payment-lookup.ts`.
-  unpaidProof         String?
-  /// The wallet has said, or could not deny, that it may still settle.
-  inDoubt             Boolean                          @default(false)
-  /// When the wallet dates its own record of this attempt.
-  walletRecordAt      DateTime?
   createdAt           DateTime                         @default(now())
   updatedAt           DateTime                         @updatedAt
   resolvedAt          DateTime?
@@ -842,7 +831,6 @@ model RemoteWalletForwardAttempt {
   @@unique([legId, attemptNo])
   @@index([legId, createdAt])
   @@index([paymentHash])
-  @@index([coveredLegIds], type: Gin)
   @@index([status, updatedAt])
 }
 
@@ -1197,13 +1185,6 @@ model ProxyForwardAttempt {
   routingFeeMsats BigInt?
   errorCode       String?
   errorMessage    String?
-  /// Why no money left with this attempt. Never removed. The rule is in
-  /// `lib/wallet/outgoing-payment-lookup.ts`.
-  unpaidProof     String?
-  /// The wallet has said, or could not deny, that it may still settle.
-  inDoubt         Boolean                   @default(false)
-  /// When the wallet dates its own record of this attempt.
-  walletRecordAt  DateTime?
   createdAt       DateTime                  @default(now())
   updatedAt       DateTime                  @updatedAt
   resolvedAt      DateTime?
@@ -1695,6 +1676,14 @@ model WithdrawLinkAttempt {
   linkId      String
   link        WithdrawLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
   attempt     Int
+  /// Proof that this hash was paid, written only when it arrives for a claim
+  /// that is no longer the link's own (released, then settled by the wallet).
+  /// A link with such a row is never offered for claim again.
+  preimage    String?
+  paidAt      DateTime?
+  /// The wallet refused this claim before it sent anything. Proof of the hash
+  /// is then not the link's if a card of the same wallet tried it as well.
+  notSent     Boolean      @default(false)
   createdAt   DateTime     @default(now())
 
   @@index([linkId])

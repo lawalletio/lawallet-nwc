@@ -1,6 +1,6 @@
 import { MAX_PROXY_FEE_BPS } from './constants'
 
-/** The most a destination invoice may ever undershoot the requested net. */
+/** Maximum amount a destination invoice may undershoot the requested net. */
 export const MAX_DESTINATION_INVOICE_SHORTFALL_MSATS = 10_000
 
 export interface ProxyAmounts {
@@ -10,23 +10,9 @@ export interface ProxyAmounts {
 }
 
 /**
- * How far below the request an invoice may be: a tenth of it, or its sub-sat
- * part when that is larger (a provider that only deals in whole sats drops it),
- * and never more than 10 sats.
- */
-function maxShortfallMsats(requested: bigint): bigint {
-  const tenth = requested / BigInt(10)
-  const subSat =
-    requested >= BigInt(1_000) ? requested % BigInt(1_000) : BigInt(0)
-  const allowance = tenth > subSat ? tenth : subSat
-  const cap = BigInt(MAX_DESTINATION_INVOICE_SHORTFALL_MSATS)
-  return allowance < cap ? allowance : cap
-}
-
-/**
  * Destination providers occasionally round a requested LNURL amount down.
- * Accept an invoice lower than requested within `maxShortfallMsats`, but never
- * one above the requested amount.
+ * Accept a lower invoice through the configured 10-sat tolerance, but never
+ * accept an invoice above the requested amount.
  */
 export function isDestinationInvoiceAmountAcceptable(
   requestedMsats: number | bigint,
@@ -39,7 +25,7 @@ export function isDestinationInvoiceAmountAcceptable(
   }
   return (
     invoiced <= requested &&
-    requested - invoiced <= maxShortfallMsats(requested)
+    requested - invoiced <= BigInt(MAX_DESTINATION_INVOICE_SHORTFALL_MSATS)
   )
 }
 

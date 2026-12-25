@@ -45,9 +45,6 @@ function action(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   resetPrismaMock()
-  vi.mocked(prismaMock.remoteWalletForwardAttempt.findMany).mockResolvedValue(
-    []
-  )
   vi.mocked(prismaMock.remoteWalletReceiveAction.findUnique).mockResolvedValue(
     action() as never
   )
@@ -244,46 +241,50 @@ describe('putReceiveAction', () => {
     })
   })
 
+  it('rejects revision while any payment outcome is pending or unknown', async () => {
+    vi.mocked(
+      prismaMock.remoteWalletReceiveAction.findUnique
+    ).mockResolvedValue({
+      id: 'action-1',
+      enabled: false
+    } as never)
+    vi.mocked(prismaMock.remoteWalletForwardAttempt.count).mockResolvedValue(1)
+
+    await expect(
+      putReceiveAction('wallet-1', 'user-1', input)
+    ).rejects.toMatchObject({
+      statusCode: 409
+    })
+  })
+
   // While the reconciler holds the action it may be asking the wallet about a
-  // rejected payment, so a ruling already stored is not enough then.
-  const ruledOut = { status: 'REJECTED', unpaidProof: 'CONFIRMED_FAILED' }
+  // rejected payment; superseding that leg now could pay both destinations.
   it.each([
-    ['pending', { status: 'PENDING' }, false, true],
-    ['unknown', { status: 'UNKNOWN' }, false, true],
-    ['settled and not credited', { status: 'SUCCEEDED' }, false, true],
-    ['rejected without proof', { status: 'REJECTED' }, false, true],
-    ['in doubt again', { ...ruledOut, inDoubt: true }, false, true],
-    ['ruled out', ruledOut, false, false],
-    ['ruled out, with a pass running', ruledOut, true, true]
+    ['counts', new Date(Date.now() + 60_000), true],
+    ['ignores', null, false]
   ])(
-    'decides on a revision while an attempt on an open leg is %s',
-    async (_label, attempt, reconciling, refused) => {
+    '%s rejected attempts on open legs when the reconciler lease is %s',
+    async (_label, leaseExpiresAt, counted) => {
       vi.mocked(
         prismaMock.remoteWalletReceiveAction.findUnique
       ).mockResolvedValue({
         id: 'action-1',
         enabled: false,
-        leaseExpiresAt: reconciling ? new Date(Date.now() + 60_000) : null
+        leaseExpiresAt
       } as never)
-      vi.mocked(
-        prismaMock.remoteWalletForwardAttempt.findMany
-      ).mockResolvedValue([
-        {
-          unpaidProof: null,
-          inDoubt: false,
-          coveredLegIds: ['leg-1'],
-          ...attempt
-        }
-      ] as never)
-      vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([
-        { id: 'leg-1', createdAt: new Date() }
-      ] as never)
-
-      const error = await putReceiveAction('wallet-1', 'user-1', input).then(
-        () => null,
-        (reason: { statusCode?: number }) => reason
+      vi.mocked(prismaMock.remoteWalletForwardAttempt.count).mockResolvedValue(
+        1
       )
-      expect(error?.statusCode === 409).toBe(refused)
+
+      await expect(
+        putReceiveAction('wallet-1', 'user-1', input)
+      ).rejects.toMatchObject({ statusCode: 409 })
+
+      const [{ where }] = vi.mocked(prismaMock.remoteWalletForwardAttempt.count)
+        .mock.calls[0] as [{ where: { OR: Array<{ status: unknown }> } }]
+      expect(where.OR.some(clause => clause.status === 'REJECTED')).toBe(
+        counted
+      )
     }
   )
 
