@@ -376,7 +376,7 @@ describe('putReceiveAction', () => {
         expect.objectContaining({
           receiptId: 'receipt-1',
           destination: 'alice@example.com',
-          requestedAmountMsats: BigInt(3_500)
+          requestedAmountMsats: BigInt(8_500)
         })
       ]
     })
@@ -477,7 +477,7 @@ describe('putReceiveAction', () => {
     expect(prismaMock.remoteWalletForwardLeg.createMany).not.toHaveBeenCalled()
   })
 
-  it('rejects a revision whose new target is below completed plus residual legs', async () => {
+  it('rejects a revision whose new target is below its completed legs', async () => {
     mockPutWithOpenReceipts([
       {
         id: 'receipt-1',
@@ -488,8 +488,8 @@ describe('putReceiveAction', () => {
             position: 0,
             residual: false,
             status: 'SUCCEEDED',
-            requestedAmountMsats: BigInt(90_000),
-            forwardedAmountMsats: BigInt(90_000),
+            requestedAmountMsats: BigInt(99_000),
+            forwardedAmountMsats: BigInt(99_000),
             routingReserveMsats: BigInt(0)
           },
           {
@@ -551,7 +551,7 @@ describe('putReceiveAction', () => {
     })
   })
 
-  it('keeps the receipt PARTIAL when remaining is zero but residual is still held', async () => {
+  it('marks the receipt COMPLETED when only an unused reserve is left', async () => {
     mockPutWithOpenReceipts([
       {
         id: 'receipt-1',
@@ -562,8 +562,8 @@ describe('putReceiveAction', () => {
             position: 0,
             residual: false,
             status: 'SUCCEEDED',
-            requestedAmountMsats: BigInt(90_000),
-            forwardedAmountMsats: BigInt(90_000),
+            requestedAmountMsats: BigInt(98_500),
+            forwardedAmountMsats: BigInt(98_500),
             routingReserveMsats: BigInt(0)
           },
           {
@@ -571,7 +571,7 @@ describe('putReceiveAction', () => {
             position: 1,
             residual: true,
             status: 'READY',
-            requestedAmountMsats: BigInt(8_500),
+            requestedAmountMsats: BigInt(20_000),
             forwardedAmountMsats: null,
             routingReserveMsats: BigInt(0)
           }
@@ -585,8 +585,8 @@ describe('putReceiveAction', () => {
     expect(prismaMock.remoteWalletForwardReceipt.update).toHaveBeenCalledWith({
       where: { id: 'receipt-1' },
       data: expect.objectContaining({
-        status: 'PARTIAL',
-        completedAt: null,
+        status: 'COMPLETED',
+        completedAt: expect.any(Date),
         targetAmountMsats: BigInt(98_500)
       })
     })
