@@ -28,6 +28,7 @@ export function sessionOf(
     role,
     permissions: [],
     signer: null,
+    storedBunkerRefused: false,
     loginMethod: 'nsec',
     login: vi.fn(async () => {}),
     logout: vi.fn(),

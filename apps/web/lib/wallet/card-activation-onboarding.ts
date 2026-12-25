@@ -211,7 +211,8 @@ export async function reserveActivationBonuses(
  * The grant is claimed (RESERVED → REDEEMED) before the payment, so two
  * activations of the same card cannot both pay. It goes back to RESERVED, for
  * a later activation to retry, only when nothing can have left the treasury:
- * the failure came before the payment, or the wallet refused it pre-flight.
+ * the failure came before the payment, or the wallet refused it pre-flight or
+ * could not be reached.
  * A timeout or any other payment error leaves it REDEEMED — the payment may
  * still settle, and losing a bonus is better than paying it twice.
  * Never throws — claim must succeed.
@@ -262,10 +263,14 @@ export async function deliverReservedSatsBonus(input: {
     // Claimed last, right before the money moves: a crash while the invoice
     // is being made must leave the grant RESERVED, not spent with nothing sent.
     // Of two concurrent deliveries only one matches, so the grant is paid once.
-    const claim = await prisma.cardActivationBonus.updateMany({
-      where: { id: grant.id, status: 'RESERVED' },
-      data: { status: 'REDEEMED' }
-    })
+    // In a transaction, a write we stop waiting for (pg's `query_timeout`) rolls
+    // back; on its own it could still commit, and the bonus would be lost.
+    const claim = await prisma.$transaction(tx =>
+      tx.cardActivationBonus.updateMany({
+        where: { id: grant.id, status: 'RESERVED' },
+        data: { status: 'REDEEMED' }
+      })
+    )
     claimed = claim.count === 1
     if (!claimed) return { granted: false }
     paymentHash = invoice.paymentHash
