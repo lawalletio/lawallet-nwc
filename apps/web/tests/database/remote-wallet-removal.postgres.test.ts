@@ -5,12 +5,17 @@ const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
 const runDatabaseTests = !!databaseUrl && /(?:_e2e|_test)$/.test(databaseName)
 
+const payInvoice = vi.hoisted(() => vi.fn())
 // The wallet itself is the only thing faked: it answers an empty balance.
 vi.mock('@/lib/wallet/drivers', async importActual => ({
   ...(await importActual<object>()),
   driverForWallet: () => ({
-    driver: { getBalance: async () => ({ balanceSats: 0 }) },
-    config: {}
+    driver: {
+      getBalance: async () => ({ balanceSats: 0 }),
+      payInvoice,
+      lookupPayment: async () => ({ state: 'unknown' })
+    },
+    config: { mode: 'SEND_RECEIVE' }
   })
 }))
 const authenticate = vi.hoisted(() => vi.fn())
@@ -53,6 +58,8 @@ import { claimCardPaymentAttempt } from '@/lib/card-payments/attempts'
 import { findOperation } from '@/lib/mcp/catalog'
 import { dispatchOperation } from '@/lib/mcp/dispatch'
 import type { McpCaller } from '@/lib/mcp/types'
+import { claimWithdrawLink } from '@/lib/withdraw-links/claim'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 
@@ -156,14 +163,16 @@ describe.skipIf(!runDatabaseTests)(
         }),
         createParamsPromise({ id: walletId })
       )
-    const revoke = (walletId: string) =>
+    const setStatus = (status: 'REVOKED' | 'DISABLED') => (walletId: string) =>
       PATCH(
         createNextRequest(`/api/remote-wallets/${walletId}`, {
           method: 'PATCH',
-          body: { status: 'REVOKED' }
+          body: { status }
         }),
         createParamsPromise({ id: walletId })
       )
+    const revoke = setStatus('REVOKED')
+    const disable = setStatus('DISABLED')
     const removeArchived = async (walletId: string) => {
       await prisma.remoteWallet.update({
         where: { id: walletId },
@@ -697,6 +706,154 @@ describe.skipIf(!runDatabaseTests)(
         expect(await address('first')).toMatchObject({ remoteWalletId: main })
       })
 
+      /** Keeps `lock`'s rows locked until the returned function is called. */
+      async function hold(
+        lock: (tx: Prisma.TransactionClient) => Promise<unknown>
+      ): Promise<() => Promise<void>> {
+        let release!: () => void
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let locked!: () => void
+        const holding = new Promise<void>(resolve => (locked = resolve))
+        const holder = prisma.$transaction(
+          async tx => {
+            await lock(tx)
+            locked()
+            await gate
+          },
+          { timeout: 10_000 }
+        )
+        await holding
+        return () => {
+          release()
+          return holder
+        }
+      }
+      /**
+       * Stops a removal after it wrote the wallet and before it reaches the
+       * cards.
+       */
+      async function holdReceiveAction() {
+        await prisma.remoteWalletReceiveAction.create({
+          data: { remoteWalletId: old }
+        })
+        return hold(
+          tx => tx.$queryRaw`
+            SELECT "id" FROM "RemoteWalletReceiveAction"
+            WHERE "remoteWalletId" = ${old} FOR UPDATE
+          `
+        )
+      }
+
+      describe('a withdraw link of it', () => {
+        /** Waits until the statement that starts with `sql` waits for a lock. */
+        const waitsAt = (sql: string) =>
+          vi.waitFor(
+            async () => {
+              const blocked = await prisma.$queryRaw<unknown[]>`
+                SELECT "pid" FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                  AND starts_with(ltrim("query", E' \\n'), ${sql})
+              `
+              expect(blocked).toHaveLength(1)
+            },
+            { timeout: 4000 }
+          )
+        const CLAIM = 'WITH source AS'
+        const WALLET_WRITE = 'UPDATE "public"."RemoteWallet" SET'
+        const readLink = (linkId: string) =>
+          prisma.withdrawLink.findUniqueOrThrow({
+            where: { id: linkId },
+            include: { attempts: true }
+          })
+        async function newLink() {
+          payInvoice.mockReset()
+          return prisma.withdrawLink.create({
+            data: {
+              userId: `owner-${id}`,
+              walletId: old,
+              amountSats: 1000,
+              expiresAt: new Date(Date.now() + 3_600_000),
+              tokenHash: randomUUID(),
+              tokenEnc: 'x'
+            }
+          })
+        }
+
+        it.each([
+          ['deleted', remove, 'REVOKED'],
+          ['revoked', revoke, 'REVOKED'],
+          ['disabled', disable, 'DISABLED']
+        ])(
+          'is not claimed once the wallet is being %s, and both finish',
+          async (_, retire, status) => {
+            const link = await newLink()
+            const release = await holdReceiveAction()
+            const retiring = retire(old)
+            await waitsAt('UPDATE "public"."RemoteWalletReceiveAction"')
+            const claiming = claimWithdrawLink(
+              link,
+              signedInvoice().bolt11
+            ).catch((err: unknown) => err)
+            await waitsAt(CLAIM)
+            await release()
+
+            const [retired, claim] = await Promise.all([retiring, claiming])
+            expect(retired.ok).toBe(true)
+            expect(claim).toMatchObject({ reason: 'UNAVAILABLE' })
+            expect(await walletStatus(old)).toBe(status)
+            expect(payInvoice).not.toHaveBeenCalled()
+            // Nothing was recorded: neither the claim nor its hash.
+            expect(await readLink(link.id)).toEqual({ ...link, attempts: [] })
+          }
+        )
+
+        it.each([
+          ['deleted', remove, 409, 'ACTIVE'],
+          ['revoked', revoke, 409, 'ACTIVE'],
+          ['disabled', disable, 200, 'DISABLED']
+        ])(
+          'claimed just before the wallet is %s is seen by it, and is paid once',
+          async (_, retire, answer, status) => {
+            const link = await newLink()
+            const inv = signedInvoice()
+            let settle!: () => void
+            payInvoice.mockReturnValue(
+              new Promise(resolve => {
+                settle = () => resolve({ preimage: inv.preimage })
+              })
+            )
+            // The claim has the wallet and waits for its link.
+            const release = await hold(
+              tx =>
+                tx.$queryRaw`SELECT 1 FROM "WithdrawLink" WHERE "id" = ${link.id} FOR UPDATE`
+            )
+            const claiming = claimWithdrawLink(link, inv.bolt11)
+            await waitsAt(CLAIM)
+            const retiring = retire(old)
+            await waitsAt(WALLET_WRITE)
+            await release()
+
+            const retired = await retiring
+            expect(retired.status).toBe(answer)
+            if (answer === 409) {
+              expect((await retired.json()).error.message).toContain(
+                'A withdraw link payment'
+              )
+            }
+            expect(await walletStatus(old)).toBe(status)
+            settle()
+            await expect(claiming).resolves.toBe('PAID')
+            expect(payInvoice).toHaveBeenCalledOnce()
+            expect(await readLink(link.id)).toMatchObject({
+              status: 'PAID',
+              attempt: 1,
+              paymentHash: inv.paymentHash,
+              attempts: [{ paymentHash: inv.paymentHash }]
+            })
+          }
+        )
+      })
+
       it('a tap that read it before does not pay from it, and both finish', async () => {
         const cid = randomUUID().replaceAll('-', '').slice(0, 14)
         await prisma.ntag424.create({
@@ -706,24 +863,7 @@ describe.skipIf(!runDatabaseTests)(
           where: { id: `plain-${id}` },
           data: { ntag424Cid: cid }
         })
-        // Holding this row stops the removal after it wrote the wallet and
-        // before it reaches the cards.
-        await prisma.remoteWalletReceiveAction.create({
-          data: { remoteWalletId: old }
-        })
-        let release!: () => void
-        const gate = new Promise<void>(resolve => (release = resolve))
-        let locked!: () => void
-        const holding = new Promise<void>(resolve => (locked = resolve))
-        const holder = prisma.$transaction(async tx => {
-          await tx.$queryRaw`
-            SELECT "id" FROM "RemoteWalletReceiveAction"
-            WHERE "remoteWalletId" = ${old} FOR UPDATE
-          `
-          locked()
-          await gate
-        })
-        await holding
+        const release = await holdReceiveAction()
         const waiting = (sessions: number) =>
           vi.waitFor(
             async () => {
@@ -749,8 +889,7 @@ describe.skipIf(!runDatabaseTests)(
           transport: 'DIRECT'
         })
         await Promise.race([claiming, waiting(2)])
-        release()
-        await holder
+        await release()
 
         const [removed, claim] = await Promise.all([removing, claiming])
         expect(removed.status).toBe(204)

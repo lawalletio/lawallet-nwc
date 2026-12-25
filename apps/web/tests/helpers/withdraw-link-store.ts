@@ -41,7 +41,9 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
     /** Ledger rows that carry a preimage, by payment hash. */
     paidAttempts: new Map<string, { preimage: string; paidAt: Date }>(),
     /** Hashes whose claim the wallet refused before it sent anything. */
-    notSent: new Set<string>()
+    notSent: new Set<string>(),
+    /** Whether the paying wallet is still ACTIVE when the gate locks it. */
+    walletActive: true
   }
   const hasPaid = () => store.paidAttempts.size > 0
   vi.mocked(prismaMock.withdrawLinkAttempt.updateMany).mockImplementation(
@@ -95,7 +97,8 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
     }
   }) as never)
   // The claim gate is one raw statement: the guarded update and the ledger
-  // insert, which commit or fail together.
+  // insert, which commit or fail together. No row back: the wallet is not
+  // ACTIVE. A row without `attempt`: the link is not open.
   const answerOtherwise = vi
     .mocked(prismaMock.$queryRaw)
     .getMockImplementation()
@@ -114,6 +117,7 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
     })
     const { id, expiresAt: now, ...data } = bound
     const row = store.row
+    if (!store.walletActive) return Promise.resolve([])
     if (
       row.id !== id ||
       row.status !== 'ACTIVE' ||
@@ -121,7 +125,7 @@ export function withdrawLinkStore(overrides: Record<string, unknown> = {}) {
       row.expiresAt <= (now as Date) ||
       hasPaid()
     ) {
-      return Promise.resolve([])
+      return Promise.resolve([{ attempt: null }])
     }
     if (store.attemptedHashes.has(data.paymentHash as string)) {
       return Promise.reject(

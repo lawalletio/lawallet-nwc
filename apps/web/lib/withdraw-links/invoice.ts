@@ -144,7 +144,8 @@ export function validateClaimInvoice(
   }
   if (
     invoice.paymentHash !== repeatOf &&
-    invoice.minFinalCltvBlocks > MAX_FINAL_CLTV_BLOCKS
+    // Not `>`: a field too long to read as a number is NaN, and has to fail.
+    !(invoice.minFinalCltvBlocks <= MAX_FINAL_CLTV_BLOCKS)
   ) {
     throw new ClaimRejection(
       'INVALID_INVOICE',
