@@ -66,10 +66,10 @@ async function lookupPayment(
   nwcString: string,
   bolt11: string
 ): Promise<PayResult | 'not-paid' | 'no-evidence' | 'unknown'> {
-  const invoice = parseDestination(bolt11)
-  const hash = invoice.kind === 'invoice' ? invoice.paymentHash : null
-  if (!hash) return 'unknown'
   try {
+    const invoice = parseDestination(bolt11)
+    const hash = invoice.kind === 'invoice' ? invoice.paymentHash : null
+    if (!hash) return 'unknown'
     const client = await getNwcClient(nwcString)
     const tx = await waitAtMost(
       client.lookupInvoice({ payment_hash: hash }),

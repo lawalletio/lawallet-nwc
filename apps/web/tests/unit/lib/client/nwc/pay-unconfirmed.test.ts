@@ -104,6 +104,24 @@ describe('payInvoice', () => {
     }
   )
 
+  it.each(['lnbc1invoice', 'ana@example.com'])(
+    'leaves an unanswered payment open when %s has no hash to look up',
+    async bolt11 => {
+      wallet.payInvoice.mockRejectedValue(timeout())
+
+      await expect(payInvoice(NWC, bolt11, 5)).rejects.toMatchObject(
+        UNCONFIRMED
+      )
+      await expect(payInvoice(NWC, bolt11, 5)).rejects.toMatchObject(
+        UNCONFIRMED
+      )
+      expect(wallet.payInvoice).toHaveBeenCalledExactlyOnceWith({
+        invoice: bolt11,
+        amount: 5000
+      })
+    }
+  )
+
   it('asks the wallet that was paid from, and does not send the invoice again', async () => {
     wallet.payInvoice.mockRejectedValue(timeout())
     wallet.lookupInvoice.mockResolvedValue({ state: 'pending' })

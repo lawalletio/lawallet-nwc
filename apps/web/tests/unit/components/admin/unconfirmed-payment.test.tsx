@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Nip47ReplyTimeoutError } from '@getalby/sdk'
+import { Nip47ReplyTimeoutError, Nip47WalletError } from '@getalby/sdk'
 import { resetHarness, respond } from '@/tests/helpers/client-hooks'
 import { signedInvoice } from '@/tests/helpers/bolt11'
 
@@ -21,6 +21,7 @@ vi.mock('@/lib/client/hooks/use-settings', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
+import { toast } from 'sonner'
 import { WalletActions } from '@/components/admin/connection-map/wallet-detail-dialog'
 import { SwapTracker } from '@/components/admin/swaps/swap-tracker'
 import { SwapWizard } from '@/components/admin/swaps/swap-wizard'
@@ -84,6 +85,44 @@ beforeEach(() => {
   }))
 })
 
+async function openWizardToSend(onDone = vi.fn()) {
+  respond('get', '/api/wallet/swaps/quote', [
+    { provider: 'wapu', sats: 1000, arsPerBtc: 1e9, minArs: null }
+  ])
+  respond('post', '/api/wallet/swaps', swap())
+  respond('post', '/api/wallet/swaps/swap-1/paid', {})
+  render(<SwapWizard onDone={onDone} />)
+
+  const account = screen.getByLabelText('Alias, CBU or CVU')
+  await userEvent.type(account, CBU)
+  await userEvent.type(screen.getByLabelText('Account holder'), 'Ana')
+  await click('Continue')
+  await userEvent.type(screen.getByLabelText('Amount in ARS'), '10000')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled()
+  )
+  await click('Review')
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
+  )
+  await click(/^Send/)
+}
+
+async function openPanelToSend(destination?: string) {
+  respond('get', '/api/remote-wallets/w1/balance', {
+    reachable: true,
+    balanceSats: 5000
+  })
+  render(<WalletActions walletId="w1" walletName="Main" disabled={false} />)
+  await click('Send')
+  if (!destination) return
+  await userEvent.type(
+    await screen.findByPlaceholderText('Lightning address or invoice'),
+    destination
+  )
+  await click('Continue')
+}
+
 describe('an unconfirmed payment in the admin', () => {
   it('is looked up from the swap tracker', async () => {
     respond('get', '/api/wallet/swaps/swap-1', swap())
@@ -105,27 +144,8 @@ describe('an unconfirmed payment in the admin', () => {
   })
 
   it('is looked up from the swap wizard', async () => {
-    respond('get', '/api/wallet/swaps/quote', [
-      { provider: 'wapu', sats: 1000, arsPerBtc: 1e9, minArs: null }
-    ])
-    respond('post', '/api/wallet/swaps', swap())
-    respond('post', '/api/wallet/swaps/swap-1/paid', {})
     const onDone = vi.fn()
-    render(<SwapWizard onDone={onDone} />)
-
-    const account = screen.getByLabelText('Alias, CBU or CVU')
-    await userEvent.type(account, CBU)
-    await userEvent.type(screen.getByLabelText('Account holder'), 'Ana')
-    await click('Continue')
-    await userEvent.type(screen.getByLabelText('Amount in ARS'), '10000')
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled()
-    )
-    await click('Review')
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /^Send/ })).toBeEnabled()
-    )
-    await click(/^Send/)
+    await openWizardToSend(onDone)
 
     expect(
       await screen.findByRole('heading', { name: 'Payment not confirmed.' })
@@ -168,17 +188,7 @@ describe('an unconfirmed payment in the admin', () => {
       })
     )
     try {
-      respond('get', '/api/remote-wallets/w1/balance', {
-        reachable: true,
-        balanceSats: 5000
-      })
-      render(<WalletActions walletId="w1" walletName="Main" disabled={false} />)
-      await click('Send')
-      await userEvent.type(
-        await screen.findByPlaceholderText('Lightning address or invoice'),
-        'satoshi@example.com'
-      )
-      await click('Continue')
+      await openPanelToSend('satoshi@example.com')
       await userEvent.type(await screen.findByPlaceholderText('sats'), '1000')
       await click('Send')
 
@@ -200,4 +210,80 @@ describe('an unconfirmed payment in the admin', () => {
       vi.unstubAllGlobals()
     }
   }, 15_000)
+  it('is looked up in the wallet panel for an invoice made by WebLN', async () => {
+    const webln = {
+      enable: vi.fn(async () => undefined),
+      makeInvoice: vi.fn(async () => ({ paymentRequest: invoice.bolt11 }))
+    }
+    vi.stubGlobal('webln', webln)
+    try {
+      await openPanelToSend()
+      await click('Send to Alby')
+      await userEvent.type(await screen.findByPlaceholderText('sats'), '1000')
+      await click('Send')
+      expect(
+        await screen.findByRole('alert', {}, { timeout: 4000 })
+      ).toHaveTextContent('may still go through')
+
+      wallet.lookupInvoice.mockResolvedValue(settled())
+      await click('Check payment')
+
+      expect(
+        await screen.findByText('Payment sent', {}, { timeout: 4000 })
+      ).toBeInTheDocument()
+      expect(webln.makeInvoice).toHaveBeenCalledTimes(1)
+      expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }, 15_000)
+})
+
+describe('a refused payment in the admin', () => {
+  beforeEach(() => {
+    wallet.payInvoice.mockRejectedValue(
+      new Nip47WalletError('Balance too low', 'INSUFFICIENT_BALANCE')
+    )
+  })
+
+  it('can be tried again in the swap wizard', async () => {
+    await openWizardToSend()
+
+    expect(
+      await screen.findByRole('heading', { name: 'Payment failed.' })
+    ).toBeInTheDocument()
+    await click('Try again')
+    expect(
+      await screen.findByRole('button', { name: /^Send/ })
+    ).toBeInTheDocument()
+    expect(wallet.lookupInvoice).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['with its amount', 1000],
+    ['without an amount', null]
+  ])(
+    'can be tried again in the wallet panel for an invoice %s',
+    async (_, sats) => {
+      invoice = signedInvoice({ sats })
+      await openPanelToSend(invoice.bolt11)
+      const again = sats ? 'Continue' : 'Send'
+      if (!sats) {
+        await userEvent.type(await screen.findByPlaceholderText('sats'), '700')
+        await click('Send')
+      }
+
+      await waitFor(
+        () => expect(toast.error).toHaveBeenCalledWith('Balance too low'),
+        { timeout: 4000 }
+      )
+      expect(wallet.payInvoice).toHaveBeenCalledExactlyOnceWith({
+        invoice: invoice.bolt11,
+        amount: sats ? undefined : 700_000
+      })
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(await screen.findByRole('button', { name: again })).toBeEnabled()
+    },
+    15_000
+  )
 })
