@@ -252,21 +252,17 @@ describe('SettingTextInput', () => {
     expect(save).toHaveBeenCalledExactlyOnceWith('admin@getalby.com')
   })
 
-  // Leaving the screen inside the pause loses what was typed, in silence.
-  it.fails(
-    'saves a pending edit, or says it was not saved, when the screen is left',
-    async () => {
-      vi.useFakeTimers()
-      const save = vi.fn(async () => {})
-      const { unmount } = render(<TextField save={save} />)
-      edit('La Crypta')
+  it('saves a pending edit when the screen is left', async () => {
+    vi.useFakeTimers()
+    const save = vi.fn(async () => {})
+    const { unmount } = render(<TextField save={save} />)
+    edit('La Crypta')
 
-      unmount()
-      await elapse(SETTING_DEBOUNCE_MS)
+    unmount()
+    await elapse(SETTING_DEBOUNCE_MS)
 
-      expect([...save.mock.calls, ...toast.error.mock.calls]).toHaveLength(1)
-    }
-  )
+    expect(save).toHaveBeenCalledExactlyOnceWith('La Crypta')
+  })
 
   it('keeps an invalid value local and flags the field instead of saving it', async () => {
     const user = userEvent.setup()
@@ -605,22 +601,16 @@ describe('useDebouncedCallback', () => {
     expect(fn).toHaveBeenCalledWith('b')
   })
 
-  // The relay and media server lists save through it: leaving the screen
-  // inside the pause loses the edit, in silence.
-  it.fails(
-    'saves a pending edit, or says it was not saved, when its owner unmounts',
-    async () => {
-      vi.useFakeTimers()
-      const fn = vi.fn()
-      const { result, unmount } = renderHook(() =>
-        useDebouncedCallback(fn, 200)
-      )
-      act(() => result.current('a'))
+  // The relay and media server lists save through it.
+  it('saves a pending edit when its owner unmounts', async () => {
+    vi.useFakeTimers()
+    const fn = vi.fn()
+    const { result, unmount } = renderHook(() => useDebouncedCallback(fn, 200))
+    act(() => result.current('a'))
 
-      unmount()
-      await elapse(400)
+    unmount()
+    await elapse(400)
 
-      expect([...fn.mock.calls, ...toast.error.mock.calls]).toHaveLength(1)
-    }
-  )
+    expect(fn).toHaveBeenCalledExactlyOnceWith('a')
+  })
 })
