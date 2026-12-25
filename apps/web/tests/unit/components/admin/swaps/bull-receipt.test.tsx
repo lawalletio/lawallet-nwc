@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -90,7 +90,9 @@ describe('BullReceipt', () => {
     render(<BullReceipt swapId="swap-1" />)
     await screen.findByRole('link', { name: 'Download' })
 
-    await userEvent.click(screen.getByRole('radio', { name: 'Shareable' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Shareable' }))
+    // The full receipt must not go out under the shareable label meanwhile.
+    expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
 
     await waitFor(() =>
       expect(seen.map(r => r.variant)).toEqual(['full', 'share'])

@@ -494,9 +494,7 @@ describe('archiveDeadWallet — wallets that may hold funds', () => {
       }) as never
     )
 
-    await expect(archiveDeadWallet(unresponsiveLncurl)).resolves.toBe(
-      'ignored'
-    )
+    await expect(archiveDeadWallet(unresponsiveLncurl)).resolves.toBe('ignored')
     await expect(archiveDeadWallet(walletDead())).resolves.toBe('ignored')
     expect(prismaMock.remoteWallet.updateMany).not.toHaveBeenCalled()
   })
@@ -514,9 +512,7 @@ describe('archiveDeadWallet — wallets that may hold funds', () => {
       _sum: { amountSats: 12_140 }
     } as never)
 
-    await expect(archiveDeadWallet(unresponsiveLncurl)).resolves.toBe(
-      'ignored'
-    )
+    await expect(archiveDeadWallet(unresponsiveLncurl)).resolves.toBe('ignored')
     expect(prismaMock.invoice.aggregate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {

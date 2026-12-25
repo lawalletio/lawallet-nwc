@@ -5,6 +5,7 @@ import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { validateQuery } from '@/lib/validation/middleware'
+import { redactSecrets } from '@/lib/mcp/redact'
 import type { Prisma } from '@/lib/generated/prisma'
 
 const CATEGORIES = [
@@ -55,7 +56,11 @@ export const GET = withErrorHandling(async (request: Request) => {
   })
 
   const hasMore = rows.length > limit
-  const items = hasMore ? rows.slice(0, limit) : rows
+  // An entry never returns a credential, whatever its writer recorded.
+  const items = (hasMore ? rows.slice(0, limit) : rows).map(row => ({
+    ...row,
+    metadata: redactSecrets(row.metadata)
+  }))
   const nextCursor = hasMore ? items[items.length - 1]!.id : null
 
   return NextResponse.json({ items, nextCursor })

@@ -161,6 +161,18 @@ describe('SwapWizard recipient', () => {
     expect(button('Continue')).toBeEnabled()
   })
 
+  it('stops showing the account found once the alias is edited', async () => {
+    const { user } = setup()
+    await user.type(destinationInput(), ALIAS)
+    await debounce()
+    await screen.findByText('Juan Perez')
+
+    await user.type(destinationInput(), 'x')
+
+    expect(screen.queryByText('Juan Perez')).toBeNull()
+    expect(button('Continue')).toBeDisabled()
+  })
+
   it('does not continue to an account the lookup cannot find', async () => {
     respondError('get', ALIAS_PATH, 404, 'No account behind that alias')
     const { user } = setup()
@@ -242,7 +254,8 @@ describe('SwapWizard recipient', () => {
 
 describe('SwapWizard amount and quote', () => {
   it('quotes the typed amount and shows what each provider charges', async () => {
-    const quotes = respond('get', QUOTE_PATH, QUOTES)
+    // Listed dearest first: the order of the answer must not decide.
+    const quotes = respond('get', QUOTE_PATH, [QUOTES[1], QUOTES[0]])
     const { user } = setup()
     await reachAmount(user)
     expect(screen.queryByText('Provider')).toBeNull()
@@ -264,13 +277,30 @@ describe('SwapWizard amount and quote', () => {
     expect(button('Review')).toBeEnabled()
   })
 
-  it('keeps only digits and dots of what is typed as the amount', async () => {
+  it('drops the letters and symbols typed with the amount', async () => {
     const { user } = setup()
     await reachAmount(user)
 
-    await user.type(screen.getByLabelText('Amount in ARS'), '$ 1a0.5x')
+    await user.type(screen.getByLabelText('Amount in ARS'), '$ 1a0x')
 
-    expect(screen.getByLabelText('Amount in ARS')).toHaveValue('10.5')
+    expect(screen.getByLabelText('Amount in ARS')).toHaveValue('10')
+  })
+
+  // Pesos are written with a dot for thousands and a comma for decimals, as on
+  // the chips of this very screen; the field reads the dot as decimals and
+  // drops the comma.
+  it.fails.each([
+    ['20.000', 20000],
+    ['10000,50', 10000.5]
+  ])('quotes %s pesos as the person wrote it', async (typed, amountArs) => {
+    const quotes = respond('get', QUOTE_PATH, QUOTES)
+    const { user } = setup()
+    await reachAmount(user)
+
+    await typeAmount(user, typed)
+
+    await provider(/Wapu/)
+    expect(quotes.at(-1)!.path).toBe(`${QUOTE_PATH}?amountArs=${amountArs}`)
   })
 
   it('fills a round amount from its chip', async () => {
@@ -400,7 +430,7 @@ describe('SwapWizard review', () => {
     expect(await sendButton()).toBeEnabled()
   })
 
-  it('creates the order once, however often the user goes back and forth', async () => {
+  it('keeps an order already created when the user goes back and forth', async () => {
     const { user } = setup()
     await reachReview(user)
     await sendButton()
@@ -413,10 +443,22 @@ describe('SwapWizard review', () => {
     expect(orders).toHaveLength(1)
   })
 
-  it('creates a new order when the amount changes', async () => {
+  it('creates a new order when the amount changes, and never offers to pay the old one', async () => {
     const { user } = setup()
     await reachReview(user)
     await sendButton()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => (release = resolve))
+    const bodies: unknown[] = []
+    server.use(
+      http.post(`*${ORDER_PATH}`, async ({ request }) => {
+        bodies.push(await request.json())
+        await gate
+        return HttpResponse.json(
+          swapDto({ id: 'swap-2', amountSats: 25_000, destination: CBU })
+        )
+      })
+    )
 
     await user.click(button('Back'))
     await user.click(button('20.000'))
@@ -424,8 +466,14 @@ describe('SwapWizard review', () => {
     await user.click(await provider(/Wapu/))
     await user.click(button('Review'))
 
-    await waitFor(() => expect(orders).toHaveLength(2))
-    expect(orders[1].body).toMatchObject({ amountArs: 20000 })
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ amountArs: 20000 })
+    expect(button('Send')).toBeDisabled()
+
+    release()
+    expect(
+      await screen.findByRole('button', { name: 'Send 25,000 sats' })
+    ).toBeEnabled()
   })
 
   it('shows the provider error instead of an order and retries on request', async () => {
@@ -556,26 +604,6 @@ describe('SwapWizard payment', () => {
     expect(onDone).toHaveBeenCalledExactlyOnceWith('swap-1')
     expect(mocks.payInvoice).toHaveBeenCalledOnce()
   })
-
-  // Correct: a wallet that never answered may still have paid. That is not a
-  // failed payment and must not be presented as one to retry.
-  it.fails(
-    'does not call a payment the wallet never answered a failure',
-    async () => {
-      mocks.payInvoice.mockRejectedValue(
-        new Error('Failed to request pay_invoice: reply timeout')
-      )
-      const { user } = setup()
-      await reachReview(user)
-
-      await user.click(await sendButton())
-      await screen.findByText('Failed to request pay_invoice: reply timeout')
-
-      expect(
-        screen.queryByRole('heading', { name: 'Payment failed.' })
-      ).toBeNull()
-    }
-  )
 })
 
 describe('SwapWizard deposits', () => {

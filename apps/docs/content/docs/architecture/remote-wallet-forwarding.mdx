@@ -17,29 +17,17 @@ pay, and reconciliation guarantees.
 
 ## Accounting
 
-The immutable action revision stores `feeBps`, `baseFeeMsats`, and destination
-allocations totaling exactly 10,000 bps. Calculations use integer
-millisatoshis:
+Each incoming payment is split in integer millisatoshis: the wallet keeps the
+configured fee, and the rest is divided between the destinations by their
+shares. A routing reserve is held back from each destination's part before its
+invoice is requested; what the reserve does not spend is carried forward to the
+next payment to that destination. If nothing is left after the fee, the
+receipt closes as `RETAINED`.
 
-```text
-retained = ceil(gross × feeBps / 10,000) + base fee
-net      = gross − retained
-```
-
-If the net is not positive, the receipt closes as `RETAINED`. Otherwise,
-largest-remainder allocation distributes every millisatoshi deterministically.
-Before requesting a destination invoice, the engine keeps a routing reserve
-of **1% + 1 sat** for that leg; the percentage is rounded up to whole sats.
-The planned reserve, actual routing fee, unused reserve and any overage are
-audited separately. A destination invoice may be up to 10 sats smaller than
-that reduced request, but never larger; that separate shortfall is also
-recorded and retained.
-
-Whatever the reserve did not spend on routing is still owed to the destination,
-so it is carried forward as pending balance on a *residual* leg (one per
-destination) that the next batch to the same destination absorbs. Residual legs
-count towards the pending amount but never keep the originating receipt from
-completing.
+The exact formulas, the reserve, rounding to whole sats and the residual-leg
+rules are in the
+[forwarding service guide](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/services/REMOTE-WALLET-FORWARDING.md#money-model),
+which is the reference for this feature.
 
 ## Safety and recovery
 
@@ -75,9 +63,10 @@ destination. The wallet detail provides:
 - **Payments received** — ordinary incoming wallet payments and forwarding
   receipts in one deduplicated, paginated timeline. Forwarded rows expose gross,
   retained, target, sent, routing cost and receipt state.
-- **Forwarding** — every destination attempt and retry, updated live through
-  SSE without a Refresh button. Payments and attempts have independent cursor
-  pagination.
+- **Forwarding** — every destination attempt and retry, refreshed through
+  server-sent events without a Refresh button (see the
+  [limits on multi-instance hosts](/docs/architecture#real-time-updates)).
+  Payments and attempts have independent cursor pagination.
 - **Receipt detail** — revision, source/destination invoices, request IDs,
   hashes, preimages, routing fees, shortfalls, errors and safe retry actions.
 

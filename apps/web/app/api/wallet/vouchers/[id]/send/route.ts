@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
+import { buildErrorResponse } from '@/types/server/api-response'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
+  ApiError,
   ConflictError,
   NotFoundError,
   ServiceUnavailableError,
@@ -18,7 +20,10 @@ import { eventBus } from '@/lib/events/event-bus'
 import { toVoucherDto, voucherSelect } from '@/lib/vouchers/dto'
 import { fetchVoucherStatus } from '@/lib/vouchers/status'
 import { deliverVoucher } from '@/lib/vouchers/deliver'
-import { nextVoucherStatus } from '@/lib/vouchers/transition'
+import {
+  nextVoucherStatus,
+  TRANSFER_SETTLE_MS
+} from '@/lib/vouchers/transition'
 import type { VoucherStatus } from '@/lib/validation/schemas'
 
 export const dynamic = 'force-dynamic'
@@ -37,6 +42,9 @@ export const revalidate = 0
  * - On an explicit refusal we re-read the *service*, not the answer. A
  *   recipient can swap the nonce and then reply `ERROR`, and no ordering fixes
  *   that — the service is the only authority on who holds the coupon now.
+ * - Once the voucher was posted, `minted` does not make it sendable again right
+ *   away: the recipient's swap may still be on its way. The status refresh does
+ *   it, after `TRANSFER_SETTLE_MS`.
  * - The row is never deleted. It is the only record of where the coupon went.
  */
 export const POST = withErrorHandling(
@@ -67,9 +75,11 @@ export const POST = withErrorHandling(
 
     // Claim the send. Zero rows means somebody already started one, or the
     // coupon is no longer live — either way this request must not proceed.
+    // The stamp dates this attempt: see TRANSFER_SETTLE_MS.
+    const sentAt = new Date()
     const claimed = await prisma.voucher.updateMany({
       where: { id: voucher.id, status: 'MINTED' },
-      data: { status: 'TRANSFER_PENDING' }
+      data: { status: 'TRANSFER_PENDING', statusCheckedAt: sentAt }
     })
     if (claimed.count === 0) {
       throw new ConflictError('This voucher is not available to send')
@@ -85,33 +95,60 @@ export const POST = withErrorHandling(
         comment: body.comment
       })
     } catch (err) {
-      // Never reached the recipient, or we cannot tell. Leaving the row
-      // PENDING would be safe but confusing; the status poller settles it
-      // either way, and re-reading the service now is cheap certainty.
-      await settleFromService(voucher.id, voucher.claimUrl, voucher.nonce)
+      // The voucher was never posted, so nobody can be swapping it: this send
+      // just ends, whether or not the coupon service answers.
+      await prisma.voucher.updateMany({
+        where: {
+          id: voucher.id,
+          status: 'TRANSFER_PENDING',
+          statusCheckedAt: sentAt
+        },
+        data: { status: 'MINTED', statusCheckedAt: voucher.statusCheckedAt }
+      })
+      eventBus.emit({ type: 'vouchers:updated', timestamp: Date.now() })
       logger.warn(
         { voucherId: voucher.id, err: String(err) },
         'Voucher delivery failed'
       )
-      throw err instanceof ServiceUnavailableError
+      // An ApiError carries our own words, such as "does not accept vouchers".
+      throw err instanceof ApiError
         ? err
         : new ServiceUnavailableError('Could not reach the recipient')
     }
 
     if (outcome.status !== 'ACCEPTED') {
-      // A refusal is not proof we still hold it. Ask the service.
-      const settled = await settleFromService(
-        voucher.id,
-        voucher.claimUrl,
-        voucher.nonce
-      )
+      // Neither a refusal nor silence proves we still hold it. Ask the service.
+      const settled = await settleFromService({ ...voucher, sentAt })
       eventBus.emit({ type: 'vouchers:updated', timestamp: Date.now() })
-      throw new ServiceUnavailableError(
+      logger.warn(
+        {
+          voucherId: voucher.id,
+          outcome: outcome.status,
+          settled,
+          // Our own words only: a refusal carries the recipient's text.
+          err: outcome.status === 'UNKNOWN' ? outcome.reason : undefined
+        },
+        'Voucher delivery was not accepted'
+      )
+      const next =
         settled === 'TRANSFERRED'
-          ? 'The recipient refused it but the coupon has already moved'
+          ? '. The coupon has already moved'
           : settled === 'TRANSFER_PENDING'
-            ? 'The recipient refused it and the coupon service is unreachable — check back before sending again'
-            : `Recipient refused the voucher: ${outcome.reason}`
+            ? `. It may still arrive: refresh its status in ${TRANSFER_SETTLE_MS / 1000} seconds before sending it again`
+            : ''
+      if (outcome.status === 'ERROR') {
+        // Answered, not thrown: a thrown error is written to the log and the
+        // activity log, and the recipient wrote this text knowing the code.
+        return NextResponse.json(
+          buildErrorResponse(
+            `Recipient refused the voucher: ${outcome.reason}${next}`,
+            'SERVICE_UNAVAILABLE'
+          ),
+          { status: 503 }
+        )
+      }
+      throw new ServiceUnavailableError(
+        `The recipient did not confirm the voucher${next}`
       )
     }
 
@@ -131,47 +168,41 @@ export const POST = withErrorHandling(
 )
 
 /**
- * Ask the coupon service what actually happened and write that down.
+ * Ask the coupon service what happened to a posted voucher and write that down.
  *
- * Used on every unhappy path, because the recipient's answer is not evidence:
- * only the service knows whether the nonce is still live. Falls back to
- * MINTED when the service is unreachable — the optimistic answer, but a
- * subsequent refresh will correct it and the alternative (stranding the row in
- * TRANSFER_PENDING on a transient network blip) is worse.
+ * Used whenever the recipient did not accept, because that is not evidence: only the service knows whether the nonce is still live. Without a final answer
+ * the row stays TRANSFER_PENDING, and a later refresh settles it.
+ *
+ * The write is conditioned on this send's own stamp, so it can only settle the
+ * attempt it asked about.
  */
-async function settleFromService(
-  voucherId: string,
-  claimUrl: string,
+async function settleFromService(send: {
+  id: string
+  claimUrl: string
   nonce: string
-): Promise<VoucherStatus> {
-  let status: VoucherStatus | null = null
+  sentAt: Date
+}): Promise<VoucherStatus> {
+  // Stay pending unless the service says otherwise. Defaulting to MINTED on an
+  // ambiguous answer would re-open a nonce that may already have been burned
+  // and let it be sent twice; a pending row is recoverable by the next status
+  // refresh, a double-send is not.
+  let status: VoucherStatus = 'TRANSFER_PENDING'
   try {
-    const report = await fetchVoucherStatus({ claimUrl, nonce })
-    if (report.status) {
-      // The row is TRANSFER_PENDING here, which is non-terminal, so the
-      // reported status wins — but pass the real current status rather than a
-      // literal, so this reads as the monotonicity guard it is.
+    const report = await fetchVoucherStatus(send)
+    // `minted` right after posting it only means "not swapped yet".
+    if (report.status && report.status !== 'MINTED') {
       status = nextVoucherStatus('TRANSFER_PENDING', report.status)
     }
   } catch {
-    // Unreachable, or a vocabulary we don't know. Either way we do not know
-    // whether the nonce is still ours.
-  }
-
-  if (status === null) {
-    // Deliberately leave it TRANSFER_PENDING. Defaulting to MINTED on an
-    // ambiguous answer would re-open a nonce that may already have been
-    // burned and let it be sent twice; a stuck-pending row is recoverable by
-    // the next status refresh, a double-send is not.
-    await prisma.voucher.update({
-      where: { id: voucherId },
-      data: { statusCheckedAt: new Date() }
-    })
-    return 'TRANSFER_PENDING'
+    // Unreachable. We do not know whether the nonce is still ours.
   }
 
   await prisma.voucher.updateMany({
-    where: { id: voucherId, status: 'TRANSFER_PENDING' },
+    where: {
+      id: send.id,
+      status: 'TRANSFER_PENDING',
+      statusCheckedAt: send.sentAt
+    },
     data: { status, statusCheckedAt: new Date() }
   })
   return status
