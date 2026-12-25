@@ -164,47 +164,44 @@ describe('lookupAlias', () => {
     }
   )
 
-  // A timeout or a refused connection leaves as it came, so the route answers
-  // 500 instead of the 503 that an upstream error gets.
-  it.fails(
-    'reports the lookup as unavailable when the upstream does not answer in time',
-    async () => {
-      shortTimeout(20)
-      server.use(
-        http.get(`${API}/*`, async () => {
-          await delay(500)
-          return HttpResponse.json({})
-        })
-      )
-
-      await expect(lookupAlias(API, 'x')).rejects.toBeInstanceOf(
-        ServiceUnavailableError
-      )
-    }
-  )
-
-  it.fails(
-    'reports the lookup as unavailable when the upstream cannot be reached',
-    async () => {
-      server.use(http.get(`${API}/*`, () => HttpResponse.error()))
-
-      await expect(lookupAlias(API, 'x')).rejects.toBeInstanceOf(
-        ServiceUnavailableError
-      )
-    }
-  )
-
-  it('gives up on an upstream that does not answer in time', async () => {
+  it('reports the lookup as unavailable when the upstream does not answer in time', async () => {
     shortTimeout(20)
     server.use(
       http.get(`${API}/*`, async () => {
         await delay(500)
-        return HttpResponse.json({ cvu: '1' })
+        return HttpResponse.json({})
       })
     )
 
-    // Whatever it is reported as, the caller is not left hanging.
-    await expect(lookupAlias(API, 'x')).rejects.toBeInstanceOf(Error)
+    await expect(lookupAlias(API, 'x')).rejects.toBeInstanceOf(
+      ServiceUnavailableError
+    )
+  })
+
+  it('reports the lookup as unavailable when the upstream cannot be reached', async () => {
+    server.use(http.get(`${API}/*`, () => HttpResponse.error()))
+
+    await expect(lookupAlias(API, 'x')).rejects.toBeInstanceOf(
+      ServiceUnavailableError
+    )
+  })
+
+  it('reports the lookup as unavailable, not an empty account, when the answer is cut short', async () => {
+    server.use(
+      http.get(`${API}/*`, () => {
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"cvu":'))
+            controller.error(new TypeError('terminated'))
+          }
+        })
+        return new HttpResponse(body, { status: 200 })
+      })
+    )
+
+    await expect(lookupAlias(API, 'x')).rejects.toBeInstanceOf(
+      ServiceUnavailableError
+    )
   })
 })
 
