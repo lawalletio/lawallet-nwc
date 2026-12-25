@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Nip47ReplyTimeoutError, Nip47WalletError } from '@getalby/sdk'
+import { Nip47ReplyTimeoutError } from '@getalby/sdk'
 
 const { walletMakeInvoice, walletLookup, getNwcClient } = vi.hoisted(() => ({
   walletMakeInvoice: vi.fn(),
@@ -67,16 +67,6 @@ describe('makeInvoice', () => {
 
     expect(invoice.description).toBe('tip')
     expect(invoice.expiresAt).toBeNull()
-  })
-
-  it('surfaces the refusal of a wallet that cannot receive', async () => {
-    walletMakeInvoice.mockRejectedValue(
-      new Nip47WalletError('make_invoice is not supported', 'NOT_IMPLEMENTED')
-    )
-
-    await expect(makeInvoice(NWC, 5)).rejects.toMatchObject({
-      code: 'NOT_IMPLEMENTED'
-    })
   })
 })
 

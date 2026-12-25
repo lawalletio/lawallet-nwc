@@ -46,11 +46,7 @@ describe('getNwcClient', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
-  // BUG: two callers that ask for the same uncached wallet in the same tick
-  // (two hooks mounting together) each build a client, because the cache is
-  // only written after `await loadSdk()`. The second overwrites the first,
-  // which can then never be closed: its relay socket outlives logout.
-  // Correct: concurrent first calls share one client.
+  // Wrong in the source: the client is cached only after the SDK has loaded.
   it.fails(
     'shares one client between concurrent first calls for the same wallet',
     async () => {

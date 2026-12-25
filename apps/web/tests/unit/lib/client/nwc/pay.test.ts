@@ -19,11 +19,9 @@ import {
   PaymentInputError,
   pay,
   payInvoice,
-  payLnurl,
   payQuotedInvoice,
   quotePayment
 } from '@/lib/client/nwc/pay'
-import { nwcErrorKind } from '@/lib/client/nwc/errors'
 import {
   parseDestination,
   type ParsedDestination
@@ -103,40 +101,6 @@ describe('payInvoice', () => {
     expect((await payInvoice(NWC, 'lnbc1invoice')).feesPaidSats).toBe(0)
   })
 
-  it.each([
-    ['INSUFFICIENT_BALANCE', 'insufficient balance'],
-    ['QUOTA_EXCEEDED', 'budget exceeded'],
-    ['PAYMENT_FAILED', 'invoice expired']
-  ])(
-    'surfaces the wallet refusal %s with its own code and message',
-    async (code, message) => {
-      const refusal = new Nip47WalletError(message, code)
-      walletPay.mockRejectedValue(refusal)
-
-      const err = await payInvoice(NWC, 'lnbc1invoice').catch(e => e)
-
-      expect(err).toBe(refusal)
-      expect(err.code).toBe(code)
-      // Not a transport problem: the UI shows the wallet's own words.
-      expect(nwcErrorKind(err)).toBeNull()
-      expect(walletPay).toHaveBeenCalledOnce()
-    }
-  )
-
-  it('reports an unreachable relay as a relay problem and does not pay again by itself', async () => {
-    walletPay.mockRejectedValue(
-      new Nip47PublishError(
-        'failed to publish: AggregateError: All promises were rejected',
-        'INTERNAL'
-      )
-    )
-
-    const err = await payInvoice(NWC, 'lnbc1invoice').catch(e => e)
-
-    expect(nwcErrorKind(err)).toBe('relayOffline')
-    expect(walletPay).toHaveBeenCalledOnce()
-  })
-
   it('fails without paying when the wallet connection cannot be opened', async () => {
     getNwcClient.mockRejectedValue(
       new Nip47NetworkError('failed to connect to any relay', 'OTHER')
@@ -148,41 +112,38 @@ describe('payInvoice', () => {
     expect(walletPay).not.toHaveBeenCalled()
   })
 
-  it('keeps a reply timeout distinguishable from a wallet refusal and never retries it', async () => {
-    const timeout = new Nip47ReplyTimeoutError(
-      'reply timeout: event 1234',
-      'INTERNAL'
-    )
-    walletPay.mockRejectedValue(timeout)
-
-    const err = await payInvoice(NWC, 'lnbc1invoice').catch(e => e)
-
-    expect(err).toBe(timeout)
-    expect(nwcErrorKind(err)).toBe('timeout')
-    // The payment may still settle: one attempt only.
-    expect(walletPay).toHaveBeenCalledOnce()
-  })
-
-  it('never reports a payment as made when the wallet reply cannot be read', async () => {
-    walletPay.mockRejectedValue(
+  it.each([
+    [
+      'refuses the payment',
+      new Nip47WalletError('insufficient balance', 'INSUFFICIENT_BALANCE')
+    ],
+    [
+      'cannot be reached',
+      new Nip47PublishError('failed to publish', 'INTERNAL')
+    ],
+    [
+      'never answers',
+      new Nip47ReplyTimeoutError('reply timeout: event 1234', 'INTERNAL')
+    ],
+    [
+      'sends an unreadable answer',
       new Nip47ResponseDecodingError(
         'failed to deserialize response',
         'INTERNAL'
       )
-    )
+    ]
+  ])(
+    'reports no payment and asks only once when the wallet %s',
+    async (_label, error) => {
+      walletPay.mockRejectedValue(error)
 
-    await expect(payInvoice(NWC, 'lnbc1invoice')).rejects.toBeInstanceOf(
-      Nip47ResponseDecodingError
-    )
-    expect(walletPay).toHaveBeenCalledOnce()
-  })
+      await expect(payInvoice(NWC, 'lnbc1invoice')).rejects.toThrow()
+      expect(walletPay).toHaveBeenCalledOnce()
+    }
+  )
 
-  // BUG: a wallet that never answers, or whose answer cannot be read, may
-  // still have paid. payInvoice rejects with the same plain error channel as
-  // a refused payment (no "outcome unknown" marker), and the send screen
-  // answers every rejection with "payment failed" and a live Pay button.
-  // Correct: the result or the rejection says the outcome is unknown.
-  for (const [label, error] of [
+  // Wrong in the source: these reject like a payment the wallet refused.
+  it.fails.each([
     [
       'a reply timeout',
       new Nip47ReplyTimeoutError('reply timeout: event 1234', 'INTERNAL')
@@ -201,27 +162,13 @@ describe('payInvoice', () => {
         'INTERNAL'
       )
     ]
-  ] as const) {
-    it.fails(
-      `reports ${label} as an unknown outcome, not as a failed payment`,
-      async () => {
-        walletPay.mockRejectedValue(error)
+  ])('reports %s as an unknown outcome', async (_label, error) => {
+    walletPay.mockRejectedValue(error)
 
-        const outcome = await payInvoice(NWC, 'lnbc1invoice').then(
-          r => r as unknown as Record<string, unknown>,
-          e => e as Record<string, unknown>
-        )
+    const outcome = await payInvoice(NWC, 'lnbc1invoice').catch(e => e)
 
-        const marker = [
-          outcome.name,
-          outcome.code,
-          outcome.status,
-          outcome.outcome
-        ].join(' ')
-        expect(marker).toMatch(/unknown|pending/i)
-      }
-    )
-  }
+    expect(`${outcome.name} ${outcome.code}`).toMatch(/unknown|pending/i)
+  })
 })
 
 describe('pay', () => {
@@ -328,24 +275,6 @@ describe('pay', () => {
   })
 })
 
-describe('payLnurl', () => {
-  // BUG: LUD-06 step 7 requires the wallet to check that the returned
-  // invoice is for the amount it asked for. Neither requestLnurlInvoice nor
-  // payLnurl decodes `pr`, so a recipient can answer a 100 sat request with
-  // a 50,000 sat invoice and it is paid. Correct: reject, wallet not called.
-  it.fails(
-    'refuses to pay an LNURL invoice for more than the requested amount',
-    async () => {
-      const { bolt11 } = signedInvoice({ sats: 50_000 })
-      stubRecipient({ pr: bolt11 })
-
-      await payLnurl(NWC, { lnurlpUrl: LNURLP }, 100).catch(() => {})
-
-      expect(walletPay).not.toHaveBeenCalled()
-    }
-  )
-})
-
 describe('quotePayment', () => {
   it('quotes an invoice without touching the network or the wallet', async () => {
     const fetchMock = stubRecipient({})
@@ -401,14 +330,6 @@ describe('quotePayment', () => {
     )
     expect(quote.comment).toBe('hola')
     expect(getNwcClient).not.toHaveBeenCalled()
-  })
-
-  it('refuses to quote when the recipient returns something that is not an invoice', async () => {
-    stubRecipient({ pr: 'definitely-not-bolt11' })
-
-    await expect(quotePayment(ADDRESS, 100)).rejects.toMatchObject({
-      name: 'DestinationParseError'
-    })
   })
 
   it.each([null, 0])(

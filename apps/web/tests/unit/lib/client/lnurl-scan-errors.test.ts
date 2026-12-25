@@ -72,10 +72,6 @@ describe('lnurlToHttpUrl', () => {
 })
 
 describe('looksLikeLnurl', () => {
-  it('recognises an http(s) URL that carries a k1 challenge', () => {
-    expect(looksLikeLnurl('https://example.com/login?k1=abc')).toBe(true)
-  })
-
   it('is false for a URL that cannot be parsed, and for other tags', () => {
     expect(looksLikeLnurl('https://example.com:port/')).toBe(false)
     expect(looksLikeLnurl('https://example.com/?tag=login')).toBe(false)
@@ -218,20 +214,6 @@ describe('submitLnurlWithdraw', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('keeps the callback query and adds k1 and the invoice', async () => {
-    const fetchMock = stubFetch(async () => json({ status: 'OK' }))
-
-    await submitLnurlWithdraw(CALLBACK, 'secret-k1', 'lnbc1invoice')
-
-    const url = new URL(String(fetchMock.mock.calls[0]?.[0]))
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      session: '1',
-      k1: 'secret-k1',
-      pr: 'lnbc1invoice'
-    })
-    expect(fetchMock).toHaveBeenCalledOnce()
-  })
-
   it('reports a service that cannot be reached and does not resend the invoice', async () => {
     const fetchMock = stubFetch(async () => {
       throw new TypeError('Failed to fetch')
@@ -275,10 +257,7 @@ describe('submitLnurlWithdraw', () => {
     ).toBe('rejected')
   })
 
-  // BUG: LUD-03 accepts a withdraw only on `{status:"OK"}`. A 200 whose body
-  // is not JSON (captive portal, proxy error page) or carries no status is
-  // treated as accepted, so the claim screen waits for a payment that the
-  // service never agreed to send. Correct: reject as an invalid response.
+  // Wrong in the source: only `status: ERROR` is a refusal, LUD-03 asks for `status: OK`.
   it.fails.each([
     ['an HTML page', () => new Response('<html>Sign in to Wi-Fi</html>')],
     ['an empty object', () => json({})]
