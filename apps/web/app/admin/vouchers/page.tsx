@@ -9,6 +9,10 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { VoucherCard } from '@/components/admin/vouchers/voucher-card'
 import { VoucherSettingsDialog } from '@/components/admin/vouchers/voucher-settings-dialog'
+import {
+  canRefresh,
+  uncheckedMessage
+} from '@/components/admin/vouchers/voucher-status-badge'
 import { DevCreateVoucher } from '@/components/admin/vouchers/dev-create-voucher'
 import {
   useVoucherMutations,
@@ -72,7 +76,7 @@ export default function VouchersPage() {
       try {
         const { voucher: updated, checked } = await refreshVoucher(voucher.id)
         if (!checked) {
-          toast.info('Already up to date')
+          toast.info(uncheckedMessage(updated.status))
         } else if (updated.status !== voucher.status) {
           toast.success(
             `${voucher.name} is now ${updated.status.toLowerCase()}`
@@ -92,27 +96,42 @@ export default function VouchersPage() {
   )
 
   const refreshable = React.useMemo(
-    () => (vouchers ?? []).filter(v => v.status === 'MINTED'),
+    () => (vouchers ?? []).filter(v => canRefresh(v.status)),
     [vouchers]
   )
   const [refreshingAll, setRefreshingAll] = React.useState(false)
 
   async function handleRefreshAll() {
     setRefreshingAll(true)
+    let beingSent = 0
+    let failed = 0
     try {
       // Sequential on purpose: each one is an outbound request to somebody
       // else's service, and the server-side rate limiter would reject a burst.
       for (const voucher of refreshable) {
         setRefreshing(voucher.id, true)
         try {
-          await refreshVoucher(voucher.id)
+          const { voucher: updated, checked } = await refreshVoucher(voucher.id)
+          if (!checked && updated.status === 'TRANSFER_PENDING') beingSent++
         } catch {
           // One unreachable service shouldn't abort the rest.
+          failed++
         } finally {
           setRefreshing(voucher.id, false)
         }
       }
-      toast.success('Statuses refreshed')
+      if (failed > 0) {
+        toast.error(
+          `${failed} of ${refreshable.length} could not be checked. Try again later.`
+        )
+      }
+      if (beingSent > 0) {
+        toast.info(
+          `${beingSent} still being sent and not checked. Try again in a minute.`
+        )
+      } else if (failed === 0) {
+        toast.success('Statuses refreshed')
+      }
     } finally {
       setRefreshingAll(false)
     }

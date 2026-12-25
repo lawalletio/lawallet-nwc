@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { getCurrentReqId } from '@/lib/logger'
 import { handleApiError } from '@/types/server/error-handler'
 import { routeManifest } from '@/lib/mcp/route-manifest'
-import { McpToolError, type McpCaller } from '@/lib/mcp/types'
+import { MCP_CALL_HEADER, McpToolError, type McpCaller } from '@/lib/mcp/types'
 import type { CatalogOperation } from '@/lib/mcp/catalog'
 
 /** What a REST handler answered: its status and parsed body. */
@@ -97,6 +97,7 @@ export async function dispatchOperation(
     }
   })
   if (caller.authorization) headers.set('authorization', caller.authorization)
+  headers.set(MCP_CALL_HEADER, '1')
   const reqId = getCurrentReqId()
   if (reqId) headers.set('x-request-id', reqId)
   if (body !== undefined) headers.set('content-type', 'application/json')

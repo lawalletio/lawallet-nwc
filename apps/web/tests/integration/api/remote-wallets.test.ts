@@ -43,6 +43,13 @@ vi.mock('@/lib/wallet/nwc-send-capability', () => ({
   )
 }))
 
+// Removing a wallet reads its live balance first; what a wallet that holds sats
+// or stays silent changes is covered in remote-wallet-removal.test.ts.
+vi.mock('@/lib/wallet/last-balance', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  readWalletBalance: vi.fn(async () => 0)
+}))
+
 vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
