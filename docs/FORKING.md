@@ -29,11 +29,17 @@ pnpm docs:check                             # API ↔ OpenAPI ↔ docs drift gua
 
 ## 3. Extend without touching core
 
-The supported extension seam today is the **wallet driver registry**
-(`apps/web/lib/wallet/drivers/`) — add support for a new wallet protocol by
-writing one module plus one registration line. Step-by-step:
-[add-a-driver guide](https://docs.lawallet.io/docs/guides/add-a-driver)
-(source: `apps/docs/content/docs/guides/add-a-driver.mdx`).
+There are two supported extension seams:
+
+- **Wallet driver registry** (`apps/web/lib/wallet/drivers/`): add support for
+  a new wallet protocol by writing one module plus one registration line.
+  Step-by-step:
+  [add-a-driver guide](https://docs.lawallet.io/docs/guides/add-a-driver)
+  (source: `apps/docs/content/docs/guides/add-a-driver.mdx`).
+- **In-codebase plugins** (`apps/web/plugins/`): API routes, admin pages,
+  sidebar entries, lifecycle hooks and stored state, in one directory plus one
+  registration line. Scaffold one with `pnpm plugin:new <id>`; see
+  [PLUGINS.md](./PLUGINS.md).
 
 The merge-safety rule that keeps your fork clean: **your changes live in
 your own module's directory plus at most one registration line.** Avoid
@@ -41,10 +47,8 @@ editing core `app/`, `lib/` (outside your module), or `components/` — and
 avoid adding Prisma enum values where a Zod-validated JSON config column
 works (enums are the #1 merge-conflict point when pulling upstream).
 
-> An in-codebase plugin system (sidebar pages, settings panels, API routes,
-> lifecycle hooks — all without core edits) is in progress; the
-> `docs/plugins/*.md` documents describe the longer-term external
-> Nostr-service model.
+> The `docs/plugins/*.md` documents describe a different, longer-term idea:
+> plugins as external Nostr services. They are proposals, not the system above.
 
 ## 4. Stay in sync with upstream
 

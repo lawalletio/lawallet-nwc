@@ -257,7 +257,16 @@ describe('contactsActions.hydrateNip05Profile', () => {
     expect(window.localStorage.getItem(KEY)).toBeNull()
   })
 
-  it('names a new contact after its profile, or its handle when the profile has no name', async () => {
+  it('names a new contact after its profile', async () => {
+    stubIdentity({ satoshi: PUBKEY }, [kind0({ name: 'Satoshi N.' })])
+
+    expect(await contactsActions.hydrateNip05Profile(ADDRESS)).toMatchObject({
+      name: 'Satoshi N.',
+      displayName: 'Satoshi N.'
+    })
+  })
+
+  it('names a new contact after its handle when the profile has no name', async () => {
     stubIdentity({ satoshi: PUBKEY }, [
       kind0({ picture: 'https://cdn.example/a.png' })
     ])

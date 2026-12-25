@@ -61,7 +61,11 @@ describe('preloadTreasureChest', () => {
     await vi.waitFor(() => expect(cache.put).toHaveBeenCalledOnce())
 
     expect(cache.open).toHaveBeenCalledWith('lawallet-lottie-v1')
-    expect(cache.put.mock.calls[0]?.[0]).toBe(SRC)
+    const [key, copy] = cache.put.mock.calls[0]
+    expect(key).toBe(SRC)
+    expect(new Uint8Array(await copy.arrayBuffer())).toEqual(
+      new Uint8Array(BYTES)
+    )
   })
 
   it('plays from Cache Storage without touching the network on a later visit', async () => {

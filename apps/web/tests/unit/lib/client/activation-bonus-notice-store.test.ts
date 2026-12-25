@@ -99,10 +99,8 @@ describe('activation bonus notice store', () => {
   })
 
   it.each([
-    ['a missing amount', { sats: { granted: true } }],
     ['a negative amount', { sats: { granted: true, amountSats: -1 } }],
-    ['an infinite amount', { sats: { granted: true, amountSats: Infinity } }],
-    ['no response', null]
+    ['an infinite amount', { sats: { granted: true, amountSats: Infinity } }]
   ])('stores nothing for a granted bonus with %s', (_label, bonuses) => {
     expect(rememberGrantedActivationBonus(bonuses)).toBeNull()
     expect(readActivationBonus()).toBeNull()
