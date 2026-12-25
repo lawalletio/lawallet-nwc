@@ -253,6 +253,22 @@ describe('sending from a wallet on the map', () => {
     )
   })
 
+  it('looks at the balance once more before it says that a payment failed', async () => {
+    // The answer was lost, and the sats leave a moment after the first look.
+    vi.mocked(payInvoice).mockRejectedValue(new Error('relay closed'))
+    let looks = 0
+    respond('get', '/api/remote-wallets/w1/balance', () => {
+      if (vi.mocked(payInvoice).mock.calls.length > 0) looks += 1
+      return { balanceSats: looks > 1 ? 3500 : 5000, reachable: true }
+    })
+    await sending(INVOICE.bolt11)
+
+    expect(await screen.findByText('Payment sent')).toBeInTheDocument()
+    expect(looks).toBe(2)
+    expect(payInvoice).toHaveBeenCalledOnce()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
   it('asks how much for an invoice without an amount', async () => {
     vi.mocked(payInvoice).mockResolvedValue({} as never)
     const { bolt11 } = signedInvoice({ sats: null })
