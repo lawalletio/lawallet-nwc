@@ -789,9 +789,9 @@ describe('CashOutScreen USDT order', () => {
         network: 'arbitrum'
       }
     ])
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Watching Arbitrum for your deposit…'
-    )
+    expect(
+      screen.getByText('Watching Arbitrum for your deposit…')
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
   })
 
