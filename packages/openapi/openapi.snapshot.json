@@ -21191,7 +21191,7 @@
           "Remote Wallets"
         ],
         "summary": "Update a remote wallet (rename, flip default, change status).",
-        "description": "Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, or while it holds sats or does not answer.",
+        "description": "Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.update",
         "security": [
           {
@@ -21411,7 +21411,7 @@
           "Remote Wallets"
         ],
         "summary": "Revoke a remote wallet (soft delete — status flips to REVOKED).",
-        "description": "Refused with 409 while a payment from the wallet has no final result, or while it holds sats or does not answer.",
+        "description": "Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.delete",
         "security": [
           {

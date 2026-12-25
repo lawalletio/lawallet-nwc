@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RemoteWalletStatus } from '@/lib/generated/prisma'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
@@ -39,8 +40,11 @@ const user = createUserFixture({ pubkey: 'a'.repeat(64) })
 type Retire = 'delete' | 'permanent' | 'revoke' | 'mark dead'
 const WAYS: Retire[] = ['delete', 'permanent', 'revoke', 'mark dead']
 
-async function retire(how: Retire, confirm?: string) {
-  const status = how === 'permanent' ? 'DEAD' : 'ACTIVE'
+async function retire(
+  how: Retire,
+  confirm?: string,
+  status: RemoteWalletStatus = how === 'permanent' ? 'DEAD' : 'ACTIVE'
+) {
   const wallet = createRemoteWalletFixture({
     id: 'w1',
     userId: user.id,
@@ -109,6 +113,51 @@ describe('removing a wallet that may hold sats', () => {
       message: expect.stringContaining('still holds 1,234 sats'),
       details: { reason: 'BALANCE_NOT_CONFIRMED', balanceSats: 1234 }
     })
+    expectUntouched()
+  })
+
+  // Small amounts are not dust here: only an empty wallet goes unconfirmed.
+  it.each([1, 5])('is refused with as little as %i sats', async held => {
+    getBalance.mockResolvedValue({ balanceSats: held })
+    const res = await retire('delete')
+    expect(res.status).toBe(409)
+    expect((await errorOf(res)).details.balanceSats).toBe(held)
+  })
+
+  it.each([NaN, Infinity, 1.5, -1, undefined, null, '0'])(
+    'takes a balance of %s as no answer',
+    async balanceSats => {
+      getBalance.mockResolvedValue({ balanceSats })
+
+      const res = await retire('delete')
+
+      expect(res.status).toBe(409)
+      expect(await errorOf(res)).toMatchObject({
+        message: expect.stringContaining('did not answer'),
+        details: { balanceSats: null }
+      })
+    }
+  )
+
+  it.each([
+    ['revoke', 'DISABLED'],
+    ['revoke', 'DEAD'],
+    ['mark dead', 'DISABLED'],
+    ['mark dead', 'REVOKED'],
+    ['delete', 'DISABLED'],
+    ['delete', 'DEAD'],
+    ['permanent', 'DISABLED'],
+    ['permanent', 'REVOKED']
+  ] as const)('%s: a %s wallet is asked too', async (how, status) => {
+    getBalance.mockResolvedValue({ balanceSats: 1234 })
+    expect((await retire(how, undefined, status)).status).toBe(409)
+    expectUntouched()
+
+    getBalance.mockResolvedValue({ balanceSats: 0 })
+    vi.mocked(prismaMock.cardPaymentAttempt.findFirst).mockResolvedValue({
+      id: 'p1'
+    } as never)
+    expect((await retire(how, undefined, status)).status).toBe(409)
     expectUntouched()
   })
 

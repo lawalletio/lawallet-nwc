@@ -26,6 +26,8 @@ export type ClaimCardPaymentAttemptResult =
   | { outcome: 'CONFLICT'; attempt: CardPaymentAttempt }
   | { outcome: 'STALE_COUNTER'; storedCounter: number }
   | { outcome: 'CARD_NOT_FOUND' }
+  /** Nothing was claimed, and the tap can be repeated. */
+  | { outcome: 'NOT_CLAIMED' }
 
 /**
  * Stable operation id shared by web and the optional listener. Payment hashes
@@ -92,6 +94,10 @@ function sameAmountMsats(stored: bigint | number, expected: number): boolean {
  * one-unresolved-attempt index. This ordering is important: a duplicate or a
  * busy card can never consume a newer tap counter.
  *
+ * The wallet has to be ACTIVE at this point too: the caller read it earlier.
+ * `FOR SHARE` makes the claim and the removal of that wallet wait for each
+ * other, so a removal sees this attempt or the claim sees the wallet gone.
+ *
  * If the insert loses a concurrent race, the follow-up read attaches an exact
  * retry to the winning attempt and classifies every other collision without
  * dispatching a second payment.
@@ -115,10 +121,13 @@ export async function claimCardPaymentAttempt(
       SELECT c."id", n."cid"
       FROM "Card" AS c
       INNER JOIN "Ntag424" AS n ON n."cid" = c."ntag424Cid"
+      INNER JOIN "RemoteWallet" AS w ON w."id" = ${input.walletId}
       WHERE c."id" = ${input.cardId}
         AND n."cid" = ${input.ntag424Cid}
         AND n."ctr" < CAST(${input.counter} AS INTEGER)
+        AND w."status" = 'ACTIVE'::"RemoteWalletStatus"
       FOR UPDATE OF c, n
+      FOR SHARE OF w
     ), inserted AS (
       INSERT INTO "CardPaymentAttempt" (
         "id",
@@ -225,6 +234,9 @@ export async function claimCardPaymentAttempt(
     select: { ntag424: { select: { ctr: true } } }
   })
   if (!card?.ntag424) return { outcome: 'CARD_NOT_FOUND' }
+  // The counter was fresh, so something else stopped the claim: the wallet was
+  // disabled or removed, or the payment that kept the card busy just ended.
+  if (card.ntag424.ctr < input.counter) return { outcome: 'NOT_CLAIMED' }
 
   return { outcome: 'STALE_COUNTER', storedCounter: card.ntag424.ctr }
 }

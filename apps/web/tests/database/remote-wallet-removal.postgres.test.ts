@@ -16,7 +16,8 @@ vi.mock('@/lib/wallet/drivers', async importActual => ({
 const authenticate = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/auth/unified-auth', async importActual => ({
   ...(await importActual<object>()),
-  authenticate
+  authenticate,
+  authenticateWithPermission: authenticate
 }))
 const fireAndForget = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/activity-log', async importActual => ({
@@ -35,7 +36,20 @@ vi.mock('@/lib/prisma', async () => {
 })
 
 import { prisma } from '@/lib/prisma'
+import type {
+  CardPaymentStatus,
+  McpPaymentStatus,
+  Prisma,
+  RemoteWalletForwardAttemptStatus,
+  RemoteWalletForwardReceiptStatus,
+  WithdrawLinkStatus
+} from '@/lib/generated/prisma'
+import { POST as claimCard } from '@/app/api/activation-tokens/[id]/claim/route'
+import { PATCH as updateCard } from '@/app/api/cards/[id]/route'
 import { DELETE, PATCH } from '@/app/api/remote-wallets/[id]/route'
+import { PUT as updateAddress } from '@/app/api/wallet/addresses/[username]/route'
+import { PATCH as updateOwnCard } from '@/app/api/wallet/cards/[id]/route'
+import { claimCardPaymentAttempt } from '@/lib/card-payments/attempts'
 import { findOperation } from '@/lib/mcp/catalog'
 import { dispatchOperation } from '@/lib/mcp/dispatch'
 import type { McpCaller } from '@/lib/mcp/types'
@@ -61,6 +75,10 @@ describe.skipIf(!runDatabaseTests)(
         where: { id: `${name}-${id}` },
         select: { remoteWalletId: true, disabledAt: true, blockedAt: true }
       })
+
+    const walletStatus = async (walletId: string) =>
+      (await prisma.remoteWallet.findUniqueOrThrow({ where: { id: walletId } }))
+        .status
 
     async function createUser(name: string) {
       const user = await prisma.user.create({
@@ -126,6 +144,7 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.card.deleteMany({ where: { designId: { in: designIds } } })
       await prisma.cardDesign.deleteMany({ where: { id: { in: designIds } } })
       await prisma.user.deleteMany({ where: { id: { in: userIds } } })
+      await prisma.oAuthClient.deleteMany({ where: { id: { in: designIds } } })
       await prisma.$disconnect()
     })
 
@@ -199,9 +218,21 @@ describe.skipIf(!runDatabaseTests)(
       })
     })
 
-    it('does not touch the card of somebody else', async () => {
+    it('does not touch what belongs to somebody else', async () => {
+      await prisma.lightningAddress.create({
+        data: {
+          username: `foreign-${id}`,
+          userId: `other-${id}`,
+          mode: 'CUSTOM_NWC',
+          remoteWalletId: old
+        }
+      })
       await remove(old)
       expect(await card('foreign')).toMatchObject({ remoteWalletId: old })
+      expect(await address('foreign')).toEqual({
+        mode: 'CUSTOM_NWC',
+        remoteWalletId: old
+      })
     })
 
     it('is left without a wallet when the primary one is removed', async () => {
@@ -265,40 +296,70 @@ describe.skipIf(!runDatabaseTests)(
       })
     })
 
-    it.each([
-      ['remoteWallets.delete', {}],
-      ['remoteWallets.update', { status: 'REVOKED' }],
-      ['remoteWallets.update', { status: 'DEAD' }]
-    ])('is not moved by an assistant: %s %o', async (operation, args) => {
-      const viaMcp = () =>
-        dispatchOperation(findOperation(operation)!, { id: old, ...args }, {
+    describe('through MCP', () => {
+      const viaMcp = (
+        operation: string,
+        args: Record<string, unknown>
+      ): Promise<{ status: number; body: unknown }> =>
+        dispatchOperation(findOperation(operation)!, args, {
           request: createNextRequest('/api/mcp', { method: 'POST' }),
           authorization: 'Bearer session'
         } as unknown as McpCaller)
+      const WAYS = [
+        ['remoteWallets.delete', {}],
+        ['remoteWallets.update', { status: 'REVOKED' }],
+        ['remoteWallets.update', { status: 'DEAD' }]
+      ] as const
+      const removeCards = () =>
+        prisma.card.updateMany({
+          where: { userId: `owner-${id}` },
+          data: { remoteWalletId: null }
+        })
+      const removeAddress = (name: string) =>
+        prisma.lightningAddress.delete({ where: { username: `${name}-${id}` } })
 
-      expect(await viaMcp()).toMatchObject({
-        status: 409,
-        body: {
-          error: {
-            message: expect.stringContaining('Remove it in the web app')
-          }
+      it.each(
+        WAYS.flatMap(([operation, args]) =>
+          (['a card', 'an address', 'the primary address'] as const).map(
+            serves => ({ operation, args, serves })
+          )
+        )
+      )(
+        'is refused by $operation $args with only $serves on it',
+        async ({ operation, args, serves }) => {
+          if (serves !== 'a card') await removeCards()
+          if (serves !== 'an address') await removeAddress('second')
+          if (serves === 'the primary address') await removeAddress('third')
+          const walletId = serves === 'the primary address' ? main : old
+          const before = [await address('first'), await card('plain')]
+
+          expect(
+            await viaMcp(operation, { id: walletId, ...args })
+          ).toMatchObject({
+            status: 409,
+            body: {
+              error: {
+                message: expect.stringContaining('Remove it in the web app')
+              }
+            }
+          })
+
+          expect([await address('first'), await card('plain')]).toEqual(before)
+          expect(await walletStatus(walletId)).toBe('ACTIVE')
         }
-      })
-      expect(await card('plain')).toMatchObject({ remoteWalletId: old })
-      expect(await address('second')).toMatchObject({ remoteWalletId: old })
-      expect(
-        await prisma.remoteWallet.findUniqueOrThrow({ where: { id: old } })
-      ).toMatchObject({ status: 'ACTIVE' })
+      )
 
-      // One that serves nothing can still go.
-      await prisma.card.updateMany({
-        where: { userId: `owner-${id}` },
-        data: { remoteWalletId: null }
-      })
-      await prisma.lightningAddress.delete({
-        where: { username: `second-${id}` }
-      })
-      expect((await viaMcp()).status).toBeLessThan(300)
+      it.each(WAYS)(
+        'goes through with %s %o once it serves nothing',
+        async (operation, args) => {
+          await removeCards()
+          await removeAddress('second')
+
+          expect(
+            (await viaMcp(operation, { id: old, ...args })).status
+          ).toBeLessThan(300)
+        }
+      )
     })
 
     it('stays where it is while a payment has no final result', async () => {
@@ -332,6 +393,347 @@ describe.skipIf(!runDatabaseTests)(
           where: { requestId: id }
         })
       ).toMatchObject({ walletId: old })
+    })
+
+    /** Every kind of payment a removal looks at, out of one wallet. */
+    const PAYMENTS = {
+      card: (walletId: string, status: CardPaymentStatus) =>
+        prisma.cardPaymentAttempt.create({
+          data: {
+            requestId: randomUUID(),
+            cardId: `foreign-${id}`,
+            counter: ++counter,
+            walletId,
+            paymentHash: randomUUID(),
+            bolt11: 'lnbc1',
+            amountMsats: BigInt(1000),
+            transport: 'DIRECT',
+            status
+          }
+        }),
+      // On a finished receipt, as the leftover of a routing reserve is.
+      forward: (walletId: string, status: RemoteWalletForwardAttemptStatus) =>
+        createReceipt(walletId, 'COMPLETED', {
+          status: 'PENDING',
+          residual: true,
+          attempts: {
+            create: {
+              attemptNo: 1,
+              bolt11: 'lnbc1',
+              paymentHash: randomUUID(),
+              amountMsats: BigInt(1000),
+              expiresAt: new Date(),
+              requestId: randomUUID(),
+              status
+            }
+          }
+        }),
+      link: (walletId: string, status: WithdrawLinkStatus) =>
+        prisma.withdrawLink.create({
+          data: {
+            userId: `owner-${id}`,
+            walletId,
+            amountSats: 1,
+            expiresAt: new Date(),
+            tokenHash: randomUUID(),
+            tokenEnc: 'x',
+            status
+          }
+        }),
+      mcp: async (walletId: string, status: McpPaymentStatus) => {
+        await prisma.oAuthClient.upsert({
+          where: { id },
+          create: { id, name: 'x', redirectUris: [] },
+          update: {}
+        })
+        await prisma.oAuthGrant.upsert({
+          where: { id },
+          create: {
+            id,
+            clientId: id,
+            userId: `owner-${id}`,
+            resource: 'x'
+          },
+          update: {}
+        })
+        await prisma.mcpPayment.create({
+          data: {
+            grantId: id,
+            userId: `owner-${id}`,
+            walletId,
+            paymentHash: randomUUID(),
+            bolt11: 'lnbc1',
+            amountSats: 1,
+            status
+          }
+        })
+      }
+    }
+    let counter = 0
+
+    async function createReceipt(
+      walletId: string,
+      status: RemoteWalletForwardReceiptStatus,
+      leg: Omit<
+        Prisma.RemoteWalletForwardLegCreateWithoutReceiptInput,
+        'position' | 'destination' | 'allocationBps' | 'requestedAmountMsats'
+      >
+    ) {
+      const action = await prisma.remoteWalletReceiveAction.upsert({
+        where: { remoteWalletId: walletId },
+        create: { remoteWalletId: walletId },
+        update: {}
+      })
+      const revision = { actionId: action.id, revision: 1 }
+      const { id: revisionId } =
+        await prisma.remoteWalletReceiveActionRevision.upsert({
+          where: { actionId_revision: revision },
+          create: revision,
+          update: {}
+        })
+      await prisma.remoteWalletForwardReceipt.create({
+        data: {
+          actionId: action.id,
+          revisionId,
+          walletId,
+          userId: `owner-${id}`,
+          eventKey: randomUUID(),
+          sourcePaymentHash: randomUUID(),
+          grossAmountMsats: BigInt(1000),
+          retainedFeeMsats: BigInt(0),
+          targetAmountMsats: BigInt(1000),
+          configRevision: 1,
+          sourceSettledAt: new Date(),
+          status,
+          legs: {
+            create: {
+              position: 0,
+              destination: 'a@example.com',
+              allocationBps: 10000,
+              requestedAmountMsats: BigInt(1000),
+              ...leg
+            }
+          }
+        }
+      })
+    }
+
+    it.each([
+      ['A card payment', () => PAYMENTS.card(old, 'PENDING')],
+      ['A card payment', () => PAYMENTS.card(old, 'UNKNOWN')],
+      ['An automatic forward', () => PAYMENTS.forward(old, 'PENDING')],
+      ['An automatic forward', () => PAYMENTS.forward(old, 'UNKNOWN')],
+      ['A withdraw link payment', () => PAYMENTS.link(old, 'PENDING')],
+      [
+        'A payment sent by a connected assistant',
+        () => PAYMENTS.mcp(old, 'PENDING')
+      ],
+      [
+        'A payment sent by a connected assistant',
+        () => PAYMENTS.mcp(old, 'UNKNOWN')
+      ],
+      [
+        'still has to forward',
+        () => createReceipt(old, 'RECEIVED', { status: 'READY' })
+      ],
+      [
+        'still has to forward',
+        () => createReceipt(old, 'FORWARDING', { status: 'PENDING' })
+      ],
+      [
+        'still has to forward',
+        () => createReceipt(old, 'PARTIAL', { status: 'READY' })
+      ],
+      [
+        'still has to forward',
+        () => createReceipt(old, 'BLOCKED', { status: 'REJECTED' })
+      ]
+    ])('is not removed while it is open: %s (%#)', async (what, open) => {
+      await open()
+
+      const res = await remove(old)
+
+      expect(res.status).toBe(409)
+      expect((await res.json()).error.message).toContain(what)
+      expect(await walletStatus(old)).toBe('ACTIVE')
+      expect(await address('second')).toMatchObject({ remoteWalletId: old })
+    })
+
+    it('is removed with everything finished, whatever another wallet has open', async () => {
+      for (const status of ['SUCCEEDED', 'REJECTED'] as const) {
+        await PAYMENTS.card(old, status)
+      }
+      for (const status of ['SUCCEEDED', 'REJECTED', 'EXPIRED'] as const) {
+        await PAYMENTS.forward(old, status)
+      }
+      await createReceipt(old, 'RETAINED', { status: 'SUPERSEDED' })
+      for (const status of ['ACTIVE', 'PAID', 'REVOKED'] as const) {
+        await PAYMENTS.link(old, status)
+      }
+      for (const status of ['SUCCEEDED', 'FAILED'] as const) {
+        await PAYMENTS.mcp(old, status)
+      }
+      await PAYMENTS.card(main, 'UNKNOWN')
+      await PAYMENTS.forward(main, 'UNKNOWN')
+      await PAYMENTS.link(main, 'PENDING')
+      await PAYMENTS.mcp(main, 'UNKNOWN')
+      await createReceipt(main, 'BLOCKED', { status: 'READY' })
+
+      expect((await remove(old)).status).toBe(204)
+    })
+
+    describe('while it is being removed', () => {
+      /** Runs `action` while the removal is written but not committed yet. */
+      async function duringRemoval<T>(action: () => Promise<T>): Promise<T> {
+        let commit!: () => void
+        const gate = new Promise<void>(resolve => (commit = resolve))
+        let locked!: () => void
+        const holding = new Promise<void>(resolve => (locked = resolve))
+        const removing = prisma.$transaction(async tx => {
+          await tx.$executeRaw`
+            SELECT pg_advisory_xact_lock(hashtextextended(${old}, 0))
+          `
+          await tx.remoteWallet.update({
+            where: { id: old },
+            data: { status: 'REVOKED' }
+          })
+          locked()
+          await gate
+        })
+        await holding
+        const using = action()
+        // Long enough for it to finish, if nothing made it wait.
+        await Promise.race([
+          using,
+          new Promise(resolve => setTimeout(resolve, 1000))
+        ])
+        commit()
+        await removing
+        return using
+      }
+      const send = (method: string, path: string, body: object) =>
+        createNextRequest(path, { method, body })
+
+      it.each([
+        [
+          'by its owner',
+          () =>
+            updateOwnCard(
+              send('PATCH', `/api/wallet/cards/free-${id}`, {
+                remoteWalletId: old
+              }),
+              createParamsPromise({ id: `free-${id}` })
+            )
+        ],
+        [
+          'by an operator',
+          () =>
+            updateCard(
+              send('PATCH', `/api/cards/free-${id}`, { remoteWalletId: old }),
+              createParamsPromise({ id: `free-${id}` })
+            )
+        ],
+        [
+          'when it is activated',
+          async () => {
+            const token = await prisma.cardActivationToken.create({
+              data: { cardId: `free-${id}`, qrPayload: 'x' }
+            })
+            return claimCard(
+              send('POST', `/api/activation-tokens/${token.id}/claim`, {
+                remoteWalletId: old
+              }),
+              createParamsPromise({ id: token.id })
+            )
+          }
+        ]
+      ])('a card is not linked to it %s', async (_, link) => {
+        await prisma.card.create({
+          data: { id: `free-${id}`, designId: id, userId: `owner-${id}` }
+        })
+
+        const res = await duringRemoval(link)
+        expect(res.status).toBe(400)
+        expect((await res.json()).error.message).toBe('Unknown wallet')
+        expect(await card('free')).toMatchObject({ remoteWalletId: null })
+      })
+
+      it('an address is not pointed at it', async () => {
+        // The route takes 16 characters at most.
+        const username = id.replaceAll('-', '').slice(0, 16)
+        await prisma.lightningAddress.create({
+          data: { username, userId: `owner-${id}`, mode: 'IDLE' }
+        })
+
+        const res = await duringRemoval(() =>
+          updateAddress(
+            send('PUT', `/api/wallet/addresses/${username}`, {
+              mode: 'CUSTOM_NWC',
+              remoteWalletId: old
+            }),
+            createParamsPromise({ username })
+          )
+        )
+
+        expect(res.status).toBe(400)
+        expect((await res.json()).error.message).toBe('Unknown wallet')
+        expect(
+          await prisma.lightningAddress.findUniqueOrThrow({
+            where: { username }
+          })
+        ).toMatchObject({ mode: 'IDLE', remoteWalletId: null })
+      })
+
+      it('it does not become the primary wallet', async () => {
+        const res = await duringRemoval(() =>
+          PATCH(
+            send('PATCH', `/api/remote-wallets/${old}`, { isDefault: true }),
+            createParamsPromise({ id: old })
+          )
+        )
+
+        expect(res.status).toBe(400)
+        expect((await res.json()).error.message).toContain('archived wallet')
+        expect(await address('first')).toMatchObject({ remoteWalletId: main })
+      })
+
+      it('a tap that read it before does not pay from it', async () => {
+        const cid = randomUUID().replaceAll('-', '').slice(0, 14)
+        await prisma.ntag424.create({
+          data: { cid, k0: '0', k1: '1', k2: '2', k3: '3', k4: '4', ctr: 1 }
+        })
+        await prisma.card.update({
+          where: { id: `plain-${id}` },
+          data: { ntag424Cid: cid }
+        })
+
+        const claim = await duringRemoval(() =>
+          claimCardPaymentAttempt({
+            cardId: `plain-${id}`,
+            ntag424Cid: cid,
+            counter: 2,
+            walletId: old,
+            paymentHash: 'ab'.repeat(32),
+            bolt11: 'lnbc1',
+            amountMsats: 1000,
+            transport: 'DIRECT'
+          })
+        )
+
+        expect(claim).toEqual({ outcome: 'NOT_CLAIMED' })
+        expect(
+          await prisma.cardPaymentAttempt.count({ where: { walletId: old } })
+        ).toBe(0)
+        // The same tap still works once the card has a wallet.
+        expect(
+          await prisma.ntag424.findUniqueOrThrow({ where: { cid } })
+        ).toMatchObject({ ctr: 1 })
+        await prisma.card.update({
+          where: { id: `plain-${id}` },
+          data: { ntag424Cid: null }
+        })
+        await prisma.ntag424.delete({ where: { cid } })
+      })
     })
   }
 )

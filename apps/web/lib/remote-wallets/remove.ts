@@ -6,7 +6,10 @@ import { MCP_CALL_HEADER } from '@/lib/mcp/types'
 import { prisma } from '@/lib/prisma'
 import { readWalletBalance } from '@/lib/wallet/last-balance'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
-import { getPrimaryRemoteWalletIdForUser } from '@/lib/wallet/primary-wallet'
+import {
+  clearPrimaryWalletLinkToWallet,
+  getPrimaryRemoteWalletIdForUser
+} from '@/lib/wallet/primary-wallet'
 import { ConflictError } from '@/types/server/errors'
 
 /**
@@ -20,8 +23,11 @@ export const CONFIRM_BALANCE_HEADER = 'x-confirm-balance'
 const BALANCE_WAIT_MS = 5000
 
 /**
- * Refuses while a payment out of the wallet has no final result: only this
- * wallet can say how that payment ended.
+ * Refuses while a payment out of the wallet has no final result, since only
+ * this wallet can say how it ended, and while an automatic forward is not
+ * finished, since only this wallet can pay what it still owes. A finished
+ * receipt can keep a leftover of the routing reserve for the next forward;
+ * that does not count.
  */
 export async function assertNoOpenPayments(
   walletId: string,
@@ -56,6 +62,16 @@ export async function assertNoOpenPayments(
       { reason: 'OPEN_PAYMENT' }
     )
   }
+  const unfinished = await client.remoteWalletForwardReceipt.findFirst({
+    where: { walletId, status: { notIn: ['COMPLETED', 'RETAINED'] } },
+    select
+  })
+  if (unfinished) {
+    throw new ConflictError(
+      'This wallet still has to forward money it received. Let its automatic forwards finish, resuming them if they are paused, and try again.',
+      { reason: 'UNFINISHED_FORWARD' }
+    )
+  }
 }
 
 /**
@@ -69,7 +85,7 @@ export async function assertBalanceConfirmed(
   wallet: RemoteWallet,
   request: Request
 ): Promise<void> {
-  const balanceSats = await withTimeout(
+  const reading = await withTimeout(
     readWalletBalance(wallet),
     BALANCE_WAIT_MS,
     'The wallet did not answer in time'
@@ -77,6 +93,9 @@ export async function assertBalanceConfirmed(
     logger.warn({ err, walletId: wallet.id }, 'wallet.remove_balance_unknown')
     return null
   })
+  // An answer that is not an amount of sats says nothing about what it holds.
+  const balanceSats =
+    Number.isSafeInteger(reading) && reading! >= 0 ? reading : null
   if (balanceSats === 0) return
   const confirmed = request.headers.get(CONFIRM_BALANCE_HEADER)
   if (confirmed === String(balanceSats ?? 'unknown')) return
@@ -107,13 +126,14 @@ export interface WalletMove {
  * payment already made keeps its own `walletId`, so it is never looked up or
  * repeated in another wallet.
  *
- * Call it after `clearPrimaryWalletLinkToWallet`, which releases the primary
- * address when the wallet being removed is the primary one, and otherwise
- * updates the primary wallet's row: that lock keeps it from being removed at
- * the same time and leaving these addresses on a wallet that is gone.
+ * `clearPrimaryWalletLinkToWallet` goes first: it leaves the primary address
+ * IDLE when the wallet being removed is the primary one, and otherwise updates
+ * the primary wallet's row. That lock keeps it from being removed at the same
+ * time and leaving these addresses on a wallet that is gone.
  *
- * @throws {ConflictError} Through MCP, when anything would move: an assistant
- *   may not change which wallet a card spends from or an address pays into.
+ * @throws {ConflictError} Through MCP, when the wallet serves any card or
+ *   address, the primary one included: an assistant may not change which
+ *   wallet a card spends from or an address pays into.
  */
 export async function moveBindingsToPrimary(
   userId: string,
@@ -121,6 +141,20 @@ export async function moveBindingsToPrimary(
   request: Request,
   tx: Prisma.TransactionClient
 ): Promise<WalletMove> {
+  if (request.headers.has(MCP_CALL_HEADER)) {
+    const served = { userId, remoteWalletId: walletId }
+    if (
+      (await tx.card.count({ where: served })) +
+        (await tx.lightningAddress.count({ where: served })) >
+      0
+    ) {
+      throw new ConflictError(
+        'This wallet still has cards or addresses. Remove it in the web app, which shows where they would move.',
+        { reason: 'STILL_IN_USE' }
+      )
+    }
+  }
+  await clearPrimaryWalletLinkToWallet(userId, walletId, tx)
   const primaryId = await getPrimaryRemoteWalletIdForUser(userId, tx)
   const target = primaryId
     ? await tx.remoteWallet.findFirst({
@@ -140,15 +174,6 @@ export async function moveBindingsToPrimary(
       : { mode: 'IDLE', redirect: null, remoteWalletId: null },
     select: { username: true }
   })
-  if (
-    request.headers.has(MCP_CALL_HEADER) &&
-    cards.length + addresses.length > 0
-  ) {
-    throw new ConflictError(
-      'This wallet still has cards or addresses. Remove it in the web app, which shows where they would move.',
-      { reason: 'STILL_IN_USE' }
-    )
-  }
   return {
     target,
     cardIds: cards.map(card => card.id),

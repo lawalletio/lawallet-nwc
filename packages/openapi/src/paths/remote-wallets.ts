@@ -725,7 +725,7 @@ registry.registerPath({
   tags: [TAG],
   summary: 'Update a remote wallet (rename, flip default, change status).',
   description:
-    'Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, or while it holds sats or does not answer.',
+    'Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.',
   operationId: 'remoteWallets.update',
   security: protectedSecurity,
   request: {
@@ -752,7 +752,7 @@ registry.registerPath({
   tags: [TAG],
   summary: 'Revoke a remote wallet (soft delete — status flips to REVOKED).',
   description:
-    'Refused with 409 while a payment from the wallet has no final result, or while it holds sats or does not answer.',
+    'Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.',
   operationId: 'remoteWallets.delete',
   security: protectedSecurity,
   request: { params: schemas.IdParam, headers: confirmBalanceHeader },

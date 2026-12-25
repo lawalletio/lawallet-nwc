@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import type { RemoteWalletStatus } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { requireUserId } from '@/lib/auth/account'
@@ -26,7 +27,8 @@ import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { eventBus } from '@/lib/events/event-bus'
 import {
   bindPrimaryAddressToWallet,
-  clearPrimaryWalletLinkToWallet
+  clearPrimaryWalletLinkToWallet,
+  isArchived
 } from '@/lib/wallet/primary-wallet'
 import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 
@@ -75,8 +77,8 @@ export const GET = withErrorHandling(
  *    "REVOKED is terminal" at the API layer; the UI is the right place to
  *    hide that affordance, and tests/admins benefit from the freedom.
  *  - Setting REVOKED or DEAD retires the wallet, so it is refused under the
- *    same conditions as DELETE: a payment with no final result, or a balance
- *    the caller has not confirmed. Its cards and addresses move the same way.
+ *    same conditions as DELETE: a payment with no final result, a forward that
+ *    is not finished, or a balance the caller has not confirmed. Its cards and addresses move the same way.
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -95,15 +97,14 @@ export const PATCH = withErrorHandling(
       )
     }
     // Restoring (`status: 'ACTIVE'`) may rebind the primary in the same call.
-    const nextStatus = body.status ?? wallet.status
-    if (
-      body.isDefault === true &&
-      (nextStatus === 'REVOKED' || nextStatus === 'DEAD')
-    ) {
-      throw new ValidationError(
-        'Cannot use an archived wallet for the primary address'
-      )
+    const assertUsableAsPrimary = (status: RemoteWalletStatus) => {
+      if (body.isDefault === true && isArchived(status)) {
+        throw new ValidationError(
+          'Cannot use an archived wallet for the primary address'
+        )
+      }
     }
+    assertUsableAsPrimary(body.status ?? wallet.status)
 
     const retires =
       (body.status === 'REVOKED' || body.status === 'DEAD') &&
@@ -153,16 +154,19 @@ export const PATCH = withErrorHandling(
         }
 
         if (body.isDefault === true) {
+          // It may have been removed since the check above.
+          assertUsableAsPrimary(updatedWallet.status)
           await bindPrimaryAddressToWallet(userId, id, tx)
           return tx.remoteWallet.findUniqueOrThrow({ where: { id } })
         }
 
         if (body.status === 'REVOKED' || body.status === 'DEAD') {
-          await clearPrimaryWalletLinkToWallet(userId, id, tx)
           if (retires) {
             move = await moveBindingsToPrimary(userId, id, request, tx)
             // Last, so a payment that started meanwhile undoes all of it.
             await assertNoOpenPayments(id, tx)
+          } else {
+            await clearPrimaryWalletLinkToWallet(userId, id, tx)
           }
           return tx.remoteWallet.findUniqueOrThrow({ where: { id } })
         }
@@ -218,8 +222,8 @@ export const PATCH = withErrorHandling(
  * without one when there is no usable primary (`moveBindingsToPrimary`).
  *
  * Either way it is refused with a 409 while a payment out of the wallet has no
- * final result, and while the wallet holds sats or does not answer. The latter
- * goes through when `x-confirm-balance` repeats `details.balanceSats`, or
+ * final result or an automatic forward is not finished, and while the wallet
+ * holds sats or does not answer. The latter goes through when `x-confirm-balance` repeats `details.balanceSats`, or
  * `unknown` when that is null.
  */
 export const DELETE = withErrorHandling(
@@ -264,7 +268,6 @@ export const DELETE = withErrorHandling(
         await tx.$executeRaw`
           SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
         `
-        await clearPrimaryWalletLinkToWallet(userId, id, tx)
         const moved = await moveBindingsToPrimary(userId, id, request, tx)
         await assertNoOpenPayments(id, tx)
         await tx.remoteWallet.delete({ where: { id } })
@@ -294,7 +297,6 @@ export const DELETE = withErrorHandling(
         where: { remoteWalletId: id },
         data: { enabled: false, pausedAt: new Date() }
       })
-      await clearPrimaryWalletLinkToWallet(userId, id, tx)
       const moved = await moveBindingsToPrimary(userId, id, request, tx)
       await assertNoOpenPayments(id, tx)
       return moved
