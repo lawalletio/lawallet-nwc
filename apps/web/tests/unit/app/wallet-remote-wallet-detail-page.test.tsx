@@ -166,3 +166,20 @@ describe('WalletRemoteWalletDetailPage without a wallet', () => {
     expect(state.refetch).toHaveBeenCalledOnce()
   })
 })
+
+describe('WalletRemoteWalletDetailPage when a later read fails', () => {
+  it('keeps the forwarding panel, unless the wallet is gone', () => {
+    state.wallet = wallet()
+    const { rerender } = render(<WalletRemoteWalletDetailPage />)
+    const panel = screen.getByTestId('forwarding-panel')
+
+    state.error = new ApiClientError(500, 'Down')
+    rerender(<WalletRemoteWalletDetailPage />)
+    expect(panel).toBeInTheDocument()
+
+    state.error = new ApiClientError(404, 'Wallet not found')
+    rerender(<WalletRemoteWalletDetailPage />)
+    expect(screen.getByText('Wallet not found.')).toBeInTheDocument()
+    expect(panel).not.toBeInTheDocument()
+  })
+})

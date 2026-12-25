@@ -8,7 +8,8 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure
+  respondNetworkFailure,
+  settle
 } from '@/tests/helpers/client-hooks'
 
 const mocks = vi.hoisted(() => ({
@@ -124,6 +125,23 @@ describe('RemoteWalletsScreen — the list', () => {
     expect(
       screen.queryByRole('button', { name: 'Create proxy wallet' })
     ).toBeNull()
+  })
+
+  it('keeps the wallets, and a wallet being added, when a later read fails', async () => {
+    respond('get', LIST, [MAIN])
+    render(<RemoteWalletsScreen />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add wallet' })
+    )
+    const dialog = await screen.findByRole('dialog')
+
+    const failed = respondError('get', LIST, 500, 'Database unavailable')
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(failed).toHaveLength(1))
+    await settle()
+
+    expect(dialog).toBeInTheDocument()
+    expect(screen.queryByText('Wallets unavailable')).toBeNull()
   })
 
   it('reports a failed load and recovers on retry', async () => {

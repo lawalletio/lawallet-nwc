@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 
 const mocks = vi.hoisted(() => ({
@@ -102,6 +103,21 @@ describe('ConnectedApps', () => {
       'href',
       MCP_DOCS_URL
     )
+  })
+
+  it('keeps the apps on screen when a later read fails', async () => {
+    get.mockResolvedValueOnce({ grants: GRANTS })
+    render(<ConnectedApps />)
+    const app = await screen.findByText('Claude')
+
+    get.mockRejectedValue(new ApiClientError(500, 'Down'))
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+    })
+
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(app).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('shows the canonical MCP URL from the protected-resource metadata', async () => {

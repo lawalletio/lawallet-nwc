@@ -200,6 +200,25 @@ describe('/admin/remote-wallets/[id]', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(message)
   })
 
+  it('keeps the page, and what is being edited, when a later read fails', async () => {
+    serve({ status: 'DISABLED' })
+    render(<RemoteWalletDetailPage />)
+    const panel = await screen.findByText('Forwarding')
+
+    const failed = respondError('get', WALLET, 500, 'Down')
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(failed).toHaveLength(1))
+    await settle()
+    expect(panel).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    respondError('get', WALLET, 404, 'Wallet not found')
+    window.dispatchEvent(new Event('online'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Wallet not found.'
+    )
+  })
+
   it('shows the wallet once a retry succeeds', async () => {
     respondError('get', WALLET, 500, 'Down')
     render(<RemoteWalletDetailPage />)

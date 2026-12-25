@@ -227,6 +227,22 @@ describe('AccountScreen — identities', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('keeps an email being typed when a later read of the account fails', async () => {
+    serve()
+    const user = mount()
+    const email = await screen.findByPlaceholderText('you@example.com')
+    await user.type(email, 'new@exa')
+
+    const failed = respondError('get', ACCOUNT, 500, 'Database unavailable')
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(failed.length).toBeGreaterThan(0))
+    await settle()
+
+    expect(email).toBeInTheDocument()
+    expect(email).toHaveValue('new@exa')
+    expect(screen.getByText(truncateNpub(PK_MAIN))).toBeInTheDocument()
+  })
+
   it('does not offer to make the primary key primary again', async () => {
     serve()
     const user = mount()

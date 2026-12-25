@@ -8,7 +8,8 @@ import {
   resetHarness,
   respond,
   respondError,
-  respondNetworkFailure
+  respondNetworkFailure,
+  settle
 } from '@/tests/helpers/client-hooks'
 
 const mocks = vi.hoisted(() => ({
@@ -124,6 +125,20 @@ describe('CardsScreen — the list', () => {
       await screen.findByRole('heading', { name: 'Coffee card' })
     ).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Loading cards' })).toBeNull()
+  })
+
+  it('keeps the cards on screen when a later read fails', async () => {
+    respond('get', CARDS, [COFFEE])
+    render(<CardsScreen />)
+    const name = await screen.findByRole('heading', { name: 'Coffee card' })
+
+    const failed = respondError('get', CARDS, 500, 'Database unavailable')
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(failed).toHaveLength(1))
+    await settle()
+
+    expect(name).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('says there are no cards yet and offers no balance setting for none', async () => {

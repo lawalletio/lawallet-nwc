@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { respond, respondError, settle } from '@/tests/helpers/client-hooks'
 import { nav, resetPage, signInAs } from '@/tests/helpers/admin-page'
@@ -126,6 +126,20 @@ describe('/admin', () => {
       expect(
         await screen.findByRole('link', { name: 'Configure alice@lawallet.io' })
       ).toBeInTheDocument()
+      expect(screen.queryByText('database unavailable')).toBeNull()
+    })
+
+    it('keeps the home, and the way to claim an address, when a later read fails', async () => {
+      signInAs(Role.USER)
+      await showHome({ lightningAddress: null })
+      const claim = screen.getByRole('button', { name: 'Claim your address' })
+
+      const failed = respondError('get', ME, 500, 'database unavailable')
+      window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(failed).toHaveLength(1))
+      await settle()
+
+      expect(claim).toBeInTheDocument()
       expect(screen.queryByText('database unavailable')).toBeNull()
     })
 

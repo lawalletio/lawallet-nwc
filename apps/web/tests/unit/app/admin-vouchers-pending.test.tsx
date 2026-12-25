@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 const mocks = vi.hoisted(() => ({
   voucher: {} as Record<string, unknown>,
   others: [] as Record<string, unknown>[],
+  error: null as Error | null,
   refreshVoucher: vi.fn(),
   toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() }
 }))
@@ -31,6 +32,7 @@ vi.mock('@/lib/client/hooks/use-vouchers', () => ({
   useVouchers: () => ({
     data: [mocks.voucher, ...mocks.others],
     loading: false,
+    error: mocks.error,
     refetch: vi.fn()
   }),
   useVoucherMutations: () => ({
@@ -60,6 +62,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.voucher = voucher('TRANSFER_PENDING')
   mocks.others = []
+  mocks.error = null
   // The server skips the check while the send may still land.
   mocks.refreshVoucher.mockImplementation(async () => ({
     voucher: mocks.voucher,
@@ -177,4 +180,14 @@ it('offers no refresh once a voucher was sent', () => {
   render(<VouchersPage />)
 
   expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()
+})
+
+it('keeps the vouchers on screen when a later read fails', () => {
+  mocks.error = new Error('Database unavailable')
+  render(<VouchersPage />)
+
+  expect(
+    screen.getByRole('button', { name: 'Refresh status of Coffee' })
+  ).toBeInTheDocument()
+  expect(screen.queryByText('Database unavailable')).toBeNull()
 })

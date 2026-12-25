@@ -39,6 +39,7 @@ import {
 import { SendVoucherDialog } from '@/components/admin/vouchers/send-voucher-dialog'
 import { formatBenefit, formatBenefitCap } from '@/lib/vouchers/benefit'
 import { truncateNpub } from '@/lib/client/format'
+import { isNotFound } from '@/lib/client/api-client'
 import { useNow } from '@/lib/client/hooks/use-now'
 import {
   useVoucher,
@@ -102,7 +103,7 @@ export default function VoucherDetailPage() {
           All vouchers
         </Link>
 
-        {error ? (
+        {error && (!voucher || isNotFound(error)) ? (
           <EndpointError
             error={error}
             label="Couldn’t load this voucher"
