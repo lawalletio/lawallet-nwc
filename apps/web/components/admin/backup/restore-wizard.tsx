@@ -115,6 +115,10 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
     [analysis, resolvableConflicts, resolutions]
   )
 
+  const isEmpty =
+    analysis !== null &&
+    Object.values(analysis.tables).every(t => !t?.counts.total)
+
   async function runAnalyze() {
     if (!file) return
     setStep('analyzing')
@@ -352,9 +356,12 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
             </Alert>
           )}
 
-          <TableSummaryGrid tables={analysis.tables} />
+          <TableSummaryGrid
+            tables={analysis.tables}
+            replace={mode === 'replace'}
+          />
 
-          {mode === 'replace' ? (
+          {isEmpty ? null : mode === 'replace' ? (
             <Alert
               variant="destructive"
               role="status"
@@ -415,7 +422,9 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
               </p>
             ) : (
               <p className="text-[13px] text-muted-foreground">
-                Ready to replace and restore.
+                {isEmpty
+                  ? 'Nothing to restore.'
+                  : 'Ready to replace and restore.'}
               </p>
             )}
             <div className="flex justify-end gap-2.5">
@@ -424,6 +433,7 @@ export function RestoreWizard({ onClose }: { onClose: () => void }) {
               </Button>
               <Button
                 variant={mode === 'replace' ? 'destructive' : 'default'}
+                disabled={isEmpty}
                 onClick={() => setConfirmOpen(true)}
               >
                 {mode === 'replace' ? 'Replace & restore' : 'Restore'}

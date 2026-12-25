@@ -434,7 +434,12 @@ async function assertReplaceIsSafe(
     )
   }
 
-  // 2. Every required parent is in the archive, or in a table replace leaves
+  // 2. An archive without a single row would only delete.
+  if (!tables.some(t => validByTable[t]?.length)) {
+    throw new ValidationError(`${refuse} this backup contains no records.`)
+  }
+
+  // 3. Every required parent is in the archive, or in a table replace leaves
   //    alone. (An optional link to a missing row is cleared on insert.)
   const orphans: string[] = []
   for (const table of tables) {
@@ -464,14 +469,14 @@ async function assertReplaceIsSafe(
     )
   }
 
-  // 3. Money in flight.
+  // 4. Money in flight.
   if (unsettledProxyPayments > 0) {
     throw new ConflictError(
       `${refuse} ${unsettledProxyPayments} LUD-16 proxy payment(s) are not settled yet. Replacing invoices or the proxy configuration now would lose track of sats already received. Wait until they complete or expire.`
     )
   }
 
-  // 4. Invoices this restore leaves alone would lose their owner and wallet.
+  // 5. Invoices this restore leaves alone would lose their owner and wallet.
   if (tables.includes('users') && !tables.includes('invoices')) {
     const owned = await prisma.invoice.count({
       where: {
@@ -485,7 +490,7 @@ async function assertReplaceIsSafe(
     }
   }
 
-  // 5. Emptying a table also empties, by cascade, the tables that hang from it.
+  // 6. Emptying a table also empties, by cascade, the tables that hang from it.
   //    Those must all come back from the archive.
   const replaced = new Set(tables.map(t => TABLE_DESCRIPTORS[t].model))
   const children = new Set(
