@@ -416,7 +416,12 @@ describe('CashOutScreen payment', () => {
     expect(
       await screen.findByRole('heading', { name: 'Transfer in progress' })
     ).toBeInTheDocument()
-    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(NWC, BOLT11)
+    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
+      NWC,
+      BOLT11,
+      undefined,
+      expect.objectContaining({ orderId: 'swap-1', again: false })
+    )
     expect(paid.map(r => r.body)).toEqual([{ preimage: 'pre-1' }])
     expect(
       screen.getByText(
