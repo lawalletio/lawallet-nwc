@@ -131,7 +131,7 @@ vi.mock('@/lib/wallet/last-balance', () => ({
 // `make_invoice` (msats, expiry in unix seconds).
 // The callback decodes the returned bolt11 and requires it to be exactly the
 // invoice it asked for, so the fake wallet remembers what it was asked and the
-// `bolt11` decoder mock below reports that amount / description hash back.
+// decoder mock below reports that amount / description hash back.
 const minted = vi.hoisted(() => ({
   amountMsats: 100_000,
   descriptionHash: undefined as string | undefined
@@ -152,20 +152,10 @@ const makeInvoiceMock = vi
     }
   )
 
-vi.mock('bolt11', () => ({
-  default: {
-    decode: vi.fn(() => ({
-      millisatoshis: String(minted.amountMsats),
-      timeExpireDate: 1_700_000_600,
-      tags: [],
-      tagsObject: {
-        payment_hash: 'a'.repeat(64),
-        ...(minted.descriptionHash
-          ? { purpose_commit_hash: minted.descriptionHash }
-          : {})
-      }
-    }))
-  }
+// The invoices here are placeholders, so the signature check is stubbed; a
+// test makes it throw to stand for an invoice that does not decode.
+vi.mock('@/lib/invoice-signature', () => ({
+  recoverInvoiceNodeKey: vi.fn(() => '02' + '11'.repeat(32))
 }))
 const nwcCtorMock = vi.fn()
 
@@ -181,13 +171,17 @@ vi.mock('@getalby/sdk', () => {
 })
 
 vi.mock('light-bolt11-decoder', () => ({
-  decode: vi.fn().mockReturnValue({
+  decode: vi.fn(() => ({
     sections: [
+      { name: 'amount', value: String(minted.amountMsats) },
       { name: 'timestamp', value: 1_700_000_000 },
       { name: 'expiry', value: 600 },
-      { name: 'payment_hash', value: 'a'.repeat(64) }
+      { name: 'payment_hash', value: 'a'.repeat(64) },
+      ...(minted.descriptionHash
+        ? [{ name: 'description_hash', value: minted.descriptionHash }]
+        : [])
     ]
-  })
+  }))
 }))
 
 import {
@@ -1383,12 +1377,12 @@ describe('GET /api/lud16/[username]/cb', () => {
       vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
         ALICE as any
       )
-      const bolt11 = (await import('bolt11')).default
-      vi.mocked(bolt11.decode).mockReturnValueOnce({
-        millisatoshis: '999000',
-        timeExpireDate: 1_700_000_600,
-        tagsObject: { payment_hash: 'a'.repeat(64) }
-      } as any)
+      const mint = makeInvoiceMock.getMockImplementation()!
+      makeInvoiceMock.mockImplementationOnce(async args => {
+        const made = await mint(args)
+        minted.amountMsats = 999_000
+        return made
+      })
 
       const res = await callAlice()
 
@@ -1400,8 +1394,8 @@ describe('GET /api/lud16/[username]/cb', () => {
       vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
         ALICE as any
       )
-      const bolt11 = (await import('bolt11')).default
-      vi.mocked(bolt11.decode).mockImplementationOnce(() => {
+      const { recoverInvoiceNodeKey } = await import('@/lib/invoice-signature')
+      vi.mocked(recoverInvoiceNodeKey).mockImplementationOnce(() => {
         throw new Error('Invalid checksum')
       })
 
