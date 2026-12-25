@@ -150,6 +150,61 @@ describe('LightningAddressInput', () => {
     expect(onSelect).toHaveBeenCalledWith('user0@lawallet.io')
   })
 
+  it('starts from the last option with the up arrow, and goes round', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    seedContacts(3)
+    render(<Harness onSelect={onSelect} />)
+    await user.click(screen.getByRole('combobox'))
+    const selected = () =>
+      screen
+        .getAllByRole('option')
+        .findIndex(option => option.getAttribute('aria-selected') === 'true')
+
+    await user.keyboard('{ArrowUp}')
+    expect(selected()).toBe(2)
+    await user.keyboard('{ArrowUp}{ArrowUp}')
+    expect(selected()).toBe(0)
+    await user.keyboard('{ArrowUp}{Enter}')
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('user2@lawallet.io')
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('drops the highlight with Escape, and leaves the next one to the page', async () => {
+    const user = userEvent.setup()
+    const onEscape = vi.fn()
+    seedContacts(3)
+    render(
+      <div
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented) onEscape()
+        }}
+      >
+        <Harness variant="inline" />
+      </div>
+    )
+    const input = screen.getByRole('combobox')
+    await user.click(input)
+    await user.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant')
+
+    await user.keyboard('{Escape}')
+    expect(input).not.toHaveAttribute('aria-activedescendant')
+    expect(onEscape).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(onEscape).toHaveBeenCalledOnce()
+  })
+
+  // The popover takes the key first, so the field believes it was handled.
+  it.fails('closes the list with Escape', async () => {
+    const user = userEvent.setup()
+    seedContacts(3)
+    render(<Harness />)
+    await user.click(screen.getByRole('combobox'))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
   it('gives each instance its own listbox id', async () => {
     const user = userEvent.setup()
     seedContacts(2)

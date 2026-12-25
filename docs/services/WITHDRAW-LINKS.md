@@ -53,6 +53,15 @@ same invoice is answered with the winner's state (`PENDING` or `PAID`), any
 other gets `ALREADY_CLAIMED`. Every later transition is guarded on
 `status=PENDING AND attempt=<this claim> AND paymentHash=<this claim>`.
 
+The statement also requires the paying wallet to be `ACTIVE`, and locks its row
+(`FOR SHARE`) before the link's. The wallet was already checked before the gate,
+but it can be disabled or removed in between, and the lock makes one wait for
+the other. If the wallet goes first, nothing is recorded, the link stays
+`ACTIVE` and the claim is refused as `UNAVAILABLE`. If the claim goes first, a
+removal finds it PENDING and is refused; disabling the wallet goes through, and
+the payment of that claim is still made. Moving or deleting an account also
+takes the wallet before its links, so they cannot deadlock.
+
 The same statement records the winner's invoice hash in `WithdrawLinkAttempt`
 (primary key), so the two writes commit or fail together. It still runs in a
 transaction: if the request stops waiting for it (`query_timeout`, 10 s, which
@@ -233,7 +242,7 @@ the recipient needs a fresh one.
   invoice expires; the longest default we know of is 7 days (Core Lightning);
 - a final timeout of at most 288 blocks, with the same exception. It bounds how
   long a reported failure has to wait, and leaves room for every value listed
-  above;
+  above. A value that cannot be read as a number is refused too;
 - mainnet (`lnbc`) in production; `lntb`/`lnbcrt` only outside production.
 
 A claim into the caller's own wallet also refuses the source wallet

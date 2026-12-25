@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { PrismaClient } from '@/lib/generated/prisma'
+import type { Prisma, PrismaClient } from '@/lib/generated/prisma'
 import { createPrismaClient } from '@/lib/create-prisma-client'
 import {
   TransactionTimeoutError,
@@ -13,6 +13,7 @@ const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
 const runDatabaseTests = !!databaseUrl && /(?:_e2e|_test)$/.test(databaseName)
 
 const payInvoice = vi.hoisted(() => vi.fn())
+const walletId = `withdraw-timeout-wallet-${randomUUID()}`
 
 vi.mock('@/lib/logger', () => {
   const log = {
@@ -31,12 +32,13 @@ vi.mock('@/lib/activity-log', () => ({
 }))
 vi.mock('@/lib/withdraw-links/source-wallet', () => ({
   loadSourceWallet: async () => ({
-    wallet: { id: 'source-wallet', type: 'NWC', status: 'ACTIVE' },
+    wallet: { id: walletId, type: 'NWC', status: 'ACTIVE' },
     driver: { payInvoice, lookupPayment: vi.fn() },
     config: {}
   })
 }))
 
+type Tx = Prisma.TransactionClient
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 describe.skipIf(!runDatabaseTests)(
@@ -48,7 +50,6 @@ describe.skipIf(!runDatabaseTests)(
     let check: PrismaClient
     let claimWithdrawLink: (typeof import('@/lib/withdraw-links/claim'))['claimWithdrawLink']
     const userId = `withdraw-timeout-user-${randomUUID()}`
-    const linkId = randomUUID()
 
     beforeAll(async () => {
       const { createClient, poolConfig } = await import('@/lib/prisma')
@@ -66,16 +67,8 @@ describe.skipIf(!runDatabaseTests)(
       await check.user.create({
         data: { id: userId, pubkey: randomBytes(32).toString('hex') }
       })
-      await check.withdrawLink.create({
-        data: {
-          id: linkId,
-          userId,
-          walletId: 'source-wallet',
-          amountSats: 1000,
-          expiresAt: new Date(Date.now() + 3_600_000),
-          tokenHash: randomBytes(32).toString('hex'),
-          tokenEnc: 'sealed'
-        }
+      await check.remoteWallet.create({
+        data: { id: walletId, userId, name: 'w', type: 'NWC', config: {} }
       })
     })
 
@@ -86,56 +79,82 @@ describe.skipIf(!runDatabaseTests)(
       vi.doUnmock('@/lib/prisma')
     })
 
-    it('commits nothing, so the link can be claimed with the same invoice', async () => {
-      const inv = signedInvoice()
-      const read = () =>
-        check.withdrawLink.findUniqueOrThrow({
-          where: { id: linkId },
-          include: { attempts: true }
+    it.each([
+      [
+        'link',
+        (tx: Tx, id: string) =>
+          tx.$queryRaw`SELECT 1 FROM "WithdrawLink" WHERE "id" = ${id} FOR UPDATE`
+      ],
+      [
+        'wallet',
+        (tx: Tx) =>
+          tx.$queryRaw`SELECT 1 FROM "RemoteWallet" WHERE "id" = ${walletId} FOR UPDATE`
+      ]
+    ])(
+      'commits nothing while it waits for the %s, so the link can be claimed with the same invoice',
+      async (_what, lock) => {
+        payInvoice.mockReset()
+        const inv = signedInvoice()
+        const { id: linkId } = await check.withdrawLink.create({
+          data: {
+            userId,
+            walletId,
+            amountSats: 1000,
+            expiresAt: new Date(Date.now() + 3_600_000),
+            tokenHash: randomBytes(32).toString('hex'),
+            tokenEnc: 'sealed'
+          }
         })
-      const { attempts: _, ...link } = await read()
+        const read = () =>
+          check.withdrawLink.findUniqueOrThrow({
+            where: { id: linkId },
+            include: { attempts: true }
+          })
+        const { attempts: _, ...link } = await read()
 
-      // Another transaction holds the link's row lock until the claim has
-      // given up, however slow the runner is.
-      let locked!: () => void
-      let unlock!: () => void
-      const isLocked = new Promise<void>(resolve => (locked = resolve))
-      const unlocked = new Promise<void>(resolve => (unlock = resolve))
-      const holder = check.$transaction(
-        async tx => {
-          await tx.$queryRaw`SELECT 1 FROM "WithdrawLink" WHERE "id" = ${linkId} FOR UPDATE`
-          locked()
-          await unlocked
-        },
-        { timeout: 60_000 }
-      )
-      await isLocked
+        // Another transaction holds that row's lock until the claim has
+        // given up, however slow the runner is.
+        let locked!: () => void
+        let unlock!: () => void
+        const isLocked = new Promise<void>(resolve => (locked = resolve))
+        const unlocked = new Promise<void>(resolve => (unlock = resolve))
+        const holder = check.$transaction(
+          async tx => {
+            await lock(tx, linkId)
+            locked()
+            await unlocked
+          },
+          { timeout: 60_000 }
+        )
+        await isLocked
 
-      const error = await claimWithdrawLink(link, inv.bolt11).catch(
-        (err: unknown) => err
-      )
-      expect(wrapTransactionError(error)).toBeInstanceOf(
-        TransactionTimeoutError
-      )
+        const error = await claimWithdrawLink(link, inv.bolt11).catch(
+          (err: unknown) => err
+        )
+        expect(wrapTransactionError(error)).toBeInstanceOf(
+          TransactionTimeoutError
+        )
 
-      // The server still has the statement, queued on the lock well past the
-      // client's wait. Release the lock and give it time to finish.
-      await sleep(2_000)
-      unlock()
-      await holder
-      await sleep(2_000)
+        // The server still has the statement, queued on the lock well past the
+        // client's wait. Release the lock and give it time to finish.
+        await sleep(2_000)
+        unlock()
+        await holder
+        await sleep(2_000)
 
-      expect(await read()).toMatchObject({
-        status: 'ACTIVE',
-        attempt: 0,
-        paymentHash: null,
-        attempts: []
-      })
-      expect(payInvoice).not.toHaveBeenCalled()
+        expect(await read()).toMatchObject({
+          status: 'ACTIVE',
+          attempt: 0,
+          paymentHash: null,
+          attempts: []
+        })
+        expect(payInvoice).not.toHaveBeenCalled()
 
-      payInvoice.mockResolvedValue({ preimage: inv.preimage })
-      await expect(claimWithdrawLink(link, inv.bolt11)).resolves.toBe('PAID')
-      expect(payInvoice).toHaveBeenCalledOnce()
-    }, 60_000)
+        payInvoice.mockResolvedValue({ preimage: inv.preimage })
+        await expect(claimWithdrawLink(link, inv.bolt11)).resolves.toBe('PAID')
+        expect(payInvoice).toHaveBeenCalledOnce()
+      },
+      60_000
+    )
   }
 )

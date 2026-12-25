@@ -123,7 +123,10 @@ describe('claimWithdrawLink', () => {
       .calls[0] as unknown as [TemplateStringsArray]
     const sql = strings.join('?').replace(/\s+/g, ' ')
     expect(sql).toContain(
-      `WHERE "id" = ? AND "status" = 'ACTIVE' AND "revokedAt" IS NULL AND "expiresAt" > ?`
+      `WHERE "id" = ? AND "status" = 'ACTIVE' AND "revokedAt" IS NULL AND "expiresAt" > ? AND EXISTS (SELECT 1 FROM source)`
+    )
+    expect(sql).toContain(
+      `source AS ( SELECT "id" FROM "RemoteWallet" WHERE "id" = ? AND "status" = 'ACTIVE' FOR SHARE )`
     )
     expect(sql).toContain(
       `AND NOT EXISTS ( SELECT 1 FROM "WithdrawLinkAttempt" a WHERE a."linkId" = "WithdrawLink"."id" AND a."preimage" IS NOT NULL )`
@@ -519,6 +522,39 @@ describe('claimWithdrawLink', () => {
     }
     await expect(claimWithdrawLink(stale, inv.bolt11)).resolves.toBe('PENDING')
     expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('records nothing when the wallet stopped being active after it was checked', async () => {
+    const store = withdrawLinkStore()
+    const before = { ...store.row }
+    store.walletActive = false
+    const error = await claimWithdrawLink(
+      store.row,
+      signedInvoice().bolt11
+    ).catch((err: unknown) => err)
+
+    // The same answer as for a wallet that could not pay to begin with.
+    vi.mocked(loadSourceWallet).mockResolvedValueOnce(null)
+    const known = await claimWithdrawLink(
+      store.row,
+      signedInvoice().bolt11
+    ).catch((err: unknown) => err)
+    expect(known).toMatchObject({ reason: 'UNAVAILABLE' })
+    expect(error).toEqual(known)
+
+    expect(store.row).toEqual(before)
+    expect(store.attemptedHashes.size).toBe(0)
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('says a link was claimed even when its wallet is gone too', async () => {
+    const store = withdrawLinkStore()
+    const stale = { ...store.row }
+    store.row = { ...store.row, status: 'PAID', paymentHash: 'a'.repeat(64) }
+    store.walletActive = false
+    expect(await reason(claimWithdrawLink(stale, signedInvoice().bolt11))).toBe(
+      'ALREADY_CLAIMED'
+    )
   })
 
   it('refuses an unknown link', async () => {
