@@ -7,6 +7,10 @@ import {
   loadViewableRemoteWallet
 } from '@/lib/remote-wallets/owned'
 import { toRemoteWalletDto } from '@/lib/remote-wallets/dto'
+import {
+  assertBalanceConfirmed,
+  assertNoOpenPayments
+} from '@/lib/remote-wallets/remove'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
   ConflictError,
@@ -67,6 +71,9 @@ export const GET = withErrorHandling(
  *  - Status is a simple enum write — we deliberately don't enforce
  *    "REVOKED is terminal" at the API layer; the UI is the right place to
  *    hide that affordance, and tests/admins benefit from the freedom.
+ *  - Setting REVOKED or DEAD retires the wallet, so it is refused under the
+ *    same conditions as DELETE: a payment with no final result, or a balance
+ *    the caller has not confirmed.
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -93,6 +100,14 @@ export const PATCH = withErrorHandling(
       throw new ValidationError(
         'Cannot use an archived wallet for the primary address'
       )
+    }
+
+    const retires =
+      (body.status === 'REVOKED' || body.status === 'DEAD') &&
+      body.status !== wallet.status
+    if (retires) {
+      await assertNoOpenPayments(id)
+      await assertBalanceConfirmed(wallet, request)
     }
 
     try {
@@ -140,6 +155,8 @@ export const PATCH = withErrorHandling(
 
         if (body.status === 'REVOKED' || body.status === 'DEAD') {
           await clearPrimaryWalletLinkToWallet(userId, id, tx)
+          // Last, so a payment that started meanwhile undoes everything above.
+          if (retires) await assertNoOpenPayments(id, tx)
           return tx.remoteWallet.findUniqueOrThrow({ where: { id } })
         }
 
@@ -191,6 +208,11 @@ export const PATCH = withErrorHandling(
  *
  * Either way, if this wallet backs the primary Lightning Address, that address
  * is moved to IDLE and the synchronized display flag is cleared.
+ *
+ * Either way it is refused with a 409 while a payment out of the wallet has no
+ * final result, and while the wallet holds sats or does not answer. The latter
+ * goes through when `x-confirm-balance` repeats `details.balanceSats`, or
+ * `unknown` when that is null.
  */
 export const DELETE = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -202,22 +224,19 @@ export const DELETE = withErrorHandling(
     const permanent =
       new URL(request.url).searchParams.get('permanent') === 'true'
 
+    // A revoked wallet was already confirmed; only dropping its row for good,
+    // credentials included, asks again.
+    const confirmRemoval = async () => {
+      await assertNoOpenPayments(id)
+      if (permanent || wallet.status !== 'REVOKED') {
+        await assertBalanceConfirmed(wallet, request)
+      }
+    }
+
     if (permanent) {
       if (wallet.status === 'ACTIVE') {
         throw new ValidationError(
           'Disable or delete the wallet before removing it permanently'
-        )
-      }
-      const unresolvedPayment = await prisma.cardPaymentAttempt.findFirst({
-        where: {
-          walletId: id,
-          status: { in: ['PENDING', 'UNKNOWN'] }
-        },
-        select: { id: true }
-      })
-      if (unresolvedPayment) {
-        throw new ConflictError(
-          'This wallet has an unresolved card payment and cannot be removed yet'
         )
       }
       const unresolvedForwarding =
@@ -232,11 +251,13 @@ export const DELETE = withErrorHandling(
           'This wallet has forwarding audit records and cannot be permanently removed'
         )
       }
+      await confirmRemoval()
       await prisma.$transaction(async tx => {
         await tx.$executeRaw`
           SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
         `
         await clearPrimaryWalletLinkToWallet(userId, id, tx)
+        await assertNoOpenPayments(id, tx)
         await tx.remoteWallet.delete({ where: { id } })
       })
       eventBus.emit({ type: 'listener:updated', timestamp: Date.now() })
@@ -249,6 +270,7 @@ export const DELETE = withErrorHandling(
       return new NextResponse(null, { status: 204 })
     }
 
+    await confirmRemoval()
     await prisma.$transaction(async tx => {
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
@@ -262,6 +284,7 @@ export const DELETE = withErrorHandling(
         data: { enabled: false, pausedAt: new Date() }
       })
       await clearPrimaryWalletLinkToWallet(userId, id, tx)
+      await assertNoOpenPayments(id, tx)
     })
 
     eventBus.emit({ type: 'listener:updated', timestamp: Date.now() })
