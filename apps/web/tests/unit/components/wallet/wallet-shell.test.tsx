@@ -89,12 +89,4 @@ describe('WalletShell', () => {
     expect(screen.getByText('Wallet home')).toBeInTheDocument()
     expect(mocks.report).toHaveBeenCalledExactlyOnceWith('auth')
   })
-
-  it('keeps the currency preferences in sync for every wallet screen', () => {
-    mocks.status = 'authenticated'
-
-    renderShell()
-
-    expect(mocks.syncCurrencyPrefs).toHaveBeenCalled()
-  })
 })

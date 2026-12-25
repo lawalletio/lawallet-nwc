@@ -66,6 +66,7 @@ import {
   truncateNpub
 } from '@/lib/client/format'
 import type { NostrIdentitySummary } from '@/lib/validation/schemas'
+import { copyText } from '@/components/ui/copy-text'
 
 const ACCOUNT_TABS = [
   { tab: 'login', label: 'Login methods' },
@@ -444,9 +445,12 @@ function IdentityRow({
 }) {
   const { profile } = useNostrProfile(identity.pubkey)
 
-  function handleCopy() {
-    navigator.clipboard.writeText(toNpub(identity.pubkey))
-    toast.success('npub copied to clipboard')
+  async function handleCopy() {
+    if (await copyText(toNpub(identity.pubkey))) {
+      toast.success('npub copied to clipboard')
+    } else {
+      toast.error('Could not copy')
+    }
   }
 
   return (

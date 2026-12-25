@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { Role } from '@/lib/auth/permissions'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody } from '@/lib/validation/middleware'
 import { backupExportRequestSchema } from '@/lib/validation/schemas'
 import { buildBackup } from '@/lib/backup/export'
@@ -19,7 +18,6 @@ export const dynamic = 'force-dynamic'
  */
 export const POST = withErrorHandling(async (request: Request) => {
   const auth = await authenticateWithRole(request, Role.ADMIN)
-  await checkRequestLimits(request, 'json')
   const body = await validateBody(request, backupExportRequestSchema)
 
   const { buffer, manifest, filename } = await buildBackup(

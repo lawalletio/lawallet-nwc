@@ -23,6 +23,7 @@ import {
 import { useT, type Dict } from '@/lib/client/i18n'
 import en from '@/lib/client/i18n/en'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 /** Display-currency selection used by send and receive receipts. */
 export function useReceiptCurrency() {
@@ -58,10 +59,9 @@ export async function shareReceiptText(text: string, t: Dict = en) {
     }
   }
 
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     toast.success(t.shared.receipt.copied)
-  } catch {
+  } else {
     toast.error(t.shared.receipt.shareFailed)
   }
 }
