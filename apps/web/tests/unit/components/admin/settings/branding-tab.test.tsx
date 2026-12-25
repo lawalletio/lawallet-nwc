@@ -203,23 +203,17 @@ describe('BrandingTab', () => {
     await waitFor(() => expect(patches).toEqual([{ [key]: value }]))
   })
 
-  // Correct behaviour: "Leave a field empty to hide it" — emptying a stored
-  // handle saves ''. Today the cleared value is never sent (see the
-  // auto-save-controls test), so the link stays published.
-  it.fails(
-    'hides a social link by saving an empty handle when the stored one is cleared',
-    async () => {
-      const { patches } = serveSettings({ social_telegram: 'lacrypta' })
-      const user = await mount()
-      expect(screen.getByLabelText('Telegram')).toHaveValue('lacrypta')
+  it('hides a social link by saving an empty handle when the stored one is cleared', async () => {
+    const { patches } = serveSettings({ social_telegram: 'lacrypta' })
+    const user = await mount()
+    expect(screen.getByLabelText('Telegram')).toHaveValue('lacrypta')
 
-      await user.clear(screen.getByLabelText('Telegram'))
-      await user.tab()
-      await settle(100)
+    await user.clear(screen.getByLabelText('Telegram'))
+    await user.tab()
+    await settle(100)
 
-      expect(patches).toEqual([{ social_telegram: '' }])
-    }
-  )
+    expect(patches).toEqual([{ social_telegram: '' }])
+  })
 
   it('saves the brand colour the admin picked and selects it', async () => {
     const { patches } = serveSettings()

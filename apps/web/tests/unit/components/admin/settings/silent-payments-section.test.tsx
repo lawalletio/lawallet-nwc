@@ -47,17 +47,25 @@ describe('SilentPaymentsSection', () => {
     expect(bolt12()).toBeDisabled()
   })
 
-  // The switch is locked in both directions, though the server accepts the
-  // change: the feature stays on until the DNS integration comes back.
-  it.fails('can turn a feature off after its provider went away', () => {
-    mount({
-      silent_payments_dns_provider: 'vercel_dns',
-      silent_payments_enabled: 'true',
-      integration_vercel_dns: 'false'
-    })
+  it.each([
+    ['silent payments', 'silent_payments_enabled', silent],
+    ['BOLT12 offers', 'bolt12_offers_enabled', bolt12]
+  ])(
+    'can turn %s off after the provider went away, but not on again',
+    async (_, key, feature) => {
+      const { user, saveSetting } = mount({
+        silent_payments_dns_provider: 'vercel_dns',
+        [key]: 'true',
+        integration_vercel_dns: 'false'
+      } as SettingsData)
 
-    expect(silent()).toBeEnabled()
-  })
+      await user.click(feature())
+
+      expect(saveSetting).toHaveBeenCalledExactlyOnceWith({ [key]: 'false' })
+      expect(feature()).not.toBeChecked()
+      expect(feature()).toBeDisabled()
+    }
+  )
 
   it('offers only the DNS integrations that are set up', async () => {
     const { user } = mount({ integration_cloudflare_dns: 'true' })

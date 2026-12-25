@@ -326,28 +326,24 @@ describe('WalletTab', () => {
     )
   })
 
-  // The refused wallet stays selected, as if it were the one that pays.
-  it.fails(
-    'goes back to the stored treasury wallet when the change is refused',
-    async () => {
-      serveSettings(
-        {
-          card_sats_bonus_enabled: 'true',
-          card_sats_bonus_amount: '1000',
-          card_sats_bonus_wallet_id: 'w-treasury'
-        },
-        'Setting refused'
-      )
-      const user = await mount()
-      const wallet = () =>
-        screen.getByRole('combobox', { name: 'Treasury wallet' })
-      await user.click(wallet())
-      await user.click(await screen.findByRole('option', { name: 'Personal' }))
-      await waitFor(() => expect(toast.error).toHaveBeenCalled())
+  it('goes back to the stored treasury wallet when the change is refused', async () => {
+    serveSettings(
+      {
+        card_sats_bonus_enabled: 'true',
+        card_sats_bonus_amount: '1000',
+        card_sats_bonus_wallet_id: 'w-treasury'
+      },
+      'Setting refused'
+    )
+    const user = await mount()
+    const wallet = () =>
+      screen.getByRole('combobox', { name: 'Treasury wallet' })
+    await user.click(wallet())
+    await user.click(await screen.findByRole('option', { name: 'Personal' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
 
-      expect(wallet()).toHaveTextContent('Treasury')
-    }
-  )
+    expect(wallet()).toHaveTextContent('Treasury')
+  })
 
   it('saves a new bonus amount with the wallet that pays it', async () => {
     const { patches } = serveSettings({
@@ -385,26 +381,31 @@ describe('WalletTab', () => {
     expect(patches[0]).toEqual({ card_sats_bonus_enabled: 'false' })
   })
 
-  // The bonus is saved as off while its switch still says on.
-  it.fails(
-    'shows the bonus off after an amount of zero turned it off',
-    async () => {
-      const { patches } = serveSettings({
-        card_sats_bonus_enabled: 'true',
-        card_sats_bonus_amount: '1000',
-        card_sats_bonus_wallet_id: 'w-treasury'
-      })
-      const user = await mount()
+  it('shows the bonus off after an amount of zero turned it off', async () => {
+    const { patches } = serveSettings({
+      card_sats_bonus_enabled: 'true',
+      card_sats_bonus_amount: '1500',
+      card_sats_bonus_wallet_id: 'w-treasury'
+    })
+    const user = await mount()
 
-      await user.clear(screen.getByLabelText('Amount'))
-      await user.type(screen.getByLabelText('Amount'), '0')
-      await user.tab()
-      await waitFor(() => expect(patches).toHaveLength(1))
-      await settle()
+    await user.clear(screen.getByLabelText('Amount'))
+    await user.type(screen.getByLabelText('Amount'), '0')
+    await user.tab()
+    await waitFor(() => expect(patches).toHaveLength(1))
+    await settle()
 
-      expect(switchFor('Sats bonus')).not.toBeChecked()
-    }
-  )
+    expect(switchFor('Sats bonus')).not.toBeChecked()
+
+    // Turning it on again starts from the amount still stored.
+    await user.click(switchFor('Sats bonus'))
+    await waitFor(() => expect(patches).toHaveLength(2))
+    expect(patches[1]).toMatchObject({
+      card_sats_bonus_enabled: 'true',
+      card_sats_bonus_amount: '1500'
+    })
+    expect(switchFor('Sats bonus')).toBeChecked()
+  })
 
   it("keeps the sats bonus off and shows the server's error when enabling is refused", async () => {
     serveSettings(
@@ -459,6 +460,22 @@ describe('WalletTab', () => {
         }
       ])
     )
+  })
+
+  it('keeps showing the automation as on when turning LNCurl off is refused', async () => {
+    serveSettings(
+      { lncurl_enabled: 'true', lncurl_auto_create: 'true' },
+      'Setting refused'
+    )
+    const user = await mount()
+
+    await user.click(switchFor('Enable LNCurl'))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('Setting refused')
+    )
+    expect(switchFor('Enable LNCurl')).toBeChecked()
+    expect(switchFor('Autocreate wallet on new account')).toBeChecked()
   })
 
   it('saves the LNCurl server the admin typed, and the default when it is left empty', async () => {

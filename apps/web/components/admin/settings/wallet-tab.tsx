@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
-import { useSettings } from '@/lib/client/hooks/use-settings'
+import { useSettings, type SettingsData } from '@/lib/client/hooks/use-settings'
 import { isLightningAddress } from '@/lib/ln-address'
 import {
   useSettingSaver,
@@ -28,6 +28,12 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
+
+/** The stored bonus, or the default when none was ever set or it is 0. */
+const storedBonusAmount = (settings: SettingsData | null) =>
+  Number(settings?.card_sats_bonus_amount) > 0
+    ? settings!.card_sats_bonus_amount!
+    : '1000'
 
 export function WalletTab() {
   const { data: settings, loading: settingsLoading } = useSettings()
@@ -74,7 +80,7 @@ export function WalletTab() {
     setLncurlAutoRecreate(settings.lncurl_auto_recreate === 'true')
     setCardFreeLnEnabled((settings.card_free_ln_enabled ?? 'true') === 'true')
     setCardSatsEnabled(settings.card_sats_bonus_enabled === 'true')
-    setCardSatsAmount(settings.card_sats_bonus_amount ?? '1000')
+    setCardSatsAmount(storedBonusAmount(settings))
     setCardSatsWalletId(settings.card_sats_bonus_wallet_id ?? '')
   }, [settings])
 
@@ -138,6 +144,12 @@ export function WalletTab() {
       const walletId = (patch.walletId ?? cardSatsWalletId).trim()
       if (enabled && (!walletId || Number.parseInt(amount, 10) <= 0)) {
         await saveSetting({ card_sats_bonus_enabled: 'false' })
+        // A bonus of 0 is no bonus: the switch says so, and the field is ready
+        // for the next time. Without a wallet the hint asks for one instead.
+        if (walletId) {
+          setCardSatsEnabled(false)
+          setCardSatsAmount(storedBonusAmount(settings))
+        }
         return
       }
       await saveSetting({
@@ -146,7 +158,7 @@ export function WalletTab() {
         card_sats_bonus_wallet_id: walletId
       })
     },
-    [saveSetting, cardSatsEnabled, cardSatsAmount, cardSatsWalletId]
+    [saveSetting, settings, cardSatsEnabled, cardSatsAmount, cardSatsWalletId]
   )
 
   async function handleSatsToggle(next: boolean) {
@@ -374,10 +386,12 @@ export function WalletTab() {
               <Select
                 value={cardSatsWalletId || undefined}
                 onValueChange={async next => {
+                  const prev = cardSatsWalletId
                   setCardSatsWalletId(next)
                   try {
                     await persistSats({ walletId: next })
                   } catch (err) {
+                    setCardSatsWalletId(prev)
                     toast.error(
                       err instanceof Error
                         ? err.message
@@ -419,13 +433,13 @@ export function WalletTab() {
               } else {
                 // Disabling LNCurl also clears its dependent auto-* flags so
                 // they can't fire while the feature is off.
-                setLncurlAutoCreate(false)
-                setLncurlAutoRecreate(false)
                 await saveSetting({
                   lncurl_enabled: 'false',
                   lncurl_auto_create: 'false',
                   lncurl_auto_recreate: 'false'
                 })
+                setLncurlAutoCreate(false)
+                setLncurlAutoRecreate(false)
               }
             }}
           />

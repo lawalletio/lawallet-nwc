@@ -92,8 +92,10 @@ function useDebouncedSave(
   }
 ) {
   const [status, setStatus] = useState<SaveStatus>('idle')
-  // Seed with the initial committed value so a blur with no edits is a no-op.
+  // What the server holds, so a value typed back to it is not sent again.
   const lastSavedRef = useRef<string>(value)
+  const lastTypedRef = useRef<string>(value)
+  const valueRef = useRef(value)
   const pendingRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -101,6 +103,7 @@ function useDebouncedSave(
   const saveRef = useRef(save)
   const invalidRef = useRef(isInvalid)
   useEffect(() => {
+    valueRef.current = value
     saveRef.current = save
     invalidRef.current = isInvalid
   })
@@ -131,6 +134,12 @@ function useDebouncedSave(
 
   const handleChange = useCallback(
     (next: string) => {
+      // A value on screen that was not typed here came from the loaded
+      // settings: it is the one stored, whatever the field held at mount.
+      if (valueRef.current !== lastTypedRef.current) {
+        lastSavedRef.current = valueRef.current
+      }
+      lastTypedRef.current = next
       pendingRef.current = next
       clearTimer()
       // Drop any lingering "saved" check while the user is editing again.

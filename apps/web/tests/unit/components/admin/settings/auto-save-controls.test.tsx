@@ -289,23 +289,28 @@ describe('SettingTextInput', () => {
     )
   })
 
-  // Correct behaviour: emptying a stored value saves ''. Today the field keeps
-  // the value it had at mount (empty, before the settings loaded) as "already
-  // saved", so clearing a loaded value is skipped and never reaches the server.
-  it.fails(
-    'saves an empty value when a field filled in from the loaded settings is cleared',
-    async () => {
-      const user = userEvent.setup()
-      const save = vi.fn(async () => {})
-      render(<HydratedField save={save} stored="La Crypta" />)
-      expect(field()).toHaveValue('La Crypta')
+  it('saves an empty value when a field filled in from the loaded settings is cleared', async () => {
+    const user = userEvent.setup()
+    const save = vi.fn(async () => {})
+    render(<HydratedField save={save} stored="La Crypta" />)
+    expect(field()).toHaveValue('La Crypta')
 
-      await user.clear(field())
-      await user.tab()
+    await user.clear(field())
+    await user.tab()
 
-      expect(save).toHaveBeenCalledWith('')
-    }
-  )
+    expect(save).toHaveBeenCalledWith('')
+  })
+
+  it('sends nothing when a loaded value is typed back before the pause', async () => {
+    const user = userEvent.setup()
+    const save = vi.fn(async () => {})
+    render(<HydratedField save={save} stored="La Crypta" />)
+
+    await user.type(field(), 'x{Backspace}')
+    await user.tab()
+
+    expect(save).not.toHaveBeenCalled()
+  })
 
   it('saves an edit to a field filled in from the loaded settings', async () => {
     const user = userEvent.setup()
