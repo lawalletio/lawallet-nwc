@@ -76,18 +76,10 @@ describe('validateClaimInvoice', () => {
   })
 
   it('takes the final timeout every known wallet asks for, and refuses one above the cap', () => {
-    const blocks = (n?: number | number[] | null) =>
+    const blocks = (n: number | number[] | null) =>
       signedInvoice({ finalCltvBlocks: n })
-    // None given, the encoder's own, Core Lightning, LND, Phoenix, Electrum, and the cap itself.
-    for (const n of [
-      null,
-      undefined,
-      18,
-      80,
-      144,
-      147,
-      MAX_FINAL_CLTV_BLOCKS
-    ]) {
+    // None given, one below BOLT-11's own, Core Lightning, LND, Phoenix, Electrum, and the cap itself.
+    for (const n of [null, 9, 18, 80, 144, 147, MAX_FINAL_CLTV_BLOCKS]) {
       const inv = blocks(n)
       expect(validateClaimInvoice(inv.bolt11, 1000).paymentHash).toBe(
         inv.paymentHash
@@ -181,6 +173,12 @@ describe('validateClaimInvoice', () => {
     expect(testnet.startsWith('lntb')).toBe(true)
     expect(regtest.startsWith('lnbcrt')).toBe(true)
     expect(validateClaimInvoice(regtest, 1000).bolt11).toBe(regtest)
+    // Signet (`lntbs`) is not testnet (`lntb`): no network here settles it.
+    expect(
+      rejection(() =>
+        validateClaimInvoice(signedInvoice({ network: 'signet' }).bolt11, 1000)
+      )
+    ).toBe('WRONG_NETWORK')
 
     vi.stubEnv('NODE_ENV', 'production')
     expect(rejection(() => validateClaimInvoice(testnet, 1000))).toBe(

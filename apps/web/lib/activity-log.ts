@@ -20,6 +20,7 @@ export const ActivityEvent = {
   // USER
   USER_JWT_ISSUED: 'user.jwt_issued',
   USER_DEVICE_TOKEN_ISSUED: 'user.device_token_issued',
+  USER_DEVICE_TOKEN_REVOKED: 'user.device_token_revoked',
   USER_SIGNUP: 'user.signup',
   USER_EMAIL_LOGIN: 'user.email_login',
   USER_AUTH_FAILED: 'user.auth_failed',
