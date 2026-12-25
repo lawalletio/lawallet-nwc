@@ -67,6 +67,7 @@ vi.mock('@/lib/activity-log', async importActual => ({
 
 import { prisma } from '@/lib/prisma'
 import { resetListenerPaymentCircuit } from '@/lib/wallet/drivers/listener-transport'
+import { isNip47WalletError } from '@/lib/wallet/drivers/nwc-client-cache'
 import pay, {
   type CardPaymentActionCard
 } from '@/app/api/cards/[id]/scan/cb/actions/pay'
@@ -129,7 +130,14 @@ describe.skipIf(!runDatabaseTests)(
       resetListenerPaymentCircuit()
       await prisma.cardPaymentAttempt.deleteMany({ where: { cardId } })
       await prisma.ntag424.update({ where: { cid }, data: { ctr: 0 } })
-      // A new invoice per test: direct payments are cached by request id.
+      mocks.payInvoice.mockResolvedValue({
+        preimage: newInvoice(),
+        fees_paid: 0
+      })
+    })
+
+    // A new invoice per payment: direct ones are cached by request id.
+    function newInvoice() {
       const preimage = createHash('sha256').update(randomUUID()).digest('hex')
       const paymentHash = createHash('sha256')
         .update(Buffer.from(preimage, 'hex'))
@@ -142,8 +150,8 @@ describe.skipIf(!runDatabaseTests)(
         ],
         expiry: 3_600
       })
-      mocks.payInvoice.mockResolvedValue({ preimage, fees_paid: 0 })
-    })
+      return preimage
+    }
 
     afterAll(async () => {
       vi.unstubAllGlobals()
@@ -154,13 +162,13 @@ describe.skipIf(!runDatabaseTests)(
       await prisma.$disconnect()
     })
 
-    const callback = async () => {
+    const callback = async (counter = 1) => {
       const response = await pay(
         new NextRequest(
           `http://localhost/api/cards/${cardId}/scan/cb?pr=lnbc-race-${suffix}`
         ),
         card,
-        1
+        counter
       )
       return (await response.json()) as { status: string }
     }
@@ -216,6 +224,35 @@ describe.skipIf(!runDatabaseTests)(
       expect(await first).toMatchObject({ status: 'ERROR' })
 
       expect(mocks.payInvoice).not.toHaveBeenCalled()
+      expect(await attempt()).toMatchObject({
+        status: 'UNKNOWN',
+        transport: 'LISTENER'
+      })
+    }, 20_000)
+
+    it('does not free the card when the wallet would refuse the direct payment', async () => {
+      const listener = stubListener()
+      listener.answerJournal.fire()
+      mocks.payInvoice.mockRejectedValue(
+        Object.assign(new Error('quota'), { code: 'QUOTA_EXCEEDED' })
+      )
+      vi.mocked(isNip47WalletError).mockResolvedValueOnce(true)
+
+      const first = callback()
+      await listener.firstPost.fired
+      await callback()
+      listener.release.fire()
+      await first
+
+      // The listener is still paying, so the next tap has to wait.
+      newInvoice()
+      expect(await callback(2)).toMatchObject({
+        status: 'ERROR',
+        reason: 'A previous card payment is still being resolved'
+      })
+      expect(await prisma.cardPaymentAttempt.count({ where: { cardId } })).toBe(
+        1
+      )
       expect(await attempt()).toMatchObject({
         status: 'UNKNOWN',
         transport: 'LISTENER'
@@ -378,6 +415,67 @@ describe.skipIf(!runDatabaseTests)(
         status: 'SUCCEEDED',
         transport: 'DIRECT'
       })
+    }, 20_000)
+
+    it('frees the card when the submit got lost and the listener never saw it', async () => {
+      const { sections } = mocks.decode()
+      const amountAndHash = sections.slice(0, 2)
+      const invoiceExpiredFor = (seconds: number) =>
+        mocks.decode.mockReturnValue({
+          sections: [
+            ...amountAndHash,
+            {
+              name: 'timestamp',
+              value: Math.floor(Date.now() / 1000) - 3_600 - seconds
+            }
+          ],
+          expiry: 3_600
+        })
+      let journal = () => new Response('Not found', { status: 404 })
+      const posts: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: URL, init?: RequestInit) => {
+          if (init?.method !== 'POST') return journal()
+          posts.push(String(init.body))
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' })
+          })
+        })
+      )
+      await callback()
+      expect(await attempt()).toMatchObject({ status: 'UNKNOWN' })
+
+      // Another service's 404, then the listener's own, too soon.
+      invoiceExpiredFor(600)
+      await callback()
+      const { requestId } = await attempt()
+      journal = () =>
+        Response.json(
+          {
+            ok: false,
+            status: 'unknown',
+            requestId,
+            error: { code: 'request_not_found', message: 'not found' }
+          },
+          { status: 404 }
+        )
+      invoiceExpiredFor(60)
+      await callback()
+      expect(await attempt()).toMatchObject({ status: 'UNKNOWN' })
+
+      invoiceExpiredFor(600)
+      expect(await callback()).toMatchObject({
+        status: 'ERROR',
+        reason: 'Payment was not sent'
+      })
+      expect(await attempt()).toMatchObject({
+        status: 'REJECTED',
+        transport: 'LISTENER',
+        errorCode: 'NOT_STARTED'
+      })
+      expect(posts).toHaveLength(1)
+      expect(mocks.payInvoice).not.toHaveBeenCalled()
     }, 20_000)
 
     it('does not close a payment when the listener cannot be reached', async () => {
