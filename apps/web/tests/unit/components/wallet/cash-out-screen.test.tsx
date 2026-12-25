@@ -425,6 +425,23 @@ describe('CashOutScreen payment', () => {
     ).toBeInTheDocument()
   })
 
+  it('pays from the wallet the account has now, not the one it had when the screen opened', async () => {
+    mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
+    respond('post', '/api/wallet/swaps/swap-1/paid', SWAP)
+    const user = setup()
+    const pay = await reachConfirm(user)
+    const replacement = 'nostr+walletconnect://replacement-wallet'
+    me = { effectiveNwcString: replacement, nwcString: '' }
+
+    await user.click(pay)
+
+    await screen.findByRole('heading', { name: 'Transfer in progress' })
+    expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
+      replacement,
+      BOLT11
+    )
+  })
+
   it('pays once when Pay is tapped again while the wallet is still answering', async () => {
     const payment = deferred<{ preimage: string }>()
     mocks.payInvoice.mockReturnValue(payment.promise)
