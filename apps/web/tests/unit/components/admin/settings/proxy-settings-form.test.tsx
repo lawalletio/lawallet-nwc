@@ -120,6 +120,21 @@ describe('saving part of the form', () => {
     expect(fee()).toHaveValue(0.75)
   })
 
+  it('sends both secrets and does not leave them on screen once saved', async () => {
+    const { user, puts } = await mount()
+    await user.type(nwc(), NWC_URI)
+    await user.type(nsec(), 'nsec1typed')
+
+    await user.click(save())
+
+    await waitFor(() => expect(nsec()).toHaveValue(''))
+    expect(nwc()).toHaveValue('')
+    expect(puts[0].body).toMatchObject({
+      nwcUri: NWC_URI,
+      receiptNsec: 'nsec1typed'
+    })
+  })
+
   it('shows the stored fee again once the typed one is saved', async () => {
     const { user } = await mount()
     respond('get', CONFIG_PATH, { ...RUNNING, feeBps: 76 })
@@ -177,5 +192,20 @@ describe('loading the proxy settings', () => {
       expect(toast.error).toHaveBeenCalledWith('database unavailable')
     )
     expect(save()).toBeInTheDocument()
+  })
+})
+
+describe('testing the proxy wallet', () => {
+  it('shows the balance the test found', async () => {
+    const { user } = await mount()
+    respond('post', `${CONFIG_PATH}/test`, { ok: true, balanceMsats: 21000 })
+    respond('get', CONFIG_PATH, { ...RUNNING, balanceMsats: '21000' })
+
+    await user.click(screen.getByRole('button', { name: 'Test wallet' }))
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Proxy wallet ready (21 sats)')
+    )
+    expect(await screen.findByText('21 sats')).toBeInTheDocument()
   })
 })
