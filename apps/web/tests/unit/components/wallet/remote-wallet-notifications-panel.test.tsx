@@ -539,7 +539,7 @@ describe('RemoteWalletNotificationsPanel · adding a channel', () => {
     await user.clear(kind)
     await user.type(kind, '9')
     await user.type(form.getByPlaceholderText('npub1…'), ' npub1recipient ')
-    const relays = form.getByDisplayValue(/^wss:\/\/relay\.damus\.io$/m)
+    const relays = form.getByDisplayValue(/^wss:\/\/relay\.damus\.io(?:\s|$)/)
     await user.clear(relays)
     await user.type(relays, 'wss://one.example{Enter}{Enter}wss://two.example')
     const content = form.getByDisplayValue('{{payload}}')
