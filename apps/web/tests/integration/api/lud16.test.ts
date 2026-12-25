@@ -359,6 +359,26 @@ describe('GET /api/lud16/[username]', () => {
     expect(prismaMock.lightningAddress.findFirst).not.toHaveBeenCalled()
   })
 
+  it('is not cached when the callback host came from the request', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      nwcConnection: null,
+      remoteWallet: DEFAULT_WALLET,
+      user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({})
+
+    const res = await Lud16Get(
+      createNextRequest('/api/lud16/alice'),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    await assertResponse(res, 200)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+  })
+
   it('reads the zap signer once across repeated lookups', async () => {
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
       username: 'alice',

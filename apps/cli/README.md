@@ -35,6 +35,7 @@ LAWALLET_INSTALL_FORCE_NODE_DOWNLOAD=true
 ```bash
 lawallet install
 lawallet install --dir ~/projects --mode docker
+lawallet install --public-url https://wallet.example.com
 lawallet install --docs-port 3001 --openapi-port 4501
 lawallet service status
 lawallet service restart

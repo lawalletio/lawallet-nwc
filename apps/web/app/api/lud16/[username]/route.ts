@@ -18,6 +18,7 @@ import {
 } from '@/lib/lud16-limits'
 import {
   resolvePublicEndpoint,
+  publicUrlCacheHeaders,
   resolveApiUrl,
   resolveAddressDomain
 } from '@/lib/public-url'
@@ -83,9 +84,7 @@ const MAX_ALIAS_HOPS = 16
  * The alias pass-through is left uncached: the remote may embed per-request
  * state in its callback.
  */
-const PAY_REQUEST_CACHE_HEADERS = {
-  'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300'
-}
+const PAY_REQUEST_CACHE = 'public, s-maxage=60, stale-while-revalidate=300'
 
 async function followLocalAliases(
   redirect: string,
@@ -362,7 +361,7 @@ const handleGet = withErrorHandling(
               : {}),
             ...settlementOptions(lightningAddress)
           } as LUD06Response,
-          { headers: PAY_REQUEST_CACHE_HEADERS }
+          { headers: await publicUrlCacheHeaders(PAY_REQUEST_CACHE) }
         )
       }
 
@@ -428,7 +427,7 @@ const handleGet = withErrorHandling(
             : {}),
           ...settlementOptions(lightningAddress)
         } as LUD06Response,
-        { headers: PAY_REQUEST_CACHE_HEADERS }
+        { headers: await publicUrlCacheHeaders(PAY_REQUEST_CACHE) }
       )
     }
   ),

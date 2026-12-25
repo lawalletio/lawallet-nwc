@@ -42,7 +42,8 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
   const [user, token, { url }] = await Promise.all([
     findUserByEmail(email),
     issueEmailLoginToken(email),
-    resolvePublicEndpoint(request)
+    // The link is a credential: never build it from a client-supplied Host.
+    resolvePublicEndpoint(request, { configuredOnly: true })
   ])
 
   // Fragment, not query: the token never reaches server logs or Referer.

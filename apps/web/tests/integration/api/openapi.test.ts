@@ -60,6 +60,16 @@ describe('GET /api/openapi.json', () => {
     expect(other.servers[0].url).toBe('https://b.example')
   })
 
+  it('is not cached when the server URL came from the request headers', async () => {
+    const { GET } = await import('@/app/api/openapi.json/route')
+    const res = await GET(
+      createNextRequest('/api/openapi.json', {
+        headers: { 'x-forwarded-host': 'other.example' }
+      })
+    )
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+  })
+
   it.each([
     ['https://pinned.example', 'https://pinned.example'],
     ['https://admin:hunter2@pinned.example', 'https://a.example'],

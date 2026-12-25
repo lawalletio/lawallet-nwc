@@ -18,8 +18,7 @@ import {
 import { resolveRole } from '@/lib/auth/resolve-role'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { isDeviceTokenRevoked } from '@/lib/auth/device-token'
-import { getSettings } from '@/lib/settings'
-import { parseEndpoint } from '@/lib/public-url-utils'
+import { resolveConfiguredApiUrl } from '@/lib/public-url'
 
 /** Normalizes a base URL for comparison: trim, drop a trailing slash, lowercase. */
 function normalizeApiUrl(value: unknown): string {
@@ -119,15 +118,27 @@ async function authenticateAnyCredential(
 }
 
 async function authenticateNip98(request: Request): Promise<AuthResult> {
+  let pubkey: string
   try {
-    const { pubkey } = await validateNip98(request)
-    const role = await resolveRole(pubkey)
-    return { pubkey, role, method: 'nip98' }
+    ;({ pubkey } = await validateNip98(request))
   } catch (error) {
+    // An outage inside the validator (settings unreadable) stays a 503.
+    if (error instanceof ApiError && error.statusCode === 503) throw error
     throw new AuthenticationError('Invalid NIP-98 authentication', {
       details: error instanceof Error ? error.message : 'Invalid Nostr auth'
     })
   }
+  // Outside the `try`: the signature is already verified, so a failed role
+  // lookup is an outage (503), not a bad credential (401) — same as the JWT
+  // path below.
+  const role = await resolveRole(pubkey).catch(cause => {
+    throw new ApiError('Could not resolve account role', {
+      statusCode: 503,
+      code: 'SERVICE_UNAVAILABLE',
+      cause
+    })
+  })
+  return { pubkey, role, method: 'nip98' }
 }
 
 async function authenticateJwt(request: Request): Promise<AuthResult> {
@@ -229,30 +240,20 @@ export async function resolveJwtAuth(
   // so a token issued for one instance can't be replayed against another. Only
   // device tokens carry `apiUrl`; session JWTs (no `kind`) are unaffected.
   if (isDeviceToken) {
-    // `apiUrl` is the only per-instance discriminator on a device token —
-    // `iss`/`aud` are identical on every instance. The comparison must use
-    // the configured `endpoint` setting exclusively; `resolveApiUrl` would
-    // fall back to the client-supplied `Host` header when `endpoint` is
-    // unset, making the binding compare the frozen claim against an
-    // attacker-controlled value. To prevent a TOCTOU race where a second
-    // read inside `resolveApiUrl` observes a different snapshot (e.g. after
-    // an admin removes the endpoint between the two reads), we read and
-    // parse `endpoint` exactly once and build the comparison URL directly
-    // from that single result. The binding is therefore never driven by an
-    // attacker-controllable header.
-    const { endpoint } = await getSettings(['endpoint'], {
-      cache: 'hot'
-    }).catch(unavailable)
-    const parsed = parseEndpoint(endpoint)
-    if (!parsed) {
+    // `apiUrl` is the only per-instance discriminator on a device token:
+    // `iss`/`aud` are identical on every instance. So it is compared with the
+    // address the operator configured (`endpoint`, else `PUBLIC_URL`, read
+    // once), never with `resolveApiUrl`: that one falls back to the request's
+    // `Host` header, which the caller controls.
+    const url = await resolveConfiguredApiUrl().catch(unavailable)
+    if (!url) {
       throw new AuthenticationError(
-        'Device tokens cannot be verified until `endpoint` is configured',
+        'Device tokens cannot be verified until `endpoint` or PUBLIC_URL is configured',
         {
-          details: 'Instance endpoint is unset; apiUrl binding is unenforceable'
+          details: 'No configured instance URL; apiUrl binding is unenforceable'
         }
       )
     }
-    const url = `${parsed.protocol}//${parsed.host}`
     if (normalizeApiUrl(payload.apiUrl) !== normalizeApiUrl(url)) {
       throw new AuthenticationError('Token is not valid for this instance', {
         details: 'Device token apiUrl does not match this platform'

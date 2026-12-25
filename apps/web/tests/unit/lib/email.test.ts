@@ -186,6 +186,11 @@ describe('sendEmail', () => {
     expect(captured!.body.to).toEqual(['a@b.co'])
     expect(captured!.body.from).toBe('"AcmeBcc: evil@x.test" <hi@acme.test>')
     expect(captured!.body.subject).toBe('Acme: test email')
+    // The brand link and logo come from a configured address, never the Host.
+    const { resolvePublicEndpoint } = await import('@/lib/public-url')
+    expect(resolvePublicEndpoint).toHaveBeenCalledWith(undefined, {
+      configuredOnly: true
+    })
   })
 
   it('signs SES requests and surfaces API errors', async () => {

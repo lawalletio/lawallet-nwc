@@ -48,6 +48,18 @@ describe('getEnv', () => {
     expect(env.RATE_LIMIT_MAX_REQUESTS_AUTH).toBe(300)
   })
 
+  it.each(['wallet.example.com', 'ftp://wallet.example.com'])(
+    'refuses PUBLIC_URL=%s and says what is missing',
+    async value => {
+      process.env.DATABASE_URL = 'postgresql://localhost/test'
+      process.env.PUBLIC_URL = value
+      const { getEnv } = await import('@/lib/config/env')
+      expect(() => getEnv(true)).toThrow(
+        'PUBLIC_URL must start with http:// or https://'
+      )
+    }
+  )
+
   it('treats blank optional listener variables as unconfigured', async () => {
     process.env.DATABASE_URL = 'postgresql://localhost/test'
     process.env.LISTENER_URL = ''

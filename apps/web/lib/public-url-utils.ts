@@ -1,3 +1,5 @@
+import { ApiError } from '@/types/server/errors'
+
 function normalizePart(value?: string): string {
   return value?.trim().toLowerCase() || ''
 }
@@ -30,6 +32,49 @@ export function isLanHostname(hostname: string): boolean {
     /^192\.168\.\d+\.\d+$/.test(hostname) ||
     /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(hostname)
   )
+}
+
+/**
+ * Whether the request's own `Host` may stand in for an unconfigured public
+ * URL. Never in production: the header is client-supplied wherever the app is
+ * reachable without a header-rewriting proxy.
+ */
+export function mayTrustRequestHost(): boolean {
+  return process.env.NODE_ENV !== 'production'
+}
+
+/**
+ * Why sign-in and emailed links are refused on a production instance that was
+ * never told its address. Its own code and message, so the sign-in screen can
+ * show the operator what to set instead of "invalid credentials".
+ */
+export function publicUrlNotConfigured(): ApiError {
+  return new ApiError(
+    'This server has no public address configured: set the endpoint in Settings or PUBLIC_URL',
+    { statusCode: 503, code: 'PUBLIC_URL_NOT_CONFIGURED' }
+  )
+}
+
+/**
+ * Origins the hosting platform itself assigns to this deployment — on Vercel,
+ * its system variables (production domain, branch alias, deployment URL). The
+ * client cannot set them, so they are as trustworthy as configuration. Empty
+ * on every other host.
+ *
+ * A preview deployment leaves the production domain out: it is not served
+ * there, and listing it would make a preview accept sign-in tokens that were
+ * signed for production.
+ */
+export function platformOrigins(): string[] {
+  return [
+    process.env.VERCEL_ENV === 'preview'
+      ? undefined
+      : process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_URL
+  ]
+    .filter((host): host is string => Boolean(host))
+    .map(host => `https://${host.toLowerCase()}`)
 }
 
 /**
