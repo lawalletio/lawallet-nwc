@@ -237,49 +237,66 @@ describe('Nip98Modal', () => {
     expect(seen.map(r => r.body)).toEqual(['{"id":"card-2"}'])
   })
 
-  // Correct: changing the body after signing discards the signed header (its
-  // payload hash no longer matches), so Send waits for a new signature.
-  it.fails(
-    'does not send a body other than the one the authorization was signed for',
-    async () => {
-      const user = userEvent.setup()
-      installExtension()
-      const seen = captureRequests(() => HttpResponse.json({ ok: true }))
-      renderModal()
-      await sign(user)
-      const field = screen.getByDisplayValue(BODY)
+  it('does not send a body other than the one the authorization was signed for', async () => {
+    const user = userEvent.setup()
+    installExtension()
+    const seen = captureRequests(() => HttpResponse.json({ ok: true }))
+    renderModal()
+    await sign(user)
+    const field = screen.getByDisplayValue(BODY)
 
-      await user.clear(field)
-      await user.click(field)
-      await user.paste('{"id":"card-3"}')
-      await user.click(button('Send request'))
-      await waitFor(() => expect(button('Send request')).toBeEnabled())
+    await user.clear(field)
+    await user.click(field)
+    await user.paste('{"id":"card-3"}')
+    expect(screen.queryByDisplayValue(/^Nostr /)).toBeNull()
+    expect(button('Send request')).toBeDisabled()
+    expect(seen).toEqual([])
 
-      expect(seen.map(r => r.body)).not.toContain('{"id":"card-3"}')
-    }
-  )
+    const header = await sign(user)
+    await user.click(button('Send request'))
+    await screen.findByText('200 OK')
+    expect(readNip98(header).payload).toBe(hashPayload({ id: 'card-3' }))
+    expect(seen.map(r => r.body)).toEqual(['{"id":"card-3"}'])
+  })
 
-  // Correct: a signed authorization is spent by the request it was made for;
-  // sending again asks the signer again.
-  it.fails(
-    'does not reuse a signed authorization for a second request',
-    async () => {
-      const user = userEvent.setup()
-      const extension = installExtension()
-      const seen = captureRequests(() => HttpResponse.json({ ok: true }))
-      renderModal()
-      await sign(user)
+  it('does not reuse a signed authorization for a second request', async () => {
+    const user = userEvent.setup()
+    const extension = installExtension()
+    const seen = captureRequests(() => HttpResponse.json({ ok: true }))
+    renderModal()
+    await sign(user)
 
-      await user.click(button('Send request'))
-      await screen.findByText('200 OK')
-      await user.click(button('Send request'))
-      await waitFor(() => expect(button('Sign')).toBeEnabled())
+    await user.click(button('Send request'))
+    await screen.findByText('200 OK')
+    await user.click(button('Send request'))
+    await waitFor(() => expect(button('Sign')).toBeEnabled())
 
-      const sent = seen.map(r => r.authorization)
-      expect(new Set(sent).size).toBe(sent.length)
-      expect(extension.signEvent).toHaveBeenCalledTimes(sent.length)
-    }
-  )
+    const sent = seen.map(r => r.authorization)
+    expect(new Set(sent).size).toBe(sent.length)
+    expect(extension.signEvent).toHaveBeenCalledTimes(sent.length)
+  })
+
+  it('drops a signature that arrives after the body changed', async () => {
+    const user = userEvent.setup()
+    let release: () => void = () => {}
+    const gate = new Promise<void>(resolve => (release = resolve))
+    const extension = installExtension()
+    const signEvent = extension.signEvent.getMockImplementation()!
+    extension.signEvent.mockImplementation(async event => {
+      await gate
+      return signEvent(event)
+    })
+    renderModal()
+    await screen.findByText(/Connected as/)
+    await user.click(button('Sign'))
+
+    await user.type(screen.getByDisplayValue(BODY), ' ')
+    release()
+
+    await waitFor(() => expect(button('Sign')).toBeEnabled())
+    expect(screen.queryByDisplayValue(/^Nostr /)).toBeNull()
+    expect(button('Send request')).toBeDisabled()
+  })
 
   it('cannot be sent twice while the request is in flight', async () => {
     const user = userEvent.setup()

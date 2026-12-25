@@ -1,8 +1,9 @@
 'use client'
 
-import { CircleAlert, Wallet } from 'lucide-react'
+import { CircleAlert, RefreshCw, TriangleAlert, Wallet } from 'lucide-react'
 import { useParams, useRouter } from 'next/navigation'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { RemoteWalletForwardingPanel } from '@/components/wallet/remote-wallet-forwarding-panel'
 import { RemoteWalletReceiveProtocols } from '@/components/wallet/remote-wallet-receive-protocols'
@@ -10,8 +11,10 @@ import { RemoteWalletNotificationsPanel } from '@/components/wallet/remote-walle
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
 import {
   IconDisc,
+  SettingsEmpty,
   SettingsHeader
 } from '@/components/wallet/settings/settings-ui'
+import { isNotFound } from '@/lib/client/api-client'
 import { useT } from '@/lib/client/i18n'
 import { useNwcTransactions } from '@/lib/client/hooks/use-nwc-transactions'
 import {
@@ -47,6 +50,23 @@ export default function WalletRemoteWalletDetailPage() {
           <div className="flex flex-1 items-center justify-center">
             <Spinner />
           </div>
+        ) : wallet.error && !isNotFound(wallet.error) ? (
+          <SettingsEmpty
+            icon={<TriangleAlert />}
+            tone="danger"
+            title={t.remoteWallets.detail.loadFailed}
+            body={t.remoteWallets.list.tryAgain}
+            className="animate-fade"
+          >
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void wallet.refetch()}
+            >
+              <RefreshCw />
+              {t.common.retry}
+            </Button>
+          </SettingsEmpty>
         ) : wallet.error || !wallet.data ? (
           <div className="lw-card flex items-center gap-3 rounded-2xl p-4 text-sm text-muted-foreground">
             <IconDisc tone="danger">

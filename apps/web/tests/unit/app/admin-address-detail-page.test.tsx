@@ -769,10 +769,7 @@ describe('/admin/addresses/[username]', () => {
       ).toHaveAttribute('href', `/admin/remote-wallets/${TREASURY.id}`)
     })
 
-    // BUG: the form-sync effect depends on the `data` object, which is a new
-    // object after every refetch, so it resets the form even when `updatedAt`
-    // is unchanged. Correct: the wallet just connected stays selected.
-    it.fails('selects the wallet just connected from the picker', async () => {
+    it('selects the wallet just connected from the picker', async () => {
       await showAddress({}, { wallets: [TREASURY] })
       const user = userEvent.setup()
       await openModeForm(user)
@@ -798,26 +795,68 @@ describe('/admin/addresses/[username]', () => {
       )
     })
 
-    // BUG: same cause. Correct: a background refetch of an address whose
-    // `updatedAt` did not change leaves the unsaved edit alone.
-    it.fails(
-      'keeps an unsaved edit when the unchanged address is refetched in the background',
-      async () => {
-        await showAddress()
-        const user = userEvent.setup()
-        await chooseAlias(user, 'bob@example.com')
+    it('keeps an unsaved edit when the unchanged address is refetched in the background', async () => {
+      await showAddress()
+      const user = userEvent.setup()
+      await chooseAlias(user, 'bob@example.com')
 
-        const gets = respond('get', PATH, () => stored)
-        window.dispatchEvent(new Event('online'))
-        await waitFor(() => expect(gets).toHaveLength(1))
-        await settle()
+      const gets = respond('get', PATH, () => stored)
+      window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(gets).toHaveLength(1))
+      await settle()
 
-        expect(screen.getByRole('radio', { name: /Alias/ })).toBeChecked()
+      expect(screen.getByRole('radio', { name: /Alias/ })).toBeChecked()
+      expect(screen.getByLabelText('Redirect to')).toHaveValue(
+        'bob@example.com'
+      )
+    })
+
+    it('keeps an unsaved edit when something else of the address was saved', async () => {
+      await showAddress()
+      const user = userEvent.setup()
+      await chooseAlias(user, 'bob@example.com')
+
+      store({ silentPaymentAddress: 'sp1qnew' })
+      const gets = respond('get', PATH, () => stored)
+      window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(gets).toHaveLength(1))
+      await settle()
+
+      expect(screen.getByLabelText('Redirect to')).toHaveValue(
+        'bob@example.com'
+      )
+    })
+
+    it('follows the address when its mode was changed somewhere else', async () => {
+      await showAddress()
+      const user = userEvent.setup()
+      await chooseAlias(user, 'bob@example.com')
+
+      store({ mode: 'ALIAS', redirect: 'eve@example.com' })
+      const gets = respond('get', PATH, () => stored)
+      window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(gets).toHaveLength(1))
+
+      await waitFor(() =>
         expect(screen.getByLabelText('Redirect to')).toHaveValue(
-          'bob@example.com'
+          'eve@example.com'
         )
-      }
-    )
+      )
+    })
+
+    it('has nothing left to save after saving Idle with an alias typed and left', async () => {
+      await showAddress({ mode: 'IDLE' })
+      const puts = acceptWrites()
+      const user = userEvent.setup()
+      await chooseAlias(user, 'bob@example.com')
+      await user.click(screen.getByRole('radio', { name: /Idle/ }))
+      await user.click(saveButton())
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Saved'))
+      expect(puts[0].body).toMatchObject({ mode: 'IDLE', redirect: null })
+
+      await openModeForm(user)
+      expect(saveButton()).toBeDisabled()
+    })
 
     it('points to the remote wallets page when there is no wallet to pick', async () => {
       await showAddress()

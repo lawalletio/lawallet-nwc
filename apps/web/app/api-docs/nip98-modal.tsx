@@ -45,7 +45,12 @@ export function Nip98Modal({
   const [signer, setSigner] = useState<NostrSigner | null>(null)
   const [pubkey, setPubkey] = useState<string | null>(null)
   const [body, setBody] = useState(defaultBody ?? '')
-  const [authHeader, setAuthHeader] = useState<string | null>(null)
+  // A signed header is good for one request with the body it was signed for.
+  const [signed, setSigned] = useState<{
+    header: string
+    body: string
+  } | null>(null)
+  const authHeader = signed?.body === body ? signed.header : null
   const [response, setResponse] = useState<SendResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'connect' | 'sign' | 'send' | null>(null)
@@ -99,7 +104,7 @@ export function Nip98Modal({
     try {
       const init: RequestInit = { method }
       if (bodyRequired && body.trim()) init.body = body
-      setAuthHeader(await createNip98Token(url, init, signer))
+      setSigned({ header: await createNip98Token(url, init, signer), body })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -125,6 +130,7 @@ export function Nip98Modal({
       }
       if (bodyRequired && body.trim()) init.body = body
       const res = await fetch(url, init)
+      setSigned(null)
       const text = await res.text()
       setResponse({
         status: res.status,
