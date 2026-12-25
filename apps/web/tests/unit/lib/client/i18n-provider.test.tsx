@@ -81,8 +81,7 @@ describe('I18nProvider', () => {
     }
   )
 
-  // Wrong in the source: `value in LOCALES` is also true for inherited keys.
-  it.fails.each(['toString', 'constructor'])(
+  it.each(['toString', 'constructor'])(
     'ignores the stored choice %j, which is not a locale',
     stored => {
       deviceLanguages(['en-US'])

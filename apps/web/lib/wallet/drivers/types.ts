@@ -104,12 +104,12 @@ export interface LookupInvoiceResult {
 
 /** Result of a successful {@link RemoteWalletDriver.makeInvoice} call. */
 /**
- * What became of an outgoing payment, as the wallet reports it. `pending`
- * also covers "the wallet does not know this hash": only `settled` and
- * `failed` are definitive.
+ * What became of an outgoing payment, as the wallet reports it. Only `settled`
+ * and `failed` say what happened. `expired` is about the invoice, not the
+ * payment. `unknown` is no answer, or a hash the wallet does not know.
  */
 export interface LookupPaymentResult {
-  state: 'settled' | 'failed' | 'pending'
+  state: 'settled' | 'failed' | 'pending' | 'expired' | 'unknown'
   /** Present (and verified against the hash) when settled. */
   preimage?: string
   feesPaidSats?: number

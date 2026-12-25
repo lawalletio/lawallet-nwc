@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
     nextCursor: null
   }),
   error: null as Error | null,
+  /** Whether a failed request still has the rows of the last good one. */
+  kept: false,
+  totals: null as Record<string, number> | null,
   refetch: vi.fn()
 }))
 
@@ -22,16 +25,13 @@ vi.mock('@/lib/client/hooks/use-users', () => ({
   useUsersPage: (params: PageParams) => {
     mocks.pageCalls.push(params)
     return {
-      data: mocks.error ? null : mocks.page(params),
+      data: mocks.error && !mocks.kept ? null : mocks.page(params),
       loading: false,
       error: mocks.error,
       refetch: mocks.refetch
     }
   },
-  useUserCounts: () => ({
-    data: { total: 41, admins: 2, withAddress: 30, withNwc: 17 },
-    loading: false
-  })
+  useUserCounts: () => ({ data: mocks.totals, loading: false })
 }))
 
 vi.mock('@/lib/client/nostr-profile', () => ({
@@ -64,6 +64,8 @@ const shown = (name: string) => screen.queryAllByText(name).length > 0
 beforeEach(() => {
   mocks.pageCalls.length = 0
   mocks.error = null
+  mocks.kept = false
+  mocks.totals = { total: 41, admins: 2, withAddress: 30, withNwc: 17 }
   mocks.refetch.mockClear()
   mocks.page = ({ cursor }) =>
     cursor === 'a'
@@ -118,6 +120,35 @@ describe('UsersPage', () => {
     expect(mocks.refetch).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the rows on screen when a page or a search fails', () => {
+    mocks.error = new Error('Database unavailable')
+    mocks.kept = true
+    mocks.page = () => ({ items: [user('a', 'alice')], nextCursor: null })
+    render(<UsersPage />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t load the users. These are the last ones that loaded.'
+    )
+    expect(shown('alice')).toBe(true)
+  })
+
+  it('does not call a failed search empty when the one before it was', () => {
+    mocks.error = new Error('Database unavailable')
+    mocks.kept = true
+    mocks.page = () => ({ items: [], nextCursor: null })
+    render(<UsersPage />)
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('No users found.')).not.toBeInTheDocument()
+  })
+
+  it('shows totals that could not be read as unread, not as zero', () => {
+    mocks.totals = null
+    render(<UsersPage />)
+    expect(screen.getAllByText('—')).toHaveLength(4)
+    expect(screen.queryByText('0')).not.toBeInTheDocument()
+  })
+
   it('does not let the search grow past what the server accepts', () => {
     render(<UsersPage />)
     expect(screen.getByLabelText('Search users')).toHaveAttribute(
@@ -129,14 +160,16 @@ describe('UsersPage', () => {
   it('keeps Next off until the typed search is the one on screen', async () => {
     render(<UsersPage />)
     const next = () => screen.getByRole('button', { name: /next/i })
-    expect(next()).toBeEnabled()
+    expect(next()).toHaveAttribute('aria-disabled', 'false')
 
     await userEvent.type(screen.getByLabelText('Search users'), 'ali')
 
     // The list and its cursor still belong to the previous search.
     expect(lastCall().q).toBe('')
-    expect(next()).toBeDisabled()
-    await waitFor(() => expect(next()).toBeEnabled())
+    expect(next()).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() =>
+      expect(next()).toHaveAttribute('aria-disabled', 'false')
+    )
     expect(lastCall().q).toBe('ali')
   })
 })

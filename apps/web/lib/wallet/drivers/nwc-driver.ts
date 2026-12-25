@@ -371,12 +371,12 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
   },
 
   async lookupPayment(config, input): Promise<LookupPaymentResult> {
-    const found = await reconcileDirectNwcPayment(
+    const found = await lookupOwnPayment(
       config.connectionString,
       input.paymentHash
     )
-    if (found === 'rejected') return { state: 'failed' }
-    if (!found) return { state: 'pending' }
+    if (!found) return { state: 'unknown' }
+    if (typeof found === 'string') return { state: found }
     return {
       state: 'settled',
       preimage: found.preimage,
@@ -558,18 +558,39 @@ export async function lookupDirectNwcPayment(
   connectionString: string,
   paymentHash: string
 ): Promise<PayInvoiceResult | 'rejected' | 'recorded' | null> {
+  const found = await lookupOwnPayment(connectionString, paymentHash)
+  if (found === 'failed') return 'rejected'
+  return typeof found === 'string' ? 'recorded' : found
+}
+
+/**
+ * The payment if the wallet proves it settled, else the state it reports. A
+ * `settled` without valid proof is not a result: it counts as in flight. Null
+ * when the wallet gives no answer about it.
+ */
+async function lookupOwnPayment(
+  connectionString: string,
+  paymentHash: string
+): Promise<
+  PayInvoiceResult | Exclude<LookupPaymentResult['state'], 'settled'> | null
+> {
   try {
     const client = await getServerNwcClient(connectionString)
     const tx = await client.lookupInvoice({ payment_hash: paymentHash })
     // The invoice this wallet issued, not our payment of it: when both sides
     // share a wallet service, that row says nothing about what we sent.
     if (tx.type === 'incoming') return null
-    if (tx.state === 'failed') return 'rejected'
-    if (tx.state !== 'settled' || !tx.preimage) return 'recorded'
+    if (tx.state === 'failed') return 'failed'
+    if (tx.state !== 'settled') {
+      // Not trusted to be one of the SDK's states: it is the wallet's text.
+      const state: string | undefined = tx.state
+      return state === 'pending' || state === 'expired' ? state : 'unknown'
+    }
+    if (!tx.preimage) return 'pending'
     const actualHash = createHash('sha256')
       .update(Buffer.from(tx.preimage, 'hex'))
       .digest('hex')
-    if (actualHash !== paymentHash.toLowerCase()) return 'recorded'
+    if (actualHash !== paymentHash.toLowerCase()) return 'pending'
     return {
       preimage: tx.preimage,
       feesPaidSats: Math.floor((tx.fees_paid ?? 0) / 1000),

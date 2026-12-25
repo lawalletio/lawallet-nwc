@@ -98,6 +98,9 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
       isotypo_url: settings.isotypo_url,
       community_cover_url: settings.community_cover_url,
       maintenance_enabled: settings.maintenance_enabled,
+      // Lets every form that claims an address say so up front when only
+      // admins may create one, instead of refusing it once it is filled in.
+      registration_user_enabled: settings.registration_user_enabled,
       // LNCurl flags are non-secret feature signals the wallet UI (open to
       // every authenticated user, not just admins/operators with SETTINGS_READ)
       // needs: `lncurl_enabled` gates the "Create LNCurl wallet" option, and

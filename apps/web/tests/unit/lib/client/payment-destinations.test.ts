@@ -98,8 +98,7 @@ describe('usePaymentDestination', () => {
     ).toBeNull()
   })
 
-  // Wrong in the source: read() caches the parsed null and the lookup throws.
-  it.fails('treats a stored null as empty instead of crashing', () => {
+  it('treats a stored null as empty instead of crashing', () => {
     window.localStorage.setItem(KEY, 'null')
 
     expect(

@@ -4,6 +4,12 @@ import type { OAuthScope } from '@/lib/oauth/constants'
 /** A JSON Schema object, as carried by MCP tool definitions. */
 export type JsonSchema = Record<string, unknown>
 
+/**
+ * Set on every request the MCP server hands to a REST handler, so a route can
+ * refuse an assistant what only the owner may decide. A client cannot drop it.
+ */
+export const MCP_CALL_HEADER = 'x-mcp-call'
+
 /** Who is calling the MCP endpoint — resolved once per HTTP request. */
 export interface McpCaller {
   /** Null on the unauthenticated public endpoint. */

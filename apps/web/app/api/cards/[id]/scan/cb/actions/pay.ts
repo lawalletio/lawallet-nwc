@@ -303,6 +303,8 @@ async function claimError(
       return ludError('Card tap counter is stale')
     case 'CARD_NOT_FOUND':
       return ludError('Card is not paired')
+    case 'NOT_CLAIMED':
+      return ludError('The payment could not start. Tap the card again')
   }
 }
 
@@ -325,6 +327,19 @@ function reconcileInBackground(attempt: CardPaymentAttempt): void {
   // The tap is answered right away: keep a serverless function alive until
   // the reconciliation lands instead of freezing it mid-lookup.
   after(reconciliation)
+}
+
+/**
+ * Asks once more what became of an attempt nobody is waiting on. Only once its
+ * invoice has expired: from then on `resumeAttempt` never submits it again.
+ * Returns whether it asked.
+ */
+export async function reviewExpiredAttempt(
+  attempt: CardPaymentAttempt
+): Promise<boolean> {
+  if (!invoiceHasExpired(attempt.bolt11)) return false
+  await resumeAttempt(attempt)
+  return true
 }
 
 async function resumeAttempt(

@@ -4,8 +4,7 @@ import {
   readRecent,
   readByPaymentHash,
   upsertMany,
-  prune,
-  clearForKey
+  prune
 } from '@/lib/client/cache/activity-cache'
 import { __resetIdbForTests } from '@/lib/client/cache/idb'
 import type { NwcTransaction } from '@/lib/client/nwc'
@@ -25,7 +24,6 @@ function tx(
 }
 
 const KEY_A = 'aaaaaaaaaaaaaaaa'
-const KEY_B = 'bbbbbbbbbbbbbbbb'
 
 describe('activity-cache', () => {
   beforeEach(() => {
@@ -92,15 +90,6 @@ describe('activity-cache', () => {
     await prune(KEY_A, 4)
     const recent = await readRecent(KEY_A, 100)
     expect(recent.map(t => t.paymentHash)).toEqual(['h9', 'h8', 'h7', 'h6'])
-  })
-
-  it('isolates wallets — clearForKey only wipes the matching key', async () => {
-    await upsertMany(KEY_A, [tx({ paymentHash: 'a1', createdAt: 1 })])
-    await upsertMany(KEY_B, [tx({ paymentHash: 'b1', createdAt: 1 })])
-    await clearForKey(KEY_A)
-    expect(await readRecent(KEY_A)).toEqual([])
-    const remaining = await readRecent(KEY_B)
-    expect(remaining.map(t => t.paymentHash)).toEqual(['b1'])
   })
 
   it('serialises concurrent upserts without throwing', async () => {

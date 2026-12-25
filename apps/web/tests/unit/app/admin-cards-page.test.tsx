@@ -284,14 +284,14 @@ describe('CardsPage', () => {
     expect(shown('card-a')).toBe(false)
     expect(next).toBeInTheDocument()
     expect(next).toHaveFocus()
-    expect(next).toBeDisabled()
+    expect(next).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('keeps Next off until the typed search is the one on screen', async () => {
     render(<CardsPage />)
     await showAllCards()
     const next = () => screen.getByRole('button', { name: /next/i })
-    expect(next()).toBeEnabled()
+    expect(next()).toHaveAttribute('aria-disabled', 'false')
 
     await userEvent.type(
       screen.getByPlaceholderText('Search cards by ID, pubkey or address...'),
@@ -300,8 +300,10 @@ describe('CardsPage', () => {
 
     // The list and its cursor still belong to the previous search.
     expect(lastCall().params.q).toBe('')
-    expect(next()).toBeDisabled()
-    await waitFor(() => expect(next()).toBeEnabled())
+    expect(next()).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() =>
+      expect(next()).toHaveAttribute('aria-disabled', 'false')
+    )
     expect(lastCall().params.q).toBe('ali')
   })
 })

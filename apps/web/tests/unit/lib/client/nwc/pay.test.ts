@@ -16,9 +16,8 @@ const { walletPay, getNwcClient } = vi.hoisted(() => ({
 vi.mock('@/lib/client/nwc/nwc-client', () => ({ getNwcClient }))
 
 import {
-  PaymentInputError,
-  pay,
   payInvoice,
+  payLnurl,
   payQuotedInvoice,
   quotePayment
 } from '@/lib/client/nwc/pay'
@@ -26,7 +25,7 @@ import {
   parseDestination,
   type ParsedDestination
 } from '@/lib/client/nwc/parse-destination'
-import { signedInvoice } from '@/tests/helpers/bolt11'
+import { signedInvoice as sign } from '@/tests/helpers/bolt11'
 import { stubFetch } from '@/tests/helpers/stub-fetch'
 
 const NWC = 'nostr+walletconnect://abc?relay=wss://r.example&secret=def'
@@ -45,6 +44,14 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' }
   })
+}
+
+const preimages = new Map<string, string>()
+/** An invoice that the wallet of these tests can pay. */
+function signedInvoice(options?: Parameters<typeof sign>[0]) {
+  const made = sign(options)
+  preimages.set(made.bolt11, made.preimage)
+  return made
 }
 
 /** LUD-06 recipient: metadata on the lnurlp URL, `callbackBody` on the callback. */
@@ -66,10 +73,14 @@ function stubRecipient(
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   walletPay.mockReset()
   getNwcClient.mockReset()
   getNwcClient.mockResolvedValue({ payInvoice: walletPay })
-  walletPay.mockResolvedValue({ preimage: 'aa'.repeat(32), fees_paid: 2999 })
+  walletPay.mockImplementation(async ({ invoice }: { invoice: string }) => ({
+    preimage: preimages.get(invoice) ?? 'aa'.repeat(32),
+    fees_paid: 2999
+  }))
 })
 
 afterEach(() => {
@@ -135,12 +146,11 @@ describe('payInvoice', () => {
   ])('rejects and asks only once when the wallet %s', async (_label, error) => {
     walletPay.mockRejectedValue(error)
 
-    await expect(payInvoice(NWC, 'lnbc1invoice')).rejects.toThrow()
+    await expect(payInvoice(NWC, signedInvoice().bolt11)).rejects.toThrow()
     expect(walletPay).toHaveBeenCalledOnce()
   })
 
-  // Wrong in the source: these reject like a payment the wallet refused.
-  it.fails.each([
+  it.each([
     [
       'a reply timeout',
       new Nip47ReplyTimeoutError('reply timeout: event 1234', 'INTERNAL')
@@ -162,67 +172,18 @@ describe('payInvoice', () => {
   ])('reports %s as an unknown outcome', async (_label, error) => {
     walletPay.mockRejectedValue(error)
 
-    const outcome = await payInvoice(NWC, 'lnbc1invoice').catch(e => e)
-
-    expect(`${outcome.name} ${outcome.code}`).toMatch(/unknown|pending/i)
+    await expect(payInvoice(NWC, signedInvoice().bolt11)).rejects.toMatchObject(
+      { name: 'PaymentUnconfirmedError' }
+    )
   })
 })
 
-describe('pay', () => {
-  it('pays an invoice for the amount it encodes and ignores a typed amount', async () => {
-    const { bolt11 } = signedInvoice({ sats: 1500 })
-
-    await pay(NWC, parseDestination(bolt11), 99)
-
-    expect(walletPay).toHaveBeenCalledExactlyOnceWith({
-      invoice: bolt11,
-      amount: undefined
-    })
-  })
-
-  it('pays a zero-amount invoice for the amount the user entered', async () => {
-    const { bolt11 } = signedInvoice({ sats: null })
-
-    await pay(NWC, parseDestination(bolt11), 250)
-
-    expect(walletPay).toHaveBeenCalledExactlyOnceWith({
-      invoice: bolt11,
-      amount: 250_000
-    })
-  })
-
-  it.each([null, 0, -5])(
-    'refuses a zero-amount invoice with amount %s before reaching the wallet',
-    async amount => {
-      const { bolt11 } = signedInvoice({ sats: null })
-
-      const err = await pay(NWC, parseDestination(bolt11), amount).catch(e => e)
-
-      expect(err).toBeInstanceOf(PaymentInputError)
-      expect(err.code).toBe('zeroAmountInvoice')
-      expect(getNwcClient).not.toHaveBeenCalled()
-    }
-  )
-
-  it.each([null, 0, -1])(
-    'refuses a Lightning address payment with amount %s before any request',
-    async amount => {
-      const fetchMock = stubRecipient({ pr: 'lnbc1never' })
-
-      const err = await pay(NWC, ADDRESS, amount).catch(e => e)
-
-      expect(err).toBeInstanceOf(PaymentInputError)
-      expect(err.code).toBe('amountRequired')
-      expect(fetchMock).not.toHaveBeenCalled()
-      expect(walletPay).not.toHaveBeenCalled()
-    }
-  )
-
+describe('payLnurl', () => {
   it('pays the invoice the Lightning address minted for the amount and comment', async () => {
-    const { bolt11 } = signedInvoice({ sats: 100 })
+    const { bolt11, preimage } = signedInvoice({ sats: 100 })
     const fetchMock = stubRecipient({ pr: bolt11 }, { commentAllowed: 50 })
 
-    const result = await pay(NWC, ADDRESS, 100, 'gracias')
+    const result = await payLnurl(NWC, ADDRESS, 100, 'gracias')
 
     const callback = new URL(String(fetchMock.mock.calls[1]?.[0]))
     expect(callback.searchParams.get('amount')).toBe('100000')
@@ -231,7 +192,7 @@ describe('pay', () => {
       invoice: bolt11,
       amount: undefined
     })
-    expect(result.preimage).toBe('aa'.repeat(32))
+    expect(result.preimage).toBe(preimage)
   })
 
   it('pays nothing when the recipient answers the invoice request with an error', async () => {
@@ -240,7 +201,7 @@ describe('pay', () => {
       reason: 'Recipient is not accepting sats'
     })
 
-    await expect(pay(NWC, ADDRESS, 100)).rejects.toThrow(
+    await expect(payLnurl(NWC, ADDRESS, 100)).rejects.toThrow(
       'Recipient is not accepting sats'
     )
     expect(walletPay).not.toHaveBeenCalled()
@@ -252,22 +213,10 @@ describe('pay', () => {
       { minSendable: 10_000, maxSendable: 50_000 }
     )
 
-    await expect(pay(NWC, ADDRESS, 100)).rejects.toThrow(
+    await expect(payLnurl(NWC, ADDRESS, 100)).rejects.toThrow(
       'Amount must be between 10 and 50 sats'
     )
     expect(fetchMock).toHaveBeenCalledOnce()
-    expect(walletPay).not.toHaveBeenCalled()
-  })
-
-  it('refuses to pay an npub', async () => {
-    const err = await pay(
-      NWC,
-      { kind: 'npub', npub: `npub1${'q'.repeat(58)}` },
-      100
-    ).catch(e => e)
-
-    expect(err).toBeInstanceOf(PaymentInputError)
-    expect(err.code).toBe('npubUnsupported')
     expect(walletPay).not.toHaveBeenCalled()
   })
 })

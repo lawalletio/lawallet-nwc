@@ -97,6 +97,17 @@ describe('remote wallet reads', () => {
     expect(seen).toEqual([])
   })
 
+  it('reports a wallet that did not answer as an error, never as empty', async () => {
+    respond('get', `${LIST}/w1/balance`, { balanceSats: 0, reachable: false })
+
+    const { result } = renderHook(() => useLiveRemoteWalletBalance('w1'))
+
+    await waitFor(() =>
+      expect(result.current.error?.message).toBe('The wallet did not answer')
+    )
+    expect(result.current.data).toBeNull()
+  })
+
   it('keeps the live balance current by polling at the given interval', async () => {
     const seen = respond('get', `${LIST}/w1/balance`, requests => ({
       balanceSats: requests.length * 100
