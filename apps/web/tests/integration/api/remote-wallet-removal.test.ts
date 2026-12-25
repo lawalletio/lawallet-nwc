@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteWalletStatus } from '@/lib/generated/prisma'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  noOpenPayments,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 import {
   createRemoteWalletFixture,
   createUserFixture
@@ -96,6 +100,7 @@ beforeEach(() => {
   } as never)
   vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
   getBalance.mockReset().mockResolvedValue({ balanceSats: 0 })
+  noOpenPayments()
 })
 
 describe('removing a wallet that may hold sats', () => {

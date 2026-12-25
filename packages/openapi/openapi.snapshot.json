@@ -21221,6 +21221,17 @@
             "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
             "name": "x-confirm-balance",
             "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards without a final result are over 30 days old. Repeat `details.unresolved` from the 409. They stay as they are: nothing is released, refunded or sent again.",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards without a final result are over 30 days old. Repeat `details.unresolved` from the 409. They stay as they are: nothing is released, refunded or sent again.",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -21440,6 +21451,17 @@
             "required": false,
             "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
             "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards without a final result are over 30 days old. Repeat `details.unresolved` from the 409. They stay as they are: nothing is released, refunded or sent again.",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards without a final result are over 30 days old. Repeat `details.unresolved` from the 409. They stay as they are: nothing is released, refunded or sent again.",
+            "name": "x-confirm-unresolved",
             "in": "header"
           }
         ],

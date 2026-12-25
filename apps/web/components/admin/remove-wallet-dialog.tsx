@@ -17,8 +17,9 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { useMyCards } from '@/lib/client/hooks/use-cards'
 import {
-  unconfirmedBalance,
+  confirmationNeeded,
   useRemoteWalletMutations,
+  type RemovalConfirmation,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import {
@@ -39,9 +40,10 @@ interface RemoveWalletDialogProps {
  * Confirms retiring a wallet, saying what becomes of the cards and addresses
  * on it before the click.
  *
- * The server refuses when the wallet holds sats or does not answer. The dialog
- * then says so and the next click confirms exactly that reading; if it changed
- * meanwhile the server refuses again with the new one.
+ * The server refuses when the wallet holds sats or does not answer, and when it
+ * left payments that never got a result. The dialog then says so and the next
+ * click confirms exactly that; the server asks for one at a time, and again if
+ * it changed meanwhile.
  */
 export function RemoveWalletDialog(props: RemoveWalletDialogProps) {
   return (
@@ -60,8 +62,8 @@ function RemoveWallet({
   onOpenChange,
   onRemoved
 }: RemoveWalletDialogProps) {
-  // undefined: nothing to confirm yet; null: the wallet did not answer.
-  const [balance, setBalance] = useState<number | null>()
+  const [confirmed, setConfirmed] = useState<RemovalConfirmation>({})
+  const { balance, unresolved } = confirmed
   const { deleteWallet, permanentlyDeleteWallet, loading } =
     useRemoteWalletMutations()
   const addresses = useMyAddresses()
@@ -72,14 +74,14 @@ function RemoveWallet({
   async function handleRemove() {
     const remove = permanent ? permanentlyDeleteWallet : deleteWallet
     try {
-      await remove(wallet.id, balance)
+      await remove(wallet.id, confirmed)
       toast.success(`“${wallet.name}” ${permanent ? 'removed' : 'deleted'}`)
       onOpenChange(false)
       onRemoved?.()
     } catch (err) {
-      const held = unconfirmedBalance(err)
-      if (held !== undefined) {
-        setBalance(held)
+      const needed = confirmationNeeded(err)
+      if (needed) {
+        setConfirmed({ ...confirmed, ...needed })
         return
       }
       toast.error(
@@ -121,6 +123,17 @@ function RemoveWallet({
           </p>
         )}
       </div>
+      {unresolved !== undefined && (
+        <Alert variant="warning">
+          <AlertDescription>
+            {unresolved === 1
+              ? '1 payment or automatic forward from this wallet had no final result in over 30 days. It stays that way: nothing is sent again or refunded, and'
+              : `${unresolved} payments or automatic forwards from this wallet had no final result in over 30 days. They stay that way: nothing is sent again or refunded, and`}{' '}
+            without this wallet you may never know how{' '}
+            {unresolved === 1 ? 'it' : 'they'} ended.
+          </AlertDescription>
+        </Alert>
+      )}
       {balance !== undefined && (
         <Alert variant="warning">
           <AlertDescription>
@@ -142,7 +155,7 @@ function RemoveWallet({
           className={buttonVariants({ variant: 'destructive' })}
         >
           {loading && <Spinner className="size-4" />}
-          {balance !== undefined
+          {balance !== undefined || unresolved !== undefined
             ? 'Remove anyway'
             : permanent
               ? 'Remove permanently'

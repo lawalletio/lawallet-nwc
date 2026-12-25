@@ -526,7 +526,7 @@ function logOutcome(payment: McpPayment, grant: SpendGrant): void {
  * Asks the wallet, read-only, what became of an unresolved payment and
  * records a definitive answer. Never dispatches anything.
  */
-async function reconcile(
+export async function reconcile(
   payment: McpPayment,
   grant: SpendGrant
 ): Promise<McpPayment> {

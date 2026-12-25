@@ -174,23 +174,42 @@ export interface UpdateRemoteWalletInput {
   status?: RemoteWalletData['status']
 }
 
-/**
- * The balance a refused removal asks the owner to confirm: sats, or null when
- * the wallet did not answer. Undefined for any other error.
- */
-export function unconfirmedBalance(err: unknown): number | null | undefined {
-  if (!(err instanceof ApiClientError)) return undefined
-  const details = err.details as
-    { reason?: string; balanceSats?: number | null } | undefined
-  return details?.reason === 'BALANCE_NOT_CONFIRMED'
-    ? details.balanceSats
-    : undefined
+/** What the owner accepted to leave behind when removing a wallet. */
+export interface RemovalConfirmation {
+  /** The sats it holds, or null when the wallet did not answer. */
+  balance?: number | null
+  /** Payments that never got a final result. */
+  unresolved?: number
 }
 
-function confirmBalance(balance: number | null | undefined) {
-  return balance === undefined
-    ? undefined
-    : { 'x-confirm-balance': String(balance ?? 'unknown') }
+/**
+ * What a refused removal asks the owner to confirm. Undefined for any other
+ * error.
+ */
+export function confirmationNeeded(
+  err: unknown
+): RemovalConfirmation | undefined {
+  if (!(err instanceof ApiClientError)) return undefined
+  const details = err.details as
+    | { reason?: string; balanceSats?: number | null; unresolved?: number }
+    | undefined
+  switch (details?.reason) {
+    case 'BALANCE_NOT_CONFIRMED':
+      return { balance: details.balanceSats }
+    case 'UNRESOLVED_PAYMENTS':
+      return { unresolved: details.unresolved }
+  }
+}
+
+function confirmationHeaders({ balance, unresolved }: RemovalConfirmation) {
+  return {
+    ...(balance !== undefined && {
+      'x-confirm-balance': String(balance ?? 'unknown')
+    }),
+    ...(unresolved !== undefined && {
+      'x-confirm-unresolved': String(unresolved)
+    })
+  }
 }
 
 /**
@@ -301,15 +320,16 @@ export function useRemoteWalletMutations() {
     /**
      * Soft-delete. Server flips `status → REVOKED` and moves the cards and
      * addresses on it to the primary wallet; if this wallet backs the primary
-     * address, that address becomes unconfigured. The wallet vanishes from the default list (which excludes REVOKED) but the row stays for audit.
-     * `confirmed` repeats what {@link unconfirmedBalance} found in a refusal.
+     * address, that address becomes unconfigured. The wallet vanishes from the
+     * default list (which excludes REVOKED) but the row stays for audit.
+     * `confirmed` repeats what {@link confirmationNeeded} found in a refusal.
      */
-    deleteWallet: async (id: string, confirmed?: number | null) => {
+    deleteWallet: async (id: string, confirmed: RemovalConfirmation = {}) => {
       await remove.mutate(
         'del',
         `/api/remote-wallets/${id}`,
         undefined,
-        confirmBalance(confirmed)
+        confirmationHeaders(confirmed)
       )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
@@ -324,12 +344,15 @@ export function useRemoteWalletMutations() {
      * dead disposable wallet for good. The server refuses this for ACTIVE
      * wallets.
      */
-    permanentlyDeleteWallet: async (id: string, confirmed?: number | null) => {
+    permanentlyDeleteWallet: async (
+      id: string,
+      confirmed: RemovalConfirmation = {}
+    ) => {
       await removePermanent.mutate(
         'del',
         `/api/remote-wallets/${id}?permanent=true`,
         undefined,
-        confirmBalance(confirmed)
+        confirmationHeaders(confirmed)
       )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
