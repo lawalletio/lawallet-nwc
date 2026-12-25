@@ -21,10 +21,7 @@ import { payInvoice } from '@/lib/client/nwc'
 import { lookupPayment } from '@/lib/client/nwc/pay'
 import { resolvePayingWallet } from '@/lib/client/wallet-nwc'
 import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
-import {
-  wasInvoicePaid,
-  type UnresolvedPayment
-} from '@/lib/client/nwc/unresolved-payments'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { useT } from '@/lib/client/i18n'
 import {
   isClosedUnchecked,
@@ -404,14 +401,10 @@ export function CashOutScreen() {
   }
 
   if (step === 'status' && swap) {
-    // This browser paid the invoice, and the order does not know it.
+    // Only a paid invoice leads here, but the order may not know it yet. An
+    // on-chain order has no payment hash.
     const paidHash =
-      !swap.paidAt &&
-      swap.status !== 'COMPLETED' &&
-      swap.paymentHash &&
-      wasInvoicePaid(swap.paymentHash)
-        ? swap.paymentHash
-        : null
+      swap.paidAt || swap.status === 'COMPLETED' ? null : swap.paymentHash
     const failed =
       swap.status === 'FAILED' ||
       swap.status === 'EXPIRED' ||
