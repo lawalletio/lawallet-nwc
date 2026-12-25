@@ -259,9 +259,10 @@ describe('SettingTextInput', () => {
     edit('La Crypta')
 
     unmount()
-    await elapse(SETTING_DEBOUNCE_MS)
-
     expect(save).toHaveBeenCalledExactlyOnceWith('La Crypta')
+
+    await elapse(SETTING_DEBOUNCE_MS)
+    expect(save).toHaveBeenCalledTimes(1)
   })
 
   it('keeps an invalid value local and flags the field instead of saving it', async () => {
@@ -609,8 +610,9 @@ describe('useDebouncedCallback', () => {
     act(() => result.current('a'))
 
     unmount()
-    await elapse(400)
-
     expect(fn).toHaveBeenCalledExactlyOnceWith('a')
+
+    await elapse(400)
+    expect(fn).toHaveBeenCalledTimes(1)
   })
 })
