@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react'
 import { ArchiveRestore, ChevronDown, Skull, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import {
   Table,
   TableBody,
@@ -23,6 +23,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
+import { RemoveWalletDialog } from '@/components/admin/remove-wallet-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -305,25 +306,6 @@ function RemovePermanently({
   onChanged: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const { permanentlyDeleteWallet, loading } = useRemoteWalletMutations()
-
-  async function handleRemove() {
-    try {
-      await permanentlyDeleteWallet(wallet.id)
-      toast.success(`“${wallet.name}” removed`)
-      setOpen(false)
-      onChanged()
-    } catch (err) {
-      const msg =
-        err instanceof ApiClientError && err.message
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : 'Couldn’t remove wallet'
-      toast.error(msg)
-    }
-  }
-
   return (
     <>
       <Button
@@ -331,38 +313,17 @@ function RemovePermanently({
         size="icon-sm"
         className="relative text-danger before:absolute before:-inset-[5px] hover:bg-danger/12 hover:text-danger"
         aria-label={`Remove ${wallet.name} permanently`}
-        disabled={loading}
         onClick={() => setOpen(true)}
       >
-        {loading ? <Spinner className="size-4" /> : <Trash2 />}
+        <Trash2 />
       </Button>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Remove “{wallet.name}” permanently?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This deletes the archived wallet and its history for good. This
-              can’t be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={loading}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={e => {
-                e.preventDefault()
-                handleRemove()
-              }}
-              disabled={loading}
-              className={buttonVariants({ variant: 'destructive' })}
-            >
-              {loading && <Spinner className="size-4" />}
-              Remove permanently
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RemoveWalletDialog
+        wallet={wallet}
+        permanent
+        open={open}
+        onOpenChange={setOpen}
+        onRemoved={onChanged}
+      />
     </>
   )
 }

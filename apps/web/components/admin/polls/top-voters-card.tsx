@@ -4,6 +4,7 @@ import React, { useState } from 'react'
 import Link from 'next/link'
 import { Undo2, UserX, Users } from 'lucide-react'
 import { toast } from 'sonner'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { DataTablePagination } from '@/components/admin/data-table-pagination'
 import { Button } from '@/components/ui/button'
 import {
@@ -58,7 +59,7 @@ export function TopVotersCard({
   onChange: () => void
 }) {
   const [page, setPage] = useState(1)
-  const { data, loading, refetch } = useApi<VotersPage>(
+  const { data, loading, error, refetch } = useApi<VotersPage>(
     `/api/admin/polls/voters?page=${page}&pageSize=${PAGE_SIZE}`
   )
   const { mutate } = useMutation<unknown, unknown>(['/api/admin/polls'])
@@ -100,6 +101,13 @@ export function TopVotersCard({
       <CardContent className="flex flex-col gap-4 px-0 pb-6 sm:px-7 sm:pb-7">
         {loading && !data ? (
           <Skeleton className="mx-6 h-40 sm:mx-0" />
+        ) : error && !data ? (
+          <EndpointError
+            error={error}
+            label="Could not read the voters"
+            onRetry={() => void refetch()}
+            className="mx-6 sm:mx-0"
+          />
         ) : !data?.items.length ? (
           <p className="px-6 text-sm text-muted-foreground sm:px-0">
             No votes yet.

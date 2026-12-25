@@ -104,6 +104,7 @@ export default function VouchersPage() {
   async function handleRefreshAll() {
     setRefreshingAll(true)
     let beingSent = 0
+    let failed = 0
     try {
       // Sequential on purpose: each one is an outbound request to somebody
       // else's service, and the server-side rate limiter would reject a burst.
@@ -114,15 +115,21 @@ export default function VouchersPage() {
           if (!checked && updated.status === 'TRANSFER_PENDING') beingSent++
         } catch {
           // One unreachable service shouldn't abort the rest.
+          failed++
         } finally {
           setRefreshing(voucher.id, false)
         }
+      }
+      if (failed > 0) {
+        toast.error(
+          `${failed} of ${refreshable.length} could not be checked. Try again later.`
+        )
       }
       if (beingSent > 0) {
         toast.info(
           `${beingSent} still being sent and not checked. Try again in a minute.`
         )
-      } else {
+      } else if (failed === 0) {
         toast.success('Statuses refreshed')
       }
     } finally {

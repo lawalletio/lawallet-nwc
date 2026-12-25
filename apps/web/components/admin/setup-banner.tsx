@@ -10,16 +10,13 @@ import { useAuth } from '@/components/admin/auth-context'
 export function SetupBanner() {
   const router = useRouter()
   const { role } = useAuth()
-  const { data: settings, loading } = useSettings()
+  const { data: settings } = useSettings()
 
   const hasDomain = !!settings?.domain?.trim()
   const domainVerified = settings?.domain_verified === 'true'
 
-  if (
-    role !== 'ADMIN' ||
-    (!settings && loading) ||
-    (hasDomain && domainVerified)
-  )
+  // Without the settings (loading, or a failed read) there is nothing to warn of.
+  if (role !== 'ADMIN' || !settings || (hasDomain && domainVerified))
     return null
 
   return (
