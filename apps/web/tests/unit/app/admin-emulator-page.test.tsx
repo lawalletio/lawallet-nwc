@@ -6,7 +6,7 @@ vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/admin-page')).authContextMock()
 )
 
-// The emulator fetches raw NTAG424 keys as soon as it mounts.
+// The emulator loads the cards as soon as it mounts, and their keys on use.
 const mounted = vi.hoisted(() => ({ emulator: 0 }))
 vi.mock('@/components/admin/emulator/card-emulator', () => ({
   CardEmulator: () => {

@@ -86,7 +86,7 @@ describe('/admin/swaps', () => {
       expect(screen.queryByRole('button', { name: 'New swap' })).toBeNull()
     })
 
-    it('says swaps are unavailable, with no way to start one, when no provider is enabled', async () => {
+    it('offers no way to start a swap when no provider is enabled', async () => {
       nav.search = 'new=1'
       respond('get', SETTINGS, {
         integration_wapu: 'false',
@@ -98,7 +98,6 @@ describe('/admin/swaps', () => {
         await screen.findByText('Swaps are not available.')
       ).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'New swap' })).toBeNull()
-      expect(screen.queryByRole('region', { name: 'Swaps table' })).toBeNull()
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 

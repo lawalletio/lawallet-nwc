@@ -6,9 +6,15 @@ vi.mock('@/components/ui/sidebar', async () =>
   (await import('@/tests/helpers/admin-page')).sidebarMock()
 )
 
-const viewport = vi.hoisted(() => ({ below: undefined as boolean | undefined }))
+const viewport = vi.hoisted(() => ({
+  below: undefined as boolean | undefined,
+  width: 0
+}))
 vi.mock('@/components/ui/use-mobile', () => ({
-  useIsBelowWidth: () => viewport.below
+  useIsBelowWidth: (width: number) => {
+    viewport.width = width
+    return viewport.below
+  }
 }))
 
 // Each layout fetches the whole map when it mounts: mounting the wrong one
@@ -53,6 +59,7 @@ describe('/admin/connections', () => {
     render(<ConnectionsPage />)
 
     expect(await screen.findByText('Mobile tabs')).toBeInTheDocument()
+    expect(viewport.width).toBe(1024)
     expect(mounted.desktop).toBe(0)
   })
 
