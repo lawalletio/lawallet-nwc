@@ -314,6 +314,7 @@ it('a card opened while signed in is still there after switching account', async
 })
 
 it('impersonating and going back starts each session without the other’s data', async () => {
+  vi.stubEnv('NODE_ENV', 'development')
   const admin = await mount()
   await signIn('admin', 'a')
   useWallet()
@@ -336,4 +337,5 @@ it('impersonating and going back starts each session without the other’s data'
   expect(seen('who')).toHaveTextContent(key('a'))
   hasNothing()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
