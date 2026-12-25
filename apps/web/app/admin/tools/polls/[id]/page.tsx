@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { useAuth } from '@/components/admin/auth-context'
 import { StatCard } from '@/components/admin/stat-card'
 import {
@@ -145,6 +146,8 @@ export default function PollDashboardPage({
   }
 
   const firstLoad = !p || !r
+  // A failed refresh keeps what is on screen; only a first load has nothing.
+  const loadError = (!p && poll.error) || (!r && results.error) || null
   const isText = p?.type === 'TEXT'
   const topPick =
     r && r.total > 0
@@ -224,77 +227,94 @@ export default function PollDashboardPage({
               </span>
             </>
           ) : (
-            <Skeleton className="h-5 w-64" />
+            !loadError && <Skeleton className="h-5 w-64" />
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          <StatCard
-            title="Responses"
-            value={r?.total}
-            description="One per user"
-            loading={firstLoad}
+        {loadError ? (
+          <EndpointError
+            error={loadError}
+            label="Could not load the results"
+            onRetry={() => {
+              void refetchPoll()
+              void refetchResults()
+            }}
           />
-          <StatCard
-            title="Last vote"
-            value={r?.updatedAt ? formatRelativeTime(r.updatedAt) : '—'}
-            description={
-              r?.updatedAt ? formatDateTime(r.updatedAt) : 'No votes yet'
-            }
-            loading={firstLoad}
-          />
-          <StatCard
-            title={isText ? 'Top answer' : 'Top pick'}
-            value={topPick ?? '—'}
-            description={
-              p?.type === 'RANKING'
-                ? 'Highest Borda score'
-                : isText
-                  ? 'Most common answer'
-                  : 'Most first choices'
-            }
-            loading={firstLoad}
-          />
-          <StatCard
-            title={isText ? 'Distinct answers' : 'Custom answers'}
-            titleMobile={isText ? 'Distinct' : 'Custom'}
-            value={
-              isText
-                ? r?.custom.length
-                : r?.custom.reduce((sum, c) => sum + c.count, 0)
-            }
-            description={
-              r
-                ? isText
-                  ? 'After grouping and merges'
-                  : `${r.custom.length} distinct`
-                : undefined
-            }
-            loading={firstLoad}
-          />
-        </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+              <StatCard
+                title="Responses"
+                value={r?.total}
+                description="One per user"
+                loading={firstLoad}
+              />
+              <StatCard
+                title="Last vote"
+                value={r?.updatedAt ? formatRelativeTime(r.updatedAt) : '—'}
+                description={
+                  r?.updatedAt ? formatDateTime(r.updatedAt) : 'No votes yet'
+                }
+                loading={firstLoad}
+              />
+              <StatCard
+                title={isText ? 'Top answer' : 'Top pick'}
+                value={topPick ?? '—'}
+                description={
+                  p?.type === 'RANKING'
+                    ? 'Highest Borda score'
+                    : isText
+                      ? 'Most common answer'
+                      : 'Most first choices'
+                }
+                loading={firstLoad}
+              />
+              <StatCard
+                title={isText ? 'Distinct answers' : 'Custom answers'}
+                titleMobile={isText ? 'Distinct' : 'Custom'}
+                value={
+                  isText
+                    ? r?.custom.length
+                    : r?.custom.reduce((sum, c) => sum + c.count, 0)
+                }
+                description={
+                  r
+                    ? isText
+                      ? 'After grouping and merges'
+                      : `${r.custom.length} distinct`
+                    : undefined
+                }
+                loading={firstLoad}
+              />
+            </div>
 
-        <div
-          className={cn(
-            'grid gap-4',
-            p?.type === 'RANKING' &&
-              'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
-          )}
-        >
-          {!isText && <FirstChoiceCard results={r} />}
-          {p?.type === 'RANKING' && <ScoresCard results={r} />}
-        </div>
+            <div
+              className={cn(
+                'grid gap-4',
+                p?.type === 'RANKING' &&
+                  'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'
+              )}
+            >
+              {!isText && <FirstChoiceCard results={r} />}
+              {p?.type === 'RANKING' && <ScoresCard results={r} />}
+            </div>
 
-        {(p?.allowCustom || isText) && (
-          <CustomCard results={r} onRename={renameCustom} freeText={isText} />
+            {(p?.allowCustom || isText) && (
+              <CustomCard
+                results={r}
+                onRename={renameCustom}
+                freeText={isText}
+              />
+            )}
+
+            <VotersCard
+              results={r}
+              labelOf={labelOf}
+              onToggleDismiss={toggleDismiss}
+              freeText={isText}
+            />
+          </>
         )}
-
-        <VotersCard
-          results={r}
-          labelOf={labelOf}
-          onToggleDismiss={toggleDismiss}
-          freeText={isText}
-        />
       </div>
 
       <PollFormDialog

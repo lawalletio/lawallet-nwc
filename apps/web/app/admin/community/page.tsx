@@ -70,6 +70,7 @@ function WhatsAppIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
@@ -175,7 +176,7 @@ const SOCIAL_LINKS: SocialLink[] = [
  * (the public GET exposes logos/community_name/socials alongside domain).
  */
 export default function CommunityAboutPage() {
-  const { data: settings, loading } = useSettings()
+  const { data: settings, loading, error, refetch } = useSettings()
   const { updateSettings } = useUpdateSettings()
   const { isAuthorized } = useAuth()
   const { logotype, isotypo } = useBrandLogotypes()
@@ -243,15 +244,34 @@ export default function CommunityAboutPage() {
     }
   }
 
+  const topbar = (
+    <AdminTopbar
+      actions={
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/admin">Back to home</Link>
+        </Button>
+      }
+    />
+  )
+
+  if (error && !settings) {
+    return (
+      <div className="flex flex-col">
+        {topbar}
+        <div className="px-4 pt-4 sm:px-6 sm:pt-6">
+          <EndpointError
+            error={error}
+            label="Could not load the community"
+            onRetry={() => void refetch()}
+          />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col">
-      <AdminTopbar
-        actions={
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/admin">Back to home</Link>
-          </Button>
-        }
-      />
+      {topbar}
 
       <div className="flex flex-col gap-6 px-4 pb-8 pt-4 sm:px-6 sm:pt-6">
         <div className="lw-card animate-fade overflow-hidden rounded-3xl">
