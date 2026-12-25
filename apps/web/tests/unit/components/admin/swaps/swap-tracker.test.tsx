@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
+import { Nip47ReplyTimeoutError } from '@getalby/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '@/tests/mocks/server'
 import {
@@ -48,6 +49,7 @@ const SWAP_PATH = '/api/wallet/swaps/swap-1'
 const CANCEL_PATH = `${SWAP_PATH}/cancel`
 const PAID_PATH = `${SWAP_PATH}/paid`
 const NWC = 'nostr+walletconnect://wallet-of-the-user'
+const SPARE_NWC = 'nostr+walletconnect://spare-wallet'
 const PAID_AT = '2026-08-10T11:02:00.000Z'
 const USDT_ADDRESS = '0x' + 'a1b2c3d4e5'.repeat(4)
 
@@ -73,13 +75,22 @@ beforeEach(() => {
   current = swapDto()
   swapRequests = respond('get', SWAP_PATH, () => current)
   respondError('get', `/api/wallet/alias/${ALIAS}`, 404, 'Account not found')
+  // The wallet that pays is the last one: neither the first nor the only one.
   respond('get', '/api/remote-wallets', [
+    { id: 'w-node', name: 'Node', type: 'LND', isDefault: false },
+    { id: 'w-spare', name: 'Spare wallet', type: 'NWC', isDefault: false },
     { id: 'w-main', name: 'Main wallet', type: 'NWC', isDefault: true }
   ])
-  respond('get', '/api/remote-wallets/w-main/balance', { balanceSats: 50_000 })
-  respond('get', '/api/remote-wallets/w-main/connection-string', {
-    connectionString: NWC
-  })
+  for (const [id, connectionString] of [
+    ['w-node', 'lnd://node'],
+    ['w-spare', SPARE_NWC],
+    ['w-main', NWC]
+  ]) {
+    respond('get', `/api/remote-wallets/${id}/balance`, { balanceSats: 50_000 })
+    respond('get', `/api/remote-wallets/${id}/connection-string`, {
+      connectionString
+    })
+  }
 })
 
 afterEach(() => {
@@ -507,17 +518,37 @@ describe('SwapTracker pay', () => {
     'does not offer to pay again when the wallet never answered',
     async () => {
       mocks.payInvoice.mockRejectedValue(
-        new Error('Failed to request pay_invoice: reply timeout')
+        new Nip47ReplyTimeoutError('reply timeout: event 1234', 'INTERNAL')
       )
       setup()
 
       await userEvent.click(await payButton())
-      await screen.findByText('Failed to request pay_invoice: reply timeout')
+      await waitFor(() => expect(mocks.payInvoice).toHaveBeenCalledOnce())
+      await settle(100)
 
       const again = screen.queryByRole('button', { name: 'Pay 12,500 sats' })
       expect(again === null || again.hasAttribute('disabled')).toBe(true)
     }
   )
+
+  it('pays from an NWC wallet when the primary one is of another kind', async () => {
+    mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
+    respond('get', '/api/remote-wallets', [
+      { id: 'w-node', name: 'Node', type: 'LND', isDefault: true },
+      { id: 'w-spare', name: 'Spare wallet', type: 'NWC', isDefault: false }
+    ])
+    respond('post', PAID_PATH, swapDto({ paidAt: PAID_AT }))
+    setup()
+
+    await userEvent.click(await payButton())
+
+    await waitFor(() =>
+      expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(
+        SPARE_NWC,
+        BOLT11
+      )
+    )
+  })
 
   it('refuses to pay from a wallet that holds less than the order', async () => {
     respond('get', '/api/remote-wallets/w-main/balance', { balanceSats: 100 })
