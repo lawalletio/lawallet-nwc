@@ -104,6 +104,9 @@ beforeEach(() => {
   )
   vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([])
   vi.mocked(prismaMock.remoteWalletForwardAttempt.count).mockResolvedValue(0)
+  vi.mocked(prismaMock.remoteWalletForwardAttempt.findMany).mockResolvedValue(
+    []
+  )
   vi.mocked(
     prismaMock.remoteWalletReceiveActionRevision.aggregate
   ).mockResolvedValue({ _max: { revision: 1 } } as never)
@@ -199,6 +202,34 @@ describe('getReceiveActionDto', () => {
         feeBps: 50,
         baseFeeSats: 1,
         destinations: [{ address: 'alice@example.com', allocationBps: 10_000 }]
+      }
+    })
+
+    // The two queries split the receipts: open ones, and the rest.
+    const open = {
+      in: ['RECEIVED', 'FORWARDING', 'PARTIAL', 'BLOCKED']
+    }
+    const unpaid = { notIn: ['SUCCEEDED', 'SUPERSEDED'] }
+    expect(prismaMock.remoteWalletForwardReceipt.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { actionId: 'action-1', status: open },
+        select: expect.objectContaining({
+          legs: expect.objectContaining({ where: { status: unpaid } })
+        })
+      })
+    )
+    expect(prismaMock.remoteWalletForwardLeg.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          receipt: { actionId: 'action-1', status: { notIn: open.in } },
+          status: unpaid
+        }
+      })
+    )
+    expect(prismaMock.remoteWalletForwardAttempt.count).toHaveBeenCalledWith({
+      where: {
+        leg: { receipt: { actionId: 'action-1' } },
+        status: { in: ['PENDING', 'UNKNOWN'] }
       }
     })
   })

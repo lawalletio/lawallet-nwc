@@ -125,7 +125,7 @@ describe('sweepMissedPayments', () => {
       expect(captureForwardingReceipt).not.toHaveBeenCalled()
     })
 
-    // The source reads a missing list as "no payments" and moves the cursor on.
+    // Expected: the same as for an error answer, tested below.
     it.fails('keeps its cursor, so the window is swept again', async () => {
       await sweepMissedPayments()
 
