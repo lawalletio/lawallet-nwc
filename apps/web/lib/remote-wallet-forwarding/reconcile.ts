@@ -1247,6 +1247,7 @@ async function resolveUnknownAttempt(
     prisma.remoteWalletForwardAttempt,
     bridge,
     walletConfig(receipt).connectionString,
+    { legId: { in: [attempt.legId] } },
     attempt,
     payable
   )
@@ -1356,6 +1357,7 @@ async function completeBatch(
   anchorId: string,
   attempt: Pick<
     RemoteWalletForwardAttempt,
+    | 'legId'
     | 'amountMsats'
     | 'preimage'
     | 'paymentHash'
@@ -1472,12 +1474,11 @@ async function completeBatch(
       })
     })
   )
-  // The batch is paid, so none of its attempts, nor any other on this invoice,
-  // is waited for. One left as unknown would keep the owner from ever changing
-  // the configuration.
+  // The batch is paid, so none of its attempts is waited for. One left as
+  // unknown would keep the owner from ever changing the configuration.
   await prisma.remoteWalletForwardAttempt.updateMany({
     where: {
-      OR: [{ paymentHash: attempt.paymentHash }, { legId: anchorId }],
+      legId: { in: [anchorId, attempt.legId] },
       status: { in: ['PENDING', 'UNKNOWN'] }
     },
     data: { status: 'REJECTED', resolvedAt: completedAt }
