@@ -5,6 +5,7 @@ import {
   useNostrProfile,
   useNostrProfiles
 } from '@/lib/client/nostr-profile'
+import { clearNostrProfileCache } from '@/lib/client/cache/nostr-profile-cache'
 import { normalizeNostrPubkey } from '@/lib/nostr/profile'
 
 const { apiPostMock } = vi.hoisted(() => ({ apiPostMock: vi.fn() }))
@@ -293,6 +294,23 @@ describe('useNostrProfiles', () => {
       expect(screen.getByTestId('form')).toHaveTextContent('unread:false')
     )
     expect(screen.getByTestId('form')).toHaveTextContent('none')
+  })
+
+  it('forgets what it looked up when the session ends', async () => {
+    apiPostMock.mockResolvedValue({ profiles: [] })
+    const view = renderForm()
+    await waitFor(() =>
+      expect(screen.getByTestId('form')).toHaveTextContent('unread:false')
+    )
+
+    clearNostrProfileCache()
+    view.rerender(
+      <NostrProfileProvider>
+        <FormProbe />
+      </NostrProfileProvider>
+    )
+
+    expect(screen.getByTestId('form')).toHaveTextContent('unread:true')
   })
 
   it('keeps the profile published here when the server still has the older one', async () => {
