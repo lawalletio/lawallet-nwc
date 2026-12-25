@@ -186,6 +186,9 @@ beforeEach(() => {
   vi.mocked(attempt.create).mockImplementation((async (args: {
     data: Pick<Attempt, 'deliveryId' | 'attemptNo' | 'requestId'>
   }) => {
+    if (attempts.some(item => item.requestId === args.data.requestId)) {
+      throw new Error('Unique constraint failed on requestId')
+    }
     const created = {
       id: `attempt-${attempts.length + 1}`,
       status: 'PENDING',
@@ -681,22 +684,27 @@ describe('manual retry', () => {
     await reconcile()
 
     expect(postNotificationWebhook).toHaveBeenCalledTimes(2)
-    expect(row).toMatchObject({ status: 'SUCCEEDED', attemptCount: 2 })
+    expect(row).toMatchObject({ status: 'SUCCEEDED', attemptCount: 1 })
+    expect(attempts.at(-1)).toMatchObject({ attemptNo: 2 })
   })
 
-  // Correct behaviour: the wallet page offers Retry on an EXPIRED delivery and
-  // the API accepts it (202), so the notification must be sent once more.
-  // Today the worker sees attemptCount >= 8 and expires it again unsent.
-  it.fails(
-    'sends an EXPIRED delivery again after its owner retries it by hand',
-    async () => {
-      const row = seed('d1', 'WEBHOOK', { status: 'EXPIRED', attemptCount: 8 })
-      postNotificationWebhook.mockResolvedValue({ status: 200, body: 'ok' })
-
-      await retryByHand(row)
+  it('sends an EXPIRED delivery again after its owner retries it by hand', async () => {
+    const row = seed('d1')
+    postNotificationWebhook.mockResolvedValue({ status: 500, body: '' })
+    for (let pass = 0; pass <= 8; pass++) {
       await reconcile()
-
-      expect(postNotificationWebhook).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(Date.now() + TEN_MINUTES)
     }
-  )
+    expect(row).toMatchObject({ status: 'EXPIRED', attemptCount: 8 })
+    postNotificationWebhook.mockClear()
+    postNotificationWebhook.mockResolvedValue({ status: 200, body: 'ok' })
+
+    await retryByHand(row)
+    await reconcile()
+
+    expect(postNotificationWebhook).toHaveBeenCalledTimes(1)
+    expect(row).toMatchObject({ status: 'SUCCEEDED', attemptCount: 1 })
+    // Numbered on from the ones before it, so its request id is new too.
+    expect(attempts.at(-1)).toMatchObject({ attemptNo: 9 })
+  })
 })
