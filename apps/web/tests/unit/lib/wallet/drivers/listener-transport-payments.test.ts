@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
+import { createServer, type AddressInfo, type Socket } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http, HttpResponse, passthrough } from 'msw'
 import { server } from '@/tests/mocks/server'
@@ -248,6 +248,43 @@ describe('listenerNwcPayment: outcome unknown (the POST may have been dispatched
       ListenerPaymentAmbiguousError
     )
   })
+
+  it.each([
+    [
+      'resets the connection',
+      'ECONNRESET',
+      (socket: Socket) => socket.resetAndDestroy()
+    ],
+    [
+      'closes the connection without answering',
+      'UND_ERR_SOCKET',
+      (socket: Socket) => socket.destroy()
+    ]
+  ])(
+    'raises an ambiguous error when a listener that has the POST %s (%s)',
+    async (_label, code, drop) => {
+      // A real socket, so the error shape is the runtime's own.
+      let received = ''
+      const tcp = createServer(socket => {
+        socket.on('error', () => undefined)
+        socket.on('data', chunk => {
+          received += chunk
+          if (received.includes(REQUEST_ID)) drop(socket)
+        })
+      }).listen(0, '127.0.0.1')
+      await once(tcp, 'listening')
+      const url = `http://127.0.0.1:${(tcp.address() as AddressInfo).port}`
+      server.use(http.all(`${url}/*`, () => passthrough()))
+
+      const error = await listenerNwcPayment({ ...BRIDGE, url }, PAYMENT)
+        .catch((e: unknown) => e)
+        .finally(() => tcp.close())
+
+      expect(received).toContain('POST /v1/nwc/payments')
+      expect(error).toBeInstanceOf(ListenerPaymentAmbiguousError)
+      expect(error).toMatchObject({ cause: { cause: { code } } })
+    }
+  )
 
   it.each([
     [
@@ -580,11 +617,9 @@ describe('listenerNwcRequest: timeouts on the generic proxy', () => {
     expect(routesHit()).toEqual(['POST /nwc/request'])
   })
 
-  // Correct behaviour: a pay_invoice whose POST was sent and then timed out is
-  // an unknown outcome, not ListenerUnavailableError ("callers may fall back
-  // to the direct NWC path"), which invites a second payment.
+  // Expected: what `listenerNwcPayment` already reports for a timeout.
   it.fails(
-    'does not report a pay_invoice that timed out after it was sent as safe to retry over direct NWC',
+    'tells a pay_invoice without an answer apart from a listener that is unavailable',
     async () => {
       listener['POST /nwc/request'] = hang
 
