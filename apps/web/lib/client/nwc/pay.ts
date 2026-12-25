@@ -60,7 +60,7 @@ const unconfirmed = new Map<
  * - `no-evidence`: the wallet answered, but not about this payment.
  * - `unknown`: in flight, or the wallet could not be asked.
  *
- * The same rules as the server's `lookupOutgoingPayment`.
+ * `expired` is about the invoice: a payment of it can still be in flight.
  */
 async function lookupPayment(
   nwcString: string,
@@ -77,7 +77,7 @@ async function lookupPayment(
     )
     if (tx === TIMED_OUT) return 'unknown'
     const state: string | undefined = tx.state
-    if (state === 'failed' || state === 'expired') return 'not-paid'
+    if (state === 'failed') return 'not-paid'
     // The invoice itself, when this wallet also issued it.
     if (tx.type === 'incoming' && state !== 'settled') {
       return state === 'accepted' ? 'unknown' : 'no-evidence'

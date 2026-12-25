@@ -73,6 +73,7 @@ describe('payInvoice', () => {
 
   it.each([
     ['is in flight', { type: 'outgoing', state: 'pending' }],
+    ['outlived its invoice', { type: 'outgoing', state: 'expired' }],
     ['comes without a preimage', { type: 'outgoing', state: 'settled' }],
     [
       'comes with a preimage of something else',
