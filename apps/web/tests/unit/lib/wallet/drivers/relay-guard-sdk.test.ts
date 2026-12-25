@@ -55,7 +55,11 @@ import {
   closeAllServerNwcClients,
   getServerNwcClient
 } from '@/lib/wallet/drivers/nwc-client-cache'
-import { resetRelayGuardForTests } from '@/lib/wallet/relay-guard'
+import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
+import {
+  publishToPublicRelays,
+  resetRelayGuardForTests
+} from '@/lib/wallet/relay-guard'
 
 const SECRET = '1'.repeat(64)
 const PUBKEY = 'a'.repeat(64)
@@ -156,6 +160,50 @@ describe('relay sockets of the real SDK client', () => {
 
     expect(dns.asked).toBe(2) // the socket asked again
     expect(upgrades).toBe(0)
+  })
+
+  it('go to the last public address, however old, when DNS does not answer', async () => {
+    classifier.loopbackIsPublic = true
+    dns.answers = [['127.0.0.1'], []]
+    const client = await getServerNwcClient(connection('relay.example'))
+    const later = Date.now() + 24 * 60 * 60_000
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+
+    await dial(client, 'relay.example')
+    expect(dns.asked).toBe(2)
+    expect(upgrades).toBe(1)
+    // The check before a wallet is used does not go by an answer that old.
+    await expect(
+      getServerNwcClient(connection('relay.example'))
+    ).rejects.toMatchObject({ reason: 'unresolved' })
+  })
+
+  it('refuse the private relay of a wallet that has a public one too', async () => {
+    dns.answers = [['93.184.216.34']]
+    const url = `${connection('relay.example')}&relay=${encodeURIComponent(`ws://127.0.0.1:${port}`)}`
+    await dial(await getServerNwcClient(url), '127.0.0.1')
+    expect(upgrades).toBe(0)
+  })
+
+  it('never carry an event to a private relay somebody named', async () => {
+    dns.answers = [['127.0.0.1']]
+    const event = finalizeEvent(
+      { kind: 1, created_at: 1_700_000_000, content: '', tags: [] },
+      generateSecretKey()
+    )
+    const publish = () =>
+      publishToPublicRelays(
+        [`ws://127.0.0.1:${port}`, `ws://relay.example:${port}`],
+        event,
+        5000,
+        'timed out'
+      )
+    await expect(publish()).rejects.toThrow('All promises were rejected')
+    expect(upgrades).toBe(0)
+
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'true')
+    await expect(publish()).rejects.toThrow()
+    expect(upgrades).toBe(2) // it is live
   })
 
   it('refuse a name whose first lookup fails and whose second is private', async () => {

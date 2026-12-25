@@ -130,13 +130,18 @@ const MAX_CHECKED_HOSTS = 1000
 const MAX_RELAY_HOSTS = 5
 // Slow names from one owner hold up only that owner's other wallets.
 const MAX_PENDING_PER_OWNER = 5
+// Further lookups of that owner wait for one of those, this many at most.
+const MAX_WAITING_PER_OWNER = 32
 const MAX_PENDING_LOOKUPS = 64
-// A socket that redials serves the wallets of several owners, so all redials
+// A socket that dials serves the wallets of several owners, so all of them
 // share one allowance, half of the total: the rest stays free to check wallets.
-// ponytail: one allowance for every redial. Past it a redial uses the relay's
+// ponytail: one allowance for every socket. Past it a socket uses the relay's
 // last addresses or waits for its next attempt; count per relay if that hurts.
-const REDIALS = 'redials'
-const MAX_PENDING_REDIALS = 32
+const SOCKETS = 'sockets'
+const MAX_PENDING_SOCKETS = 32
+
+const refusedBusy = () =>
+  new RelayRefusedError('busy', 'NWC relay lookup is busy')
 
 const refusedPrivate = (host: string) =>
   new RelayRefusedError(
@@ -145,10 +150,15 @@ const refusedPrivate = (host: string) =>
   )
 
 const checked = new Map<string, { at: number; addresses: Promise<string[]> }>()
-/** The last answer of each host that passed, for `STALE_TTL_MS`. */
+/** The last answer of each host that passed. */
 const lastPassed = new Map<string, { at: number; addresses: string[] }>()
 let pendingLookups = 0
-const pendingByOwner = new Map<string, number>()
+/** What each owner holds of the lookups, and who waits for one of them. */
+interface Places {
+  used: number
+  waiting: (() => void)[]
+}
+const placesByOwner = new Map<string, Places>()
 
 /**
  * Every address of a host, in both families. Goes on to the next nameserver
@@ -189,6 +199,12 @@ function recentlyPassed(host: string): string[] | null {
   return last && Date.now() - last.at < STALE_TTL_MS ? last.addresses : null
 }
 
+/** A check that passed within `CHECK_TTL_MS`, or one still under way. */
+function reusable(host: string): Promise<string[]> | null {
+  const hit = checked.get(host)
+  return hit && Date.now() - hit.at < CHECK_TTL_MS ? hit.addresses : null
+}
+
 /**
  * The public addresses of a relay host, or a `RelayRefusedError`. Without an
  * answer, the addresses that passed in the last ten minutes are used; without
@@ -198,12 +214,12 @@ function recentlyPassed(host: string): string[] | null {
  * `dns.lookup`. Names that exist only in `/etc/hosts` are not found. Those are
  * private addresses, which need the opt-out anyway.
  *
- * @param owner whose wallet asks. Left out by a socket that dials, which only
- *   asks about a relay that already passed the check.
+ * @param owner whose wallet asks: five lookups at once each, and the next ones
+ *   wait for their turn. Left out by a socket that dials, which never waits.
  */
 export function resolvePublicRelay(
   rawHost: string,
-  owner = REDIALS
+  owner = SOCKETS
 ): Promise<string[]> {
   const host = rawHost.replace(/^\[|\]$/g, '').toLowerCase()
   if (isIP(host)) {
@@ -214,24 +230,30 @@ export function resolvePublicRelay(
   if (/(^|\.)localhost\.?$/.test(host)) {
     return Promise.reject(refusedPrivate(host))
   }
-  const hit = checked.get(host)
-  if (hit && Date.now() - hit.at < CHECK_TTL_MS) return hit.addresses
-  const ownPending = pendingByOwner.get(owner) ?? 0
-  if (
-    pendingLookups >= MAX_PENDING_LOOKUPS ||
-    ownPending >=
-      (owner === REDIALS ? MAX_PENDING_REDIALS : MAX_PENDING_PER_OWNER)
-  ) {
-    const last = recentlyPassed(host)
-    return last
-      ? Promise.resolve(last)
-      : Promise.reject(
-          new RelayRefusedError('busy', 'NWC relay lookup is busy')
-        )
-  }
+  const known = reusable(host)
+  if (known) return known
 
-  pendingLookups++
-  pendingByOwner.set(owner, ownPending + 1)
+  const places = placesByOwner.get(owner) ?? { used: 0, waiting: [] }
+  const ownFull =
+    places.used >=
+    (owner === SOCKETS ? MAX_PENDING_SOCKETS : MAX_PENDING_PER_OWNER)
+  if (!ownFull && pendingLookups < MAX_PENDING_LOOKUPS) {
+    pendingLookups++
+    places.used++
+    placesByOwner.set(owner, places)
+    return lookUp(host, owner)
+  }
+  const last = recentlyPassed(host)
+  if (last) return Promise.resolve(last)
+  return ownFull &&
+    owner !== SOCKETS &&
+    places.waiting.length < MAX_WAITING_PER_OWNER
+    ? lookUpInTurn(host, owner, places)
+    : Promise.reject(refusedBusy())
+}
+
+/** Asks DNS on a place the caller holds, and gives the place back. */
+function lookUp(host: string, owner: string): Promise<string[]> {
   const resolver = new Resolver({
     timeout: SERVER_TIMEOUT_MS,
     tries: LOOKUP_TRIES
@@ -257,18 +279,51 @@ export function resolvePublicRelay(
     })
     .finally(() => {
       clearTimeout(deadline)
-      pendingLookups--
-      const left = (pendingByOwner.get(owner) ?? 1) - 1
-      if (left > 0) pendingByOwner.set(owner, left)
-      else pendingByOwner.delete(owner)
+      leavePlace(owner)
     })
 
   remember(checked, host, { at: Date.now(), addresses })
-  // A refusal is not remembered: the next attempt asks again.
+  // A refusal is not remembered: the next use asks again.
   addresses.catch(() => {
     if (checked.get(host)?.addresses === addresses) checked.delete(host)
   })
   return addresses
+}
+
+/**
+ * Waits for one of the owner's own lookups to end, then asks. Two seconds for
+ * both. After that the caller is refused as busy and a lookup that had begun
+ * goes on by itself: other owners may share it by now.
+ */
+function lookUpInTurn(
+  host: string,
+  owner: string,
+  places: Places
+): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => {
+      const at = places.waiting.indexOf(turn)
+      if (at >= 0) places.waiting.splice(at, 1)
+      reject(refusedBusy())
+    }, LOOKUP_TIMEOUT_MS)
+    const turn = () => {
+      const known = reusable(host) // asked by somebody else meanwhile
+      if (known) leavePlace(owner)
+      ;(known ?? lookUp(host, owner))
+        .then(resolve, reject)
+        .finally(() => clearTimeout(deadline))
+    }
+    places.waiting.push(turn)
+  })
+}
+
+/** Hands a place to the owner's next waiting lookup, or frees it. */
+function leavePlace(owner: string): void {
+  const places = placesByOwner.get(owner)!
+  const next = places.waiting.shift()
+  if (next) return next()
+  pendingLookups--
+  if (--places.used === 0) placesByOwner.delete(owner)
 }
 
 /** Relay hosts a connection string names; empty when it is not a URL. */
@@ -290,24 +345,26 @@ function relayHosts(connectionString: string): string[] {
   return [...hosts]
 }
 
-/**
- * One private relay refuses the wallet. One that does not resolve does not, as
- * long as another does: a wallet works with one of its relays down, and each
- * socket still checks its own.
- */
-function assertUsable(checks: PromiseSettledResult<string[]>[]): void {
-  const refusals = checks.flatMap(check =>
-    check.status === 'rejected' ? [check.reason as RelayRefusedError] : []
+/** The refusal of every host the guard refuses, a private one first. */
+async function refusalsOf(
+  hosts: string[],
+  owner: string
+): Promise<RelayRefusedError[]> {
+  const checks = await Promise.allSettled(
+    hosts.map(host => resolvePublicRelay(host, owner))
   )
-  const refused =
-    refusals.find(refusal => refusal.reason === 'private') ??
-    (refusals.length === checks.length ? refusals[0] : undefined)
-  if (refused) throw refused
+  return checks
+    .flatMap(check =>
+      check.status === 'rejected' ? [check.reason as RelayRefusedError] : []
+    )
+    .sort(
+      (a, b) => Number(b.reason === 'private') - Number(a.reason === 'private')
+    )
 }
 
 /**
- * Throws `RelayRefusedError` when a relay of the wallet's connection string is
- * on a private network, or when none of them can be resolved.
+ * Throws `RelayRefusedError` when none of the relays of the wallet's connection
+ * string can be used.
  */
 export async function assertPublicRelays(wallet: {
   connectionString: string
@@ -321,15 +378,29 @@ export async function assertPublicRelays(wallet: {
       `NWC connection string names more than ${MAX_RELAY_HOSTS} relays.`
     )
   }
-  assertUsable(
-    await Promise.allSettled(
-      hosts.map(host => resolvePublicRelay(host, wallet.userId ?? 'operator'))
-    )
-  )
+  const owner = wallet.userId ?? 'operator'
+  const refusals = await refusalsOf(hosts, owner)
+  // A wallet works with some of its relays down: each socket checks its own.
+  if (refusals.length > 0 && refusals.length === hosts.length) throw refusals[0]
+}
+
+/**
+ * Where a socket connects. When the lookup is busy or gets no answer it goes to
+ * the last public addresses, however old: they passed the check, and a name
+ * that turned private has none left.
+ */
+async function addressesToDial(host: string): Promise<string[]> {
+  try {
+    return await resolvePublicRelay(host)
+  } catch (error) {
+    const last = lastPassed.get(host)
+    if (last) return last.addresses
+    throw error
+  }
 }
 
 const pinnedLookup: LookupFunction = (hostname, options, callback) => {
-  resolvePublicRelay(hostname).then(
+  addressesToDial(hostname).then(
     addresses => {
       const list = addresses.map(address => ({
         address,

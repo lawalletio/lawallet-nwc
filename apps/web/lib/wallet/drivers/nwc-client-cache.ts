@@ -1,4 +1,5 @@
 import type { NWCClient as NWCClientT } from '@getalby/sdk'
+import { logger } from '@/lib/logger'
 import {
   assertPublicRelays,
   privateRelaysAllowed,
@@ -68,9 +69,12 @@ export async function getServerNwcClient(
   try {
     await assertPublicRelays(connectionString)
   } catch (error) {
-    // Sockets already open to a relay that is private now must not stay.
-    if (error instanceof RelayRefusedError && error.reason === 'private') {
-      closeServerNwcClient(connectionString)
+    if (error instanceof RelayRefusedError) {
+      // Callers log the driver's error without its cause, and this message
+      // names the setting that lifts the refusal.
+      logger.warn({ reason: error.reason }, error.message)
+      // Sockets already open to a relay that is private now must not stay.
+      if (error.reason === 'private') closeServerNwcClient(connectionString)
     }
     throw error
   }

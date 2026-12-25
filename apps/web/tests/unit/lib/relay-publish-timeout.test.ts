@@ -133,23 +133,14 @@ describe('relay publication', () => {
       (relays: string[]) =>
         publishNotificationNostrEvent({ ...notification, relays })
     ]
-  ])('leaves private relays out of %s', async (_label, publish) => {
+  ])('gives %s sockets that refuse private relays', async (_label, publish) => {
     vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
     poolMock.publish.mockReturnValue([Promise.resolve('ok')])
 
-    await publish(['ws://10.0.0.5', 'wss://93.184.216.34'])
-    expect(poolMock.publish).toHaveBeenCalledExactlyOnceWith(
-      ['wss://93.184.216.34'],
-      expect.anything()
-    )
+    await publish(RELAYS)
     expect(SimplePool).toHaveBeenLastCalledWith({
       websocketImplementation: PublicOnlyWebSocket
     })
-
-    await expect(publish(['ws://10.0.0.5'])).rejects.toThrow(
-      'No relay to publish to'
-    )
-    expect(poolMock.publish).toHaveBeenCalledOnce()
     vi.unstubAllEnvs()
   })
 })

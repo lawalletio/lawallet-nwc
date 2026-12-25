@@ -200,7 +200,7 @@ describe('NWC card payment transport selection', () => {
         )
         .catch((err: unknown) => err)
 
-      expect(preFlightRejectionCode(error)).toBe('RELAY_REFUSED')
+      expect(preFlightRejectionCode(error)).toBe('NOT_SENT')
       expect(sdk.constructor).not.toHaveBeenCalled()
       vi.unstubAllEnvs()
     }

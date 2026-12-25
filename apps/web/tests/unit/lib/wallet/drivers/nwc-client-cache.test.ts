@@ -17,13 +17,19 @@ vi.mock('@getalby/sdk', () => {
 
 const dns = vi.hoisted(() => ({ asked: 0, cancelled: 0, down: false }))
 vi.mock('node:dns/promises', () => {
-  // `slow*` never answers, `gone*` has no address; every other name is public.
+  // `slow*` never answers, `gone*` has no address, `lag*` takes 30 ms; every
+  // other name is public.
   class Resolver {
     private giveUp: (() => void)[] = []
     resolve4(host: string) {
       dns.asked++
       if (dns.down || host.startsWith('gone')) {
         return Promise.reject(new Error('ENOTFOUND'))
+      }
+      if (host.startsWith('lag')) {
+        return new Promise(resolve =>
+          setTimeout(() => resolve(['93.184.216.34']), 30)
+        )
       }
       if (!host.startsWith('slow')) return Promise.resolve(['93.184.216.34'])
       return new Promise((_, reject) =>
@@ -43,6 +49,12 @@ vi.mock('node:dns/promises', () => {
   return { Resolver, lookup: vi.fn(), default: { Resolver, lookup: vi.fn() } }
 })
 
+const warn = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/logger', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/logger')>()
+  return { ...actual, logger: { warn } }
+})
+
 import {
   closeAllServerNwcClients,
   getServerNwcClient,
@@ -53,6 +65,8 @@ import { driverForWallet } from '@/lib/wallet/drivers'
 import {
   noteRelayOwner,
   resetRelayGuardForTests,
+  resolvePublicRelay,
+  assertSavableRelays,
   type RelayRefusedError,
   PublicOnlyWebSocket
 } from '@/lib/wallet/relay-guard'
@@ -94,8 +108,10 @@ describe('getServerNwcClient relay check', () => {
     dns.asked = dns.cancelled = 0
     dns.down = false
   })
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllEnvs()
+    // Lets every lookup end, so the next test finds all the places free.
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10_000)
     vi.useRealTimers()
   })
 
@@ -121,6 +137,15 @@ describe('getServerNwcClient relay check', () => {
     expect(await getServerNwcClient(url)).toMatchObject({ url })
   })
 
+  it('logs why, with the setting that allows it', async () => {
+    warn.mockClear()
+    await getServerNwcClient(nwc('ws://10.0.0.5')).catch(() => {})
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      { reason: 'private' },
+      expect.stringContaining('NWC_ALLOW_PRIVATE_RELAYS=true')
+    )
+  })
+
   it('opens a relay on a public address', async () => {
     const url = nwc('wss://93.184.216.34')
     expect(await getServerNwcClient(url)).toMatchObject({ url })
@@ -140,17 +165,24 @@ describe('getServerNwcClient relay check', () => {
     expect(dns.asked).toBe(0)
   })
 
-  it('opens a wallet with one relay that does not resolve, not with none that does', async () => {
+  it('opens a wallet while one of its relays can be used', async () => {
     const two = (a: string, b: string) =>
       `${nwc(a)}&relay=${encodeURIComponent(b)}`
-    const url = two('wss://gone.example', 'wss://relay.example')
-    expect(await getServerNwcClient(url)).toMatchObject({ url })
+    for (const other of ['wss://gone.example', 'ws://10.0.0.5']) {
+      const url = two(other, 'wss://relay.example')
+      expect(await getServerNwcClient(url)).toMatchObject({ url })
+    }
     await expect(
       getServerNwcClient(two('wss://gone.example', 'wss://gone2.example'))
     ).rejects.toMatchObject({ reason: 'unresolved' })
     await expect(
-      getServerNwcClient(two('wss://relay.example', 'ws://10.0.0.5'))
+      getServerNwcClient(two('wss://gone.example', 'ws://10.0.0.5'))
     ).rejects.toMatchObject({ reason: 'private' })
+    // Saving one is refused all the same.
+    await expect(
+      assertSavableRelays(two('wss://relay.example', 'ws://10.0.0.5'))
+    ).rejects.toThrow('private network')
+    await assertSavableRelays(two('wss://relay.example', 'wss://gone.example'))
   })
 
   it('keeps a wallet working for ten minutes when DNS stops answering', async () => {
@@ -260,6 +292,49 @@ describe('getServerNwcClient relay check', () => {
       ).resolves.toBeDefined()
     })
 
+    it('makes its other lookups wait for a place, and only its own', async () => {
+      const open = (id: string, userId: string, relay: string) =>
+        getServerNwcClient(stored(id, userId, relay)).then(
+          () => 'opened',
+          (error: RelayRefusedError) => error.reason
+        )
+      const many = Array.from({ length: 12 }, (_, i) =>
+        open(`lag-${i}`, 'user-1', `wss://lag${i}.example`)
+      )
+      expect(dns.asked).toBe(5)
+      await vi.advanceTimersByTimeAsync(100) // three rounds of 30 ms
+      expect(await Promise.all(many)).toEqual(Array(12).fill('opened'))
+
+      const slow = useSlowWallets('user-slow')
+      // Waiting, so nobody else may be handed this one.
+      const waits = open('waits', 'user-slow', 'wss://relay.example')
+      const other = open('other', 'user-2', 'wss://relay.example')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await other).toBe('opened')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(await waits).toBe('opened') // known by the time a place is free
+      await Promise.all(slow)
+      // Every place is free again: five go out at once.
+      dns.asked = 0
+      useSlowWallets('user-slow')
+      expect(dns.asked).toBe(5)
+    })
+
+    it('lets 32 of them wait and refuses the next at once', async () => {
+      const outcomes: string[] = []
+      for (let i = 0; i < 38; i++) {
+        const url = stored(`slow-${i}`, 'user-slow', `wss://slow${i}.example`)
+        getServerNwcClient(url).catch((error: RelayRefusedError) =>
+          outcomes.push(error.reason)
+        )
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(outcomes).toEqual(['busy'])
+      // The rest have an answer after the same two seconds, not after a queue.
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(outcomes).toHaveLength(38)
+    })
+
     it("does not stop that owner's wallet that already works", async () => {
       const url = stored('works', 'user-slow', 'wss://relay.example')
       const client = await getServerNwcClient(url)
@@ -286,20 +361,23 @@ describe('getServerNwcClient relay check', () => {
       expect(await Promise.all(again)).toContain('busy')
     })
 
-    it('gives lookups without an owner half of the places', async () => {
-      const slow = Array.from({ length: 40 }, (_, i) =>
-        getServerNwcClient(nwc(`wss://slow${i}.example`)).then(
+    it('stops neither the proxy wallet nor a new one when sockets fill their half', async () => {
+      const sockets = Array.from({ length: 40 }, (_, i) =>
+        resolvePublicRelay(`slow${i}.example`).then(
           () => 'opened',
           (error: RelayRefusedError) => error.reason
         )
       )
-      // A wallet known only by its id has places of its own.
+      // The proxy wallet has no owner; the other is known only by its id.
+      await expect(
+        getServerNwcClient(nwc('wss://proxy.example'))
+      ).resolves.toBeDefined()
       await expect(
         getServerNwcClient(stored('by-id', null, 'wss://relay.example'))
       ).resolves.toBeDefined()
 
       await vi.advanceTimersByTimeAsync(2000)
-      const reasons = await Promise.all(slow)
+      const reasons = await Promise.all(sockets)
       expect(reasons.filter(reason => reason === 'unresolved')).toHaveLength(32)
       expect(reasons.filter(reason => reason === 'busy')).toHaveLength(8)
     })

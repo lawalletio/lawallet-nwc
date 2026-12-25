@@ -110,21 +110,23 @@ internet.
 
 A wallet's connection string names its own relays. Web and listener connect only
 to relays whose name resolves to public addresses, and a connection string may
-name at most five. A wallet with a private relay, or with more than five, is
-refused:
+name at most five. A wallet with a private relay goes on with its public ones. A
+wallet with no relay left, or with more than five, is refused:
 
-- Saving the wallet answers `400`. A wallet that was saved before stays, reads
-  as unreachable with the reason, and its payments are rejected before anything
-  is sent.
+- Saving a wallet with any private relay answers `400`. A wallet that was saved
+  before stays, reads as unreachable with the reason when none of its relays can
+  be used, and its payments are rejected before anything is sent.
+- What counts is the address, not the name: a public name that your own DNS
+  answers with a LAN, Docker or Tailscale address is private too.
 - Names are resolved through DNS. A name that exists only in `/etc/hosts`, or a
   short name that needs a DNS search domain, does not resolve. `localhost` counts
   as private.
-- A wallet works while one of its relays resolves. When none does, it reads as
-  unreachable. During a DNS outage the last addresses are used for ten minutes.
+- When none of a wallet's relays resolves, it reads as unreachable. During a DNS outage the last addresses are used for ten minutes.
 - The listener does not archive a wallet for being refused, or while none of its
   relays resolves.
 - Relay connections are always direct: `NODE_USE_ENV_PROXY` does not apply to
-  them.
+  them. A server that reaches the internet only through a proxy cannot use relays
+  with the check on.
 
 If you run a relay on `localhost`, in the same Compose network or on your LAN,
 set `NWC_ALLOW_PRIVATE_RELAYS=true` on **both** web and listener and restart

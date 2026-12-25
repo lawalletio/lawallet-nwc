@@ -27,22 +27,14 @@ export async function withTimeout<T>(
 }
 
 /**
- * Not a NIP-47 code: this server refused the wallet's relays (private network,
- * too many, no answer) before it opened a socket, so nothing was sent.
- */
-export const RELAY_REFUSED = 'RELAY_REFUSED'
-
-/**
- * NIP-47 errors a wallet returns before any HTLC leaves it, this server's own
- * refusal of the wallet's relays, and `NOT_SENT` for a wallet that never got
- * the request. Only these prove a payment did not happen. Everything else —
+ * NIP-47 errors a wallet returns before any HTLC leaves it, and `NOT_SENT` for
+ * a wallet that never got the request. Only these prove a payment did not happen. Everything else —
  * PAYMENT_FAILED, INTERNAL, OTHER, a timeout, no code — may come from a wallet
  * that gave up waiting while the payment was still in flight (a payee can hold
  * an HTLC open on purpose), so its outcome stays unknown until a lookup proves
  * it.
  */
 export const PRE_FLIGHT_REJECTIONS: ReadonlySet<string> = new Set([
-  RELAY_REFUSED,
   'INSUFFICIENT_BALANCE',
   'QUOTA_EXCEEDED',
   'RESTRICTED',

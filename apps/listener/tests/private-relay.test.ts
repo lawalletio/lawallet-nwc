@@ -15,9 +15,9 @@ import {
   vi
 } from 'vitest'
 
-type Answer = string[] | 'silent'
+type Answer = string[] | 'silent' | 'slow'
 const dns = vi.hoisted(() => ({
-  resolve: vi.fn<(host: string) => string[] | 'silent'>(),
+  resolve: vi.fn<(host: string) => string[] | 'silent' | 'slow'>(),
   cancelled: 0
 }))
 vi.mock('node:dns/promises', () => ({
@@ -30,6 +30,17 @@ vi.mock('node:dns/promises', () => ({
       if (found === 'silent') {
         return new Promise((_, reject) =>
           this.giveUp.push(() => reject(new Error('ECANCELLED')))
+        )
+      }
+      if (found === 'slow') {
+        return new Promise((resolve, reject) =>
+          setTimeout(
+            () =>
+              family === 4
+                ? resolve(['93.184.216.34'])
+                : reject(new Error('ENODATA')),
+            30
+          )
         )
       }
       const own = found.filter(ip => ip.includes(':') === (family === 6))
@@ -69,7 +80,9 @@ const wallet = (relays: string[], userId: string | null = 'user-1') => ({
     .join('&')}&secret=${'b'.repeat(64)}`
 })
 
-afterEach(() => {
+afterEach(async () => {
+  // Lets every lookup end, so the next test finds all the places free.
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10_000)
   vi.useRealTimers()
   vi.restoreAllMocks()
   dns.resolve.mockReset()
@@ -101,15 +114,17 @@ describe('assertPublicRelays', () => {
     expect(dns.resolve).not.toHaveBeenCalled()
   })
 
-  it('refuses a name with one private address among its answers, on any relay', async () => {
+  it('refuses a name with one private address among its answers', async () => {
     dns.resolve.mockImplementation(host =>
       host === 'internal.example' ? [PUBLIC, 'fd00::1'] : [PUBLIC]
     )
     await expect(
-      assertPublicRelays(
-        wallet(['wss://relay.example', 'wss://internal.example/v1'])
-      )
+      assertPublicRelays(wallet(['wss://internal.example/v1']))
     ).rejects.toThrow('NWC relay internal.example is on a private network')
+    // The wallet goes on with its other relay.
+    await assertPublicRelays(
+      wallet(['wss://relay.example', 'wss://internal.example/v1'])
+    )
   })
 
   it('accepts public relays, and leaves a bad URL to the SDK', async () => {
@@ -142,7 +157,7 @@ describe('assertPublicRelays', () => {
     expect(await outcomeOf(assertPublicRelays(wallet(relays)))).toBe(
       'unresolved'
     )
-    // One that is private refuses it, whatever the others say.
+    // The refusal names the private one, which its owner can do something about.
     dns.resolve.mockImplementation(host =>
       host === 'gone.example' ? [] : ['10.0.0.5']
     )
@@ -208,9 +223,8 @@ describe('assertPublicRelays', () => {
     const first = outcomeOf(assertPublicRelays(wallet(slow)))
 
     // One owner holds five places at most; another owner is not affected.
-    expect(
-      await outcomeOf(assertPublicRelays(wallet(['wss://more.test'])))
-    ).toBe('busy')
+    const sixth = outcomeOf(assertPublicRelays(wallet(['wss://more.test'])))
+    expect(dns.resolve).toHaveBeenCalledTimes(10)
     dns.resolve.mockReturnValue([PUBLIC])
     expect(
       await outcomeOf(assertPublicRelays(wallet(['wss://r.test'], 'user-2')))
@@ -218,10 +232,44 @@ describe('assertPublicRelays', () => {
 
     await vi.advanceTimersByTimeAsync(2000)
     expect(await first).toBe('unresolved')
+    expect(await sixth).toBe('passed') // it took the first place that got free
     expect(dns.cancelled).toBe(5)
     expect(
       await outcomeOf(assertPublicRelays(wallet(['wss://more.test'])))
     ).toBe('passed')
+  })
+
+  it('checks many wallets of one owner a few at a time', async () => {
+    vi.useFakeTimers()
+    dns.resolve.mockReturnValue('slow')
+    const checks = Array.from({ length: 12 }, (_, i) =>
+      outcomeOf(assertPublicRelays(wallet([`wss://r${i}.test`])))
+    )
+    expect(dns.resolve).toHaveBeenCalledTimes(10) // five names, both families
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await Promise.all(checks)).toEqual(Array(12).fill('passed'))
+  })
+
+  it('refuses the ones that wait after two seconds, and past 32 at once', async () => {
+    vi.useFakeTimers()
+    dns.resolve.mockReturnValue('silent')
+    const outcomes: (string | undefined)[] = []
+    for (let i = 0; i < 38; i++) {
+      const check = assertPublicRelays(wallet([`wss://slow${i}.test`]))
+      void outcomeOf(check).then(outcome => outcomes.push(outcome))
+    }
+    await vi.advanceTimersByTimeAsync(0)
+    expect(outcomes).toEqual(['busy'])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(outcomes).toHaveLength(38)
+    await vi.advanceTimersByTimeAsync(2000)
+
+    // Every place is free again.
+    dns.resolve.mockClear()
+    for (let i = 0; i < 6; i++) {
+      void outcomeOf(assertPublicRelays(wallet([`wss://again${i}.test`])))
+    }
+    expect(dns.resolve).toHaveBeenCalledTimes(10)
   })
 
   it('leaves room to check wallets when many sockets redial at once', async () => {
@@ -370,6 +418,30 @@ describe('relay sockets', () => {
     await dial('relay.example', PublicOnlyWebSocket)
     expect(dns.resolve).toHaveBeenLastCalledWith('relay.example')
     expect(upgrades).toBe(0)
+  })
+
+  it('go to the last public address, however old, when DNS does not answer', async () => {
+    const isBlocked = vi
+      .spyOn(BlockList.prototype, 'check')
+      .mockReturnValue(false)
+    dns.resolve.mockReturnValue(['127.0.0.1'])
+    await resolvePublicRelay('relay.example')
+    const day = 24 * 60 * 60_000
+    const start = Date.now()
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start + day)
+
+    dns.resolve.mockReturnValue([])
+    await dial('relay.example', PublicOnlyWebSocket)
+    expect(upgrades).toBe(1)
+
+    // Not after an answer that was private.
+    isBlocked.mockRestore()
+    now.mockReturnValue(start + 2 * day)
+    dns.resolve.mockReturnValue(['127.0.0.1'])
+    await dial('relay.example', PublicOnlyWebSocket)
+    dns.resolve.mockReturnValue([])
+    await dial('relay.example', PublicOnlyWebSocket)
+    expect(upgrades).toBe(1)
   })
 
   it('never reach a literal private address', async () => {

@@ -5,7 +5,8 @@ import type { DesiredWallet } from '../src/db'
 const control = vi.hoisted(() => ({
   /** Set to make `getInfo()` (the warm-up round-trip) fail. */
   warmupError: null as Error | null,
-  connects: 0
+  connects: 0,
+  connected: true
 }))
 
 vi.mock('@getalby/sdk', () => {
@@ -25,7 +26,7 @@ vi.mock('@getalby/sdk', () => {
       listConnectionStatus: () => new Map([['wss://relay.test/', true]])
     }
     get connected() {
-      return true
+      return control.connected
     }
     constructor(_options: unknown) {
       control.connects++
@@ -292,16 +293,38 @@ describe('NwcPool — relay check', () => {
     expect(check).toHaveBeenCalledWith(wallet)
     expect(control.connects).toBe(0)
     expect(pool.livenessSnapshot()[0]).toMatchObject({ state: 'error' })
-    await expect(pool.refusesRelays(wallet)).resolves.toBe(true)
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('refused')
 
     // Nor does silence say anything while no relay name resolves.
     check.mockRejectedValueOnce(
       new RelayRefusedError('unresolved', 'no answer')
     )
-    await expect(pool.refusesRelays(wallet)).resolves.toBe(true)
-    check.mockResolvedValueOnce(undefined as never)
-    await expect(pool.refusesRelays(wallet)).resolves.toBe(false)
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('refused')
 
+    // They can be used again, but the last attempt was the refused one.
+    check.mockResolvedValue(undefined as never)
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('untried')
+    control.warmupError = WARMUP_FAILURE
+    pool.prioritizeWallet('wallet-1')
+    await vi.waitFor(() => expect(control.connects).toBe(1))
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('failed')
+
+    await pool.closeAll()
+  })
+
+  it('redials a wallet that waits out its own reconnect delay', async () => {
+    const pool = new NwcPool({ log, onNotification: vi.fn() })
+    await pool.reconcile([wallet])
+    await vi.waitFor(() => expect(pool.isReady('wallet-1')).toBe(true))
+    control.connected = false
+    expect(pool.isReady('wallet-1')).toBe(false)
+
+    control.warmupError = WARMUP_FAILURE
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('untried')
+    await vi.waitFor(() => expect(control.connects).toBe(2))
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('failed')
+
+    control.connected = true
     await pool.closeAll()
   })
 

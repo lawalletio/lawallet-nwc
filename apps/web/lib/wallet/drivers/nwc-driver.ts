@@ -21,7 +21,6 @@ import {
   isNip47WalletError
 } from './nwc-client-cache'
 import { RelayRefusedError } from '@/lib/wallet/relay-guard'
-import { RELAY_REFUSED } from '@/lib/wallet/payment-outcome'
 import type {
   LookupPaymentResult,
   BalanceResult,
@@ -465,7 +464,7 @@ async function executeDirectPayInvoice(
       if (error instanceof RelayRefusedError) {
         throw new PaymentRejectedError('NWC relay refused before sending', {
           cause: error,
-          code: RELAY_REFUSED,
+          code: NOT_SENT,
           transport: 'DIRECT'
         })
       }
