@@ -12,7 +12,9 @@ export function deadlineOnArrival(order: {
   expiresAt: string | null
 }): number | null {
   if (!order.expiresAt) return null
-  return Date.now() + Date.parse(order.expiresAt) - Date.parse(order.createdAt)
+  const life = Date.parse(order.expiresAt) - Date.parse(order.createdAt)
+  // No date can be read: the invoice still ends by itself.
+  return Number.isNaN(life) ? null : Date.now() + life
 }
 
 /** Whether a unix ms date has passed. Re-renders when it does. */
@@ -20,9 +22,15 @@ export function useExpired(deadline: number | null | undefined): boolean {
   const at = deadline ?? Infinity
   const subscribe = useCallback(
     (notify: () => void) => {
-      const left = at - Date.now()
-      if (left <= 0 || left === Infinity) return () => {}
-      const timer = setTimeout(notify, left)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const wait = () => {
+        const left = at - Date.now()
+        if (left <= 0) notify()
+        // Looked at again: a timer can end a moment early, or stop while the
+        // device sleeps.
+        else timer = setTimeout(wait, Math.min(left, 60_000))
+      }
+      if (at !== Infinity) wait()
       return () => clearTimeout(timer)
     },
     [at]

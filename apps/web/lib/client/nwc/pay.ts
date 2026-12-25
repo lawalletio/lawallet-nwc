@@ -1,7 +1,7 @@
 'use client'
 
 import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
+import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
 import { PaymentUnconfirmedError } from './errors'
 import { getNwcClient } from './nwc-client'
 import { parseDestination, type ParsedDestination } from './parse-destination'
@@ -92,15 +92,20 @@ export function destinationKey(destination: ParsedDestination): string {
   return destination.address ?? destination.lnurlpUrl
 }
 
-const HASH = /^[0-9a-f]{64}$/
+/** A payment hash or a preimage, in hex. */
+function is32Bytes(hex: unknown): hex is string {
+  try {
+    return hexToBytes(hex as string).length === 32
+  } catch {
+    return false
+  }
+}
 
 /** Whether `preimage` is the receipt of the payment `id`. */
 function provesPayment(preimage: unknown, id: string): preimage is string {
-  if (typeof preimage !== 'string' || !HASH.test(preimage.toLowerCase())) {
-    return false
-  }
+  if (!is32Bytes(preimage)) return false
   // An invoice that could not be read has no hash to compare with.
-  return !HASH.test(id) || bytesToHex(sha256(hexToBytes(preimage))) === id
+  return !is32Bytes(id) || bytesToHex(sha256(hexToBytes(preimage))) === id
 }
 
 type WalletAnswer =
@@ -116,7 +121,7 @@ async function lookupPayment(
   nwcString: string,
   id: string
 ): Promise<WalletAnswer> {
-  if (!HASH.test(id)) return { state: 'unknown' }
+  if (!is32Bytes(id)) return { state: 'unknown' }
   try {
     const client = await getNwcClient(nwcString)
     const tx = await waitAtMost(
@@ -348,7 +353,7 @@ const openPayments = ({ account, id, to }: UnresolvedPayment) =>
 /** Puts a new attempt on record, next to those before it. */
 function beginAttempt(payment: UnresolvedPayment): string {
   const before = readPayment(payment)
-  const attempt = `${Date.now()}-${Math.random()}`
+  const attempt = bytesToHex(randomBytes(8))
   saveUnresolvedPayment({
     ...payment,
     attempts: [...(before?.attempts ?? []), attempt],
