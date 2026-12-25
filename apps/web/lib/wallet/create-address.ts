@@ -11,9 +11,7 @@ import {
 } from '@/lib/wallet/wallet-address-dto'
 import { resolveDefaultAddressRouting } from '@/lib/wallet/default-address-mode'
 import {
-  derivePrimaryWallet,
   findInitialPrimaryWalletCandidate,
-  getPrimaryRemoteWalletForUser,
   syncPrimaryRemoteWalletFlag
 } from '@/lib/wallet/primary-wallet'
 
@@ -143,10 +141,6 @@ export async function createLightningAddressForUser({
     throw error
   }
 
-  const defaultWallet = isPrimary
-    ? derivePrimaryWallet(created)
-    : await getPrimaryRemoteWalletForUser(userId)
-
   eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
   // Also bump users:updated so any mounted /api/users/me consumer (e.g.
   // the admin home banner that nudges to register a first address) drops
@@ -166,5 +160,5 @@ export async function createLightningAddressForUser({
     }
   })
 
-  return toWalletAddressDto(created, defaultWallet)
+  return toWalletAddressDto(created)
 }

@@ -117,6 +117,22 @@ describe('/admin/vouchers/[id]', () => {
       expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull()
     })
 
+    it('keeps the voucher, and a send being written, when a later read fails', async () => {
+      await showVoucher()
+      const send = screen.getByRole('button', { name: `Send ${ID}` })
+
+      const failed = respondError('get', PATH, 500, 'database unavailable')
+      window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(failed).toHaveLength(1))
+      await settle()
+      expect(send).toBeInTheDocument()
+      expect(screen.queryByText('database unavailable')).toBeNull()
+
+      respondError('get', PATH, 404, 'Voucher not found')
+      window.dispatchEvent(new Event('online'))
+      expect(await screen.findByText('Voucher not found')).toBeInTheDocument()
+    })
+
     it('shows the failure with a retry, and the voucher once the retry succeeds', async () => {
       respondError('get', PATH, 500, 'database unavailable')
       const user = userEvent.setup()

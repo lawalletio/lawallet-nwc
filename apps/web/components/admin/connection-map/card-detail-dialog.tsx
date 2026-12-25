@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import Link from 'next/link'
 import { CreditCard, ExternalLink } from 'lucide-react'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -156,7 +155,9 @@ export function CardDetailBody({
                 )
               ) : (
                 <span className="text-muted-foreground">
-                  None (uses primary wallet)
+                  {card.remoteWalletId
+                    ? 'Unknown wallet'
+                    : 'None (uses primary wallet)'}
                 </span>
               )
             }

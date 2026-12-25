@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -224,7 +224,8 @@ export function RemoteWalletForwardingPanel({
       </div>
     )
   }
-  if (action.error || !action.data) {
+  // A later read that fails keeps the last plan, and the edit open over it.
+  if (!action.data) {
     return (
       <div className="lw-card flex items-start gap-3 rounded-3xl p-5 text-sm sm:p-6">
         <AlertTriangle

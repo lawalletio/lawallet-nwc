@@ -112,30 +112,6 @@ export async function idbBulkPut<T>(store: string, values: T[]): Promise<void> {
   })
 }
 
-export async function idbDeleteByIndexRange(
-  store: string,
-  index: string,
-  range: IDBKeyRange
-): Promise<void> {
-  const db = await openDb()
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite')
-    const idx = tx.objectStore(store).index(index)
-    const req = idx.openCursor(range)
-    req.onsuccess = () => {
-      const cursor = req.result
-      if (!cursor) return
-      cursor.delete()
-      cursor.continue()
-    }
-    req.onerror = () =>
-      reject(req.error ?? new Error('IndexedDB delete failed'))
-    tx.oncomplete = () => resolve()
-    tx.onabort = () =>
-      reject(tx.error ?? new Error('IndexedDB transaction aborted'))
-  })
-}
-
 /** Test-only: drop the memoised handle so a fresh test gets a clean DB. */
 export function __resetIdbForTests() {
   dbPromise = null

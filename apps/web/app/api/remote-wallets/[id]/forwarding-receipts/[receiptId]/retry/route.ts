@@ -11,11 +11,7 @@ import { reconcileRemoteWalletForwarding } from '@/lib/remote-wallet-forwarding/
 import { emitForwardingUpdated } from '@/lib/remote-wallet-forwarding/service'
 import { loadOwnedRemoteWallet } from '@/lib/remote-wallets/owned'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
-import {
-  ConflictError,
-  NotFoundError,
-  ValidationError
-} from '@/types/server/errors'
+import { ConflictError, NotFoundError } from '@/types/server/errors'
 import { withErrorHandling } from '@/types/server/error-handler'
 
 export const POST = withErrorHandling(

@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { server } from '@/tests/mocks/server'
+import { withdrawLink as en } from '@/lib/client/i18n/en/withdrawLink'
 import {
   resetHarness,
   respond,
   respondError,
+  respondNetworkFailure,
   settle,
   type SeenRequest
 } from '@/tests/helpers/client-hooks'
@@ -275,35 +279,24 @@ describe('ClaimLanding · claiming', () => {
     expect(screen.queryByRole('button', { name: /Claim/ })).toBeNull()
   })
 
-  // Correct: a visitor whose claim was refused as ALREADY_CLAIMED lost the
-  // race to somebody else, so the page must show "Already claimed".
-  it.fails(
-    'does not tell a visitor whose claim lost the race that the sats were received',
-    async () => {
-      const user = userEvent.setup()
-      serveLink({}, { status: 'PAID' })
-      respondError(
-        'post',
-        CLAIM_PATH,
-        409,
-        'Already claimed',
-        'ALREADY_CLAIMED'
-      )
-      render(<ClaimLanding token={TOKEN} />)
+  it('does not tell a visitor whose claim lost the race that the sats were received', async () => {
+    const user = userEvent.setup()
+    serveLink({}, { status: 'PAID' })
+    respondError('post', CLAIM_PATH, 409, 'Already claimed', 'ALREADY_CLAIMED')
+    render(<ClaimLanding token={TOKEN} />)
 
-      await user.click(
-        await screen.findByRole('button', { name: 'Claim 2,100 sats' })
-      )
-      await waitFor(() =>
-        expect(screen.queryByRole('button', { name: /Claim/ })).toBeNull()
-      )
+    await user.click(
+      await screen.findByRole('button', { name: 'Claim 2,100 sats' })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Claim/ })).toBeNull()
+    )
 
-      expect(screen.queryByText('Sats received.')).toBeNull()
-      expect(
-        screen.getByRole('heading', { name: 'Already claimed' })
-      ).toBeInTheDocument()
-    }
-  )
+    expect(screen.queryByText('Sats received.')).toBeNull()
+    expect(
+      screen.getByRole('heading', { name: 'Already claimed' })
+    ).toBeInTheDocument()
+  })
 })
 
 describe('ClaimLanding · watching the link', () => {
@@ -356,6 +349,136 @@ describe('ClaimLanding · watching the link', () => {
     expect(reads).toHaveLength(settledAt)
   })
 
+  it('keeps checking a claim whose answer was lost, and does not say whose the sats are', async () => {
+    const user = userEvent.setup()
+    serveLink({}, {}, { status: 'PAID' })
+    respondNetworkFailure('post', CLAIM_PATH)
+    render(<ClaimLanding token={TOKEN} />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Claim 2,100 sats' })
+    )
+    expect(await screen.findByText(/we don’t know yet/)).toBeInTheDocument()
+
+    await nextPoll()
+
+    expect(
+      screen.getByText(/If it was you, they are in the wallet you chose/)
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Sats received.')).toBeNull()
+  })
+
+  it('does not celebrate somebody else’s claim after its own fell through', async () => {
+    const user = userEvent.setup()
+    serveLink({}, {}, { status: 'PAID' })
+    respond('post', CLAIM_PATH, { status: 'PENDING' })
+    render(<ClaimLanding token={TOKEN} />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Claim 2,100 sats' })
+    )
+    expect(await screen.findByText(en.pending.title)).toBeInTheDocument()
+
+    await nextPoll()
+    expect(screen.getAllByRole('tab').length).toBeGreaterThan(0)
+    await nextPoll()
+
+    expect(
+      screen.getByRole('heading', { name: 'Already claimed' })
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Sats received.')).toBeNull()
+  })
+
+  it('keeps asking after the countdown ends: a claim may have made it in time', async () => {
+    serveLink(
+      { expiresAt: new Date(Date.now() + 100).toISOString() },
+      { status: 'PAID' }
+    )
+    render(<ClaimLanding token={TOKEN} />)
+    await settle(150)
+    act(() => void vi.advanceTimersByTime(1000))
+    expect(
+      screen.getByRole('heading', { name: 'This link expired' })
+    ).toBeInTheDocument()
+
+    await nextPoll()
+
+    expect(screen.queryByText('This link expired')).toBeNull()
+    expect(screen.getByText(en.justClaimed.body)).toBeInTheDocument()
+  })
+
+  /** Holds the answer to `method` on the link until `release()`. */
+  function hold(method: 'get' | 'post', body: object) {
+    let release = () => {}
+    const held = new Promise<void>(resolve => (release = resolve))
+    let asked = false
+    server.use(
+      http[method](
+        `*${CLAIM_PATH}`,
+        async () => {
+          asked = true
+          await held
+          return HttpResponse.json(body)
+        },
+        { once: true }
+      )
+    )
+    return {
+      asked: () => asked,
+      release: () =>
+        act(async () => {
+          release()
+          await settle()
+        })
+    }
+  }
+
+  it.each([
+    ['PAID', {}],
+    ['ACTIVE', { expiresAt: new Date(0).toISOString() }]
+  ])(
+    'waits for its own answer when the link reads %s meanwhile',
+    async (status, more) => {
+      const user = userEvent.setup()
+      serveLink({}, { status, ...more })
+      const post = hold('post', { status: 'PAID' })
+      render(<ClaimLanding token={TOKEN} />)
+      await user.click(
+        await screen.findByRole('button', { name: 'Claim 2,100 sats' })
+      )
+
+      await nextPoll()
+      expect(screen.queryByText('Already claimed')).toBeNull()
+      expect(screen.queryByText('This link expired')).toBeNull()
+
+      await post.release()
+      expect(
+        screen.getByRole('heading', { name: 'Sats received.' })
+      ).toBeInTheDocument()
+    }
+  )
+
+  it('does not let an answer asked for before the claim undo it', async () => {
+    const user = userEvent.setup()
+    serveLink({})
+    respond('post', CLAIM_PATH, { status: 'PAID' })
+    render(<ClaimLanding token={TOKEN} />)
+    const button = await screen.findByRole('button', {
+      name: 'Claim 2,100 sats'
+    })
+    const poll = hold('get', link())
+    await nextPoll()
+    expect(poll.asked()).toBe(true)
+
+    await user.click(button)
+    expect(
+      await screen.findByRole('heading', { name: 'Sats received.' })
+    ).toBeInTheDocument()
+
+    await poll.release()
+    expect(
+      screen.getByRole('heading', { name: 'Sats received.' })
+    ).toBeInTheDocument()
+  })
+
   it('stops offering the claim once the link is paid from somewhere else', async () => {
     serveLink({}, { status: 'PAID' })
     render(<ClaimLanding token={TOKEN} />)
@@ -367,6 +490,8 @@ describe('ClaimLanding · watching the link', () => {
 
     expect(screen.queryByRole('link', { name: 'Open wallet' })).toBeNull()
     expect(screen.queryByRole('tab')).toBeNull()
+    // It may have been anybody.
+    expect(screen.queryByText('Sats received.')).toBeNull()
   })
 
   it('keeps showing the link when a later refresh fails', async () => {

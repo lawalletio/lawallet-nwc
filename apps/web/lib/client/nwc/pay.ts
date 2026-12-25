@@ -131,7 +131,7 @@ type WalletAnswer =
  * Asks the wallet what became of a payment. `expired` is about the invoice: a
  * payment of it can still be in flight.
  */
-async function lookupPayment(
+export async function lookupPayment(
   nwcString: string,
   id: string
 ): Promise<WalletAnswer> {
@@ -611,52 +611,5 @@ export async function payQuotedInvoice(
     quote.paymentRequest,
     quote.payAmountSats,
     options
-  )
-}
-
-/**
- * Dispatches based on destination kind. Throws for `npub` (not yet wired).
- */
-export async function pay(
-  nwcString: string,
-  destination: ParsedDestination,
-  amountSats: number | null,
-  comment?: string
-): Promise<PayResult> {
-  if (destination.kind === 'invoice') {
-    if (
-      destination.amountSats === null &&
-      (amountSats === null || amountSats <= 0)
-    ) {
-      throw new PaymentInputError(
-        'zeroAmountInvoice',
-        'Enter an amount for this zero-amount invoice'
-      )
-    }
-    const amt = destination.amountSats ?? amountSats ?? 0
-    return payInvoice(
-      nwcString,
-      destination.bolt11,
-      destination.amountSats ? undefined : amt
-    )
-  }
-
-  if (destination.kind === 'lnurl-pay') {
-    if (amountSats === null || amountSats <= 0)
-      throw new PaymentInputError('amountRequired', 'Enter an amount')
-    return payLnurl(
-      nwcString,
-      {
-        lnurlpUrl: destination.lnurlpUrl,
-        address: 'address' in destination ? destination.address : null
-      },
-      amountSats,
-      comment
-    )
-  }
-
-  throw new PaymentInputError(
-    'npubUnsupported',
-    'Zaps to npubs are not supported yet'
   )
 }

@@ -32,6 +32,11 @@ export class ApiClientError extends Error {
   }
 }
 
+/** Only a 404 says that something does not exist: any other error does not know. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiClientError && error.status === 404
+}
+
 export interface ApiClientOptions {
   getToken: () => string | null
   onUnauthorized?: () => void
