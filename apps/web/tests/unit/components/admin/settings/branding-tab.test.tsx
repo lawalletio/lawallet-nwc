@@ -42,7 +42,10 @@ function serveSettings(
   const patches: Patch[] = []
   let release = () => {}
   server.use(
-    http.get('*/api/settings', () => HttpResponse.json(stored)),
+    http.get('*/api/settings', () => {
+      answered = true
+      return HttpResponse.json(stored)
+    }),
     http.post('*/api/settings', async ({ request }) => {
       const patch = (await request.json()) as Patch
       patches.push(patch)
@@ -64,6 +67,9 @@ function serveSettings(
   return { patches, release: () => release() }
 }
 
+/** The settings were served since the last test began. */
+let answered = false
+
 async function mount(options: Parameters<typeof userEvent.setup>[0] = {}) {
   const user = userEvent.setup(options)
   render(
@@ -72,6 +78,7 @@ async function mount(options: Parameters<typeof userEvent.setup>[0] = {}) {
     </ThemeProvider>
   )
   // The form hydrates from the first settings answer.
+  await waitFor(() => expect(answered).toBe(true))
   await act(() => settle())
   return user
 }
@@ -99,6 +106,7 @@ async function openPicker(
 }
 
 beforeEach(() => {
+  answered = false
   vi.clearAllMocks()
   window.localStorage.clear()
   clearApiCache()
@@ -318,13 +326,13 @@ describe('BrandingTab', () => {
   })
 
   it("goes back to the previous rounding and shows the server's error when the save is refused", async () => {
-    serveSettings({}, { refuse: 'Unknown rounding' })
+    serveSettings({}, { refuse: 'Setting refused' })
     const user = await mount()
 
     await user.click(screen.getByRole('radio', { name: 'None' }))
 
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('Unknown rounding')
+      expect(toast.error).toHaveBeenCalledWith('Setting refused')
     )
     expect(screen.getByRole('radio', { name: 'Full' })).toBeChecked()
     expect(screen.getByRole('radio', { name: 'None' })).not.toBeChecked()
