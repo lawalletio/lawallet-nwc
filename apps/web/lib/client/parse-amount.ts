@@ -27,7 +27,7 @@ const digitsOf = (text: string, currency: RegExp) =>
  * keyboard with no comma). "20,000" is 20 here and 20 thousand elsewhere.
  */
 export function parseArs(text: string): number | null {
-  const typed = digitsOf(text, /^\s*(?:ARS|\$)|ARS\s*$/gi)
+  const typed = digitsOf(text.replace(/^\s*(?:ARS|\$)/i, ''), /ARS\s*$/i)
   const value = read(typed, '.', ',')
   if (value !== null || /^\d{1,3},\d{3}$/.test(typed)) return value
   return read(typed, ',', '.')
