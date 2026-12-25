@@ -33,11 +33,9 @@ const VOUCHER = {
 } as Voucher
 
 async function openDialog(user: ReturnType<typeof userEvent.setup>) {
-  const onSent = vi.fn()
-  render(<SendVoucherDialog voucher={VOUCHER} onSent={onSent} />)
+  render(<SendVoucherDialog voucher={VOUCHER} />)
   await user.click(screen.getByRole('button', { name: 'Send' }))
   await screen.findByRole('dialog', { name: 'Send voucher' })
-  return { onSent }
 }
 
 async function fillAndContinue(
@@ -84,7 +82,7 @@ describe('SendVoucherDialog', () => {
   it('sends only after the irreversible-send warning is confirmed', async () => {
     const user = userEvent.setup()
     const sends = respond('post', SEND_PATH, { voucher: VOUCHER })
-    const { onSent } = await openDialog(user)
+    await openDialog(user)
 
     await user.type(
       screen.getByLabelText('Message (optional)'),
@@ -105,25 +103,26 @@ describe('SendVoucherDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Send it' }))
 
-    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Sent to alice@wallet.example')
+    )
     expect(sends).toHaveLength(1)
     expect(sends[0].body).toEqual({
       address: 'alice@wallet.example',
       comment: 'for the coffee'
     })
-    expect(toast.success).toHaveBeenCalledWith('Sent to alice@wallet.example')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('sends no message field when none was written', async () => {
     const user = userEvent.setup()
     const sends = respond('post', SEND_PATH, { voucher: VOUCHER })
-    const { onSent } = await openDialog(user)
+    await openDialog(user)
 
     await fillAndContinue(user)
     await user.click(screen.getByRole('button', { name: 'Send it' }))
 
-    await waitFor(() => expect(onSent).toHaveBeenCalled())
+    await waitFor(() => expect(sends).toHaveLength(1))
     expect(sends[0].body).toEqual({ address: 'alice@wallet.example' })
   })
 
@@ -154,7 +153,7 @@ describe('SendVoucherDialog', () => {
       'The recipient does not accept vouchers',
       'RECIPIENT_REFUSED'
     )
-    const { onSent } = await openDialog(user)
+    await openDialog(user)
 
     await fillAndContinue(user)
     await user.click(screen.getByRole('button', { name: 'Send it' }))
@@ -164,7 +163,6 @@ describe('SendVoucherDialog', () => {
         'The recipient does not accept vouchers'
       )
     )
-    expect(onSent).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
     expect(
       await screen.findByRole('dialog', { name: 'Send voucher' })
@@ -185,7 +183,7 @@ describe('SendVoucherDialog', () => {
         return HttpResponse.json({ voucher: VOUCHER })
       })
     )
-    const { onSent } = await openDialog(user)
+    await openDialog(user)
 
     await fillAndContinue(user)
     const send = screen.getByRole('button', { name: 'Send it' })
@@ -201,7 +199,7 @@ describe('SendVoucherDialog', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     release()
-    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
     expect(received).toBe(1)
   })
 

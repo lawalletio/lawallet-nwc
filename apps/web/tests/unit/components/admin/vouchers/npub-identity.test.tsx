@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
 const profile = vi.hoisted(() => ({
   current: null as {
@@ -14,7 +15,7 @@ vi.mock('@/lib/client/nostr-profile', () => ({
 }))
 
 import { NpubIdentity } from '@/components/admin/vouchers/npub-identity'
-import { truncateNpub } from '@/lib/client/format'
+import { toNpub, truncateNpub } from '@/lib/client/format'
 
 const PUBKEY = 'a'.repeat(64)
 
@@ -48,20 +49,21 @@ describe('NpubIdentity', () => {
     expect(screen.getByText('cafe')).toBeInTheDocument()
   })
 
-  it('marks an identity verified with the NIP-05 name it was verified as', () => {
+  // The NIP-05 name comes from the profile the key published about itself;
+  // nothing here or on the server asks the domain whether it agrees.
+  it.fails('does not call verified a name the key only claims', () => {
     profile.current = { name: 'cafe', nip05: 'cafe@satoshi.example' }
     render(<NpubIdentity pubkey={PUBKEY} role="Merchant" />)
 
-    expect(
-      screen.getByLabelText('Verified as cafe@satoshi.example')
-    ).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Verified/)).toBeNull()
   })
 
-  it('offers the full key to copy, named after the role', () => {
+  it('copies the full key, not the shortened one on screen', async () => {
+    const user = userEvent.setup()
     render(<NpubIdentity pubkey={PUBKEY} role="Service" />)
 
-    expect(
-      screen.getByRole('button', { name: 'Copy service npub' })
-    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy service npub' }))
+
+    expect(await navigator.clipboard.readText()).toBe(toNpub(PUBKEY))
   })
 })

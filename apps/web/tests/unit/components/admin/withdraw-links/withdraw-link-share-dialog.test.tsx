@@ -8,6 +8,10 @@ import {
   settle
 } from '@/tests/helpers/client-hooks'
 
+// The QR loads on demand and draws only modules; show what it encodes.
+vi.mock('@/components/wallet/shared/qr-display', () => ({
+  QrDisplay: ({ value }: { value: string }) => <p>QR of {value}</p>
+}))
 vi.mock('@/components/admin/auth-context', async () =>
   (await import('@/tests/helpers/client-hooks')).authContextMock()
 )
@@ -65,6 +69,25 @@ describe('WithdrawLinkShareDialog', () => {
     )
     await settle()
     expect(reads).toHaveLength(0)
+  })
+
+  it('encodes the link wallets and cameras can both read, and copies what each row shows', async () => {
+    const user = userEvent.setup()
+    render(
+      <WithdrawLinkShareDialog
+        linkId="wl_1"
+        initial={DETAIL}
+        open
+        onOpenChange={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(`QR of ${DETAIL.shareUrl}`)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Copy claim page' }))
+    expect(await navigator.clipboard.readText()).toBe(DETAIL.landingUrl)
+    await user.click(screen.getByRole('button', { name: 'Copy lnurl' }))
+    expect(await navigator.clipboard.readText()).toBe(DETAIL.lnurl)
   })
 
   it('loads a link opened from the list by its id', async () => {

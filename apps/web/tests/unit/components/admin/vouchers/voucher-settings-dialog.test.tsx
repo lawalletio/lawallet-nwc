@@ -24,7 +24,8 @@ const SETTINGS_PATH = '/api/wallet/vouchers/settings'
 const NPUB_A = 'npub1' + 'a'.repeat(58)
 const NPUB_B = 'npub1' + 'b'.repeat(58)
 
-const ANYONE = { policy: 'ANYONE', allowVouchers: false, allowlist: [] }
+// Transfers on, unlike the empty form: seeing them on means the answer landed.
+const ANYONE = { policy: 'ANYONE', allowVouchers: true, allowlist: [] }
 const ALLOWLIST = {
   policy: 'ALLOWLIST',
   allowVouchers: true,
@@ -39,6 +40,9 @@ async function openDialog(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('dialog', { name: 'Voucher deposits' })
 }
 
+const loaded = () =>
+  waitFor(() => expect(screen.getByRole('checkbox')).toBeChecked())
+
 beforeEach(() => {
   clearApiCache()
   resetHarness()
@@ -49,15 +53,12 @@ beforeEach(() => {
 describe('VoucherSettingsDialog', () => {
   it('opens on the saved policy and saves a change of who may deposit', async () => {
     const user = userEvent.setup()
-    const reads = respond('get', SETTINGS_PATH, ANYONE)
+    respond('get', SETTINGS_PATH, ANYONE)
     const saves = respond('put', SETTINGS_PATH, ANYONE)
-    await waitFor(() => expect(reads).toHaveLength(0))
     await openDialog(user)
 
-    await waitFor(() =>
-      expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
-    )
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    await loaded()
+    expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
     // The allowlist editor only belongs to the allowlist policy.
     expect(screen.queryByLabelText('Allowed senders')).toBeNull()
 
@@ -70,7 +71,7 @@ describe('VoucherSettingsDialog', () => {
     expect(saves).toHaveLength(1)
     expect(saves[0].body).toEqual({
       policy: 'ANYONE',
-      allowVouchers: true,
+      allowVouchers: false,
       allowlist: []
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -80,9 +81,7 @@ describe('VoucherSettingsDialog', () => {
     const user = userEvent.setup()
     respond('get', SETTINGS_PATH, ANYONE)
     await openDialog(user)
-    await waitFor(() =>
-      expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
-    )
+    await loaded()
 
     await user.click(
       screen.getByRole('radio', { name: /^Only these services/ })
@@ -188,9 +187,7 @@ describe('VoucherSettingsDialog', () => {
       'FORBIDDEN'
     )
     await openDialog(user)
-    await waitFor(() =>
-      expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
-    )
+    await loaded()
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -205,9 +202,7 @@ describe('VoucherSettingsDialog', () => {
     respond('get', SETTINGS_PATH, ANYONE)
     const saves = respond('put', SETTINGS_PATH, ANYONE)
     await openDialog(user)
-    await waitFor(() =>
-      expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
-    )
+    await loaded()
 
     await user.click(
       screen.getByRole('radio', { name: /^Only these services/ })
@@ -218,11 +213,24 @@ describe('VoucherSettingsDialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Deposit settings' }))
 
-    await waitFor(() =>
-      expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
-    )
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    await loaded()
+    expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
     await settle()
+    expect(saves).toHaveLength(0)
+  })
+
+  // Without an answer the form shows its empty defaults, and saving them
+  // replaces the stored policy and list of senders.
+  it.fails('cannot overwrite settings it could not read', async () => {
+    const user = userEvent.setup()
+    respondError('get', SETTINGS_PATH, 500, 'Something broke')
+    const saves = respond('put', SETTINGS_PATH, ANYONE)
+    await openDialog(user)
+    await settle()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+
     expect(saves).toHaveLength(0)
   })
 
@@ -242,9 +250,7 @@ describe('VoucherSettingsDialog', () => {
       })
     )
     await openDialog(user)
-    await waitFor(() =>
-      expect(screen.getByRole('radio', { name: /^Anyone/ })).toBeChecked()
-    )
+    await loaded()
 
     const save = screen.getByRole('button', { name: 'Save' })
     await user.click(save)

@@ -101,7 +101,7 @@ describe('CreateWithdrawLinkDialog', () => {
     ).toBeInTheDocument()
   })
 
-  it('creates a one-day link from the chosen wallet and hands it to the page', async () => {
+  it('creates a one-day link from the primary wallet and hands it to the page', async () => {
     const user = userEvent.setup()
     const posts = respond('post', '/api/withdraw-links', CREATED)
     const { onCreated } = await openDialog(user)
@@ -123,6 +123,37 @@ describe('CreateWithdrawLinkDialog', () => {
     })
     expect(toast.success).toHaveBeenCalledWith('Withdraw link created')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('pays from the wallet picked instead of the primary one', async () => {
+    const user = userEvent.setup()
+    respond('get', '/api/remote-wallets/w-second/balance', { balanceSats: 700 })
+    const posts = respond('post', '/api/withdraw-links', CREATED)
+    const { onCreated } = await openDialog(user)
+    await screen.findByText('Balance: 5,000 sats')
+
+    await user.click(screen.getByRole('combobox', { name: 'Pay from' }))
+    await user.click(await screen.findByRole('option', { name: /Tips/ }))
+    expect(await screen.findByText('Balance: 700 sats')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Amount'), '500')
+    await user.click(screen.getByRole('button', { name: 'Create link' }))
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(posts[0].body).toMatchObject({ remoteWalletId: 'w-second' })
+  })
+
+  // The dot is dropped and its digits joined, so the link carries more sats
+  // than the person wrote.
+  it.fails.each([
+    ['1000.00', '100000'],
+    ['1.5', '15']
+  ])('does not turn %s into %s sats', async (typed, joined) => {
+    const user = userEvent.setup()
+    await openDialog(user)
+
+    await user.type(screen.getByLabelText('Amount'), typed)
+
+    expect(screen.getByLabelText('Amount')).not.toHaveValue(joined)
   })
 
   it.each([
@@ -211,6 +242,20 @@ describe('CreateWithdrawLinkDialog', () => {
       screen.getByText(/More than this wallet holds right now/)
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create link' })).toBeEnabled()
+  })
+
+  // The server says so with `reachable: false`; the form shows only the figure.
+  it.fails('does not show an unreachable wallet as empty', async () => {
+    const user = userEvent.setup()
+    const reads = respond('get', '/api/remote-wallets/w-main/balance', {
+      balanceSats: 0,
+      reachable: false
+    })
+    await openDialog(user)
+    await waitFor(() => expect(reads).toHaveLength(1))
+    await settle()
+
+    expect(screen.queryByText('Balance: 0 sats')).toBeNull()
   })
 
   it.each([

@@ -172,10 +172,14 @@ describe('VoucherCard', () => {
     expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()
   })
 
-  it('does not offer a refresh while a send is still in flight', () => {
-    renderCard({ status: 'TRANSFER_PENDING' })
+  it('offers a refresh while a send is in flight, since that is what settles it', async () => {
+    const user = userEvent.setup()
+    const { onRefresh } = renderCard({ status: 'TRANSFER_PENDING' })
 
     expect(screen.getByText('Sending…')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()
+    await user.click(
+      screen.getByRole('button', { name: 'Refresh status of Free espresso' })
+    )
+    expect(onRefresh).toHaveBeenCalledTimes(1)
   })
 })
