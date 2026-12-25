@@ -17,7 +17,9 @@ import { withErrorHandling } from '@/types/server/error-handler'
 // Reading headers / search params forces dynamic rendering — fine since
 // `getOpenApiDocument()` builds the spec once per process and only swaps the
 // `servers` entry per call. The spec only changes on deploy, so let the CDN
-// hold it (keyed by host + query, which covers the per-request server URL).
+// hold it when the server URL is pinned or in the query, which the CDN keys on.
+// A URL taken from the headers is not cached: `x-forwarded-host` is no part of
+// any cache key.
 export const dynamic = 'force-dynamic'
 
 export const GET = withErrorHandling(async (request: NextRequest) => {
@@ -25,12 +27,14 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
     request.nextUrl.searchParams.get('serverUrl')?.trim() || null
   // Reject anything that isn't a plain http(s) URL so a malicious link can't
   // embed `javascript:` or other URI schemes into the rendered docs.
-  const serverUrl =
+  const pinned =
     pinnedServerUrl() ||
-    (queryServerUrl && isServerUrl(queryServerUrl) ? queryServerUrl : null) ||
-    resolveServerUrl(request.headers)
+    (queryServerUrl && isServerUrl(queryServerUrl) ? queryServerUrl : null)
+  const serverUrl = pinned || resolveServerUrl(request.headers)
   return NextResponse.json(getOpenApiDocument({ serverUrl }), {
-    headers: { 'Cache-Control': 'public, s-maxage=3600' }
+    headers: {
+      'Cache-Control': pinned ? 'public, s-maxage=3600' : 'no-store'
+    }
   })
 })
 

@@ -8,6 +8,7 @@ vi.mock('@/lib/nip98', () => ({
 
 import { validateNip98Auth } from '@/lib/admin-auth'
 import { validateNip98 } from '@/lib/nip98'
+import { publicUrlNotConfigured } from '@/lib/public-url-utils'
 const PUBKEY = 'a'.repeat(64)
 
 beforeEach(() => {
@@ -29,6 +30,14 @@ describe('validateNip98Auth', () => {
     })
     const result = await validateNip98Auth(mockRequest())
     expect(result).toBe(PUBKEY)
+  })
+
+  it('keeps an outage or a missing public address a 503', async () => {
+    vi.mocked(validateNip98).mockRejectedValue(publicUrlNotConfigured())
+    await expect(validateNip98Auth(mockRequest())).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'PUBLIC_URL_NOT_CONFIGURED'
+    })
   })
 
   it('throws AuthenticationError on nip98 failure', async () => {
