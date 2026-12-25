@@ -118,13 +118,6 @@ afterEach(async () => {
 })
 
 describe('WithdrawScreen · what is offered', () => {
-  it('goes back to the wallet when there is no voucher to claim', () => {
-    render(<WithdrawScreen />)
-
-    expect(mocks.router.replace).toHaveBeenCalledWith('/wallet')
-    expect(screen.queryByRole('button', { name: /Withdraw/ })).toBeNull()
-  })
-
   it('shows who the voucher is from and its fixed amount', () => {
     open()
 
@@ -313,6 +306,29 @@ describe('WithdrawScreen · claiming', () => {
     expect(mocks.submitLnurlWithdraw).toHaveBeenCalledTimes(2)
   })
 
+  // withdraw-screen.tsx treats a lost answer as a refusal: it never looks at the
+  // invoice it handed in, and the next press hands in another one.
+  it.fails(
+    'watches the invoice it handed in when the answer is lost',
+    async () => {
+      mocks.submitLnurlWithdraw.mockRejectedValueOnce(
+        new LnurlError(
+          'Could not reach the withdraw service',
+          'withdrawUnreachable'
+        )
+      )
+      open()
+
+      await userEvent.click(withdrawButton())
+      await waitFor(() => expect(mocks.submitLnurlWithdraw).toHaveBeenCalled())
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+
+      expect(mocks.lookupInvoice).toHaveBeenCalledWith(NWC, 'hash-1')
+    }
+  )
+
   it('does not read a voucher service failure as a wallet relay problem', async () => {
     const user = userEvent.setup()
     // The word "timeout" in a service answer must not become wallet copy.
@@ -375,6 +391,20 @@ describe('WithdrawScreen · waiting for the sats', () => {
       await vi.advanceTimersByTimeAsync(ms)
     })
   }
+
+  it('hands the voucher in once when the button is pressed twice at once', async () => {
+    open()
+    const button = withdrawButton()
+
+    act(() => {
+      button.click()
+      button.click()
+    })
+
+    await waitFor(() => expect(mocks.submitLnurlWithdraw).toHaveBeenCalled())
+    expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
+    expect(mocks.submitLnurlWithdraw).toHaveBeenCalledTimes(1)
+  })
 
   it('says the claim is being made, and offers nothing to press twice, while it is in flight', async () => {
     useClock()

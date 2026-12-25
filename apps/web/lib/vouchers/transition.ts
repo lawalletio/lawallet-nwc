@@ -19,6 +19,18 @@ import type { VoucherStatus } from '@/lib/validation/schemas'
  */
 const TERMINAL: readonly VoucherStatus[] = ['CLAIMED', 'VOIDED', 'TRANSFERRED']
 
+/**
+ * How long after a transfer attempt its swap may still land at the coupon
+ * service. Until then `minted` only means "not swapped yet", so it neither
+ * re-arms the sender's row nor lets another recipient take the transfer over.
+ *
+ * Worst case, 80 s: a delivery takes the sender up to 40 s, and the recipient
+ * up to 20 s to ask the service for the status (only when it takes over another
+ * recipient's attempt) plus 20 s to swap. Each DNS lookup and each request is
+ * capped at 10 s. The rest is margin.
+ */
+export const TRANSFER_SETTLE_MS = 90_000
+
 /** Whether `status` can still change. */
 export function isTerminalVoucherStatus(status: VoucherStatus): boolean {
   return TERMINAL.includes(status)

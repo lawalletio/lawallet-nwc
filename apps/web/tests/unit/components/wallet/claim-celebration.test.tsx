@@ -145,9 +145,10 @@ describe('ClaimCelebration · once the claim is in (reduced motion)', () => {
   })
 
   it('keeps the balance it showed even if the wallet reports the deposit meanwhile', () => {
-    const { props, rerender } = show()
+    const { props, rerender } = show({ snapshot: null, liveBalance: 5000 })
+    expect(screen.getByText('5,000')).toBeInTheDocument()
 
-    rerender(<ClaimCelebration {...props} liveBalance={5000} />)
+    rerender(<ClaimCelebration {...props} liveBalance={6000} />)
 
     expect(screen.getByText('5,000')).toBeInTheDocument()
     expect(screen.queryByText('6,000')).toBeNull()

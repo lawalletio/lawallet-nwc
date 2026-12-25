@@ -2,11 +2,8 @@ import { randomUUID } from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
 import { generateCredential, hashCredential } from '@/lib/oauth/grants'
-import {
-  decryptNsec,
-  encryptNsec,
-  isVaultConfigured
-} from '@/lib/auth/key-vault'
+import { encryptNsec, isVaultConfigured } from '@/lib/auth/key-vault'
+import { openManagedKey } from '@/lib/auth/managed-key'
 import { generatePrivateKey, getPublicKeyFromPrivate } from '@/lib/nostr'
 import { createNewUser } from '@/lib/user'
 import { isEmailConfigured } from '@/lib/email/send'
@@ -161,9 +158,9 @@ export async function loginOrSignupByEmail(
         'This account has no hosted key — sign in with your Nostr key instead'
       )
     }
-    const secretHex = decryptNsec(
-      existing.managedNostrKey.ciphertext,
-      existing.id
+    const secretHex = await openManagedKey(
+      existing.id,
+      existing.managedNostrKey.ciphertext
     )
     // The hosted key may be a secondary identity (email linked later); any
     // linked key signs in, and the session presents the primary.
@@ -273,7 +270,7 @@ export async function unlinkEmailFromAccount(
   const isLast = account.emailIdentities.length === 1
   const hostedPubkey = account.managedNostrKey
     ? getPublicKeyFromPrivate(
-        decryptNsec(account.managedNostrKey.ciphertext, userId)
+        await openManagedKey(userId, account.managedNostrKey.ciphertext)
       )
     : null
   const hostedIsPrimary = hostedPubkey === account.pubkey

@@ -268,6 +268,26 @@ describe('POST /api/wallet/vouchers/[id]/refresh', () => {
     expect(fetchVoucherStatus).not.toHaveBeenCalled()
   })
 
+  it('waits longer for a voucher that is being sent', async () => {
+    // Past the 30 s cooldown, but the recipient's swap may still land.
+    mockAuth()
+    vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
+      voucherRow({
+        status: 'TRANSFER_PENDING',
+        statusCheckedAt: new Date(Date.now() - 60_000)
+      }) as any
+    )
+
+    const data = (await assertResponse(
+      await Refresh(refreshRequest(), ctx()),
+      200
+    )) as any
+
+    expect(data.checked).toBe(false)
+    expect(data.voucher.status).toBe('TRANSFER_PENDING')
+    expect(fetchVoucherStatus).not.toHaveBeenCalled()
+  })
+
   it('polls again once the cooldown has elapsed', async () => {
     mockAuth()
     vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(

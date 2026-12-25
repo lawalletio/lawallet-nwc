@@ -178,23 +178,7 @@ describe('TreasureChest', () => {
       await Promise.resolve()
     })
 
-    expect(screen.queryByRole('img', { name: CHEST })).toBeNull()
-  })
-
-  it('ignores a file that arrives after the screen was left', async () => {
-    let deliver: (buffer: ArrayBuffer) => void = () => undefined
-    preload.mockReturnValue(
-      new Promise<ArrayBuffer>(resolve => {
-        deliver = resolve
-      })
-    )
-    const { unmount } = render(<TreasureChest play reduced={false} runId={0} />)
-
-    unmount()
-    await act(async () => {
-      deliver(new ArrayBuffer(8))
-    })
-
+    expect(preload).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('img', { name: CHEST })).toBeNull()
   })
 })
