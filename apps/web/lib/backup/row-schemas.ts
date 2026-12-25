@@ -5,6 +5,9 @@ import {
   storedImageUrlSchema
 } from '@/lib/validation/schemas'
 import { TABLE_DESCRIPTORS } from '@/lib/backup/tables'
+import { MAX_PROXY_FEE_BPS } from '@/lib/proxy/constants'
+import { normalizeNostrPrivateKey, receiptPubkey } from '@/lib/proxy/nostr'
+import { driverForWallet } from '@/lib/wallet/drivers'
 
 /**
  * Per-table Zod schemas that validate a decoded NDJSON row before it can be
@@ -229,28 +232,54 @@ const activityLogRow = z.object({
   metadata: json.nullable()
 })
 
-const proxyServiceConfigRow = z.object({
-  id: z.string().min(1),
-  enabled: z.boolean(),
-  feeBps: z.number().int(),
-  walletId: z.string().min(1),
-  // Both secrets travel as plaintext under their column name, like
-  // `RemoteWallet.config`: export opens them, import seals them again under
-  // the destination's vault key (see export.ts / import.ts).
-  nwcCiphertext: z.string().min(1).nullable(),
-  receiptNsecCiphertext: z.string().min(1).nullable(),
-  receiptPubkey: z.string().nullable(),
-  capabilities: json.nullable(),
-  balanceMsats: z.coerce.bigint().nullable(),
-  lastProbeAt: nullableDate,
-  lastProbeError: z.string().nullable(),
-  lastListenerSeenAt: nullableDate,
-  lastCronAt: nullableDate,
-  archivedAt: nullableDate,
-  archivedReason: z.string().nullable(),
-  createdAt: date,
-  updatedAt: date
-})
+/** The checks the settings route makes before it stores the same values. */
+const proxyServiceConfigRow = z
+  .object({
+    id: z.string().min(1),
+    enabled: z.boolean(),
+    feeBps: z.number().int().min(0).max(MAX_PROXY_FEE_BPS),
+    walletId: z.string().min(1),
+    // Both secrets travel as plaintext under their column name, like
+    // `RemoteWallet.config`: export opens them, import seals them again under
+    // the destination's vault key (see export.ts / import.ts).
+    nwcCiphertext: z.string().refine(isProxyNwcUri).nullable(),
+    receiptNsecCiphertext: z.string().min(1).nullable(),
+    receiptPubkey: z.string().nullable(),
+    capabilities: json.nullable(),
+    balanceMsats: z.coerce.bigint().nullable(),
+    lastProbeAt: nullableDate,
+    lastProbeError: z.string().nullable(),
+    lastListenerSeenAt: nullableDate,
+    lastCronAt: nullableDate,
+    archivedAt: nullableDate,
+    archivedReason: z.string().nullable(),
+    createdAt: date,
+    updatedAt: date
+  })
+  .refine(row => {
+    if (!row.receiptNsecCiphertext) return true
+    try {
+      const pubkey = receiptPubkey(
+        normalizeNostrPrivateKey(row.receiptNsecCiphertext)
+      )
+      // Boot fills in a missing pubkey.
+      return !row.receiptPubkey || row.receiptPubkey === pubkey
+    } catch {
+      return false
+    }
+  }, 'The zap receipt signing key is not valid or does not match its pubkey')
+
+function isProxyNwcUri(connectionString: string): boolean {
+  try {
+    driverForWallet({
+      type: 'NWC',
+      config: { connectionString, mode: 'SEND_RECEIVE' }
+    })
+    return true
+  } catch {
+    return false
+  }
+}
 
 const nostrProfileCacheRow = z.object({
   npub: z.string().min(1),

@@ -29,6 +29,7 @@ import {
 } from '@/lib/backup/classify'
 import type { ParsedBackup } from '@/lib/backup/archive'
 import { encryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
+import { normalizeNostrPrivateKey } from '@/lib/proxy/nostr'
 import { encryptProxySecret } from '@/lib/proxy/vault'
 import { ConflictError, ValidationError } from '@/types/server/errors'
 
@@ -52,6 +53,8 @@ interface MergeState {
   livePks: Partial<Record<BackupTableName, Set<string>>>
   /** Partial-unique scopes already claimed this import (`table:flag:scope`). */
   claimedScopes: Set<string>
+  /** Users inserted and still without their primary Nostr identity. */
+  newUsers: Row[]
 }
 
 type TableResult = NonNullable<BackupImportResult['tables'][BackupTableName]>
@@ -307,7 +310,7 @@ export async function applyBackup(
       )
     if (row.receiptNsecCiphertext)
       row.receiptNsecCiphertext = encryptProxySecret(
-        String(row.receiptNsecCiphertext),
+        normalizeNostrPrivateKey(String(row.receiptNsecCiphertext)),
         id,
         'receipt-nsec'
       )
@@ -347,7 +350,8 @@ export async function applyBackup(
   const state: MergeState = {
     renames: [],
     livePks: {},
-    claimedScopes: new Set()
+    claimedScopes: new Set(),
+    newUsers: []
   }
 
   const perConflict = new Map(
@@ -407,9 +411,10 @@ export async function applyBackup(
  * first delete, and refuses the whole restore: replace is all or nothing.
  *
  * ponytail: the checks read the live database before the transaction opens, so
- * a row written in between is not seen. Restore with the instance in
- * maintenance mode; lock the tables inside the transaction if replace ever has
- * to be safe on a busy instance.
+ * a row written in between is not seen, nor is a proxy invoice request that has
+ * read the configuration and is still waiting for the wallet. Restore with the
+ * instance in maintenance mode; count again inside the transaction, under a
+ * lock that invoice issuance also takes, once there is one.
  */
 async function assertReplaceIsSafe(
   tables: BackupTableName[],
@@ -466,22 +471,51 @@ async function assertReplaceIsSafe(
     )
   }
 
-  // 4. Emptying a table also empties, by cascade, the tables that hang from it.
+  // 4. Invoices this restore leaves alone would lose their owner and wallet.
+  if (tables.includes('users') && !tables.includes('invoices')) {
+    const owned = await prisma.invoice.count({
+      where: {
+        OR: [{ userId: { not: null } }, { remoteWalletId: { not: null } }]
+      }
+    })
+    if (owned > 0) {
+      throw new ConflictError(
+        `${refuse} ${owned} invoice(s) here would lose their account and wallet, because this backup does not carry invoices. Use a backup that includes them, or restore in merge mode.`
+      )
+    }
+  }
+
+  // 5. Emptying a table also empties, by cascade, the tables that hang from it.
   //    Those must all come back from the archive.
   const replaced = new Set(tables.map(t => TABLE_DESCRIPTORS[t].model))
   const children = new Set(
     tables.flatMap(t => CASCADE_CHILDREN[t] ?? []).filter(m => !replaced.has(m))
   )
-  const lost: string[] = []
+  const lost: { model: string; count: number }[] = []
   for (const model of children) {
     const count = await (
-      prisma as unknown as Record<string, { count: () => Promise<number> }>
-    )[model].count()
-    if (count > 0) lost.push(`${model} (${count})`)
+      prisma as unknown as Record<
+        string,
+        { count: (args?: unknown) => Promise<number> }
+      >
+    )[model].count(
+      // Every account has a primary identity from its first sign-in, and the
+      // restore writes it again for each user (see `addPrimaryIdentities`).
+      model === 'nostrIdentity' ? { where: { isPrimary: false } } : undefined
+    )
+    if (count > 0) lost.push({ model, count })
   }
   if (lost.length > 0) {
+    const names = lost.map(l => `${l.model} (${l.count})`).join(', ')
+    const signInOnly = lost.every(l =>
+      ['nostrIdentity', 'passkeyCredential'].includes(l.model)
+    )
     throw new ConflictError(
-      `${refuse} it would also delete data this backup does not carry: ${lost.join(', ')}. Restore in merge mode instead.`
+      `${refuse} it would also delete data this backup does not carry: ${names}. ${
+        signInOnly
+          ? 'On a new instance, delete those passkeys and unlink those extra keys on the Account page, then replace again. Otherwise restore in merge mode instead.'
+          : 'Restore in merge mode instead.'
+      }`
     )
   }
 }
@@ -494,6 +528,16 @@ async function runReplace(
   atomic: boolean
 ) {
   const apply = async (db: WriteClient) => {
+    // The one column of a primary identity that the user sets and no backup
+    // carries: keep it for the accounts that come back.
+    const labels = new Map<unknown, unknown>()
+    if (tables.includes('users')) {
+      const primaries = (await db.nostrIdentity.findMany({
+        where: { isPrimary: true, label: { not: null } },
+        select: { pubkey: true, label: true }
+      })) as Row[]
+      for (const p of primaries) labels.set(p.pubkey, p.label)
+    }
     // Delete children-first so cascades/RESTRICTs are satisfied.
     for (const table of [...BACKUP_TABLE_ORDER].reverse()) {
       if (!tables.includes(table)) continue
@@ -512,6 +556,7 @@ async function runReplace(
         const outcome = await insertNewRow(db, desc, row, state, false)
         applyOutcome(result, table, outcome)
       }
+      await addPrimaryIdentities(db, state, labels)
     }
   }
 
@@ -636,6 +681,16 @@ async function runMerge(
             id: c.id,
             reason: 'fk-target-missing'
           })
+        } else if (table === 'users' && c.kind === 'secondary-unique') {
+          result.tables[table]!.notes.push({
+            id: c.id,
+            reason: 'account-already-here'
+          })
+        } else if (table === 'proxyServiceConfig') {
+          result.tables[table]!.notes.push({
+            id: c.id,
+            reason: 'proxy-config-kept'
+          })
         }
         // A skipped PK-conflict keeps the existing (live) row; mark it available.
         if (c.kind === 'pk') markLive(state, desc, row)
@@ -721,6 +776,7 @@ async function runMerge(
         continue
       }
     }
+    await addPrimaryIdentities(db, state)
   }
 
   if (resolution.atomic) {
@@ -771,6 +827,7 @@ async function runMerge(
         // Later tables look their parents up again instead of trusting rows
         // that may not be there.
         delete state.livePks[table]
+        state.newUsers = []
         if (commitOutcomeUnknown(staged, wrapped)) {
           result.errors.push({ table, message: COMMIT_OUTCOME_UNKNOWN })
           continue
@@ -804,7 +861,33 @@ async function insertNewRow(
     return 'skipped'
   await db[desc.model].create({ data: toPrismaData(desc.name, row) })
   markLive(state, desc, row)
+  if (desc.name === 'users') state.newUsers.push(row)
   return 'imported'
+}
+
+/**
+ * `NostrIdentity` is not in the archive, but its primary row only mirrors
+ * `User.pubkey`. Written for every inserted user, as signing up does: without
+ * it the account page lists no key, and none can be made primary.
+ */
+async function addPrimaryIdentities(
+  db: WriteClient,
+  state: MergeState,
+  labels = new Map<unknown, unknown>()
+) {
+  const users = state.newUsers.splice(0)
+  if (users.length === 0) return
+  await db.nostrIdentity.createMany({
+    data: users.map(user => ({
+      pubkey: user.pubkey,
+      userId: user.id,
+      isPrimary: true,
+      label: labels.get(user.pubkey) ?? null,
+      createdAt: user.createdAt
+    })),
+    // In a merge the key may already be linked to an account here: it stays.
+    skipDuplicates: true
+  })
 }
 
 /** Creates a renamed copy of a PK-conflicting row (LightningAddress.username). */

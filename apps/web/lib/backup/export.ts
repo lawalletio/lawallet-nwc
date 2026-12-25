@@ -90,20 +90,34 @@ async function gatherTable(
           // another installation's vault key. Restore seals both again.
           nwcCiphertext:
             row.nwcCiphertext &&
-            decryptProxySecret(row.nwcCiphertext, row.id, 'nwc'),
+            openProxySecret(row.nwcCiphertext, row.id, 'nwc'),
           receiptNsecCiphertext:
             row.receiptNsecCiphertext &&
-            decryptProxySecret(
-              row.receiptNsecCiphertext,
-              row.id,
-              'receipt-nsec'
-            )
+            openProxySecret(row.receiptNsecCiphertext, row.id, 'receipt-nsec')
         }
       }),
       truncated: false
     }
   }
   return { rows, truncated: false }
+}
+
+/** Names the way out: the settings route accepts a new value over this one. */
+function openProxySecret(
+  sealed: Uint8Array,
+  id: string,
+  field: 'nwc' | 'receipt-nsec'
+): string {
+  try {
+    return decryptProxySecret(sealed, id, field)
+  } catch (cause) {
+    const name =
+      field === 'nwc' ? 'NWC connection string' : 'zap receipt signing key'
+    throw new Error(
+      `the LUD-16 proxy's ${name} cannot be opened with this instance's NWC_VAULT_SECRET. Enter it again in the LUD-16 proxy settings, then export.`,
+      { cause }
+    )
+  }
 }
 
 /** Best-effort latest applied Prisma migration id, for the manifest. */

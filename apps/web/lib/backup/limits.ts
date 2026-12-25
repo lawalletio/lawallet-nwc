@@ -11,3 +11,9 @@ export const BACKUP_UPLOAD_LIMIT: RequestLimitOptions = {
   maxFileSize: 100 * 1024 * 1024,
   maxFiles: 1
 }
+
+/**
+ * Ceiling for the archive once unzipped, over all its files. Close to the
+ * longest string the runtime can hold, which is what a table is parsed from.
+ */
+export const BACKUP_MAX_EXPANDED_BYTES = 512 * 1024 * 1024

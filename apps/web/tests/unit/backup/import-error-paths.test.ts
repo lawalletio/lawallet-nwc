@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { nip19 } from 'nostr-tools'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { backupDb, parsedBackup, row } from '@/tests/helpers/backup-db'
 
@@ -46,6 +47,8 @@ function options(
     }))
   })
 }
+
+const PROXY_NWC = `nostr+walletconnect://${'c'.repeat(64)}?relay=wss%3A%2F%2Frelay.test&secret=${'d'.repeat(64)}`
 
 const byKey = (rows: Record<string, unknown>[], key: string) =>
   Object.fromEntries(rows.map(r => [r[key], r]))
@@ -692,7 +695,197 @@ describe('applyBackup replace', () => {
   })
 })
 
+describe('applyBackup — the primary Nostr identity of a restored user', () => {
+  it('is written with the user on a replace, with the label it had here', async () => {
+    const db = backupDb({ users: [row.user('live', { pubkey: 'admin' })] })
+    db.identities.push(
+      { pubkey: 'admin', userId: 'live', isPrimary: true, label: 'Laptop' },
+      { pubkey: 'gone', userId: 'live', isPrimary: true, label: 'Old' }
+    )
+
+    await applyBackup(
+      parsedBackup(['core'], {
+        users: [row.user('u1', { pubkey: 'admin' }), row.user('u2')]
+      }),
+      options({ mode: 'replace' })
+    )
+
+    expect(db.identities).toMatchObject([
+      { pubkey: 'admin', userId: 'u1', isPrimary: true, label: 'Laptop' },
+      { pubkey: 'pubkey-u2', userId: 'u2', isPrimary: true, label: null }
+    ])
+  })
+
+  it('is written with the user on a merge, only for the users it inserted', async () => {
+    const db = backupDb({ users: [row.user('live')] })
+
+    await applyBackup(
+      parsedBackup(['core'], {
+        users: [row.user('live', { role: 'ADMIN' }), row.user('u1')]
+      }),
+      options({ defaultStrategy: 'overwrite' })
+    )
+
+    expect(db.identities.map(i => i.userId)).toEqual(['u1'])
+  })
+
+  it('is not written for users whose table rolled back', async () => {
+    const db = backupDb()
+    db.tx.user.create
+      .mockImplementationOnce(db.tx.user.create.getMockImplementation()!)
+      .mockRejectedValueOnce(new Error('unique constraint violated'))
+
+    await applyBackup(
+      parsedBackup(['core'], {
+        users: [row.user('u1'), row.user('u2')],
+        cardDesigns: [row.cardDesign('d1')]
+      }),
+      options({ atomic: false })
+    )
+
+    expect(db.rows.cardDesigns).toHaveLength(1)
+    expect(db.identities).toEqual([])
+  })
+})
+
+describe('applyBackup merge — says what it left out', () => {
+  it('notes the account it skipped because its key already has one here', async () => {
+    backupDb({ users: [row.user('u-live', { pubkey: 'shared' })] })
+
+    const result = await applyBackup(
+      parsedBackup(['core'], {
+        users: [row.user('u-backup', { pubkey: 'shared' })]
+      }),
+      options()
+    )
+
+    expect(result.tables.users!.notes).toEqual([
+      { id: 'users:u-backup', reason: 'account-already-here' }
+    ])
+  })
+
+  it('notes the proxy configuration it kept', async () => {
+    backupDb({ proxyServiceConfig: [row.proxyConfig()] })
+
+    const result = await applyBackup(
+      parsedBackup(['settings'], {
+        proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })]
+      }),
+      options()
+    )
+
+    expect(result.tables.proxyServiceConfig!.notes).toEqual([
+      { id: 'proxyServiceConfig:default', reason: 'proxy-config-kept' }
+    ])
+  })
+})
+
+describe('applyBackup — a proxy configuration the settings route would refuse', () => {
+  it.each([
+    ['a fee above the maximum', { feeBps: 1001 }],
+    ['a negative fee', { feeBps: -1 }],
+    ['a connection string without a wallet', { nwcCiphertext: 'nostr+x://' }],
+    ['a signing key that is not one', { receiptNsecCiphertext: 'nsec1nope' }],
+    [
+      'a signing key that is not the one of the published pubkey',
+      {
+        receiptNsecCiphertext: 'a'.repeat(64),
+        receiptPubkey: 'e'.repeat(64)
+      }
+    ]
+  ])('is an invalid row: %s', async (_label, over) => {
+    const db = backupDb()
+
+    const result = await applyBackup(
+      parsedBackup(['settings'], {
+        proxyServiceConfig: [row.proxyConfig(over)]
+      }),
+      options()
+    )
+
+    expect(db.rows.proxyServiceConfig).toEqual([])
+    expect(result.tables.proxyServiceConfig).toMatchObject({ failed: 1 })
+  })
+
+  it('stores a signing key given as nsec in the form the proxy reads', async () => {
+    const db = backupDb()
+    const key = 'a'.repeat(64)
+
+    await applyBackup(
+      parsedBackup(['settings'], {
+        proxyServiceConfig: [
+          row.proxyConfig({
+            receiptNsecCiphertext: nip19.nsecEncode(Buffer.from(key, 'hex'))
+          })
+        ]
+      }),
+      options()
+    )
+
+    expect(
+      decryptProxySecret(
+        db.rows.proxyServiceConfig[0].receiptNsecCiphertext as Uint8Array,
+        'default',
+        'receipt-nsec'
+      )
+    ).toBe(key)
+  })
+})
+
 describe('applyBackup replace — what it refuses to destroy', () => {
+  it('counts extra keys, not the primary one every account has, and says how to go on', async () => {
+    const db = backupDb({ users: [row.user('live')] })
+    const identities = { primary: 1, extra: 0 }
+    vi.mocked(prismaMock.nostrIdentity.count).mockImplementation(((args?: {
+      where?: { isPrimary?: boolean }
+    }) =>
+      Promise.resolve(
+        args?.where?.isPrimary === false
+          ? identities.extra
+          : identities.primary + identities.extra
+      )) as never)
+    const replace = () =>
+      applyBackup(
+        parsedBackup(['core'], { users: [row.user('u1')] }),
+        options({ mode: 'replace' })
+      )
+
+    identities.extra = 1
+    await expect(replace()).rejects.toThrow(
+      'nostrIdentity (1). On a new instance, delete those passkeys and unlink those extra keys on the Account page, then replace again.'
+    )
+    expect(db.rows.users.map(r => r.id)).toEqual(['live'])
+
+    identities.extra = 0
+    await replace()
+    expect(db.rows.users.map(r => r.id)).toEqual(['u1'])
+  })
+
+  it('refuses to replace accounts while invoices it leaves alone belong to one, unless the archive carries invoices', async () => {
+    const db = backupDb({
+      users: [row.user('live')],
+      invoices: [row.invoice('i-live', { userId: 'live' })]
+    })
+    vi.mocked(prismaMock.invoice.count).mockResolvedValue(1)
+
+    await expect(
+      applyBackup(
+        parsedBackup(['core'], { users: [row.user('live')] }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow('1 invoice(s) here would lose their account and wallet')
+    expect(db.writes).toEqual([])
+
+    await applyBackup(
+      parsedBackup(['core', 'invoices'], {
+        users: [row.user('live')],
+        invoices: [row.invoice('i1', { userId: 'live' })]
+      }),
+      options({ mode: 'replace' })
+    )
+    expect(db.rows.invoices).toMatchObject([{ id: 'i1', userId: 'live' }])
+  })
+
   const count = (model: 'proxyPayment' | 'passkeyCredential' | 'voucher') =>
     vi.mocked(prismaMock[model].count) as unknown as ReturnType<typeof vi.fn>
   /** `unsettled` answers the status-filtered count, `all` the plain one. */
@@ -895,8 +1088,7 @@ describe('applyBackup merge — the proxy configuration', () => {
         proxyServiceConfig: [
           row.proxyConfig({
             feeBps: 900,
-            nwcCiphertext:
-              'nostr+walletconnect://relay.test?secret=proxysecret',
+            nwcCiphertext: PROXY_NWC,
             receiptNsecCiphertext: 'a'.repeat(64)
           })
         ]
@@ -908,10 +1100,10 @@ describe('applyBackup merge — the proxy configuration', () => {
     expect(stored.feeBps).toBe(900)
     expect(
       Buffer.from(stored.nwcCiphertext as Uint8Array).toString()
-    ).not.toContain('proxysecret')
+    ).not.toContain('d'.repeat(64))
     expect(
       decryptProxySecret(stored.nwcCiphertext as Uint8Array, 'default', 'nwc')
-    ).toBe('nostr+walletconnect://relay.test?secret=proxysecret')
+    ).toBe(PROXY_NWC)
     expect(
       decryptProxySecret(
         stored.receiptNsecCiphertext as Uint8Array,

@@ -20,6 +20,7 @@ import { prisma } from '@/lib/prisma'
 import { buildBackup } from '@/lib/backup/export'
 import { parseBackupFile, type ParsedBackup } from '@/lib/backup/archive'
 import { applyBackup } from '@/lib/backup/import'
+import { receiptPubkey } from '@/lib/proxy/nostr'
 import { decryptProxySecret, encryptProxySecret } from '@/lib/proxy/vault'
 import {
   backupCategoryEnum,
@@ -34,7 +35,7 @@ import {
  * when emptying a table would take rows of other tables with it.
  *
  * The database is shared with the other files of the tier, so nothing here
- * runs a replace that succeeds: the archive is narrowed to this file's own
+ * runs a replace that succeeds (`backup-restore-new-instance` does): the archive is narrowed to this file's own
  * rows and restored in merge mode.
  */
 describe.skipIf(!runDatabaseTests)('backup restore against PostgreSQL', () => {
@@ -49,7 +50,8 @@ describe.skipIf(!runDatabaseTests)('backup restore against PostgreSQL', () => {
   const invoiceId = `bk-invoice-${s}`
   const plainInvoiceId = `bk-invoice-plain-${s}`
   const proxyId = `bk-proxy-${s}`
-  const NWC = `nostr+walletconnect://relay.test?secret=${s}`
+  const NWC = `nostr+walletconnect://${'c'.repeat(64)}?relay=wss%3A%2F%2Frelay.test&secret=${'d'.repeat(64)}`
+  const nsec = '1'.repeat(64)
   const at = new Date('2026-02-02T00:00:00.000Z')
 
   let archive: ParsedBackup
@@ -202,11 +204,11 @@ describe.skipIf(!runDatabaseTests)('backup restore against PostgreSQL', () => {
         walletId: `bk-proxy-wallet-${s}`,
         nwcCiphertext: encryptProxySecret(NWC, proxyId, 'nwc'),
         receiptNsecCiphertext: encryptProxySecret(
-          '1'.repeat(64),
+          nsec,
           proxyId,
           'receipt-nsec'
         ),
-        receiptPubkey: '2'.repeat(64),
+        receiptPubkey: receiptPubkey(nsec),
         capabilities: { methods: ['pay_invoice'] },
         balanceMsats: BigInt(21_000_000)
       }
@@ -261,7 +263,7 @@ describe.skipIf(!runDatabaseTests)('backup restore against PostgreSQL', () => {
     expect(decryptProxySecret(proxy.nwcCiphertext!, proxyId, 'nwc')).toBe(NWC)
     expect(
       decryptProxySecret(proxy.receiptNsecCiphertext!, proxyId, 'receipt-nsec')
-    ).toBe('1'.repeat(64))
+    ).toBe(nsec)
   })
 
   it('refuses a replace that would delete, by cascade, rows the archive does not carry, and deletes nothing', async () => {
@@ -278,7 +280,7 @@ describe.skipIf(!runDatabaseTests)('backup restore against PostgreSQL', () => {
 
     await expect(
       applyBackup(
-        mine(['core']),
+        mine(['core', 'invoices']),
         backupImportRequestSchema.parse({ mode: 'replace' })
       )
     ).rejects.toThrow(

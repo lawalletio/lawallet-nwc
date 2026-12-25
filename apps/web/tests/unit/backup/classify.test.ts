@@ -140,6 +140,43 @@ describe('backup classify', () => {
       expect(result.conflict?.allowedStrategies).toEqual(['skip'])
     })
 
+    it.each([
+      [
+        'an account whose key is already here, with its wallets and addresses',
+        'users' as const,
+        { id: 'u-new', pubkey: 'k' },
+        { id: 'u-live', pubkey: 'k' },
+        /left out, with its wallets and addresses.*Use replace mode/
+      ],
+      [
+        'the signing key of the backup, when this instance has a proxy row',
+        'proxyServiceConfig' as const,
+        { id: 'default', feeBps: 1 },
+        { id: 'default', feeBps: 2 },
+        /leaves the backup’s signing key out.*Overwrite restores/
+      ]
+    ])(
+      'says that a skip leaves out %s',
+      (_label, table, incoming, live, text) => {
+        const desc = TABLE_DESCRIPTORS[table]
+        const { conflict } = classifyRow(
+          desc,
+          incoming,
+          {
+            existingByPk: new Map(
+              live.id === incoming.id ? [[live.id, live]] : []
+            ),
+            secondaryExisting: new Map([
+              ['Nostr identity', new Map([['k', live]])]
+            ]),
+            partialExisting: new Map()
+          },
+          () => true
+        )
+        expect(conflict!.message).toMatch(text)
+      }
+    )
+
     it('flags a cards row whose required designId is unavailable as "fk-target-missing"', () => {
       const desc = TABLE_DESCRIPTORS.cards
       const row = {

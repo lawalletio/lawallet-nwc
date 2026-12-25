@@ -194,9 +194,12 @@ export function classifyRow(
       status: 'conflicting',
       conflict: makeConflict(desc, rowKey, {
         kind: 'pk',
-        message: ownerDiff
-          ? `A ${tableNoun(desc.name)} "${rowKey}" already exists here, owned by a different account.`
-          : `A ${tableNoun(desc.name)} "${rowKey}" already exists with different details.`,
+        message:
+          desc.name === 'proxyServiceConfig'
+            ? 'This instance already has a LUD-16 proxy configuration: a new instance creates one, with a new zap receipt signing key, when it first starts. Skip keeps it and leaves the backup’s signing key out, so zap receipts are signed with a different key from then on. Overwrite restores the backup’s key and proxy wallet.'
+            : ownerDiff
+              ? `A ${tableNoun(desc.name)} "${rowKey}" already exists here, owned by a different account.`
+              : `A ${tableNoun(desc.name)} "${rowKey}" already exists with different details.`,
         existingId: pkKey(desc, existing),
         existingOwnerId:
           typeof existing.userId === 'string' ? existing.userId : undefined,
@@ -237,7 +240,10 @@ export function classifyRow(
         conflict: makeConflict(desc, rowKey, {
           kind: 'secondary-unique',
           field: su.fields.join('+'),
-          message: `A ${su.label} matching this ${tableNoun(desc.name)} already exists here.`,
+          message:
+            desc.name === 'users'
+              ? 'An account with this Nostr key already exists here and is kept. The account in the backup is left out, with its wallets and addresses, and its cards come back without an owner. Use replace mode to restore it.'
+              : `A ${su.label} matching this ${tableNoun(desc.name)} already exists here.`,
           existingId: pkKey(desc, hit),
           existingOwnerId:
             typeof hit.userId === 'string' ? hit.userId : undefined,

@@ -33,6 +33,7 @@ import { ROW_SCHEMAS } from '@/lib/backup/row-schemas'
 import { TABLE_DESCRIPTORS } from '@/lib/backup/tables'
 import { decryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 import { encryptRemoteWalletEnvelope } from '@/lib/wallet/remote-wallet-vault-core'
+import { receiptPubkey } from '@/lib/proxy/nostr'
 import { decryptProxySecret, encryptProxySecret } from '@/lib/proxy/vault'
 import {
   backupCategoryEnum,
@@ -241,13 +242,15 @@ describe('backup round trip — export, then replace-restore', () => {
 
   it('carries the LUD-16 proxy configuration across: secrets opened for the archive, sealed again on arrival', async () => {
     const nsec = 'b'.repeat(64)
+    const pubkey = receiptPubkey(nsec)
+    const PROXY_NWC = `nostr+walletconnect://${'c'.repeat(64)}?relay=wss%3A%2F%2Frelay.test&secret=${'d'.repeat(64)}`
     const { db } = await exportThenRestore({
       proxyServiceConfig: [
         row.proxyConfig({
           feeBps: 120,
-          receiptPubkey: 'c'.repeat(64),
+          receiptPubkey: pubkey,
           balanceMsats: BigInt(21000),
-          nwcCiphertext: encryptProxySecret(NWC, 'default', 'nwc'),
+          nwcCiphertext: encryptProxySecret(PROXY_NWC, 'default', 'nwc'),
           receiptNsecCiphertext: encryptProxySecret(
             nsec,
             'default',
@@ -262,12 +265,12 @@ describe('backup round trip — export, then replace-restore', () => {
       id: 'default',
       enabled: true,
       feeBps: 120,
-      receiptPubkey: 'c'.repeat(64),
+      receiptPubkey: pubkey,
       balanceMsats: BigInt(21000)
     })
     expect(
       decryptProxySecret(stored.nwcCiphertext as Uint8Array, 'default', 'nwc')
-    ).toBe(NWC)
+    ).toBe(PROXY_NWC)
     expect(
       decryptProxySecret(
         stored.receiptNsecCiphertext as Uint8Array,

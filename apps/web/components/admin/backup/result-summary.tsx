@@ -60,6 +60,16 @@ function StatNumber({
   )
 }
 
+/** What a skipped row meant, for the reasons that leave something behind. */
+const LEFT_OUT: Record<string, string> = {
+  'account-already-here':
+    'Your account, or another one with the same Nostr key, already exists here and was kept. The one in the backup was left out with its wallets and addresses, and its cards have no owner. To bring them back, restore in replace mode.',
+  'proxy-config-kept':
+    'The LUD-16 proxy configuration here was kept, so the zap receipt signing key in the backup was not restored. To bring it back, restore again and choose Overwrite for it.',
+  'proxy-payments-unsettled':
+    'The LUD-16 proxy configuration here was kept because proxy payments are not settled yet. Restore it again once they are.'
+}
+
 /** Animated end-of-restore report: totals, per-table breakdown, and errors. */
 export function ResultSummary({
   result,
@@ -103,6 +113,11 @@ export function ResultSummary({
         t.failed >
       0
   )
+
+  const reasons = new Set(
+    entries.flatMap(([, t]) => t.notes.map(n => n.reason))
+  )
+  const leftOut = Object.keys(LEFT_OUT).filter(r => reasons.has(r))
 
   return (
     <div className="animate-fade-in space-y-7">
@@ -199,6 +214,20 @@ export function ResultSummary({
             </TableBody>
           </Table>
         </div>
+      )}
+
+      {leftOut.length > 0 && (
+        <Alert role="status" className="space-y-2.5 p-4">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <AlertTriangle aria-hidden className="size-4 text-warning" />
+            Not restored
+          </p>
+          <ul className="list-inside list-disc space-y-1 text-[13px] leading-relaxed text-muted-foreground">
+            {leftOut.map(reason => (
+              <li key={reason}>{LEFT_OUT[reason]}</li>
+            ))}
+          </ul>
+        </Alert>
       )}
 
       {result.errors.length > 0 && (
