@@ -5,7 +5,7 @@ import type {
   RemoteWalletForwardLegStatus
 } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
-import { isDestinationInvoiceAmountAcceptable } from '@/lib/proxy/money'
+import { MAX_DESTINATION_INVOICE_SHORTFALL_MSATS } from '@/lib/proxy/money'
 
 /**
  * Which legs an attempt pays. It is written on the attempt before it is sent,
@@ -64,8 +64,8 @@ export async function loadAttempts(
   return attempts.filter(attempt => legs.some(leg => covers(attempt, leg)))
 }
 
-/** How far apart the clocks of two web servers may be. */
-const CLOCK_SKEW_MS = 60_000
+/** Dates closer than this may come from two servers whose clocks disagree. */
+const COMPARABLE_DATES_MS = 60_000
 
 /**
  * The legs an attempt pays, or null when nobody can tell. On an older row it
@@ -97,12 +97,11 @@ export async function coveredLegs(
       legs.some(leg => leg.id === attempt.legId) &&
       batch.every(
         leg =>
-          legs.includes(leg) || leg.createdAt.getTime() > sentAt + CLOCK_SKEW_MS
+          legs.includes(leg) ||
+          leg.createdAt.getTime() > sentAt + COMPARABLE_DATES_MS
       )
-    : isDestinationInvoiceAmountAcceptable(
-        attempt.amountMsats + difference,
-        attempt.amountMsats
-      )
+    : difference >= BigInt(0) &&
+      difference <= BigInt(MAX_DESTINATION_INVOICE_SHORTFALL_MSATS)
   if (legs.length === 0 || !certain) return null
   const coveredLegIds = legs.map(leg => leg.id)
   await prisma.remoteWalletForwardAttempt.updateMany({
