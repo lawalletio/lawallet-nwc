@@ -33,14 +33,24 @@ const PAGE_LIMIT = 50
 
 /**
  * Requests per wallet per sweep. Cutting a week down to one second takes ten
- * steps of two requests at most, so a sweep that runs out has still moved the
- * cursor, and the next one goes on from there.
+ * steps of two requests at most, so a sweep that uses them all has still moved
+ * the cursor, and the next one goes on from there.
  *
  * ponytail: a wallet that ignores `from` and `until` never shows a window
  * whole, so it costs the full count each time and only its newest page is
  * certain to be read. Remember it per wallet if one turns up.
  */
 const MAX_REQUESTS = 30
+
+/** What every wallet gets: its newest page, and whether there is more. */
+const MIN_REQUESTS = 2
+
+/**
+ * Time one run may spend, over all its wallets, on requests past
+ * MIN_REQUESTS. The receipts already on the books are paid after the sweep, so
+ * one wallet with a long or slow history must not hold up everybody's.
+ */
+const CATCH_UP_MS = 20_000
 
 /**
  * Wallets swept per invocation. This runs inside `after()` behind the webhook,
@@ -103,10 +113,14 @@ export async function sweepMissedPayments(
     take: MAX_ACTIONS_PER_SWEEP
   })
 
+  // The query picks the wallets that waited longest; the order among them is
+  // left to chance, or the first one could use up CATCH_UP_MS every time.
+  actions.sort(() => Math.random() - 0.5)
+  const catchUpUntil = Date.now() + CATCH_UP_MS
   let recovered = 0
   for (const action of actions) {
     try {
-      recovered += await sweepAction(action)
+      recovered += await sweepAction(action, catchUpUntil)
     } catch (error) {
       // A wallet that can't be swept must not stall the others, and the
       // reconciler behind us still has real work to do.
@@ -131,7 +145,10 @@ type SweepableAction = {
   remoteWallet: { id: string; type: string; config: unknown }
 }
 
-async function sweepAction(action: SweepableAction): Promise<number> {
+async function sweepAction(
+  action: SweepableAction,
+  catchUpUntil: number
+): Promise<number> {
   const now = Date.now()
   const floor = Math.max(
     action.enabledAt?.getTime() ?? 0,
@@ -176,16 +193,21 @@ async function sweepAction(action: SweepableAction): Promise<number> {
   let from = Math.floor(floor / 1000)
   let until = end
   let requests = 0
+  const mayAsk = () =>
+    requests < MIN_REQUESTS ||
+    (requests < MAX_REQUESTS && Date.now() < catchUpUntil)
   let finished = false
-  while (!finished && requests < MAX_REQUESTS) {
-    const result = await readWindow(
-      connectionString,
-      { from, until },
-      MAX_REQUESTS - requests,
+  while (!finished && mayAsk()) {
+    const window = { from, until }
+    const whole = await readWindow(
+      offset => {
+        requests++
+        return listIncoming(connectionString, { ...window, offset })
+      },
+      { mayAsk, mayCut: until - from > 1 },
       capture
     )
-    requests += result.requests
-    if (!result.whole) {
+    if (!whole) {
       until = from + Math.max(1, Math.floor((until - from) / 4))
       continue
     }
@@ -230,21 +252,14 @@ async function sweepAction(action: SweepableAction): Promise<number> {
  * request past the rows already read brings nothing new.
  */
 async function readWindow(
-  connectionString: string,
-  window: { from: number; until: number },
-  maxRequests: number,
+  list: (offset: number) => ReturnType<typeof listIncoming>,
+  limits: { mayAsk: () => boolean; mayCut: boolean },
   capture: (transaction: RawIncomingTransaction) => Promise<void>
-): Promise<{ whole: boolean; requests: number }> {
-  const canBeCut = window.until - window.from > 1
+): Promise<boolean> {
   const hashes = new Set<string | undefined>()
   let offset = 0
-  let requests = 0
-  while (requests < maxRequests) {
-    const { transactions, totalCount } = await listIncoming(connectionString, {
-      ...window,
-      offset
-    })
-    requests++
+  while (limits.mayAsk()) {
+    const { transactions, totalCount } = await list(offset)
     const before = hashes.size
     for (const transaction of transactions) {
       hashes.add(transaction.payment_hash)
@@ -258,12 +273,12 @@ async function readWindow(
       hashes.size === before ||
       (totalCount !== undefined && offset >= totalCount)
     ) {
-      return { whole: true, requests }
+      return true
     }
     // A single second is as short as a window gets; page through that one.
-    if (canBeCut && (fullPage || more)) return { whole: false, requests }
+    if (limits.mayCut && (fullPage || more)) return false
   }
-  return { whole: false, requests }
+  return false
 }
 
 /**

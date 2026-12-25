@@ -330,6 +330,30 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
     expect(captured.size).toBe(3_000)
   })
 
+  it('spends 20 seconds on catching up, over all the wallets of a run', async () => {
+    const wallet = fakeWallet({ totalCount: true })
+    for (let i = 0; i < 3_000; i++) wallet.receive(nowSec - 60 - i * 100)
+    const started = Date.now()
+    wallet.afterRequest = () => {
+      vi.setSystemTime(Date.now() + 4_000)
+    }
+    const wallets = Array.from({ length: 5 }, (_, i) =>
+      action({
+        id: `action-${i}`,
+        remoteWalletId: `wallet-${i}`,
+        enabledAt: new Date(NOW.getTime() - 5 * DAY)
+      })
+    )
+    receiveAction.findMany.mockResolvedValue(wallets)
+
+    await sweepMissedPayments()
+
+    // The first wallet asks at 0, 4, 8, 12 and 16 s; every other one still
+    // gets its two requests.
+    expect(wallet.requests).toBe(5 + 4 * 2)
+    expect(Date.now() - started).toBe(13 * 4_000)
+  })
+
   it('misses none when payments arrive and rows move to the top while it reads', async () => {
     const wallet = fakeWallet({ pageCap: 10 })
     for (let i = 0; i < 100; i++) wallet.receive(nowSec - 60 - i * 3_000)
@@ -343,7 +367,7 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
       wallet.rows[(changes * 7) % 100].at = at
     }
 
-    for (let sweep = 0; sweep < 8; sweep++) {
+    for (let sweep = 0; sweep < 12; sweep++) {
       await sweepMissedPayments()
       expect(skipped(wallet)).toEqual([])
       vi.setSystemTime(Date.now() + 10 * 60 * 1_000)
