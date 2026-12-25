@@ -206,6 +206,29 @@ describe('useNostrProfiles', () => {
     })
   })
 
+  it('stops loading when the new identity has no profile', async () => {
+    apiPostMock
+      .mockResolvedValueOnce({ profiles: [apiProfile(PK_A, 'alice')] })
+      .mockResolvedValueOnce({ profiles: [] })
+    const probe = (pubkey: string) => (
+      <NostrProfileProvider>
+        <SingleProbe pubkey={pubkey} />
+      </NostrProfileProvider>
+    )
+    const view = render(probe(PK_A))
+    await screen.findByText('alice')
+
+    view.rerender(probe(PK_B))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('single')).toHaveAttribute(
+        'data-loading',
+        'false'
+      )
+    )
+    expect(screen.getByTestId('single')).toHaveTextContent('missing')
+  })
+
   it('keeps the UI stable when the profile API fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     apiPostMock.mockRejectedValue(new Error('database not ready'))
@@ -228,5 +251,94 @@ describe('useNostrProfiles', () => {
       expect.any(Error)
     )
     warn.mockRestore()
+  })
+
+  /** Shows what a form gets, and saves a profile published at `createdAt`. */
+  function FormProbe({ createdAt = 0 }: { createdAt?: number }) {
+    const { profile, unread, updateProfile } = useNostrProfile(PK_A)
+    return (
+      <>
+        <div data-testid="form">
+          {`${profile?.name ?? 'none'} ${profile?.createdAt} unread:${unread}`}
+        </div>
+        <button
+          onClick={() =>
+            updateProfile({ ...apiProfile(PK_A, 'published'), createdAt })
+          }
+        >
+          publish
+        </button>
+      </>
+    )
+  }
+  const renderForm = (createdAt?: number) =>
+    render(
+      <NostrProfileProvider>
+        <FormProbe createdAt={createdAt} />
+      </NostrProfileProvider>
+    )
+
+  it('tells a failed lookup from a user without a profile', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    apiPostMock.mockRejectedValueOnce(new Error('database not ready'))
+    const failed = renderForm()
+    await waitFor(() => expect(apiPostMock).toHaveBeenCalledTimes(1))
+    await new Promise(resolve => setTimeout(resolve))
+    expect(screen.getByTestId('form')).toHaveTextContent('unread:true')
+    failed.unmount()
+
+    apiPostMock.mockResolvedValueOnce({ profiles: [] })
+    renderForm()
+    await waitFor(() =>
+      expect(screen.getByTestId('form')).toHaveTextContent('unread:false')
+    )
+    expect(screen.getByTestId('form')).toHaveTextContent('none')
+  })
+
+  it('keeps the profile published here when the server still has the older one', async () => {
+    const old = { ...apiProfile(PK_A, 'old'), createdAt: 100 }
+    apiPostMock.mockResolvedValue({ profiles: [old] })
+    const first = renderForm(200)
+    await screen.findByText(/^old 100/)
+
+    screen.getByRole('button', { name: 'publish' }).click()
+    await waitFor(() => expect(apiPostMock).toHaveBeenCalledTimes(2))
+    await new Promise(resolve => setTimeout(resolve))
+    first.unmount()
+
+    // Also after a reload.
+    renderForm()
+    expect(screen.getByTestId('form')).toHaveTextContent('published 200')
+  })
+
+  it('takes a newer profile from the server over the one published here', async () => {
+    apiPostMock.mockResolvedValue({
+      profiles: [{ ...apiProfile(PK_A, 'newer'), createdAt: 300 }]
+    })
+    renderForm(200)
+    await screen.findByText(/^newer 300/)
+
+    screen.getByRole('button', { name: 'publish' }).click()
+    await waitFor(() => expect(apiPostMock).toHaveBeenCalledTimes(2))
+    await new Promise(resolve => setTimeout(resolve))
+
+    expect(
+      JSON.parse(window.localStorage.getItem('lawallet-nostr-profiles')!)[PK_A]
+    ).toMatchObject({ name: 'newer', createdAt: 300 })
+  })
+
+  it('asks again for a saved copy that has no date, showing it meanwhile', async () => {
+    window.localStorage.setItem(
+      'lawallet-nostr-profiles',
+      JSON.stringify({ [PK_A]: apiProfile(PK_A, 'cached') })
+    )
+    apiPostMock.mockResolvedValue({
+      profiles: [{ ...apiProfile(PK_A, 'cached'), createdAt: 100 }]
+    })
+
+    renderForm()
+
+    expect(screen.getByTestId('form')).toHaveTextContent('cached undefined')
+    await screen.findByText(/^cached 100/)
   })
 })

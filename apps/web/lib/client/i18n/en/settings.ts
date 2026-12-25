@@ -20,6 +20,8 @@ export const settings = {
     saveFailed: 'Could not save your profile',
     unreadable:
       'We could not read your current profile, so nothing was changed. Try saving again.',
+    otherKey:
+      'This profile belongs to another key. Sign in with that key to edit it.',
     uploading: (pct: number) => `Uploading… ${pct}%`,
     uploadFailed: 'Upload failed',
     notImage: 'Please pick an image file',

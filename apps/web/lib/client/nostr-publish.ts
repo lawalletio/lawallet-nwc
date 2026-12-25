@@ -11,6 +11,7 @@ import {
   DEFAULT_NOSTR_RELAYS,
   parseKind0Content,
   parseKind0Metadata,
+  ProfileSignerMismatchError,
   ProfileUnreadableError,
   type NostrProfile
 } from '@/lib/nostr/profile'
@@ -37,30 +38,53 @@ const KIND0_KEYS: Record<keyof ProfileFields, string> = {
   website: 'website'
 }
 
+/** What the user was looking at when they edited the profile. */
+export interface ProfileForm {
+  /** The key the profile belongs to. */
+  pubkey: string | null
+  /** The profile the form was filled from, or null when it had none. */
+  filledWith: NostrProfile | null
+  /** The copy known by now, when a newer one arrived after filling the form. */
+  latest?: NostrProfile | null
+  /** The profile could not be looked up, so having none proves nothing. */
+  unread?: boolean
+}
+
 /**
- * Apply `patch` to the signer's kind-0 event and publish it to at least one of
- * the default relays. Returns the published profile so callers can seed their
- * local cache immediately.
+ * Apply `patch` to the kind-0 event of `form.pubkey` and publish it to at least
+ * one of the default relays. Returns the published profile so callers can seed
+ * their local cache immediately.
  *
  * Kind-0 is replaceable: whatever we leave out is gone. So the newest event is
  * re-read right before signing and only what the user changed is written over
- * it. `currentProfile` is what the caller's form was filled from (null when it
- * had nothing): a field that still says the same was not edited, and a blank
- * field of a form that was never filled does not clear the published one.
+ * it: a field that still says what the form was filled with was not edited,
+ * and a blank field of a form that was never filled does not clear the
+ * published one.
  *
- * Throws `ProfileUnreadableError`, without signing, when the relays cannot
- * tell whether there is a profile to keep.
+ * Throws without signing: `ProfileSignerMismatchError` when the signer holds
+ * another key, `ProfileUnreadableError` when the relays cannot tell which is
+ * the current profile.
  */
 export async function publishProfile(
   signer: NostrSigner,
-  currentProfile: NostrProfile | null,
+  { pubkey, filledWith, latest, unread }: ProfileForm,
   patch: ProfileFields
 ): Promise<NostrProfile> {
-  const { newest, missed } = await readNewest(await signer.getPublicKey(), 0)
-  // Finding nothing is believed when most relays said so. When a profile is
-  // known to exist, a silent relay may be the one that has it.
-  const tolerated = currentProfile ? 0 : DEFAULT_NOSTR_RELAYS.length / 2
-  if (!newest && missed > tolerated) throw new ProfileUnreadableError()
+  const signerPubkey = await signer.getPublicKey()
+  if (signerPubkey !== pubkey) throw new ProfileSignerMismatchError()
+
+  const shown = latest ?? filledWith
+  const { newest, missed } = await readNewest(signerPubkey, 0)
+  // Most relays are enough when there is something to check their answer with:
+  // the date of the profile shown, or a lookup that found none either.
+  // Otherwise a silent relay may be the one that knows better.
+  const checked = shown ? newest && shown.createdAt : !unread
+  if (
+    missed > (checked ? DEFAULT_NOSTR_RELAYS.length / 2 : 0) ||
+    (newest && newest.created_at < (shown?.createdAt ?? 0))
+  ) {
+    throw new ProfileUnreadableError()
+  }
 
   const published = newest && parseKind0Metadata(newest.content)
   const merged: Record<string, unknown> = { ...published }
@@ -68,17 +92,20 @@ export async function publishProfile(
     keyof ProfileFields,
     string
   ][]) {
-    const known = currentProfile?.[field]
+    const known = shown?.[field]
     if (!published && known !== undefined) merged[key] = known
     const value = patch[field]
-    if (value !== undefined && value !== (known ?? '')) merged[key] = value
+    const filled = filledWith?.[field] ?? ''
+    if (value !== undefined && value.trim() !== filled.trim()) {
+      merged[key] = value
+    }
   }
 
   const content = JSON.stringify(merged)
   const template = {
     kind: 0,
     content,
-    tags: [],
+    tags: newest?.tags ?? [],
     created_at: Math.max(
       Math.floor(Date.now() / 1000),
       (newest?.created_at ?? 0) + 1
@@ -89,7 +116,9 @@ export async function publishProfile(
 
   await publishToRelays(signed, 'profile')
 
-  const parsed = parseKind0Content(signed.pubkey, signed.content)
+  const parsed = parseKind0Content(signed.pubkey, signed.content, {
+    createdAt: signed.created_at
+  })
   if (!parsed) {
     throw new Error(
       'Published profile but failed to parse the signed content back'
@@ -109,26 +138,27 @@ async function publishToRelays(
 ): Promise<void> {
   const { SimplePool } = await import('nostr-tools/pool')
   const pool = new SimplePool()
-  try {
-    await Promise.any(
-      pool.publish(DEFAULT_NOSTR_RELAYS, signed as never)
-    ).catch((err: unknown) => {
-      const reasons = err instanceof AggregateError ? err.errors : [err]
-      const detail = DEFAULT_NOSTR_RELAYS.map(
-        (url, i) =>
-          `${url.replace(/^wss:\/\//, '')}: ${
-            (reasons[i] as Error | undefined)?.message ?? reasons[i]
-          }`
-      ).join('; ')
-      throw new Error(`No Nostr relay accepted the ${what} (${detail})`)
-    })
-  } finally {
+  const sending = pool.publish(DEFAULT_NOSTR_RELAYS, signed as never)
+  // The caller goes on at the first OK, but the sockets stay open until every
+  // relay has answered: closing them then would leave the slower ones with the
+  // old event. nostr-tools gives up on a relay that does not connect or answer.
+  void Promise.allSettled(sending).then(() => {
     try {
       pool.close(DEFAULT_NOSTR_RELAYS)
     } catch {
       // best-effort cleanup — a closed pool can throw on already-closed sockets
     }
-  }
+  })
+  await Promise.any(sending).catch((err: unknown) => {
+    const reasons = err instanceof AggregateError ? err.errors : [err]
+    const detail = DEFAULT_NOSTR_RELAYS.map(
+      (url, i) =>
+        `${url.replace(/^wss:\/\//, '')}: ${
+          (reasons[i] as Error | undefined)?.message ?? reasons[i]
+        }`
+    ).join('; ')
+    throw new Error(`No Nostr relay accepted the ${what} (${detail})`)
+  })
 }
 
 const READ_TIMEOUT_MS = 6_000

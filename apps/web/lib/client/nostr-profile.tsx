@@ -34,6 +34,8 @@ interface FetchOptions {
 
 interface NostrProfileContextValue {
   getProfile: (pubkey: string) => NostrProfile | null
+  /** Whether the server answered a lookup of this pubkey, profile or not. */
+  wasLookedUp: (pubkey: string) => boolean
   fetchProfile: (
     pubkey: string,
     options?: FetchOptions
@@ -66,6 +68,8 @@ export function useNostrProfile(
 ): {
   profile: NostrProfile | null
   loading: boolean
+  /** No profile, and not because the server said there is none. */
+  unread: boolean
   /**
    * Replace the cached profile for this pubkey (and rerender). Used after
    * the authenticated user publishes a kind-0 so the avatar/banner/name/
@@ -115,9 +119,12 @@ export function useNostrProfile(
     ctx
       .fetchProfile(pubkey, { force })
       .then(result => {
-        if (!cancelled && result) {
-          setProfileState({ pubkey, profile: result })
-        }
+        if (cancelled) return
+        // Without a profile too: the lookup of this pubkey is over.
+        setProfileState(prev => ({
+          pubkey,
+          profile: result ?? (prev.pubkey === pubkey ? prev.profile : null)
+        }))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -138,8 +145,11 @@ export function useNostrProfile(
   )
 
   const profileIsCurrent = profileState.pubkey === pubkey
+  const profile =
+    cachedProfile ?? (profileIsCurrent ? profileState.profile : null)
   return {
-    profile: cachedProfile ?? (profileIsCurrent ? profileState.profile : null),
+    profile,
+    unread: pubkey !== null && !profile && !ctx.wasLookedUp(pubkey),
     loading: Boolean(pubkey) && !profileIsCurrent ? true : loading,
     updateProfile
   }
@@ -238,11 +248,13 @@ export function NostrProfileProvider({
   const inflightRef = useRef<Map<string, Promise<NostrProfile | null>>>(
     new Map()
   )
+  const lookedUpRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     function handleCacheCleared() {
       cacheRef.current = {}
       inflightRef.current.clear()
+      lookedUpRef.current.clear()
     }
 
     window.addEventListener(
@@ -266,6 +278,11 @@ export function NostrProfileProvider({
     return null
   }, [])
 
+  const wasLookedUp = useCallback((pubkey: string): boolean => {
+    const normalized = normalizeNostrPubkey(pubkey)
+    return Boolean(normalized && lookedUpRef.current.has(normalized.pubkey))
+  }, [])
+
   const fetchProfilesFromApi = useCallback(
     async (
       pubkeys: string[],
@@ -287,14 +304,23 @@ export function NostrProfileProvider({
         return {}
       }
       if (requestEpoch !== getNostrProfileCacheEpoch()) return {}
-      const profiles = response.profiles ?? []
-      for (const profile of profiles) {
-        cacheRef.current[profile.pubkey] = profile
-      }
-      if (profiles.length > 0) saveCache(cacheRef.current)
-      return Object.fromEntries(
+      for (const pubkey of pubkeys) lookedUpRef.current.add(pubkey)
+      const profiles = (response.profiles ?? []).map(profile => {
+        // The server's copy can be older than the one published from here.
+        const cached = cacheRef.current[profile.pubkey]
+        return cached && (cached.createdAt ?? 0) > (profile.createdAt ?? 0)
+          ? {
+              ...cached,
+              fetchedAt: Math.max(cached.fetchedAt, profile.fetchedAt)
+            }
+          : profile
+      })
+      const byPubkey = Object.fromEntries(
         profiles.map(profile => [profile.pubkey, profile])
       )
+      Object.assign(cacheRef.current, byPubkey)
+      if (profiles.length > 0) saveCache(cacheRef.current)
+      return byPubkey
     },
     [apiClient, status]
   )
@@ -308,8 +334,10 @@ export function NostrProfileProvider({
       if (!normalized) return null
 
       if (!options.force) {
+        // A copy saved without its date is shown, but asked for again: saving
+        // a profile needs the date.
         const cached = getProfile(normalized.pubkey)
-        if (cached) return cached
+        if (cached?.createdAt) return cached
       }
 
       const inflightKey = `${normalized.pubkey}:${options.force ? 'force' : 'normal'}`
@@ -396,8 +424,14 @@ export function NostrProfileProvider({
   )
 
   const value = useMemo<NostrProfileContextValue>(
-    () => ({ getProfile, fetchProfile, fetchProfiles, updateProfile }),
-    [getProfile, fetchProfile, fetchProfiles, updateProfile]
+    () => ({
+      getProfile,
+      wasLookedUp,
+      fetchProfile,
+      fetchProfiles,
+      updateProfile
+    }),
+    [getProfile, wasLookedUp, fetchProfile, fetchProfiles, updateProfile]
   )
 
   return (

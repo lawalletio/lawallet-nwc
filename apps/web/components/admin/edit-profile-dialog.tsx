@@ -66,6 +66,8 @@ interface EditProfileDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   profile: NostrProfile | null
+  /** `profile` is missing because it could not be looked up. */
+  unread?: boolean
   pubkey: string
   onPublished: (next: NostrProfile) => void
 }
@@ -107,6 +109,7 @@ export function EditProfileDialog({
   open,
   onOpenChange,
   profile,
+  unread,
   pubkey,
   onPublished
 }: EditProfileDialogProps) {
@@ -161,15 +164,27 @@ export function EditProfileDialog({
   }, [uploadProgress, uploadingKind])
 
   // Reset the form state each time the dialog opens so a cancelled edit
-  // doesn't carry over to the next open. Do the reset on `open` transition,
-  // not on every profile change, because touching the form while a
-  // background refetch lands would otherwise clobber unsaved input.
+  // doesn't carry over to the next open.
+  const filledWith = useRef<NostrProfile | null>(null)
   useEffect(() => {
     if (!open) return
-    setDisplayName(profile?.displayName || profile?.name || '')
-    setAbout(profile?.about || '')
-    setPicture(profile?.picture || '')
-    setBanner(profile?.banner || '')
+    filledWith.current = null
+    setDisplayName('')
+    setAbout('')
+    setPicture('')
+    setBanner('')
+  }, [open])
+
+  // Fill it once per open, around whatever was typed while the profile was on
+  // its way: a background refetch must not clobber unsaved input. Saving
+  // compares with this copy, so an untouched field is not an edit.
+  useEffect(() => {
+    if (!open || filledWith.current || !profile) return
+    filledWith.current = profile
+    setDisplayName(typed => typed || profile.displayName || profile.name || '')
+    setAbout(typed => typed || profile.about || '')
+    setPicture(picked => picked || profile.picture || '')
+    setBanner(picked => picked || profile.banner || '')
   }, [open, profile])
 
   useEffect(() => {
@@ -234,8 +249,9 @@ export function EditProfileDialog({
     // so the user sees the new composition immediately instead of staring
     // at the old image while the upload runs.
     const objectUrl = URL.createObjectURL(blob)
-    if (kind === 'banner') setBanner(objectUrl)
-    else setPicture(objectUrl)
+    const setImage = kind === 'banner' ? setBanner : setPicture
+    const previous = kind === 'banner' ? banner : picture
+    setImage(objectUrl)
     setUploadingKind(kind)
     setPhaseProgress(0)
     let preloadTimer: ReturnType<typeof setInterval> | null = null
@@ -273,10 +289,11 @@ export function EditProfileDialog({
       }
       setPhaseProgress(100)
 
-      if (kind === 'banner') setBanner(url)
-      else setPicture(url)
+      setImage(url)
       toast.success(kind === 'banner' ? 'Cover uploaded' : 'Avatar uploaded')
     } catch (err) {
+      // Never leave the local preview behind: saving would publish it.
+      setImage(previous)
       const msg = err instanceof Error ? err.message : 'Upload failed'
       toast.error(msg)
     } finally {
@@ -300,20 +317,23 @@ export function EditProfileDialog({
     try {
       const activeSigner = signer ?? (await requestSigner())
       // NIP-01 kind-0 convention: `name` is the short username, `display_name`
-      // is the longer human label. Keep `name` in sync with displayName when
-      // the caller only edits one field, but let the source of truth stay on
-      // display_name so zap clients/etc pick up the edit. An unedited
-      // displayName leaves the user's own `name` alone.
-      const next = await publishProfile(activeSigner, profile, {
-        displayName: displayName.trim() || undefined,
-        name:
-          displayName.trim() === profile?.displayName
-            ? profile.name
-            : displayName.trim() || profile?.name,
-        about: about.trim(),
-        picture: picture.trim() || undefined,
-        banner: banner.trim() || undefined
-      })
+      // is the longer human label. The one field here stands for both, so both
+      // follow it when edited, and neither is touched otherwise.
+      const filled = filledWith.current
+      const trimmed = displayName.trim()
+      const renamed =
+        trimmed &&
+        trimmed !== (filled?.displayName || filled?.name || '').trim()
+      const next = await publishProfile(
+        activeSigner,
+        { pubkey, filledWith: filled, latest: profile, unread },
+        {
+          ...(renamed && { displayName: trimmed, name: trimmed }),
+          about: about.trim(),
+          picture: picture.trim() || undefined,
+          banner: banner.trim() || undefined
+        }
+      )
       onPublished(next)
       if (
         primaryAddress &&

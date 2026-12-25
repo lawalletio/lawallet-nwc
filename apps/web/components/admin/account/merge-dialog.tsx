@@ -191,9 +191,11 @@ export function MergeDialog({
 
   // Current kind-0 of the chosen main identity — the base the profile patch
   // merges over, and the cache entry to seed after a successful publish.
-  const { profile: mainProfile, updateProfile } = useNostrProfile(
-    mainPubkey || null
-  )
+  const {
+    profile: mainProfile,
+    unread,
+    updateProfile
+  } = useNostrProfile(mainPubkey || null)
 
   const conflicts = preview ? computeConflicts(preview) : null
 
@@ -335,7 +337,11 @@ export function MergeDialog({
         )
         return
       }
-      const published = await publishProfile(signer, current, patch)
+      const published = await publishProfile(
+        signer,
+        { pubkey: mainPubkey, filledWith: current, unread },
+        patch
+      )
       updateProfile(published)
     } catch (err) {
       toast.error(
