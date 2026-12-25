@@ -165,24 +165,17 @@ describe('EmailLoginForm', () => {
     ['the network is down', () => respondNetworkFailure('post', REQUEST)]
   ]
 
-  // email-login-api.ts always gives the error a message, so the form shows raw
-  // text ("Request failed (500)") and never its own translated line.
-  it.fails.each(FAILURES)(
-    'explains in plain words when %s',
-    async (_, fail) => {
-      fail()
-      render(<EmailLoginForm />)
+  it.each(FAILURES)('explains in plain words when %s', async (_, fail) => {
+    fail()
+    render(<EmailLoginForm />)
 
-      await requestLink('ana@example.com')
-      await waitFor(() =>
-        expect(field()).toHaveAttribute('aria-invalid', 'true')
-      )
+    await requestLink('ana@example.com')
+    await waitFor(() => expect(field()).toHaveAttribute('aria-invalid', 'true'))
 
-      expect(
-        screen.getByText('Could not send the link — try again')
-      ).toBeInTheDocument()
-    }
-  )
+    expect(
+      screen.getByText('Could not send the link — try again')
+    ).toBeInTheDocument()
+  })
 
   it.each(FAILURES)(
     'does not claim a link was sent when %s',

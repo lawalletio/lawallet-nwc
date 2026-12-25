@@ -31,10 +31,15 @@ interface UserMeResponse {
 }
 
 export function ActivityScreen() {
-  const t = useT()
-  const locale = useLocale()
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const nwcString = resolveUserNwc(me)
+  // One history per wallet: another connection starts from nothing.
+  return <WalletActivity key={nwcString} nwcString={nwcString} />
+}
+
+function WalletActivity({ nwcString }: { nwcString: string | null }) {
+  const t = useT()
+  const locale = useLocale()
 
   // Reuse the layout provider's connection so an inbound payment refreshes
   // the list in real-time without spinning up a second relay connection.
@@ -55,6 +60,8 @@ export function ActivityScreen() {
   // already in flight — `loadingMore` state isn't enough on its own
   // because state updates are async.
   const fetchingRef = useRef(false)
+  // Whether the first page was already asked for again since it last failed.
+  const retriedRef = useRef(false)
 
   // Initial / refresh fetch — hydrate from the IDB cache first so the
   // list paints instantly, then fire the live fetch in parallel and
@@ -92,15 +99,15 @@ export function ActivityScreen() {
         if (cancelled || id !== fetchIdRef.current) return
         setTransactions(prev => mergeNewerFirst(prev, list))
         setHasMore(list.length >= PAGE_SIZE)
+        retriedRef.current = false
         upsertMany(cacheKey, list)
       })
       .catch(err => {
         if (cancelled || id !== fetchIdRef.current) return
         setError(err instanceof Error ? err : new Error(t.activity.loadFailed))
-        // If we don't have a cached fallback, mark hasMore false so the
-        // sentinel doesn't keep retrying. With cache, leave it true so a
-        // network recovery can resume.
-        setHasMore(prev => (transactions.length > 0 ? prev : false))
+        // The wallet didn't say where its history ends, so cached rows stay
+        // open-ended and paging can resume.
+        setHasMore(true)
       })
       .finally(() => {
         if (cancelled || id !== fetchIdRef.current) return
@@ -110,8 +117,8 @@ export function ActivityScreen() {
     return () => {
       cancelled = true
     }
-    // `transactions` is read inside `setHasMore(prev => …)` so safe to
-    // omit from deps; including it would refetch on every list update.
+    // `t` is only read for an error message; including it would refetch on a
+    // language change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nwcString, refreshKey])
 
@@ -146,6 +153,13 @@ export function ActivityScreen() {
       // Persist deeper history so a reload paints with everything the
       // user has paged through (capped per-wallet inside the cache).
       upsertMany(nwcCacheKey(nwcString), next)
+      // The wallet answers again, so get the newest page that failed before.
+      // Once: if that keeps failing, each retry would reopen the list and page
+      // it to the end again.
+      if (error && !retriedRef.current) {
+        retriedRef.current = true
+        setRefreshKey(k => k + 1)
+      }
     } catch (err) {
       if (id !== fetchIdRef.current) return
       setError(
@@ -158,7 +172,7 @@ export function ActivityScreen() {
       }
       fetchingRef.current = false
     }
-  }, [nwcString, hasMore, transactions, t])
+  }, [nwcString, hasMore, transactions, error, t])
 
   const [previewTxs, setPreviewTxs] = useState<NwcTransaction[]>([])
   useEffect(() => {
@@ -317,7 +331,7 @@ function Body({
       {hasMore && (
         <InfiniteSentinel onIntersect={onLoadMore} loading={loadingMore} />
       )}
-      {!hasMore && groups.length > 0 && (
+      {!hasMore && !error && groups.length > 0 && (
         <p className="py-4 text-center text-[13px] text-subtle">
           {t.activity.end}
         </p>

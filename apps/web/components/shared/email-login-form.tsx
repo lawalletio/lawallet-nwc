@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { requestMagicLink } from '@/lib/client/email-login-api'
+import { EmailLoginError, requestMagicLink } from '@/lib/client/email-login-api'
 import { useLocale, useT } from '@/lib/client/i18n'
 import { cn } from '@/lib/utils'
 import type { EmailLoginContext } from '@/lib/validation/schemas'
@@ -68,7 +68,9 @@ export function EmailLoginForm({
     } catch (err) {
       // Never leave "check your inbox" up after a failed (re)send.
       setSentTo(null)
-      setError(err instanceof Error && err.message ? err.message : copy.failed)
+      // Only a refusal explains itself; the rest is raw technical text.
+      const refused = err instanceof EmailLoginError && err.status < 500
+      setError(refused ? err.message : copy.failed)
     } finally {
       setSending(false)
     }
