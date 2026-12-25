@@ -52,6 +52,7 @@ import { GET } from '@/app/api/integrations/route'
 import { POST as TestPost } from '@/app/api/integrations/[id]/test/route'
 import { sealSecret } from '@/lib/integrations/server'
 import { invalidateHotSettingsCache } from '@/lib/settings'
+import { bullBitcoinProvider } from '@/lib/integrations/bullbitcoin'
 import { buildDnsProvider } from '@/lib/silent-payments'
 import { PUT } from '@/app/api/integrations/[id]/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
@@ -71,6 +72,8 @@ const put = (id: string, body: unknown) =>
 
 beforeEach(() => {
   resetPrismaMock()
+  vi.mocked(buildDnsProvider).mockClear()
+  vi.mocked(bullBitcoinProvider).mockClear()
   vi.mocked(authenticateWithPermission)
     .mockReset()
     .mockResolvedValue({
@@ -191,5 +194,52 @@ describe('POST /api/integrations/[id]/test', () => {
     )
     expect(await res.json()).toEqual({ ok: true, detail: 'Bull Bitcoin OK' })
     expect(buildDnsProvider).not.toHaveBeenCalled()
+  })
+
+  it('reaches no provider while nothing is configured', async () => {
+    invalidateHotSettingsCache()
+
+    const res = await TestPost(
+      createNextRequest(
+        'http://localhost:3000/api/integrations/bullbitcoin/test',
+        { method: 'POST' }
+      ),
+      createParamsPromise({ id: 'bullbitcoin' })
+    )
+
+    expect(await res.json()).toEqual({
+      ok: false,
+      detail: 'Not configured yet'
+    })
+    expect(bullBitcoinProvider).not.toHaveBeenCalled()
+  })
+
+  it('answers with the reason of the provider when the check fails', async () => {
+    invalidateHotSettingsCache()
+    vi.mocked(prismaMock.settings.findMany).mockResolvedValue(
+      rows({
+        bullbitcoin_api_key: sealSecret('bullbitcoin_api_key', 'key')
+      }) as any
+    )
+    vi.mocked(bullBitcoinProvider).mockReturnValueOnce({
+      test: async () => {
+        throw new Error('Bull Bitcoin rejected the API key')
+      }
+    } as any)
+
+    const res = await TestPost(
+      createNextRequest(
+        'http://localhost:3000/api/integrations/bullbitcoin/test',
+        { method: 'POST' }
+      ),
+      createParamsPromise({ id: 'bullbitcoin' })
+    )
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      ok: false,
+      detail: 'Bull Bitcoin rejected the API key'
+    })
+    expect(bullBitcoinProvider).toHaveBeenCalledWith('key')
   })
 })
