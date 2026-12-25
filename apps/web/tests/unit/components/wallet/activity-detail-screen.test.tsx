@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { ActivityDetailScreen } from '@/components/wallet/activity/activity-detail-screen'
 import {
   rememberActivityTx,
-  __resetActivityDetailStoreForTests
+  clearActivityDetailStore
 } from '@/lib/client/activity-detail-store'
 import { __resetCurrenciesCacheForTests } from '@/lib/client/currencies-store'
 import type { NwcTransaction } from '@/lib/client/nwc/transactions'
@@ -130,7 +130,7 @@ describe('ActivityDetailScreen', () => {
     vi.clearAllMocks()
     window.localStorage.clear()
     __resetCurrenciesCacheForTests()
-    __resetActivityDetailStoreForTests()
+    clearActivityDetailStore()
     lookupTransactionMock.mockResolvedValue(null)
     readByPaymentHashMock.mockResolvedValue(null)
     mockShare()

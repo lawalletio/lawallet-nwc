@@ -3,7 +3,10 @@ import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { AuthenticationError } from '@/types/server/errors'
 
 vi.mock('@/lib/config', () => ({
-  getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
+  getConfig: vi.fn(() => ({
+    maintenance: { enabled: false },
+    requestLimits: { maxJsonSize: 1024 }
+  }))
 }))
 
 vi.mock('@/lib/logger', () => ({
@@ -133,6 +136,17 @@ describe('POST /api/nostr/profiles', () => {
       [PUBKEY],
       expect.objectContaining({ force: false })
     )
+  })
+
+  it('answers 413 to a body over the JSON limit, before authenticating', async () => {
+    const req = createNextRequest('/api/nostr/profiles', {
+      method: 'POST',
+      body: { pubkeys: [PUBKEY], padding: 'x'.repeat(2048) }
+    })
+
+    expect((await POST(req)).status).toBe(413)
+    expect(authenticate).not.toHaveBeenCalled()
+    expect(resolveProfiles).not.toHaveBeenCalled()
   })
 
   it('rejects unauthenticated requests', async () => {

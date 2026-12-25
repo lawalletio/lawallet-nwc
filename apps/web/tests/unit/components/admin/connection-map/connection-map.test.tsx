@@ -182,9 +182,13 @@ describe('ConnectionMap graph', () => {
 
     await screen.findByTestId('card:card-1')
     expect(screen.getByTestId('card:card-1')).toHaveTextContent('Everyday card')
-    expect(screen.getByTestId('card:card-1')).toHaveTextContent('unpaired')
+    expect(
+      within(screen.getByTestId('card:card-1')).getByText('unpaired')
+    ).toBeInTheDocument()
     expect(screen.getByTestId('card:card-2')).toHaveTextContent('alice')
-    expect(screen.getByTestId('card:card-2')).toHaveTextContent('paired')
+    expect(
+      within(screen.getByTestId('card:card-2')).getByText('paired')
+    ).toBeInTheDocument()
     expect(screen.getByTestId(`card:${LONG_ID}`)).toHaveTextContent(
       '04a1b2c3...5c6d7e8f'
     )
@@ -219,6 +223,24 @@ describe('ConnectionMap graph', () => {
       screen.queryByRole('button', { name: 'Create LNCurl wallet' })
     ).toBeNull()
   })
+
+  // The map looks only at the lists, so failed reads look like an empty account.
+  it.fails(
+    'does not say there is nothing when the account cannot be read',
+    async () => {
+      serveConnectionMap({})
+      for (const path of [
+        '/api/remote-wallets',
+        '/api/wallet/addresses',
+        '/api/wallet/cards'
+      ])
+        respondError('get', path, 500, 'Something broke')
+      render(<ConnectionMap />)
+      await waitFor(() => expect(flow.props).not.toBeNull())
+
+      expect(screen.queryByText('Nothing here yet.')).toBeNull()
+    }
+  )
 
   it('offers a free LNCurl wallet in place of the missing wallet column and creates it', async () => {
     const data = {
@@ -431,28 +453,40 @@ describe('ConnectionMap binding', () => {
     ])
   })
 
-  it('hands the wallet over when a wire is moved to another address', async () => {
+  it('lets only the wallet end of a wire be moved', async () => {
     await setup()
-    const bob = respond(
-      'put',
-      '/api/wallet/addresses/bob',
-      address({ username: 'bob', mode: 'CUSTOM_NWC', remoteWalletId: 'w1' })
-    )
-    const alice = respond(
-      'put',
-      '/api/wallet/addresses/alice',
-      address({ username: 'alice' })
-    )
 
-    await rewire('e:la:alice->w1', 'la:bob', 'wallet:w1')
-
-    await waitFor(() => {
-      expect(bob.map(p => p.body)).toEqual([
-        { mode: 'CUSTOM_NWC', remoteWalletId: 'w1' }
-      ])
-      expect(alice.map(p => p.body)).toEqual([{ mode: 'IDLE' }])
-    })
+    // The address is the source of its wire, and the card the target of its own.
+    expect(edge('e:la:alice->w1').reconnectable).toBe('target')
+    expect(
+      canvas().edges!.find(e => e.target === 'card:card-1')!.reconnectable
+    ).toBe('source')
   })
+
+  // The canvas reports the end of the drag with what it was released on; the
+  // handler does not look and unbinds, as if it had been empty space.
+  it.fails(
+    'keeps the wallet when the wire is released on a wrong dot',
+    async () => {
+      await setup()
+      const puts = respond(
+        'put',
+        '/api/wallet/addresses/alice',
+        address({ username: 'alice' })
+      )
+
+      await act(() => {
+        canvas().onReconnectStart!(noEvent, edge('e:la:alice->w1'), 'target')
+        canvas().onReconnectEnd!(noEvent, edge('e:la:alice->w1'), 'target', {
+          isValid: false,
+          toHandle: { nodeId: 'card:card-1', type: 'target' }
+        } as never)
+      })
+      await settle(60)
+
+      expect(puts).toHaveLength(0)
+    }
+  )
 
   it('disconnects an address whose wire is dropped on empty space', async () => {
     const data = await setup()

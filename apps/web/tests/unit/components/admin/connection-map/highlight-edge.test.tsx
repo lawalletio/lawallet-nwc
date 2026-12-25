@@ -103,6 +103,15 @@ describe('HighlightEdge', () => {
     expect(wire).toHaveStyle({ opacity: '0' })
   })
 
+  it('only steps back, and stays visible, when it leads anywhere else', () => {
+    const wire = renderEdge({
+      highlight: chain('other'),
+      walletDestinationFocus: true
+    })
+
+    expect(wire).toHaveStyle({ opacity: '0.3' })
+  })
+
   it('keeps the dotted look of a proxy route', () => {
     const wire = renderEdge({}, { style: { strokeDasharray: '1 6' } })
 

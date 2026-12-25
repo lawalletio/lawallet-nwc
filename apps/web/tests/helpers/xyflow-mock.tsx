@@ -25,6 +25,7 @@ export function canvas(): ReactFlowProps {
 type AnyComponent = ComponentType<Record<string, unknown>>
 
 function ReactFlow(props: ReactFlowProps) {
+  // eslint-disable-next-line react-hooks/immutability -- a test reads it back
   flow.props = props
   const nodeTypes = props.nodeTypes as unknown as Record<string, AnyComponent>
   const edgeTypes = props.edgeTypes as unknown as Record<string, AnyComponent>

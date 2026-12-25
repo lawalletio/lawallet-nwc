@@ -133,13 +133,13 @@ describe('CardNode', () => {
     expect(screen.queryByRole('img')).toBeNull()
     unmount()
 
-    renderNode('card', {
-      label: 'Card B',
-      designName: null,
-      designImage: null,
-      paired: false
-    })
+    const plain = { label: 'Card B', designName: null, designImage: null }
+    const unpaired = renderNode('card', { ...plain, paired: false })
     expect(screen.getByText('unpaired')).toBeInTheDocument()
+    unpaired.unmount()
+
+    renderNode('card', { ...plain, paired: true })
+    expect(screen.getByText('paired')).toBeInTheDocument()
   })
 
   it('describes an unnamed design image generically', () => {
@@ -173,7 +173,7 @@ describe('ProxyDestinationNode', () => {
 })
 
 describe('GhostWalletNode', () => {
-  it('creates the LNCurl wallet once, however fast the button is pressed', async () => {
+  it('creates one LNCurl wallet: the button is locked while it is made', async () => {
     let release!: () => void
     const gate = new Promise<void>(resolve => (release = resolve))
     let created = 0
