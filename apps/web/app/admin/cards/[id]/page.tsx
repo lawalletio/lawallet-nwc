@@ -67,6 +67,7 @@ import { cn } from '@/lib/utils'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { MasterCardToggle } from '@/components/admin/master-card-toggle'
+import { copyText } from '@/components/ui/copy-text'
 
 export default function CardDetailPage({
   params
@@ -663,11 +664,10 @@ function CopyBtn({ value }: { value: string }) {
       title="Copy"
       aria-label="Copy"
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value)
+        if (await copyText(value)) {
           setCopied(true)
           setTimeout(() => setCopied(false), 1500)
-        } catch {
+        } else {
           toast.error('Copy failed')
         }
       }}

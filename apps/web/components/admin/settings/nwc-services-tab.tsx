@@ -43,6 +43,7 @@ import {
 } from '@/components/admin/settings/settings-layout'
 import type { ListenerProbeResponse } from '@lawallet-nwc/shared'
 import { ProxyServiceSection } from './proxy-service-section'
+import { formatUptime } from '@/lib/client/format'
 
 /**
  * Setup guide on the documentation site (apps/docs) — same host convention as
@@ -66,14 +67,6 @@ function isValidListenerUrl(value: string): boolean {
   } catch {
     return false
   }
-}
-
-function formatUptime(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`
-  if (seconds < 86400)
-    return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
-  return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`
 }
 
 function generateSecretValue(): string {

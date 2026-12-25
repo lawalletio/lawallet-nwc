@@ -47,12 +47,12 @@ export function decodeInvoiceFields(invoice: string) {
     paymentSecret: str('payment_secret'),
     features,
     routeHints: d.route_hints.flat().map(hop => ({
-        pubkey: hop.pubkey,
-        shortChannelId: hop.short_channel_id,
-        feeBaseMsat: hop.fee_base_msat,
-        feeProportionalMillionths: hop.fee_proportional_millionths,
-        cltvExpiryDelta: hop.cltv_expiry_delta
-      }))
+      pubkey: hop.pubkey,
+      shortChannelId: hop.short_channel_id,
+      feeBaseMsat: hop.fee_base_msat,
+      feeProportionalMillionths: hop.fee_proportional_millionths,
+      cltvExpiryDelta: hop.cltv_expiry_delta
+    }))
   }
 }
 

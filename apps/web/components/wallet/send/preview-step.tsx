@@ -39,6 +39,7 @@ import {
 import { cn } from '@/lib/utils'
 import { useT, type Dict } from '@/lib/client/i18n'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
+import { initialsFor } from '@/components/wallet/shared/lightning-address-input'
 
 interface UserMeResponse {
   effectiveNwcString: string | null
@@ -633,16 +634,6 @@ function labelForRecipient(recipient: ResolvedRecipient, t: Dict): string {
     default:
       return recipient.raw
   }
-}
-
-function initialsFor(source: string): string {
-  const parts = source
-    .replace(/@.*/, '')
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-  const first = parts[0]?.[0] ?? '?'
-  const second = parts.length > 1 ? parts[1]?.[0] : parts[0]?.[1]
-  return `${first}${second ?? ''}`.toUpperCase()
 }
 
 function labelForKind(kind: string, t: Dict): string {

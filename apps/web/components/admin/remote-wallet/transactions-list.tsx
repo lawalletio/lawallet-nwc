@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import type { NwcTransaction } from '@/lib/client/nwc'
+import { copyText } from '@/components/ui/copy-text'
 
 export interface WalletTransactionZap {
   request: unknown
@@ -233,12 +234,11 @@ export function ZapEventJson({
 }) {
   const [copied, setCopied] = useState(false)
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       toast.success(`${label} copied`)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
+    } else {
       toast.error('Copy failed')
     }
   }
@@ -332,12 +332,11 @@ function DetailRow({
 function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       toast.success(`${label} copied`)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
+    } else {
       toast.error('Copy failed')
     }
   }

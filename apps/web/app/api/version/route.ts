@@ -48,7 +48,8 @@ export async function GET() {
 
     const response = await fetch(LATEST_RELEASE_API, {
       headers,
-      next: { revalidate }
+      next: { revalidate },
+      signal: AbortSignal.timeout(5000)
     })
 
     if (!response.ok) {

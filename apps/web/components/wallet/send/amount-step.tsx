@@ -25,6 +25,7 @@ import { getDomainAvatarUrl } from '@/lib/client/lightning-address-suggestions'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { useT, type Dict } from '@/lib/client/i18n'
+import { initialsFor } from '@/components/wallet/shared/lightning-address-input'
 
 interface RecipientDetails {
   displayName: string
@@ -429,16 +430,6 @@ function labelForRecipient(recipient: ResolvedRecipient, t: Dict): string {
     default:
       return recipient.raw
   }
-}
-
-function initialsFor(source: string): string {
-  const parts = source
-    .replace(/@.*/, '')
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-  const first = parts[0]?.[0] ?? '?'
-  const second = parts.length > 1 ? parts[1]?.[0] : parts[0]?.[1]
-  return `${first}${second ?? ''}`.toUpperCase()
 }
 
 function safeParseMetadata(raw: string): Array<[string, string]> {

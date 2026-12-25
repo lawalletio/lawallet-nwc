@@ -12,7 +12,8 @@ import { toVoucherDto, voucherSelect } from '@/lib/vouchers/dto'
 import { fetchVoucherStatus } from '@/lib/vouchers/status'
 import {
   isTerminalVoucherStatus,
-  nextVoucherStatus
+  nextVoucherStatus,
+  TRANSFER_SETTLE_MS
 } from '@/lib/vouchers/transition'
 import type { VoucherStatus } from '@/lib/validation/schemas'
 
@@ -35,7 +36,9 @@ const REFRESH_COOLDOWN_MS = 30_000
  * (possibly unchanged) row without a second request.
  *
  * Two short-circuits before any network call: a voucher already in a terminal
- * state can never change, and one polled seconds ago will not have.
+ * state can never change, and one polled seconds ago will not have. A voucher
+ * being sent waits longer: until the recipient's swap can no longer land, the
+ * service still says `minted`, and that must not make it sendable again.
  */
 export const POST = withErrorHandling(
   async (request: Request, ctx: { params: Promise<{ id: string }> }) => {
@@ -56,9 +59,13 @@ export const POST = withErrorHandling(
     })
     if (!voucher) throw new NotFoundError('Voucher not found')
 
+    const cooldown =
+      voucher.status === 'TRANSFER_PENDING'
+        ? TRANSFER_SETTLE_MS
+        : REFRESH_COOLDOWN_MS
     const cooling =
       voucher.statusCheckedAt !== null &&
-      Date.now() - voucher.statusCheckedAt.getTime() < REFRESH_COOLDOWN_MS
+      Date.now() - voucher.statusCheckedAt.getTime() < cooldown
 
     if (isTerminalVoucherStatus(voucher.status as VoucherStatus) || cooling) {
       return NextResponse.json({
@@ -79,12 +86,17 @@ export const POST = withErrorHandling(
         ? (voucher.status as VoucherStatus)
         : nextVoucherStatus(voucher.status as VoucherStatus, report.status)
 
-    // Compare-and-set on the status we polled against. Between the snapshot
-    // above and this write the row may have been claimed, or a send may have
-    // moved it to TRANSFER_PENDING — a delayed `minted` answer must not
-    // resurrect either of those.
+    // Compare-and-set on the status and the stamp we polled against. Between
+    // the snapshot above and this write the row may have been claimed, or a
+    // send may have moved it to TRANSFER_PENDING — a delayed `minted` answer
+    // must not resurrect either of those. The stamp tells two sends apart: an
+    // answer about the first must not settle the second.
     const settled = await prisma.voucher.updateMany({
-      where: { id: voucher.id, status: voucher.status },
+      where: {
+        id: voucher.id,
+        status: voucher.status,
+        statusCheckedAt: voucher.statusCheckedAt
+      },
       data: {
         status,
         statusCheckedAt: new Date(),

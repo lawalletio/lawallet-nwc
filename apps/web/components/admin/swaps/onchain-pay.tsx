@@ -9,7 +9,7 @@ import {
   TriangleAlert,
   Zap
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import { Badge } from '@/components/ui/badge'
 import { CopyButton } from '@/components/ui/copy-button'

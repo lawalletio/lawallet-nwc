@@ -1,10 +1,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { NotFoundError } from '@/types/server/errors'
 import { assertDevRoutesEnabled } from '@/lib/dev-guard'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { resolveApiUrl } from '@/lib/public-url'
 import { eventBus } from '@/lib/events/event-bus'
 import { devMintRandom, devServicePubkey } from '@/lib/dev/coupon-service'
@@ -32,16 +30,14 @@ export const revalidate = 0
 export const POST = withErrorHandling(async (request: Request) => {
   assertDevRoutesEnabled()
 
-  const { pubkey } = await authenticate(request)
-  const account = await resolveAccountByPubkey(pubkey)
-  if (!account) throw new NotFoundError('User not found')
+  const userId = await requireUserId(request)
 
   const minted = devMintRandom()
   const apiUrl = await resolveApiUrl(request)
 
   const voucher = await prisma.voucher.create({
     data: {
-      userId: account.id,
+      userId,
       nonce: minted.nonce,
       couponId: minted.couponId,
       name: minted.name,

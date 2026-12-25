@@ -75,9 +75,6 @@ export const POST = withErrorHandling(
     })
     emitForwardingUpdated()
     after(() => reconcileRemoteWalletForwarding({ ids: [receiptId] }))
-    return NextResponse.json(
-      { accepted: true, retryingLegs },
-      { status: 202 }
-    )
+    return NextResponse.json({ accepted: true, retryingLegs }, { status: 202 })
   }
 )

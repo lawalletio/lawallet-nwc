@@ -8,9 +8,11 @@ vi.mock('@/lib/listener-config', () => ({
 import { getListenerConfig } from '@/lib/listener-config'
 import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
 import {
+  getListenerNwcPayment,
   listenerNwcRequest,
   ListenerUnavailableError,
   prepareListenerPaymentFastPath,
+  readListenerJournal,
   resetListenerPaymentCircuit,
   resolveListenerBridge
 } from '@/lib/wallet/drivers/listener-transport'
@@ -27,13 +29,69 @@ const BRIDGE: ResolvedListenerConfig = {
 
 const INPUT = {
   connectionString: 'nostr+walletconnect://abc?relay=wss%3A%2F%2Fr&secret=s',
-  method: 'pay_invoice' as const,
-  params: { invoice: 'lnbc1' }
+  method: 'make_invoice' as const,
+  params: { amount: 21_000 }
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   resetListenerPaymentCircuit()
+})
+
+describe('readListenerJournal', () => {
+  const requestId = 'ab'.repeat(32)
+  const noRecord = {
+    ok: false,
+    status: 'unknown',
+    requestId,
+    error: {
+      code: 'request_not_found',
+      message: 'Payment request was not found'
+    }
+  }
+  const answer = (respond: () => Promise<Response>) =>
+    vi.stubGlobal('fetch', vi.fn(respond))
+
+  it('knows the listener has no row, which other readers see as no answer', async () => {
+    answer(async () => Response.json(noRecord, { status: 404 }))
+    expect(await readListenerJournal(BRIDGE, requestId)).toBe('no_record')
+    expect(await getListenerNwcPayment(BRIDGE, requestId)).toBeNull()
+  })
+
+  it('returns the row there is', async () => {
+    const row = { ok: false, status: 'pending', requestId }
+    answer(async () => Response.json(row, { status: 202 }))
+    expect(await readListenerJournal(BRIDGE, requestId)).toEqual(row)
+    expect(await getListenerNwcPayment(BRIDGE, requestId)).toEqual(row)
+  })
+
+  const json = (body: unknown, status: number) => async () =>
+    Response.json(body, { status })
+  it.each<[string, () => Promise<Response>]>([
+    ['no contact', () => Promise.reject(new TypeError('fetch failed'))],
+    ['the 404 of a wrong path', json({ error: 'not_found' }, 404)],
+    ['an empty 404', json({}, 404)],
+    [
+      'the 404 page of a proxy',
+      async () => new Response('<h1>Not found</h1>', { status: 404 })
+    ],
+    [
+      'a 404 about another payment',
+      json({ ...noRecord, requestId: 'cd'.repeat(32) }, 404)
+    ],
+    [
+      'a 404 with another reason',
+      json(
+        { ...noRecord, error: { code: 'wallet_not_found', message: '' } },
+        404
+      )
+    ],
+    ['a server error', json({ error: 'internal' }, 500)],
+    ['a refused secret', json({ error: 'unauthorized' }, 401)]
+  ])('does not take %s for an empty journal', async (_, respond) => {
+    answer(respond)
+    expect(await readListenerJournal(BRIDGE, requestId)).toBeNull()
+  })
 })
 
 describe('payment capability cache', () => {
@@ -111,15 +169,16 @@ describe('resolveListenerBridge', () => {
 
 describe('listenerNwcRequest', () => {
   it('POSTs to /nwc/request with bearer auth and returns the result', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({ ok: true, result: { preimage: 'p', fees_paid: 1000 } })
-      )
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        ok: true,
+        result: { invoice: 'lnbc1', amount: 21_000 }
+      })
+    )
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await listenerNwcRequest<{ preimage: string }>(BRIDGE, INPUT)
-    expect(result.preimage).toBe('p')
+    const result = await listenerNwcRequest<{ invoice: string }>(BRIDGE, INPUT)
+    expect(result.invoice).toBe('lnbc1')
 
     const [url, init] = fetchMock.mock.calls[0]
     expect(String(url)).toBe('http://listener.test:4100/nwc/request')
@@ -128,8 +187,8 @@ describe('listenerNwcRequest', () => {
     )
     expect(JSON.parse(init.body as string)).toEqual({
       connectionString: INPUT.connectionString,
-      method: 'pay_invoice',
-      params: { invoice: 'lnbc1' },
+      method: 'make_invoice',
+      params: { amount: 21_000 },
       // Ends before our 10s abort so a silent wallet reads as `timeout`.
       timeoutMs: 9000
     })

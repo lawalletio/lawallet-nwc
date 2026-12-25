@@ -1,5 +1,10 @@
 import { type ZodType } from 'zod'
 import { ValidationError } from '@/types/server/errors'
+import {
+  checkRequestLimits,
+  type RequestLimitOptions,
+  type SizePreset
+} from '@/lib/middleware/request-limits'
 
 /**
  * Error thrown when the request body cannot be parsed as JSON.
@@ -16,7 +21,10 @@ export class JsonParseError extends ValidationError {
 
 /**
  * Parses a JSON request body against a Zod schema and returns the typed result.
+ * The body is size-checked first: the JSON limit unless the route passes a
+ * larger one on purpose.
  *
+ * @throws {PayloadTooLargeError} When the body exceeds `limit` (413).
  * @throws {JsonParseError} When the body is not valid JSON (empty, truncated,
  *   or malformed). This is a 400 Bad Request.
  * @throws {ValidationError} On schema validation failure; carries the Zod
@@ -24,8 +32,10 @@ export class JsonParseError extends ValidationError {
  */
 export async function validateBody<TOutput>(
   request: Request,
-  schema: ZodType<TOutput>
+  schema: ZodType<TOutput>,
+  limit: SizePreset | RequestLimitOptions = 'json'
 ): Promise<TOutput> {
+  await checkRequestLimits(request, limit)
   let body: unknown
   try {
     body = await request.json()
