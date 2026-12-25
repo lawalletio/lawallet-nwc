@@ -74,6 +74,19 @@ function HydratedField({ save, stored }: { save: Save; stored: string }) {
   )
 }
 
+function AddressField({ save }: { save: Save }) {
+  const [value, setValue] = useState('')
+  return (
+    <SettingTextInput
+      suggestLightningAddress
+      placeholder="Payment address"
+      value={value}
+      onValueChange={setValue}
+      save={save}
+    />
+  )
+}
+
 function GroupField({ save }: { save: Save }) {
   const [value, setValue] = useState('')
   return (
@@ -194,6 +207,66 @@ describe('SettingTextInput', () => {
     expect(field()).toHaveValue('La Crypta')
     expect(save).not.toHaveBeenCalled()
   })
+
+  it('saves the original value when it is typed back after another one was saved', async () => {
+    const user = userEvent.setup()
+    const save = vi.fn(async () => {})
+    render(<TextField save={save} initial="La Crypta" />)
+
+    await user.type(field(), '!')
+    await user.tab()
+    expect(await screen.findByLabelText('Saved')).toBeInTheDocument()
+    await user.type(field(), '{Backspace}')
+    await user.tab()
+
+    expect(save.mock.calls).toEqual([['La Crypta!'], ['La Crypta']])
+  })
+
+  // A save sends the other settings on screen along (a price goes with its
+  // payment address), so one from an earlier render would write old ones back.
+  it('saves through the callback of the last render, not of the one that was typed in', async () => {
+    vi.useFakeTimers()
+    const withOldAddress = vi.fn(async () => {})
+    const withNewAddress = vi.fn(async () => {})
+    const { rerender } = render(<TextField save={withOldAddress} />)
+
+    edit('La Crypta')
+    rerender(<TextField save={withNewAddress} />)
+    await elapse(SETTING_DEBOUNCE_MS)
+
+    expect(withNewAddress).toHaveBeenCalledExactlyOnceWith('La Crypta')
+    expect(withOldAddress).not.toHaveBeenCalled()
+  })
+
+  it('saves a Lightning address at once when its field is left', () => {
+    vi.useFakeTimers()
+    const save = vi.fn(async () => {})
+    render(<AddressField save={save} />)
+    const address = screen.getByPlaceholderText('Payment address')
+
+    fireEvent.focus(address)
+    fireEvent.change(address, { target: { value: 'admin@getalby.com' } })
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.blur(address)
+
+    expect(save).toHaveBeenCalledExactlyOnceWith('admin@getalby.com')
+  })
+
+  // Leaving the screen inside the pause loses what was typed, in silence.
+  it.fails(
+    'saves a pending edit, or says it was not saved, when the screen is left',
+    async () => {
+      vi.useFakeTimers()
+      const save = vi.fn(async () => {})
+      const { unmount } = render(<TextField save={save} />)
+      edit('La Crypta')
+
+      unmount()
+      await elapse(SETTING_DEBOUNCE_MS)
+
+      expect([...save.mock.calls, ...toast.error.mock.calls]).toHaveLength(1)
+    }
+  )
 
   it('keeps an invalid value local and flags the field instead of saving it', async () => {
     const user = userEvent.setup()
@@ -339,6 +412,18 @@ describe('SettingInputGroup', () => {
     expect(save).toHaveBeenCalledTimes(1)
     expect(save).toHaveBeenCalledWith('lacrypta')
     expect(screen.getByLabelText('Saved')).toBeInTheDocument()
+  })
+
+  it('saves at once when the field is left', () => {
+    vi.useFakeTimers()
+    const save = vi.fn(async () => {})
+    render(<GroupField save={save} />)
+
+    edit('lacrypta', 'Telegram')
+    expect(save).not.toHaveBeenCalled()
+    fireEvent.blur(field('Telegram'))
+
+    expect(save).toHaveBeenCalledExactlyOnceWith('lacrypta')
   })
 
   it("shows the server's error on a failed save and no saved mark", async () => {
@@ -520,15 +605,22 @@ describe('useDebouncedCallback', () => {
     expect(fn).toHaveBeenCalledWith('b')
   })
 
-  it('never runs after its owner unmounts', async () => {
-    vi.useFakeTimers()
-    const fn = vi.fn()
-    const { result, unmount } = renderHook(() => useDebouncedCallback(fn, 200))
-    act(() => result.current('a'))
+  // The relay and media server lists save through it: leaving the screen
+  // inside the pause loses the edit, in silence.
+  it.fails(
+    'saves a pending edit, or says it was not saved, when its owner unmounts',
+    async () => {
+      vi.useFakeTimers()
+      const fn = vi.fn()
+      const { result, unmount } = renderHook(() =>
+        useDebouncedCallback(fn, 200)
+      )
+      act(() => result.current('a'))
 
-    unmount()
-    await elapse(400)
+      unmount()
+      await elapse(400)
 
-    expect(fn).not.toHaveBeenCalled()
-  })
+      expect([...fn.mock.calls, ...toast.error.mock.calls]).toHaveLength(1)
+    }
+  )
 })
