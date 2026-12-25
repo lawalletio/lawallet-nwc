@@ -30,6 +30,7 @@ import { useSettings } from '@/lib/client/hooks/use-settings'
 import { Role } from '@/lib/auth/permissions'
 import { cn } from '@/lib/utils'
 import { useUsernameAvailability } from '@/lib/client/hooks/use-username-availability'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 interface ClaimDialogProps {
   open: boolean
@@ -54,6 +55,7 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
   const [loginStep, setLoginStep] = useState<LoginStep>('choose')
   const [bunkerBusy, setBunkerBusy] = useState(false)
   const [emailSent, setEmailSent] = useState(false)
+  const resetLater = useTimeout()
 
   const displayDomain = domain || 'domain.com'
   const shownError =
@@ -64,7 +66,7 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
   function handleOpenChange(nextOpen: boolean) {
     onOpenChange(nextOpen)
     if (!nextOpen) {
-      setTimeout(() => {
+      resetLater(() => {
         setStep('username')
         setLoginStep('choose')
         setEmailSent(false)
