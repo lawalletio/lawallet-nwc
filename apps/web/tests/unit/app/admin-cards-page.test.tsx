@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   pending: new Set<string | null>(),
   own: [] as unknown[],
   error: null as Error | null,
+  /** What the hook still holds when a request fails. */
+  kept: null as { items: unknown[]; nextCursor: null } | null,
   refetch: vi.fn()
 }))
 
@@ -41,7 +43,11 @@ vi.mock('@/lib/client/hooks/use-cards', () => ({
     const loading = enabled && mocks.pending.has(params.cursor)
     const failed = enabled ? mocks.error : null
     return {
-      data: enabled && !loading && !failed ? mocks.page(params) : null,
+      data: failed
+        ? mocks.kept
+        : enabled && !loading
+          ? mocks.page(params)
+          : null,
       loading,
       error: failed,
       refetch: mocks.refetch
@@ -167,6 +173,7 @@ beforeEach(() => {
   mocks.pageCalls.length = 0
   mocks.pending.clear()
   mocks.error = null
+  mocks.kept = null
   mocks.refetch.mockClear()
   mocks.page = ({ cursor }) =>
     cursor === 'card-a'
@@ -215,6 +222,28 @@ describe('CardsPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(mocks.refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the rows on screen when a page or a search fails', async () => {
+    mocks.error = new Error('Database unavailable')
+    mocks.kept = { items: [card('card-a')], nextCursor: null }
+    render(<CardsPage />)
+    await showAllCards()
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t load the cards. These are the last ones that loaded.'
+    )
+    expect(shown('card-a')).toBe(true)
+  })
+
+  it('does not call a failed search empty when the one before it was', async () => {
+    mocks.error = new Error('Database unavailable')
+    mocks.kept = { items: [], nextCursor: null }
+    render(<CardsPage />)
+    await showAllCards()
+
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText(/No cards/)).not.toBeInTheDocument()
   })
 
   it('does not let the search grow past what the server accepts', () => {

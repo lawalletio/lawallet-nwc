@@ -419,15 +419,20 @@ export default function CardsPage() {
         )}
 
         {/* Cards Table */}
+        {/* The error goes above whatever rows are still on screen, never instead
+            of them: a failed page or search is not an empty one. */}
+        <EndpointError
+          error={cardsError}
+          label={
+            rows.length > 0
+              ? 'Couldn’t load the cards. These are the last ones that loaded.'
+              : 'Couldn’t load the cards'
+          }
+          onRetry={refetchCards}
+        />
         {cardsLoading ? (
           <TableSkeleton rows={5} columns={5} />
-        ) : cardsError ? (
-          <EndpointError
-            error={cardsError}
-            label="Couldn’t load the cards"
-            onRetry={refetchCards}
-          />
-        ) : !rows.length ? (
+        ) : cardsError && !rows.length ? null : !rows.length ? (
           <EmptyState icon={<CreditCard className="size-5" />}>
             {search || designFilter !== 'all'
               ? 'No cards match your filters'

@@ -5,6 +5,7 @@ import {
   invalidateApiPath,
   useApi,
   useMutation,
+  usePageApi,
   withQuery
 } from '@/lib/client/hooks/use-api'
 
@@ -196,7 +197,7 @@ export function useCardsPage(
   options?: { enabled?: boolean }
 ) {
   const enabled = options?.enabled ?? true
-  const result = useApi<{ items: ApiCard[]; nextCursor: string | null }>(
+  const result = usePageApi<{ items: ApiCard[]; nextCursor: string | null }>(
     enabled
       ? withQuery('/api/cards', {
           limit: params.limit,
