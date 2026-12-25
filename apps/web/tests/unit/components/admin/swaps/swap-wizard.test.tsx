@@ -35,6 +35,10 @@ import {
 } from '@/lib/client/swap-recipients-store'
 
 const NWC = 'nostr+walletconnect://wallet-of-the-user'
+const OLD_NWC = 'nostr+walletconnect://old-wallet-of-the-user'
+/** Another account of the same person. */
+const OTHER_ALIAS = 'otra.cuenta.mp'
+const OTHER_CBU = '0000003100010000000002'
 const QUOTE_PATH = '/api/wallet/swaps/quote'
 const USDT_QUOTE_PATH = '/api/wallet/swaps/usdt/quote'
 const ORDER_PATH = '/api/wallet/swaps'
@@ -108,9 +112,16 @@ beforeEach(() => {
   respond('get', '/api/settings', () => settings)
   respond('get', ALIAS_PATH, ACCOUNT)
   respond('get', QUOTE_PATH, QUOTES)
+  // The default goes last, so that no other wallet can stand in for it.
   respond('get', '/api/remote-wallets', [
+    { id: 'w-ln', name: 'Lnd node', type: 'LND', isDefault: false },
+    { id: 'w-old', name: 'Old wallet', type: 'NWC', isDefault: false },
     { id: 'w-main', name: 'Main wallet', type: 'NWC', isDefault: true }
   ])
+  respond('get', '/api/remote-wallets/w-old/balance', { balanceSats: 40_000 })
+  respond('get', '/api/remote-wallets/w-old/connection-string', {
+    connectionString: OLD_NWC
+  })
   respond('get', '/api/remote-wallets/w-main/balance', { balanceSats: 50_000 })
   respond('get', '/api/remote-wallets/w-main/connection-string', {
     connectionString: NWC
@@ -126,6 +137,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('SwapWizard recipient', () => {
@@ -277,6 +289,18 @@ describe('SwapWizard amount and quote', () => {
     expect(button('Review')).toBeEnabled()
   })
 
+  it('does not offer the prices of the previous amount', async () => {
+    const { user } = setup()
+    await reachAmount(user)
+    await typeAmount(user, '10000')
+    await provider(/Wapu/)
+
+    await user.click(button('20.000'))
+
+    expect(screen.queryByRole('button', { name: /Wapu/ })).toBeNull()
+    expect(button('Review')).toBeDisabled()
+  })
+
   it('drops the letters and symbols typed with the amount', async () => {
     const { user } = setup()
     await reachAmount(user)
@@ -383,7 +407,7 @@ describe('SwapWizard review', () => {
       orders.push(seen.at(-1)!)
       return swapDto({
         destination: CBU,
-        expiresAt: '2026-08-10T12:15:00.000Z'
+        expiresAt: new Date(Date.now() + 900_000).toISOString()
       })
     })
     const { user } = setup()
@@ -476,6 +500,89 @@ describe('SwapWizard review', () => {
     ).toBeEnabled()
   })
 
+  /** Goes back from the review; the next order is `swap-2`, of 13,000 sats. */
+  async function backWithANewOrderWaiting(user: User, path = ORDER_PATH) {
+    await sendButton()
+    const next = respond(
+      'post',
+      path,
+      swapDto({ id: 'swap-2', amountSats: 13_000, bolt11: 'lnbc130u1second' })
+    )
+    await user.click(button('Back'))
+    return next
+  }
+
+  it('orders again for the new recipient after going back to change it', async () => {
+    respond('get', `/api/wallet/alias/${OTHER_ALIAS}`, {
+      ...ACCOUNT,
+      cvu: OTHER_CBU,
+      alias: OTHER_ALIAS
+    })
+    mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
+    respond('post', '/api/wallet/swaps/swap-2/paid', swapDto())
+    const { user, onDone } = setup()
+    await reachReview(user)
+    const next = await backWithANewOrderWaiting(user)
+    await user.click(button('Back'))
+    await user.clear(destinationInput())
+    await user.type(destinationInput(), OTHER_ALIAS)
+    await debounce()
+    await screen.findByText(OTHER_CBU)
+    await user.click(button('Continue'))
+    await debounce()
+    await user.click(await provider(/Wapu/))
+    await user.click(button('Review'))
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Send 13,000 sats' })
+    )
+
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledExactlyOnceWith('swap-2')
+    )
+    expect(next.map(o => o.body)).toEqual([
+      expect.objectContaining({ destination: OTHER_CBU })
+    ])
+    expect(mocks.payInvoice.mock.calls.map(c => c[1])).toEqual([
+      'lnbc130u1second'
+    ])
+  })
+
+  it('orders again when the provider changes', async () => {
+    const { user } = setup()
+    await reachReview(user)
+    const next = await backWithANewOrderWaiting(user)
+
+    await user.click(await provider(/Bull Bitcoin/))
+    await user.click(button('Review'))
+
+    expect(
+      await screen.findByRole('button', { name: 'Send 13,000 sats' })
+    ).toBeEnabled()
+    expect(next.map(o => o.body)).toEqual([
+      expect.objectContaining({ provider: 'bullbitcoin' })
+    ])
+  })
+
+  it('orders again when the way to pay changes', async () => {
+    const { user } = setup()
+    await reachAmount(user)
+    await typeAmount(user, '10000')
+    await user.click(await provider(/Bull Bitcoin/))
+    await user.click(button('Review'))
+    const next = await backWithANewOrderWaiting(
+      user,
+      '/api/wallet/swaps/onchain'
+    )
+
+    await user.click(await screen.findByRole('radio', { name: 'On-chain' }))
+    await provider(/Bull Bitcoin/)
+    await user.click(button('Review'))
+
+    await waitFor(() => expect(next).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull()
+  })
+
   it('shows the provider error instead of an order and retries on request', async () => {
     const failed = respondError(
       'post',
@@ -562,6 +669,59 @@ describe('SwapWizard payment', () => {
     expect(mocks.payInvoice).toHaveBeenCalledExactlyOnceWith(NWC, BOLT11)
     expect(paid.map(p => p.body)).toEqual([{ preimage: 'pre-1' }])
     expect(orders).toHaveLength(1)
+  })
+
+  it('counts the payment as made when only the proof is refused', async () => {
+    mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
+    const refused = respondError('post', PAID_PATH, 500, 'Something broke')
+    const { user, onDone } = setup()
+    await reachReview(user)
+
+    await user.click(await sendButton())
+
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledExactlyOnceWith('swap-1')
+    )
+    expect(refused).toHaveLength(1)
+    expect(screen.queryByText('Payment failed.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(mocks.payInvoice).toHaveBeenCalledOnce()
+  })
+
+  it('pays from the wallet the user picks, among those that can pay', async () => {
+    mocks.payInvoice.mockResolvedValue({ preimage: 'pre-1', feesPaidSats: 0 })
+    respond('post', PAID_PATH, swapDto())
+    const { user, onDone } = setup()
+    await reachReview(user)
+    await sendButton()
+
+    await user.click(screen.getByRole('combobox'))
+    await screen.findByRole('option', { name: /Main wallet/ })
+    expect(screen.queryByRole('option', { name: /Lnd node/ })).toBeNull()
+    await user.click(screen.getByRole('option', { name: /Old wallet/ }))
+    await user.click(await sendButton())
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(mocks.payInvoice.mock.calls.map(c => c.slice(0, 2))).toEqual([
+      [OLD_NWC, BOLT11]
+    ])
+  })
+
+  it('pays the invoice of the order with the browser extension', async () => {
+    respond('get', '/api/remote-wallets', [])
+    const sendPayment = vi.fn(async () => ({ preimage: 'pre-ext' }))
+    vi.stubGlobal('webln', { enable: async () => {}, sendPayment })
+    const paid = respond('post', PAID_PATH, swapDto())
+    const { user, onDone } = setup()
+    await reachReview(user)
+
+    await user.click(await sendButton())
+
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledExactlyOnceWith('swap-1')
+    )
+    expect(sendPayment).toHaveBeenCalledExactlyOnceWith(BOLT11)
+    expect(paid.map(p => p.body)).toEqual([{ preimage: 'pre-ext' }])
   })
 
   it('shows why the wallet refused and retries the same order, not a new one', async () => {
