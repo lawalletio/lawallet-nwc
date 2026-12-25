@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   requestSigner: vi.fn(),
   profile: null as object | null,
   profileLoading: false,
-  unread: false,
+  retryLookup: undefined as (() => void) | undefined,
   updateProfile: vi.fn(),
   publishProfile: vi.fn(),
   upload: vi.fn(),
@@ -41,7 +41,7 @@ vi.mock('@/lib/client/nostr-profile', () => ({
   useNostrProfile: () => ({
     profile: mocks.profile,
     loading: mocks.profileLoading,
-    unread: mocks.unread,
+    retryLookup: mocks.retryLookup,
     updateProfile: mocks.updateProfile
   })
 }))
@@ -113,7 +113,7 @@ beforeEach(() => {
   mocks.signer = SIGNER
   mocks.profile = ANA
   mocks.profileLoading = false
-  mocks.unread = false
+  mocks.retryLookup = undefined
   mocks.uploading = false
   mocks.progress = 0
   mocks.publishProfile.mockResolvedValue(PUBLISHED)
@@ -227,7 +227,7 @@ describe('ProfileScreen — saving', () => {
     expect(mocks.publishProfile).toHaveBeenCalledTimes(1)
     expect(mocks.publishProfile).toHaveBeenCalledWith(
       SIGNER,
-      { pubkey: PUBKEY, filledWith: ANA, latest: ANA, unread: false },
+      { pubkey: PUBKEY, filledWith: ANA, latest: ANA },
       {
         displayName: 'Ana Maria',
         name: 'Ana Maria',
@@ -287,9 +287,9 @@ describe('ProfileScreen — saving', () => {
     expect(patch).not.toHaveProperty('displayName')
   })
 
-  it('says so when the profile could not be looked up', async () => {
+  it('hands over how to look the profile up again when that failed', async () => {
     mocks.profile = null
-    mocks.unread = true
+    mocks.retryLookup = vi.fn()
     const user = userEvent.setup()
     render(<ProfileScreen />)
 
@@ -299,7 +299,7 @@ describe('ProfileScreen — saving', () => {
     await waitFor(() => expect(mocks.publishProfile).toHaveBeenCalled())
     expect(mocks.publishProfile.mock.calls[0][1]).toMatchObject({
       filledWith: null,
-      unread: true
+      retryLookup: mocks.retryLookup
     })
   })
 
@@ -350,9 +350,30 @@ describe('ProfileScreen — saving', () => {
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/wallet'))
     expect(mocks.publishProfile).toHaveBeenCalledWith(
       SIGNER,
-      { pubkey: PUBKEY, filledWith: null, latest: null, unread: false },
+      { pubkey: PUBKEY, filledWith: null, latest: null },
       { displayName: 'Ana', name: 'Ana', about: '', picture: undefined }
     )
+  })
+
+  it('does not clear a field that is filled while the signer is unlocked', async () => {
+    const unlock = deferred<object>()
+    mocks.signer = null
+    mocks.requestSigner.mockReturnValue(unlock.promise)
+    mocks.profile = null
+    const user = userEvent.setup()
+    const { rerender } = render(<ProfileScreen />)
+    await user.type(nameField(), 'Ana Maria')
+    await user.click(save())
+    mocks.profile = ANA
+    rerender(<ProfileScreen />)
+
+    unlock.resolve({})
+
+    // The blank bio of this save belongs to a form that was not filled yet.
+    await waitFor(() => expect(mocks.publishProfile).toHaveBeenCalled())
+    const [, form, patch] = mocks.publishProfile.mock.calls[0]
+    expect(patch).toMatchObject({ about: '' })
+    expect(form).toMatchObject({ filledWith: null })
   })
 
   it('asks the user to unlock a signer when the session has none', async () => {

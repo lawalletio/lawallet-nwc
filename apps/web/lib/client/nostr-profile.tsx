@@ -32,6 +32,12 @@ interface FetchOptions {
   force?: boolean
 }
 
+/** Looks a profile up again; `unread` when that failed too. */
+export type RetryProfileLookup = () => Promise<{
+  profile: NostrProfile | null
+  unread: boolean
+}>
+
 interface NostrProfileContextValue {
   getProfile: (pubkey: string) => NostrProfile | null
   /** Whether the server answered a lookup of this pubkey, profile or not. */
@@ -68,8 +74,11 @@ export function useNostrProfile(
 ): {
   profile: NostrProfile | null
   loading: boolean
-  /** No profile, and not because the server said there is none. */
-  unread: boolean
+  /**
+   * Present when there is no profile, and not because the server said there is
+   * none.
+   */
+  retryLookup?: RetryProfileLookup
   /**
    * Replace the cached profile for this pubkey (and rerender). Used after
    * the authenticated user publishes a kind-0 so the avatar/banner/name/
@@ -147,9 +156,17 @@ export function useNostrProfile(
   const profileIsCurrent = profileState.pubkey === pubkey
   const profile =
     cachedProfile ?? (profileIsCurrent ? profileState.profile : null)
+  const retryLookup =
+    pubkey !== null && !profile && !ctx.wasLookedUp(pubkey)
+      ? async () => {
+          const found = await ctx.fetchProfile(pubkey)
+          setProfileState({ pubkey, profile: found })
+          return { profile: found, unread: !ctx.wasLookedUp(pubkey) }
+        }
+      : undefined
   return {
     profile,
-    unread: pubkey !== null && !profile && !ctx.wasLookedUp(pubkey),
+    retryLookup,
     loading: Boolean(pubkey) && !profileIsCurrent ? true : loading,
     updateProfile
   }

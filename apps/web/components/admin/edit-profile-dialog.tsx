@@ -20,7 +20,10 @@ import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
-import type { NostrProfile } from '@/lib/client/nostr-profile'
+import type {
+  NostrProfile,
+  RetryProfileLookup
+} from '@/lib/client/nostr-profile'
 import {
   fetchIdentityClaims,
   publishProfile,
@@ -66,8 +69,8 @@ interface EditProfileDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   profile: NostrProfile | null
-  /** `profile` is missing because it could not be looked up. */
-  unread?: boolean
+  /** Present when `profile` is missing because it could not be looked up. */
+  retryLookup?: RetryProfileLookup
   pubkey: string
   onPublished: (next: NostrProfile) => void
 }
@@ -109,7 +112,7 @@ export function EditProfileDialog({
   open,
   onOpenChange,
   profile,
-  unread,
+  retryLookup,
   pubkey,
   onPublished
 }: EditProfileDialogProps) {
@@ -314,19 +317,21 @@ export function EditProfileDialog({
 
   async function handleSave() {
     setSaving(true)
+    // Read together with the fields: a profile that arrives while the signer
+    // is being unlocked fills a form that this save no longer sees.
+    const filled = filledWith.current
     try {
       const activeSigner = signer ?? (await requestSigner())
       // NIP-01 kind-0 convention: `name` is the short username, `display_name`
       // is the longer human label. The one field here stands for both, so both
       // follow it when edited, and neither is touched otherwise.
-      const filled = filledWith.current
       const trimmed = displayName.trim()
       const renamed =
         trimmed &&
         trimmed !== (filled?.displayName || filled?.name || '').trim()
       const next = await publishProfile(
         activeSigner,
-        { pubkey, filledWith: filled, latest: profile, unread },
+        { pubkey, filledWith: filled, latest: profile, retryLookup },
         {
           ...(renamed && { displayName: trimmed, name: trimmed }),
           about: about.trim(),
@@ -373,6 +378,7 @@ export function EditProfileDialog({
             <button
               type="button"
               onClick={() => openPicker('banner')}
+              disabled={uploadingKind !== null}
               aria-label="Change cover image"
               className="group relative block h-28 w-full bg-linear-to-br from-primary/40 via-primary/15 to-primary/5 -outline-offset-2 sm:h-36"
               style={
@@ -429,6 +435,7 @@ export function EditProfileDialog({
               <button
                 type="button"
                 onClick={() => openPicker('avatar')}
+                disabled={uploadingKind !== null}
                 aria-label="Change avatar"
                 className="group absolute -top-10 left-[26px] size-20 overflow-hidden rounded-full ring-4 ring-card"
               >
