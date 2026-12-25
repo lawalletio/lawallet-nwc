@@ -146,7 +146,7 @@ describe('ServerSelector', () => {
   })
 
   // Correct: a URL with a username or password is refused like a bad scheme,
-  // so a credential is never stored, displayed or sent with every request.
+  // so a credential is never stored, displayed or sent to the docs host.
   it.fails('refuses a custom server URL that carries credentials', async () => {
     const user = userEvent.setup()
     const onChange = renderSelector()

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse } from 'msw'
 import { captureRequests } from '@/tests/helpers/api-docs'
@@ -79,9 +79,14 @@ describe('ApiDocsClient with the real Scalar renderer', () => {
       await screen.findByRole('link', { name: /Create address/ }, SLOW)
     )
 
-    const role = await screen.findByTitle('Requires ADMIN role', {}, SLOW)
-    expect(role).toHaveTextContent('ADMIN')
-    expect(role.closest('h3')).toHaveTextContent('Create address')
+    // The chip of the panel's heading: the sidebar may carry one of its own.
+    await waitFor(() => {
+      const chip = screen
+        .getAllByTitle('Requires ADMIN role')
+        .find(element => element.closest('h3'))
+      expect(chip).toHaveTextContent('ADMIN')
+      expect(chip!.closest('h3')).toHaveTextContent('Create address')
+    }, SLOW)
     await user.click(
       await screen.findByRole('button', { name: 'Sign with NIP-07' }, SLOW)
     )
