@@ -39,15 +39,19 @@ function baseUrl(raw: string): string {
   return url.origin + url.pathname.replace(/\/+$/, '')
 }
 
+function unavailable(): never {
+  throw new ServiceUnavailableError('Alias lookup is unavailable')
+}
+
 export async function lookupAlias(
   apiUrl: string,
   query: string
 ): Promise<AliasLookup> {
-  const res = await fetch(
-    `${baseUrl(apiUrl)}/v1/alias/${encodeURIComponent(query.trim().toLowerCase())}`,
-    { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) }
-  )
-  const d = (await res.json().catch(() => ({}))) as Record<string, unknown>
+  const url = `${baseUrl(apiUrl)}/v1/alias/${encodeURIComponent(query.trim().toLowerCase())}`
+  const res = await fetch(url, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(TIMEOUT_MS)
+  }).catch(unavailable)
   if (!res.ok) {
     if (res.status === 404) throw new NotFoundError('Bank account not found')
     if (res.status === 400)
@@ -57,8 +61,15 @@ export async function lookupAlias(
         retryAfter: Number(res.headers.get('retry-after')) || 60
       })
     }
-    throw new ServiceUnavailableError('Alias lookup is unavailable')
+    unavailable()
   }
+  // Text that is not JSON is an empty account; an answer cut short is no answer.
+  const d = (await res
+    .json()
+    .catch(e => (e instanceof SyntaxError ? {} : unavailable()))) as Record<
+    string,
+    unknown
+  >
   const owners = Array.isArray(d.owners) ? d.owners : []
   return {
     cvu: String(d.cvu ?? ''),
