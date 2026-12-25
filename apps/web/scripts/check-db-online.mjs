@@ -37,7 +37,7 @@ try {
   console.error(`[db] Database offline: ${databaseLabel}`)
   console.error(`[db] ${formatError(error)}`)
   console.error(
-    '[db] Start local Postgres with: JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres'
+    '[db] Start local Postgres with: POSTGRES_PASSWORD=lawallet_password JWT_SECRET="$(openssl rand -hex 32)" docker compose up -d postgres'
   )
   console.error(
     '[db] Then apply migrations with: pnpm --filter @lawallet-nwc/web exec prisma migrate deploy'
