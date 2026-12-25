@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -8,6 +9,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse } from 'msw'
+import { hashPayload } from 'nostr-tools/nip98'
 import {
   captureRequests,
   installExtension,
@@ -511,6 +513,37 @@ describe('ApiDocsClient: what it adds to each operation', () => {
     ).toBeDisabled()
   })
 
+  it('signs the method, URL and body it sends', async () => {
+    const user = userEvent.setup()
+    const extension = installExtension()
+    const seen = playServers()
+    await openDocs()
+
+    await user.click(
+      within(panel('Create card')).getByRole('button', {
+        name: 'Sign with NIP-07'
+      })
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Sign with NIP-07' })
+    await screen.findByText(/Connected as/)
+    fireEvent.change(within(dialog).getByRole('textbox'), {
+      target: { value: '{"id":"card-1"}' }
+    })
+    await user.click(screen.getByRole('button', { name: 'Sign' }))
+    await screen.findByDisplayValue(/^Nostr /)
+    await user.click(screen.getByRole('button', { name: 'Send request' }))
+    await screen.findByText('200 OK')
+
+    const [sent] = seen.filter(r => r.method === 'POST')
+    expect(JSON.parse(sent.body)).toEqual({ id: 'card-1' })
+    expect(readNip98(sent.authorization)).toMatchObject({
+      pubkey: extension.pubkey,
+      url: sent.url,
+      method: 'POST',
+      payload: hashPayload(JSON.parse(sent.body))
+    })
+  })
+
   it('sends a request signed in the dialog to the selected server and nowhere else', async () => {
     const user = userEvent.setup()
     installExtension()
@@ -616,6 +649,12 @@ describe('ApiDocsClient: a connected extension', () => {
       `POST ${OTHER}/api/cards`,
       `GET ${OTHER}/api/cards/card-1`,
       `GET ${OTHER}/api/cards/card-1`
+    ])
+    // The body is signed too; a request without one says nothing about it.
+    expect(signed.map(s => s.payload)).toEqual([
+      hashPayload({ id: 'card-1' }),
+      undefined,
+      undefined
     ])
     expect(signed.every(s => s.pubkey === extension.pubkey)).toBe(true)
     expect(extension.signEvent).toHaveBeenCalledTimes(3)
