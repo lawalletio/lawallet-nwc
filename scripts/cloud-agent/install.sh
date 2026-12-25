@@ -40,7 +40,7 @@ source "$SCRIPT_DIR/postgres-lib.sh"
 echo "[install] Generating dev environment files"
 ensure_env
 
-# Export the generated vars so Prisma migrate/seed (ts-node doesn't auto-load
+# Export the generated vars so Prisma migrate/seed (tsx doesn't auto-load
 # .env.local) and any child commands see DATABASE_URL, NWC_VAULT_SECRET, etc.
 set -a
 # shellcheck disable=SC1091
