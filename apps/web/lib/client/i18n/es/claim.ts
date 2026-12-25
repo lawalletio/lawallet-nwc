@@ -16,6 +16,9 @@ export const claim: typeof En = {
   checkingAvailability: 'Verificando disponibilidad…',
   taken: 'Ese nombre de usuario ya está en uso.',
   available: 'Disponible',
+  closedTitle: 'No se pueden crear direcciones nuevas',
+  closedBody:
+    'Aquí solo un administrador puede crear direcciones Lightning. Pídele que cree la tuya.',
   usernameHint: 'Letras minúsculas y números, máximo 16 caracteres.',
   claiming: 'Reclamando…',
   claimAddress: 'Reclamar dirección',
