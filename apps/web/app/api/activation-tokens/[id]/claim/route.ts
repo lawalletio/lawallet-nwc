@@ -4,6 +4,7 @@ import type { Card } from '@/types/card'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { lockWalletForBinding } from '@/lib/wallet/primary-wallet'
 import { idParam, claimActivationTokenSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
@@ -173,6 +174,7 @@ export const POST = withErrorHandling(
     // Atomic transfer + burn. Scoping the token update to status=PENDING and
     // asserting a row changed closes the race where two wallets claim at once.
     const updated = await prisma.$transaction(async tx => {
+      if (nextWalletId) await lockWalletForBinding(nextWalletId, tx)
       const burn = await tx.cardActivationToken.updateMany({
         where: { id: token.id, status: 'PENDING' },
         data: {

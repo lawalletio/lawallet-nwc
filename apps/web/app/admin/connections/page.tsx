@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import dynamic from 'next/dynamic'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { useIsBelowWidth } from '@/components/ui/use-mobile'

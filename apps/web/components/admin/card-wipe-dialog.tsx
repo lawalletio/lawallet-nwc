@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ChevronLeft,
   Copy,
@@ -22,6 +22,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
+import { copyText } from '@/components/ui/copy-text'
 
 type WipeData = {
   k0: string
@@ -113,10 +114,9 @@ export function CardWipeDialog({
   }
 
   async function copy(text: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyText(text)) {
       toast.success(`${label} copied`)
-    } catch {
+    } else {
       toast.error('Could not copy')
     }
   }

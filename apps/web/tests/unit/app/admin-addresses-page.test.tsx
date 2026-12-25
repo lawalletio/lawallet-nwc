@@ -262,6 +262,28 @@ describe('AdminAddressesPage all-users paging', () => {
     }
   )
 
+  it('keeps the rows on screen when a page or a search fails', async () => {
+    mocks.all.error = new Error('500')
+    mocks.page = () => ({ items: [address('alice')], nextCursor: null })
+    render(<AdminAddressesPage />)
+    await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t load the addresses. These are the last ones that loaded.'
+    )
+    expect(shown('alice')).toBe(true)
+  })
+
+  it('does not call a failed search empty when the one before it was', async () => {
+    mocks.all.error = new Error('500')
+    mocks.page = () => ({ items: [], nextCursor: null })
+    render(<AdminAddressesPage />)
+    await userEvent.click(screen.getByRole('switch', { name: 'All users' }))
+
+    expect(screen.getByRole('alert')).toBeTruthy()
+    expect(screen.queryByText(/No addresses match|exist yet/)).toBeNull()
+  })
+
   it('keeps Next off until the typed search is the one on screen', async () => {
     render(<AdminAddressesPage />)
     await userEvent.click(screen.getByRole('switch', { name: 'All users' }))

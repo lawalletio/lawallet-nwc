@@ -86,5 +86,5 @@ export const GET = withErrorHandling(
 
     return actionHandlers[action](req, card, ntag424Response.ctrNew)
   },
-  { headers: { 'Access-Control-Allow-Origin': '*' } }
+  { headers: { 'Access-Control-Allow-Origin': '*' }, lnurl: true }
 )

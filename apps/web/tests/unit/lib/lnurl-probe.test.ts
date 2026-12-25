@@ -215,6 +215,66 @@ describe('probeLightningAddressCapabilities', () => {
     expect(result.checks.nip57.ok).toBe(false)
   })
 
+  it.each([
+    [
+      'zaps without a usable key',
+      { allowsNostr: true, nostrPubkey: 'npub1x' },
+      'nip57',
+      false,
+      /nostrPubkey is missing or invalid/
+    ],
+    ['a comment budget', { commentAllowed: 140 }, 'lud12', true, /up to 140/],
+    ['no comments', { commentAllowed: 0 }, 'lud12', false, /not accepted/]
+  ] as const)(
+    'reports %s',
+    async (_, advertised, check, supported, message) => {
+      const answer = () => ({
+        ok: true,
+        json: async () => ({
+          tag: 'payRequest',
+          callback: 'https://example.com/cb',
+          minSendable: 1_000,
+          maxSendable: 1_000_000_000,
+          ...advertised
+        })
+      })
+      mockFetchSequence([answer, answer])
+
+      const { checks } =
+        await probeLightningAddressCapabilities('admin@example.com')
+
+      expect(checks[check].ok).toBe(supported)
+      expect(checks[check].message).toMatch(message)
+    }
+  )
+
+  it.each([
+    ['has no minimum', undefined, 1_000_000],
+    ['starts at zero', 0, 1_000_000],
+    ['ends before it starts', 5_000, 1_000]
+  ])(
+    'blocks saving an address whose range %s',
+    async (_, minSendable, maxSendable) => {
+      mockFetchSequence([
+        () => ({
+          ok: true,
+          json: async () => ({
+            tag: 'payRequest',
+            callback: 'https://example.com/cb',
+            minSendable,
+            maxSendable
+          })
+        })
+      ])
+
+      const result =
+        await probeLightningAddressCapabilities('admin@example.com')
+
+      expect(result.canSave).toBe(false)
+      expect(result.checks.lud16.message).toMatch(/invalid sendable range/)
+    }
+  )
+
   it('allows saving with warnings when optional LUD-21 and NIP-57 checks fail', async () => {
     mockFetchSequence([
       () => ({
@@ -296,6 +356,47 @@ describe('resolveInvoice', () => {
 
     expect(calledUrls()[1]).toContain(
       `comment=${encodeURIComponent('LaWallet a')}`
+    )
+  })
+
+  it('asks for no invoice when the amount is outside the range of the address', async () => {
+    mockFetchSequence([
+      () => metadataResponse({ minSendable: 50_000, maxSendable: 90_000 })
+    ])
+
+    await expect(resolveInvoice('admin@example.com', 21, 'x')).rejects.toThrow(
+      'Amount 21 sats is outside the allowed range (50–90 sats)'
+    )
+    expect(calledUrls()).toHaveLength(1)
+  })
+
+  it.each([
+    ['answers without an invoice', {}, /No payment request/],
+    [
+      'refuses with a reason in a 200',
+      { status: 'ERROR', reason: 'Wallet offline' },
+      /rejected invoice: Wallet offline/
+    ],
+    ['refuses without a reason', { status: 'ERROR' }, /unknown error/]
+  ])('fails when the provider %s', async (_, body, message) => {
+    mockFetchSequence([
+      () => metadataResponse(),
+      () => ({ ok: true, status: 200, json: async () => body })
+    ])
+
+    await expect(resolveInvoice('admin@example.com', 21, 'x')).rejects.toThrow(
+      message
+    )
+  })
+
+  it('reports the bare status when the error body is empty', async () => {
+    mockFetchSequence([
+      () => metadataResponse(),
+      () => ({ ok: false, status: 400, text: async () => '' })
+    ])
+
+    await expect(resolveInvoice('admin@example.com', 21, 'x')).rejects.toThrow(
+      /^Lightning address callback returned HTTP 400$/
     )
   })
 
@@ -512,7 +613,54 @@ describe('SSRF guard', () => {
 
     const { checks } =
       await probeLightningAddressCapabilities('admin@example.com')
-    expect(checks.lud16.message).toBe('LUD-16 metadata could not be resolved')
+    expect(checks.lud16.message).toBe(
+      'Lightning address did not return valid JSON'
+    )
+  })
+
+  it.each(['<p>inside</p>', 'null', '[]', '"text"'])(
+    'says the same when the callback answers %s instead of an object',
+    async body => {
+      mockFetchSequence([
+        () => payRequest('https://example.com/cb'),
+        () => ({ ok: true, text: async () => body })
+      ])
+
+      await expect(probeLud21Support('admin@example.com', 21)).rejects.toThrow(
+        /^Lightning address callback did not return valid JSON$/
+      )
+    }
+  )
+
+  it('refuses an answer with a content-encoding, once, and logs why', async () => {
+    const fetchMock = stubFetch(
+      async () =>
+        ({
+          ok: true,
+          headers: new Headers({ 'content-encoding': 'gzip' }),
+          text: async () => 'gzip bytes'
+        }) as Response
+    )
+
+    await expect(
+      resolveInvoice('admin@example.com', 21, 'probe')
+    ).rejects.toThrow(UNREACHABLE)
+    expect(loggedReason()).toBe('Unrequested content-encoding: gzip')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads a plain answer that a server labels with a charset', async () => {
+    stubFetch(
+      async () =>
+        ({
+          ...payRequest('https://example.com/cb'),
+          headers: new Headers({ 'content-encoding': 'utf-8' })
+        }) as unknown as Response
+    )
+
+    const { checks } =
+      await probeLightningAddressCapabilities('admin@example.com')
+    expect(checks.lud16.ok).toBe(true)
   })
 
   it('refuses a plain-HTTP callback', async () => {
@@ -546,6 +694,14 @@ describe('SSRF guard', () => {
       UNREACHABLE
     )
     expect(loggedReason()).toMatch(/private network/i)
+    // Both the host that was asked for and the hop that failed.
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      {
+        host: 'example.com',
+        err: expect.objectContaining({ failedHost: 'internal.example' })
+      },
+      'Lightning address request failed'
+    )
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 

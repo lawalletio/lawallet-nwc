@@ -3,6 +3,7 @@
 import {
   useApi,
   useMutation as useApiMutation,
+  usePageApi,
   withQuery
 } from '@/lib/client/hooks/use-api'
 import type { Role } from '@/lib/auth/permissions'
@@ -55,7 +56,7 @@ export function useUsersPage(params: {
   cursor: string | null
   q: string
 }) {
-  return useApi<{ items: AdminUser[]; nextCursor: string | null }>(
+  return usePageApi<{ items: AdminUser[]; nextCursor: string | null }>(
     withQuery('/api/users', {
       limit: params.limit,
       cursor: params.cursor ?? undefined,

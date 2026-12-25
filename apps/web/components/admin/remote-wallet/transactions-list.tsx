@@ -22,6 +22,8 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import type { NwcTransaction } from '@/lib/client/nwc'
+import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 export interface WalletTransactionZap {
   request: unknown
@@ -232,13 +234,13 @@ export function ZapEventJson({
   value: string
 }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       toast.success(`${label} copied`)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
+      resetLater(() => setCopied(false), 1500)
+    } else {
       toast.error('Copy failed')
     }
   }
@@ -331,13 +333,13 @@ function DetailRow({
 
 function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       toast.success(`${label} copied`)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
+      resetLater(() => setCopied(false), 1500)
+    } else {
       toast.error('Copy failed')
     }
   }

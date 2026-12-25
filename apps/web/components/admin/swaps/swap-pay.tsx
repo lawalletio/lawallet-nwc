@@ -25,6 +25,14 @@ import {
   useRemoteWallets
 } from '@/lib/client/hooks/use-remote-wallets'
 import { payInvoice } from '@/lib/client/nwc'
+import { PaymentUnconfirmedError } from '@/lib/client/nwc/errors'
+import { lookupPayment, payWithWebLn } from '@/lib/client/nwc/pay'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
+import {
+  unresolvedPayments,
+  wasInvoicePaid,
+  type UnresolvedPayment
+} from '@/lib/client/nwc/unresolved-payments'
 import { cn } from '@/lib/utils'
 import { formatSats, type Swap } from './swap-shared'
 
@@ -46,7 +54,8 @@ export const INVOICE = 'invoice'
  * default) or a WebLN extension, then proves it to the server with the
  * preimage. The INVOICE method pays nothing here — the user scans the QR.
  */
-export function useSwapPayment(amountSats: number | null) {
+export function useSwapPayment(swap: Swap | null) {
+  const amountSats = swap?.amountSats ?? null
   const { apiClient } = useAuth()
   const { data: wallets, loading: walletsLoading } = useRemoteWallets({
     status: 'ACTIVE'
@@ -56,6 +65,7 @@ export function useSwapPayment(amountSats: number | null) {
     [wallets]
   )
   const hasWebLn = useHasWebLn()
+  const { account, to, check, dismiss } = useUnresolvedPayments()
   const [choice, setMethod] = useState<string | null>(null)
   const valid = (m: string | null) =>
     m === INVOICE || (m === WEBLN && hasWebLn) || payable.some(w => w.id === m)
@@ -73,36 +83,99 @@ export function useSwapPayment(amountSats: number | null) {
     balance?.balanceSats != null &&
     balance.balanceSats < amountSats
 
+  const connectionOf = async (walletId: string) =>
+    (
+      await apiClient.get<{ connectionString: string }>(
+        `/api/remote-wallets/${walletId}/connection-string`
+      )
+    ).connectionString
+
   /** `onStep`: 1 connecting, 2 paying, 3 confirming. */
   async function pay(
-    swap: Pick<Swap, 'id' | 'bolt11'>,
-    onStep?: (step: number) => void
+    swap: Pick<Swap, 'id' | 'bolt11' | 'destination'>,
+    onStep: (step: number) => void,
+    again: string[]
   ) {
     const bolt11 = swap.bolt11
     if (!bolt11) throw new Error('This order is paid on-chain')
-    let preimage: string
-    onStep?.(1)
+    let preimage = ''
+    const options = {
+      account,
+      destination: swap.destination,
+      orderId: swap.id,
+      again
+    }
+    onStep(1)
     if (method === WEBLN) {
       const webln = window.webln
       if (!webln) throw new Error('No browser extension found')
       await webln.enable()
-      onStep?.(2)
-      ;({ preimage } = await webln.sendPayment(bolt11))
+      onStep(2)
+      ;({ preimage } = await payWithWebLn(webln, bolt11, options).catch(
+        async err => {
+          // An extension cannot be asked again; the order's provider can.
+          const record = unresolvedPayments(account).findLast(
+            p => p.orderId === swap.id
+          )
+          const paid =
+            err instanceof PaymentUnconfirmedError && record
+              ? await check(record).catch(() => null)
+              : null
+          if (!paid) throw err
+          return paid
+        }
+      ))
     } else if (selectedWallet) {
-      const { connectionString } = await apiClient.get<{
-        connectionString: string
-      }>(`/api/remote-wallets/${selectedWallet.id}/connection-string`)
-      onStep?.(2)
-      ;({ preimage } = await payInvoice(connectionString, bolt11))
+      const connectionString = await connectionOf(selectedWallet.id)
+      onStep(2)
+      ;({ preimage } = await payInvoice(connectionString, bolt11, undefined, {
+        ...options,
+        walletId: selectedWallet.id
+      }))
     } else {
       throw new Error('Choose a wallet first')
     }
-    onStep?.(3)
-    // Paid either way; the provider check catches up if this proof fails.
-    await apiClient
-      .post(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
-      .catch(() => {})
+    onStep(3)
+    // Paid either way; the tracker offers to send a proof that fails here.
+    // Without a preimage it was the provider who said so.
+    if (preimage) {
+      await apiClient
+        .post(`/api/wallet/swaps/${swap.id}/paid`, { preimage })
+        .catch(() => {})
+    }
     invalidateApiPath('/api/wallet/swaps')
+  }
+
+  /**
+   * Looks for the proof of an invoice already paid in every wallet, and sends it
+   * to the order. False when none of them has it; it never pays.
+   */
+  async function sendProof(orderId: string, paymentHash: string) {
+    const proofs = await Promise.all(
+      payable.map(async w => {
+        try {
+          const answer = await lookupPayment(
+            await connectionOf(w.id),
+            paymentHash
+          )
+          return answer.state === 'paid' ? answer.result.preimage : null
+        } catch {
+          return null
+        }
+      })
+    )
+    const preimage = proofs.find(Boolean)
+    if (!preimage) return false
+    await apiClient.post(`/api/wallet/swaps/${orderId}/paid`, { preimage })
+    invalidateApiPath('/api/wallet/swaps')
+    return true
+  }
+
+  /** Whether the payment without an outcome to this destination was made. */
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    const paid = await check(payment)
+    invalidateApiPath('/api/wallet/swaps')
+    return paid !== null
   }
 
   return {
@@ -118,6 +191,16 @@ export function useSwapPayment(amountSats: number | null) {
       method === WEBLN ? 'your extension' : (selectedWallet?.name ?? 'wallet'),
     balance,
     insufficient,
+    /** A payment without an outcome to where this swap goes. */
+    unresolved: to(swap?.destination, swap?.id),
+    checkUnresolved,
+    dismiss,
+    /** The hash of an invoice that this browser paid, whatever the order says. */
+    paidHash:
+      swap?.paymentHash && wasInvoicePaid(swap.paymentHash)
+        ? swap.paymentHash
+        : null,
+    sendProof,
     /** A pay button can fire (INVOICE never does — the user scans). */
     canPay: method === WEBLN || (!!selectedWallet && !insufficient),
     pay

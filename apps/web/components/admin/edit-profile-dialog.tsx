@@ -20,7 +20,11 @@ import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
-import type { NostrProfile } from '@/lib/client/nostr-profile'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
+import type {
+  NostrProfile,
+  RetryProfileLookup
+} from '@/lib/client/nostr-profile'
 import {
   fetchIdentityClaims,
   publishProfile,
@@ -66,6 +70,8 @@ interface EditProfileDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   profile: NostrProfile | null
+  /** Present when `profile` is missing because it could not be looked up. */
+  retryLookup?: RetryProfileLookup
   pubkey: string
   onPublished: (next: NostrProfile) => void
 }
@@ -107,6 +113,7 @@ export function EditProfileDialog({
   open,
   onOpenChange,
   profile,
+  retryLookup,
   pubkey,
   onPublished
 }: EditProfileDialogProps) {
@@ -135,6 +142,7 @@ export function EditProfileDialog({
   // lets us tick smoothly through the preload phase even though the
   // upload hook stops reporting once the PUT resolves.
   const [phaseProgress, setPhaseProgress] = useState(0)
+  const [preloading, setPreloading] = useState(false)
 
   // Crop pipeline state. `sourceImage` is the data URL from the file
   // picker; `cropKind` tells the modal which aspect ratio + output size
@@ -160,16 +168,41 @@ export function EditProfileDialog({
     })
   }, [uploadProgress, uploadingKind])
 
+  // Ease from 75 → ~97 over the preload window. We can't drive a real
+  // download-progress value without hand-rolling a fetch+ReadableStream (and
+  // the returned blob would still need to be re-decoded), so we approximate
+  // with a linear tick that the transition smooths into something that feels
+  // like a progress bar rather than a jump.
+  useEffect(() => {
+    if (!preloading) return
+    const timer = setInterval(() => {
+      setPhaseProgress(p => (p < 97 ? Math.min(97, p + 2) : p))
+    }, 80)
+    return () => clearInterval(timer)
+  }, [preloading])
+
   // Reset the form state each time the dialog opens so a cancelled edit
-  // doesn't carry over to the next open. Do the reset on `open` transition,
-  // not on every profile change, because touching the form while a
-  // background refetch lands would otherwise clobber unsaved input.
+  // doesn't carry over to the next open.
+  const filledWith = useRef<NostrProfile | null>(null)
   useEffect(() => {
     if (!open) return
-    setDisplayName(profile?.displayName || profile?.name || '')
-    setAbout(profile?.about || '')
-    setPicture(profile?.picture || '')
-    setBanner(profile?.banner || '')
+    filledWith.current = null
+    setDisplayName('')
+    setAbout('')
+    setPicture('')
+    setBanner('')
+  }, [open])
+
+  // Fill it once per open, around whatever was typed while the profile was on
+  // its way: a background refetch must not clobber unsaved input. Saving
+  // compares with this copy, so an untouched field is not an edit.
+  useEffect(() => {
+    if (!open || filledWith.current || !profile) return
+    filledWith.current = profile
+    setDisplayName(typed => typed || profile.displayName || profile.name || '')
+    setAbout(typed => typed || profile.about || '')
+    setPicture(picked => picked || profile.picture || '')
+    setBanner(picked => picked || profile.banner || '')
   }, [open, profile])
 
   useEffect(() => {
@@ -226,6 +259,8 @@ export function EditProfileDialog({
     reader.readAsDataURL(file)
   }
 
+  const endUploadLater = useTimeout()
+
   async function handleCropped(blob: Blob) {
     const kind = cropKind
     setSourceImage(null)
@@ -234,11 +269,11 @@ export function EditProfileDialog({
     // so the user sees the new composition immediately instead of staring
     // at the old image while the upload runs.
     const objectUrl = URL.createObjectURL(blob)
-    if (kind === 'banner') setBanner(objectUrl)
-    else setPicture(objectUrl)
+    const setImage = kind === 'banner' ? setBanner : setPicture
+    const previous = kind === 'banner' ? banner : picture
+    setImage(objectUrl)
     setUploadingKind(kind)
     setPhaseProgress(0)
-    let preloadTimer: ReturnType<typeof setInterval> | null = null
     try {
       const filename = `${kind}-${Date.now()}.jpg`
       const file = new File([blob], filename, { type: 'image/jpeg' })
@@ -248,14 +283,7 @@ export function EditProfileDialog({
       // from a stable anchor regardless of where the hook's last tick landed.
       setPhaseProgress(75)
 
-      // Ease from 75 → ~97 over the preload window. We can't drive a real
-      // download-progress value without hand-rolling a fetch+ReadableStream
-      // (and the returned blob would still need to be re-decoded), so we
-      // approximate with a linear tick that the transition smooths into
-      // something that feels like a progress bar rather than a jump.
-      preloadTimer = setInterval(() => {
-        setPhaseProgress(p => (p < 97 ? Math.min(97, p + 2) : p))
-      }, 80)
+      setPreloading(true)
 
       // Preload the remote image before swapping the src and revoking the
       // blob URL — otherwise the <img>/background would briefly flash empty
@@ -267,24 +295,21 @@ export function EditProfileDialog({
         // loader will take over and the user at worst sees a blank frame.
       })
 
-      if (preloadTimer) {
-        clearInterval(preloadTimer)
-        preloadTimer = null
-      }
       setPhaseProgress(100)
 
-      if (kind === 'banner') setBanner(url)
-      else setPicture(url)
+      setImage(url)
       toast.success(kind === 'banner' ? 'Cover uploaded' : 'Avatar uploaded')
     } catch (err) {
+      // Never leave the local preview behind: saving would publish it.
+      setImage(previous)
       const msg = err instanceof Error ? err.message : 'Upload failed'
       toast.error(msg)
     } finally {
-      if (preloadTimer) clearInterval(preloadTimer)
+      setPreloading(false)
       // Let the 100% frame paint for a beat so users see the bar hit the
       // end before the overlay disappears — 250ms is long enough to read,
       // short enough not to feel like lag.
-      setTimeout(() => {
+      endUploadLater(() => {
         setUploadingKind(null)
         setPhaseProgress(0)
       }, 250)
@@ -297,19 +322,28 @@ export function EditProfileDialog({
 
   async function handleSave() {
     setSaving(true)
+    // Read together with the fields: a profile that arrives while the signer
+    // is being unlocked fills a form that this save no longer sees.
+    const filled = filledWith.current
     try {
       const activeSigner = signer ?? (await requestSigner())
       // NIP-01 kind-0 convention: `name` is the short username, `display_name`
-      // is the longer human label. Keep `name` in sync with displayName when
-      // the caller only edits one field, but let the source of truth stay on
-      // display_name so zap clients/etc pick up the edit.
-      const next = await publishProfile(activeSigner, profile, {
-        displayName: displayName.trim() || undefined,
-        name: displayName.trim() || profile?.name,
-        about: about.trim(),
-        picture: picture.trim() || undefined,
-        banner: banner.trim() || undefined
-      })
+      // is the longer human label. The one field here stands for both, so both
+      // follow it when edited, and neither is touched otherwise.
+      const trimmed = displayName.trim()
+      const renamed =
+        trimmed &&
+        trimmed !== (filled?.displayName || filled?.name || '').trim()
+      const next = await publishProfile(
+        activeSigner,
+        { pubkey, filledWith: filled, latest: profile, retryLookup },
+        {
+          ...(renamed && { displayName: trimmed, name: trimmed }),
+          about: about.trim(),
+          picture: picture.trim() || undefined,
+          banner: banner.trim() || undefined
+        }
+      )
       onPublished(next)
       if (
         primaryAddress &&
@@ -349,6 +383,7 @@ export function EditProfileDialog({
             <button
               type="button"
               onClick={() => openPicker('banner')}
+              disabled={uploadingKind !== null}
               aria-label="Change cover image"
               className="group relative block h-28 w-full bg-linear-to-br from-primary/40 via-primary/15 to-primary/5 -outline-offset-2 sm:h-36"
               style={
@@ -405,6 +440,7 @@ export function EditProfileDialog({
               <button
                 type="button"
                 onClick={() => openPicker('avatar')}
+                disabled={uploadingKind !== null}
                 aria-label="Change avatar"
                 className="group absolute -top-10 left-[26px] size-20 overflow-hidden rounded-full ring-4 ring-card"
               >

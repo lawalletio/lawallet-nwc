@@ -391,6 +391,26 @@ describe('POST /api/webhooks/nwc', () => {
     )
   })
 
+  it.each(['REGISTRATION', 'WALLET_ADDRESS'])(
+    'leaves a %s invoice to its claim, which creates the address',
+    async purpose => {
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+        ...pendingInvoice,
+        purpose
+      } as any)
+
+      const res = await POST(signedRequest(paymentReceived))
+
+      expect(res.status).toBe(200)
+      expect(prismaMock.invoice.update).not.toHaveBeenCalled()
+      // Only that it was paid, so that retention keeps it.
+      expect(prismaMock.invoice.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: pendingInvoice.id, paidAt: null },
+        data: { paidAt: expect.any(Date) }
+      })
+    }
+  )
+
   it('is idempotent: an already-PAID invoice is not updated, still 200', async () => {
     vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
       ...pendingInvoice,
@@ -884,6 +904,100 @@ describe('POST /api/webhooks/nwc', () => {
     expect(prismaMock.proxyServiceConfig.updateMany).not.toHaveBeenCalled()
   })
 
+  it('settles a card attempt that was already REJECTED when proof arrives, and raises it', async () => {
+    // Proof outranks the rejection on record, and an operator has to see it.
+    vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+      id: 'attempt-1',
+      requestId: 'request-1',
+      cardId: 'card-1',
+      counter: 7,
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH,
+      bolt11: 'lnbc1cardinvoice',
+      amountMsats: 21_000,
+      transport: 'LISTENER',
+      status: 'REJECTED',
+      preimage: null,
+      feesPaidMsats: null,
+      errorCode: 'PAYMENT_FAILED',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      resolvedAt: new Date()
+    } as never)
+    // Not unresolved any more, so the first compare-and-set matches nothing.
+    vi.mocked(prismaMock.cardPaymentAttempt.updateMany)
+      .mockResolvedValueOnce({ count: 0 } as never)
+      .mockResolvedValueOnce({ count: 1 } as never)
+
+    const res = await POST(
+      signedRequest({
+        ...paymentReceived,
+        type: 'payment_sent',
+        payment: {
+          ...paymentReceived.payment,
+          paymentHash: SENT_HASH,
+          preimage: SENT_PREIMAGE
+        }
+      })
+    )
+    await assertResponse(res, 200)
+
+    expect(prismaMock.cardPaymentAttempt.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'attempt-1', transport: 'LISTENER', status: 'REJECTED' },
+      data: expect.objectContaining({
+        status: 'SUCCEEDED',
+        preimage: SENT_PREIMAGE,
+        resolvedAt: expect.any(Date)
+      })
+    })
+    // The rejection the wallet gave stays on the row as evidence.
+    expect(
+      vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mock.lastCall?.[0]
+        .data
+    ).not.toHaveProperty('errorCode')
+    expect(reportError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Card payment settled after it was reported rejected'
+      }),
+      'card-pay'
+    )
+    expect(fireAndForgetMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'ERROR',
+        event: 'card.payment',
+        metadata: expect.objectContaining({
+          requestId: 'request-1',
+          rejectedAs: 'PAYMENT_FAILED'
+        })
+      })
+    )
+  })
+
+  it('leaves an already SUCCEEDED card attempt alone', async () => {
+    vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+      id: 'attempt-1',
+      requestId: 'request-1',
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH,
+      transport: 'LISTENER',
+      status: 'SUCCEEDED'
+    } as never)
+
+    const res = await POST(
+      signedRequest({
+        ...paymentReceived,
+        type: 'payment_sent',
+        payment: {
+          ...paymentReceived.payment,
+          paymentHash: SENT_HASH,
+          preimage: SENT_PREIMAGE
+        }
+      })
+    )
+    await assertResponse(res, 200)
+    expect(prismaMock.cardPaymentAttempt.updateMany).not.toHaveBeenCalled()
+  })
+
   describe('preimage / amount mismatches are reported to Sentry', () => {
     const sentWithWrongPreimage = {
       ...paymentReceived,
@@ -991,13 +1105,40 @@ describe('POST /api/webhooks/nwc', () => {
 
       expect(prismaMock.cardPaymentAttempt.updateMany).not.toHaveBeenCalled()
       expect(reportError).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: 'Payment preimage does not match the invoice payment hash'
-        }),
+        'nwc.payment_sent_preimage_mismatch',
         'nwc-webhook'
       )
       expect(eventBus.emit).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: 'cards:updated' })
+      )
+    })
+
+    // 200 would tell the listener the event is delivered, and with it the only
+    // proof that the payment settled.
+    it('card payment attempt: a failed write answers 5xx so the event is sent again', async () => {
+      vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+        id: 'attempt-1',
+        requestId: 'request-1',
+        walletId: 'wallet-1',
+        paymentHash: SENT_HASH,
+        transport: 'LISTENER',
+        status: 'UNKNOWN'
+      } as never)
+      vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mockRejectedValue(
+        new Error('Timed out fetching a new connection from the pool')
+      )
+
+      const res = await POST(
+        signedRequest({
+          ...sentWithWrongPreimage,
+          payment: { ...sentWithWrongPreimage.payment, preimage: SENT_PREIMAGE }
+        })
+      )
+
+      expect(res.status).toBe(500)
+      expect(logger.error).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'nwc.payment_sent_preimage_mismatch'
       )
     })
 
@@ -1102,16 +1243,20 @@ describe('POST /api/webhooks/nwc — withdraw links', () => {
       preimage
     }
   })
-  const claim = {
-    id: 'link-1',
-    userId: 'user-1',
-    paymentHash: SENT_HASH,
-    attempt: 2
+  /** The ledger row of the claim: link-1, attempt 2, dispatched by wallet-1. */
+  const ledgerRow = {
+    attempt: 2,
+    link: {
+      id: 'link-1',
+      userId: 'user-1',
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH
+    }
   }
 
   it('settles the claim in flight for that exact attempt', async () => {
-    vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-      claim as never
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+      ledgerRow as never
     )
     vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
       count: 1
@@ -1119,14 +1264,8 @@ describe('POST /api/webhooks/nwc — withdraw links', () => {
 
     await assertResponse(await POST(signedRequest(sent(SENT_PREIMAGE))), 200)
 
-    expect(prismaMock.withdrawLink.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          walletId: 'wallet-1',
-          paymentHash: SENT_HASH,
-          status: 'PENDING'
-        }
-      })
+    expect(prismaMock.withdrawLinkAttempt.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { paymentHash: SENT_HASH } })
     )
     expect(prismaMock.withdrawLink.updateMany).toHaveBeenCalledWith({
       where: {
@@ -1142,9 +1281,55 @@ describe('POST /api/webhooks/nwc — withdraw links', () => {
     })
   })
 
+  it('ignores a hash another wallet dispatched', async () => {
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue({
+      ...ledgerRow,
+      link: { ...ledgerRow.link, walletId: 'wallet-2' }
+    } as never)
+
+    await assertResponse(await POST(signedRequest(sent(SENT_PREIMAGE))), 200)
+    expect(prismaMock.withdrawLink.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('settles a claim that was released before its proof arrived', async () => {
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+      ledgerRow as never
+    )
+    // Released: the link is ACTIVE again and no longer carries the hash.
+    vi.mocked(prismaMock.withdrawLink.findUnique).mockResolvedValue({
+      status: 'ACTIVE',
+      paymentHash: null
+    } as never)
+    vi.mocked(prismaMock.withdrawLink.updateMany)
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 })
+    vi.mocked(prismaMock.withdrawLinkAttempt.updateMany).mockResolvedValue({
+      count: 1
+    })
+
+    await assertResponse(await POST(signedRequest(sent(SENT_PREIMAGE))), 200)
+
+    expect(prismaMock.withdrawLinkAttempt.updateMany).toHaveBeenCalledWith({
+      where: { paymentHash: SENT_HASH, linkId: 'link-1', preimage: null },
+      data: { preimage: SENT_PREIMAGE, paidAt: expect.any(Date) }
+    })
+    expect(prismaMock.withdrawLink.updateMany).toHaveBeenLastCalledWith({
+      where: {
+        id: 'link-1',
+        status: { in: ['ACTIVE', 'REVOKED'] },
+        paymentHash: null
+      },
+      data: expect.objectContaining({
+        status: 'PAID',
+        paymentHash: SENT_HASH,
+        preimage: SENT_PREIMAGE
+      })
+    })
+  })
+
   it('never settles on a preimage that does not prove the hash', async () => {
-    vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-      claim as never
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+      ledgerRow as never
     )
     await assertResponse(await POST(signedRequest(sent(WRONG_PREIMAGE))), 200)
     expect(prismaMock.withdrawLink.updateMany).not.toHaveBeenCalled()
@@ -1166,11 +1351,15 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     paymentHash: SENT_HASH,
     proxyPaymentId: 'proxy-payment-1'
   }
-  const claim = {
-    id: 'link-1',
-    userId: 'user-1',
-    paymentHash: SENT_HASH,
-    attempt: 2
+  /** The ledger row of the claim: link-1, attempt 2, dispatched by wallet-1. */
+  const ledgerRow = {
+    attempt: 2,
+    link: {
+      id: 'link-1',
+      userId: 'user-1',
+      walletId: 'wallet-1',
+      paymentHash: SENT_HASH
+    }
   }
   const cardAttempt = {
     id: 'attempt-1',
@@ -1192,7 +1381,7 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     const lookups = [
       prismaMock.remoteWalletForwardAttempt.findFirst,
       prismaMock.proxyForwardAttempt.findFirst,
-      prismaMock.withdrawLink.findFirst,
+      prismaMock.withdrawLinkAttempt.findUnique,
       prismaMock.cardPaymentAttempt.findUnique
     ]
     for (const lookup of lookups) {
@@ -1211,23 +1400,21 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     await assertResponse(await POST(signedRequest(sent)), 200)
 
     // The reconcilers rely on the wallet's proof landing on such an attempt.
-    const settleable = { in: ['PENDING', 'UNKNOWN', 'REJECTED', 'EXPIRED'] }
-    expect(prismaMock.proxyForwardAttempt.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { paymentHash: SENT_HASH, status: settleable }
-      })
-    )
+    // The newest attempt, whatever its status: filtering out a settled one
+    // would hand a second delivery to an older, rejected attempt.
+    expect(prismaMock.proxyForwardAttempt.findFirst).toHaveBeenCalledWith({
+      where: { paymentHash: SENT_HASH },
+      orderBy: { createdAt: 'desc' }
+    })
     expect(
       prismaMock.remoteWalletForwardAttempt.findFirst
-    ).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          paymentHash: SENT_HASH,
-          status: settleable,
-          leg: { receipt: { walletId: 'wallet-1' } }
-        }
-      })
-    )
+    ).toHaveBeenCalledWith({
+      where: {
+        paymentHash: SENT_HASH,
+        leg: { receipt: { walletId: 'wallet-1' } }
+      },
+      orderBy: { createdAt: 'desc' }
+    })
   })
 
   it('settles a remote-wallet forward attempt and wakes its reconciler', async () => {
@@ -1307,8 +1494,8 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
       count: 1
     })
-    vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-      claim as never
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+      ledgerRow as never
     )
     vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue(
       cardAttempt as never
@@ -1347,7 +1534,7 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     })
     // The claim and the card payment come after the proxy forward: their
     // lookups failing must not undo, or even delay, a settlement before them.
-    vi.mocked(prismaMock.withdrawLink.findFirst).mockRejectedValue(
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockRejectedValue(
       new Error('database is away')
     )
     vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockRejectedValue(
@@ -1398,8 +1585,8 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
       vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
         count: 0
       })
-      vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-        claim as never
+      vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+        ledgerRow as never
       )
 
       const body = (await assertResponse(
@@ -1413,9 +1600,14 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     })
 
     it('withdraw-link claim: the second proof changes nothing and tells nobody', async () => {
-      vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-        claim as never
+      vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+        ledgerRow as never
       )
+      // Already PAID by the first delivery, for this same hash.
+      vi.mocked(prismaMock.withdrawLink.findUnique).mockResolvedValue({
+        status: 'PAID',
+        paymentHash: SENT_HASH
+      } as never)
       vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
         count: 0
       })
@@ -1438,7 +1630,8 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
 
       await assertResponse(await POST(signedRequest(sent)), 200)
 
-      expect(prismaMock.cardPaymentAttempt.updateMany).toHaveBeenCalledOnce()
+      // Neither the unresolved nor the rejected guard matched a row.
+      expect(prismaMock.cardPaymentAttempt.updateMany).toHaveBeenCalledTimes(2)
       expect(eventBus.emit).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: 'cards:updated' })
       )
@@ -1452,8 +1645,8 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     vi.mocked(prismaMock.proxyServiceConfig.findUnique).mockResolvedValue({
       walletId: 'some-other-wallet'
     } as never)
-    vi.mocked(prismaMock.withdrawLink.findFirst).mockResolvedValue(
-      claim as never
+    vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue(
+      ledgerRow as never
     )
     vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
       count: 1
@@ -1477,6 +1670,51 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     // The claim took the event: the card payment is left for its own proof.
     expect(prismaMock.cardPaymentAttempt.updateMany).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['UNKNOWN', null, false, 'the card and the link'],
+    ['UNKNOWN', null, true, 'the card'],
+    ['SUCCEEDED', null, false, 'the link'],
+    ['SUCCEEDED', null, true, 'nobody'],
+    ['REJECTED', 'LOOKUP_REJECTED', false, 'the card and the link'],
+    ['REJECTED', 'LOOKUP_REJECTED', true, 'the card'],
+    ['REJECTED', 'PAYMENT_FAILED', true, 'the card'],
+    ['REJECTED', null, true, 'the card'],
+    ['REJECTED', 'NOT_STARTED', false, 'the link'],
+    ['REJECTED', 'NOT_STARTED', true, 'the link'],
+    ['REJECTED', 'INSUFFICIENT_BALANCE', true, 'the link']
+  ])(
+    'one invoice, a card attempt (%s, %s) and a released claim (not sent: %s): the proof is written to %s',
+    async (status, errorCode, notSent, owner) => {
+      vi.mocked(prismaMock.withdrawLinkAttempt.findUnique).mockResolvedValue({
+        ...ledgerRow,
+        notSent,
+        link: { ...ledgerRow.link, paymentHash: null }
+      } as never)
+      vi.mocked(prismaMock.cardPaymentAttempt.findUnique).mockResolvedValue({
+        ...cardAttempt,
+        status,
+        errorCode
+      } as never)
+      vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mockResolvedValue({
+        count: 1
+      })
+      vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
+        count: 1
+      })
+
+      await assertResponse(await POST(signedRequest(sent)), 200)
+
+      const written = [
+        prismaMock.cardPaymentAttempt.updateMany,
+        prismaMock.withdrawLink.updateMany
+      ].map(write => vi.mocked(write).mock.calls.length > 0)
+      expect(written).toEqual([
+        owner.includes('the card'),
+        owner.includes('the link')
+      ])
+    }
+  )
 
   it('answers the listener before it stamps lastListenerSeenAt, and survives the stamp failing', async () => {
     let stamp: (() => Promise<void>) | undefined

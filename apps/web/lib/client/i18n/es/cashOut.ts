@@ -5,6 +5,8 @@ export const cashOut: typeof En = {
   homeCta: 'Retirar a una cuenta bancaria (ARS)',
   amountLabel: 'Monto en pesos',
   amountPlaceholder: '10000',
+  amountUnclear:
+    'No queda claro qué monto es. Escribilo como 20000 o 20.000,50.',
   destinationLabel: 'CBU, CVU o alias',
   destinationPlaceholder: 'mi.alias.mp o 22 dígitos',
   destinationInvalid:
@@ -17,7 +19,7 @@ export const cashOut: typeof En = {
   quoting: 'Cotizando…',
   noProviders: 'No hay proveedores de retiro disponibles ahora.',
   quoteSats: (sats: string) => `${sats} sats`,
-  minimum: (ars: string) => `Mínimo ARS ${ars}`,
+  minimum: (ars: string) => `Mínimo ${ars}`,
   needsCbu: 'Requiere CBU/CVU',
   unavailable: 'No disponible',
   continue: 'Continuar',
@@ -30,6 +32,10 @@ export const cashOut: typeof En = {
   paying: 'Pagando…',
   noWallet: 'Conectá una billetera para retirar.',
   paymentFailed: 'El pago falló',
+  proofPending:
+    'Ya pagaste esta orden, pero el pago todavía no figura en ella. Comprobá el pago para enviar la prueba desde tu billetera.',
+  proofMissing: 'Tu billetera no respondió con la prueba del pago',
+  proofFailed: 'No se pudo enviar la prueba del pago',
   createFailed: 'No pudimos crear la orden',
   status: {
     PENDING: 'Transferencia en curso',
@@ -42,8 +48,20 @@ export const cashOut: typeof En = {
     'Tus sats se enviaron. La transferencia suele acreditarse en minutos.',
   completedBody: 'La transferencia bancaria se completó.',
   failedBody:
-    'El proveedor informó un error. Contactá al admin de la comunidad con esta orden.',
-  expiredBody: 'La orden no se pagó, así que no se movieron fondos.',
+    'El proveedor informó un error. Contactá al admin de la comunidad con el id de orden de abajo.',
+  expiredBody:
+    'La orden se cerró y no vimos ningún pago. Si la pagaste, contactá al admin de la comunidad con el id de orden de abajo.',
+  closedBody:
+    'Vimos tu pago, pero el proveedor no confirmó la transferencia. Contactá al admin de la comunidad con el id de orden de abajo.',
+  uncheckedBody:
+    'No pudimos comprobar si esta orden se pagó. Si la pagaste, contactá al admin de la comunidad con el id de orden de abajo.',
+  depositBody:
+    'Esta orden está cerrada, pero vimos un depósito. Contactá al admin de la comunidad con el id de orden de abajo.',
+  orderExpired:
+    'La orden venció. Pedí una nueva para pagar a la cotización actual.',
+  newOrder: 'Nueva orden',
+  reviewTitle: 'Transferencia en revisión',
+  orderId: 'Id de orden',
   onchain: {
     payWith: 'Pagar con',
     lightning: 'Lightning',

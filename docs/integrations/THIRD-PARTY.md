@@ -45,12 +45,26 @@ provider's invoice from their **own** wallet.
 pass asks the provider (Wapu `my_transactions`, Bull Bitcoin
 `getOrderSummary`) and updates the local status: payment it saw (Wapu
 deposit completed / Bull Bitcoin `payinStatus: Completed`), delivered,
-failed, and **expired** — an unpaid order past its deadline (Bull Bitcoin
-gives ~5 min, `confirmationDeadline`; Wapu follows the 24 h invoice) flips to
-`EXPIRED` once the provider confirms it was never paid. Every pending swap of
-the last 3 days is followed, plus overdue unpaid ones of any age; if the
-provider stays unreachable, an unpaid order is expired locally 24 h past its
-deadline. Changes push `swaps:updated`.
+failed, and **expired**. Changes push `swaps:updated`.
+
+An order is closed as unpaid, by the provider, the timer or the user, only while
+nothing speaks of a payment: no proof of it, no USDT transfer on chain, and no
+pay-in the provider has started. If the answer does not tell (an unfamiliar
+status, a deposit missing from the list, a chain scan that did not reach the
+latest block) the order stays open and a cancel answers `503`. A payment found
+on an order that was just closed reopens it.
+
+- **Lightning**: expires one hour after its invoice does, not at the provider's
+  deadline (Bull Bitcoin gives ~5 min, `confirmationDeadline`; Wapu ~15 min on a
+  24 h invoice), because the invoice can still be paid.
+- **On-chain Bitcoin and USDT**: expires when the provider says so.
+- **Provider disabled or unreachable**: expires 24 h after it could last be paid
+  (14 days for on-chain Bitcoin). Its status says that nobody could check it.
+
+Every pending order is followed until it ends: on every pass for its first 7
+days, then once a day. The activity log gets a `user.swap_needs_review` warning
+for an order that was closed unchecked, and for one with a payment that its
+provider failed, closed or cannot confirm.
 
 Two schedulers run the same pass (`reconcilePendingSwaps`):
 
@@ -101,9 +115,23 @@ Full request/response shapes: `/api/openapi.json`, tag **Cash-out**.
 - Minimum ARS 10,000.
 - **Wapu blocks datacenter IPs** (CloudFront firewall) until it allowlists the
   server — **Test connection** reports it.
-- Wapu doesn't link the Lightning deposit to the bank transfer; status is
-  matched by amount (±0.1%) and creation time, skipping transfers already
-  claimed by another swap.
+- **Bank transfer:** taken only from Wapu's own link, the
+  `executed_transaction_id` of the order, never by amount or time. Until Wapu
+  names it, a paid order stays pending as "Sats received" or "USDT received",
+  without a transfer id or a receipt.
+- **Transfer to be reviewed:** the status of an order paid more than 4 hours ago
+  whose transfer Wapu has not named, or whose transfer is recorded on another
+  order. The user is asked to contact the admin. What to do:
+  1. Open the `user.swap_needs_review` entry in the activity log. `externalId`
+     is the id of the deposit at Wapu.
+  2. Look for that deposit in the community's Wapu account, and for the transfer
+     to the CBU or alias of the order. The same amount is not enough: other
+     customers' transfers are in that account too.
+  3. If the pesos were sent, tell the user and give them the receipt from Wapu. If
+     not, ask Wapu's support with the deposit id.
+
+  The order completes on its own if Wapu names the transfer later. There is no
+  button to close it by hand.
 
 ## Gorilla API (alias lookup)
 

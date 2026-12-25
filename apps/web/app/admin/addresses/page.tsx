@@ -66,6 +66,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { Role } from '@/lib/auth/permissions'
 import { truncateNpub } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 const PAGE_SIZE = 10
 
@@ -204,30 +205,11 @@ export default function AdminAddressesPage() {
         : a
     )
 
-  /**
-   * Copy the full lightning address (username@domain) to the clipboard.
-   * Falls back to a textarea + execCommand in insecure contexts (http:// in
-   * local dev). Toast confirms success either way.
-   */
+  /** Copy the full lightning address (username@domain) to the clipboard. */
   async function handleCopyAddress(username: string) {
     const full = `${username}@${domain}`
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(full)
-      } else {
-        const ta = document.createElement('textarea')
-        ta.value = full
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        document.execCommand('copy')
-        ta.remove()
-      }
-      toast.success(`Copied ${full}`)
-    } catch {
-      toast.error('Could not copy to clipboard')
-    }
+    if (await copyText(full)) toast.success(`Copied ${full}`)
+    else toast.error('Could not copy to clipboard')
   }
 
   return (
@@ -331,6 +313,23 @@ export default function AdminAddressesPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {/* Above whatever rows are still on screen, never instead of
+                    them: a failed page or search is not an empty one. */}
+                {error && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={adminView ? 5 : 4} className="p-4">
+                      <EndpointError
+                        error={error}
+                        label={
+                          displayedAddresses?.length
+                            ? 'Couldn’t load the addresses. These are the last ones that loaded.'
+                            : 'Couldn’t load the addresses'
+                        }
+                        onRetry={refetch}
+                      />
+                    </TableCell>
+                  </TableRow>
+                )}
                 {loading ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell
@@ -340,17 +339,9 @@ export default function AdminAddressesPage() {
                       <Spinner size={24} className="mx-auto" />
                     </TableCell>
                   </TableRow>
-                ) : error ? (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={adminView ? 5 : 4} className="p-4">
-                      <EndpointError
-                        error={error}
-                        label="Couldn’t load the addresses"
-                        onRetry={refetch}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ) : !displayedAddresses || displayedAddresses.length === 0 ? (
+                ) : error &&
+                  !displayedAddresses?.length ? null : !displayedAddresses ||
+                  displayedAddresses.length === 0 ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell
                       colSpan={adminView ? 5 : 4}

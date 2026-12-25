@@ -152,14 +152,16 @@ registry.registerPath({
   summary: 'Remove a voucher from the caller’s stash.',
   description:
     'Local only — the coupon stays valid at the merchant for anyone holding ' +
-    'the nonce. Voiding is the merchant’s call, not ours.',
+    'the nonce. Voiding is the merchant’s call, not ours. Refused with 409 ' +
+    'while the voucher is being sent.',
   operationId: 'wallet.vouchers.delete',
   security: protectedSecurity,
   request: { params: z.object({ id: z.string() }) },
   responses: {
     200: inlineJsonResponse('Removed.', z.object({ deleted: z.boolean() })),
     ...commonErrorResponses,
-    404: responses.notFound
+    404: responses.notFound,
+    409: responses.conflict
   }
 })
 
@@ -173,7 +175,8 @@ registry.registerPath({
     'Polls `GET {claimUrl}?nonce=`. Status is monotonic: a voucher already ' +
     'CLAIMED or VOIDED is never walked back, and is not polled at all. ' +
     '`checked: false` means the poll was skipped (terminal status, or a ' +
-    'recent check still within the cooldown).',
+    'recent check still within the cooldown: 30 seconds, or 90 for a voucher ' +
+    'that is being sent).',
   operationId: 'wallet.vouchers.refresh',
   security: protectedSecurity,
   request: { params: z.object({ id: z.string() }) },
@@ -238,7 +241,9 @@ registry.registerPath({
     'The claim is a conditional `MINTED → TRANSFER_PENDING` update, so a double ' +
     'send cannot start two deliveries of one nonce. On refusal the coupon ' +
     'service — not the recipient’s answer — decides the final status: a ' +
-    'recipient can swap the nonce and then reply with an error.',
+    'recipient can swap the nonce and then reply with an error. If the service ' +
+    'still reports it as minted, the voucher stays `TRANSFER_PENDING` and a ' +
+    'status refresh makes it sendable again after 90 seconds.',
   operationId: 'wallet.vouchers.send',
   security: protectedSecurity,
   request: {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useApi, withQuery } from '@/lib/client/hooks/use-api'
+import { useApi, usePageApi, withQuery } from '@/lib/client/hooks/use-api'
 import type {
   EffectiveNwcMode,
   LightningAddressMode
@@ -59,7 +59,7 @@ export function useAddressesPage(
   params: { limit: number; cursor: string | null; q: string },
   enabled = true
 ) {
-  return useApi<{ items: AddressData[]; nextCursor: string | null }>(
+  return usePageApi<{ items: AddressData[]; nextCursor: string | null }>(
     enabled
       ? withQuery('/api/lightning-addresses', {
           limit: params.limit,

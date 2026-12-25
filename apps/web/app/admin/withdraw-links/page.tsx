@@ -194,6 +194,14 @@ function LinksTable({
                       {link.lastError.replaceAll('_', ' ').toLowerCase()}
                     </span>
                   )}
+                  {link.status === 'PENDING' && link.claimedAt && (
+                    <span className="max-w-64 text-xs whitespace-normal text-muted-foreground">
+                      Claimed {fromNow(link.claimedAt)}
+                      {link.lastError === 'WALLET_REPORTS_FAILED'
+                        ? '. Your wallet reports that the payment failed. Some wallets correct that later, so the link can’t be claimed again for at least a day after the claim, and until the recipient’s invoice expires. Its own expiry is not extended: it may come back expired, or closed.'
+                        : '. Your wallet has not confirmed the payment yet.'}
+                    </span>
+                  )}
                   {/* …and the expiry under the status. */}
                   {link.status !== 'REVOKED' && (
                     <span className="text-xs text-subtle sm:hidden">

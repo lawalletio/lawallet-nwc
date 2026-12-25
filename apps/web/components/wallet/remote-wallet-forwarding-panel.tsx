@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -40,6 +40,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import { Label } from '@/components/ui/label'
+import { AmountHint } from '@/components/shared/amount-hint'
+import { parseSats } from '@/lib/client/parse-amount'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -222,7 +224,8 @@ export function RemoteWalletForwardingPanel({
       </div>
     )
   }
-  if (action.error || !action.data) {
+  // A later read that fails keeps the last plan, and the edit open over it.
+  if (!action.data) {
     return (
       <div className="lw-card flex items-start gap-3 rounded-3xl p-5 text-sm sm:p-6">
         <AlertTriangle
@@ -813,6 +816,7 @@ function ForwardingConfigDialog({
   const [baseFee, setBaseFee] = useState(() =>
     String(revision?.baseFeeSats ?? 1)
   )
+  const baseFeeSats = parseSats(baseFee)
   const [destinations, setDestinations] = useState<
     Array<{ id: number; address: string; percent: string }>
   >(
@@ -841,11 +845,11 @@ function ForwardingConfigDialog({
         destination.address.trim() && Number(destination.percent) > 0
     )
   async function submit() {
-    if (!valid) return
+    if (!valid || baseFeeSats === null) return
     try {
       await onSave({
         feeBps: Math.round(Number(feePercent) * 100),
-        baseFeeSats: Number(baseFee),
+        baseFeeSats,
         enabled: true,
         destinations: destinations.map(destination => ({
           address: destination.address.trim(),
@@ -889,9 +893,9 @@ function ForwardingConfigDialog({
             <div className="relative">
               <Input
                 id="forward-base-fee"
-                type="number"
-                min="0"
-                step="1"
+                inputMode="numeric"
+                aria-invalid={baseFeeSats === null}
+                aria-describedby="forward-base-fee-hint"
                 value={baseFee}
                 onChange={event => setBaseFee(event.target.value)}
                 className="pr-14 tabular-nums"
@@ -900,6 +904,17 @@ function ForwardingConfigDialog({
                 sats
               </span>
             </div>
+            <AmountHint
+              id="forward-base-fee-hint"
+              text={baseFee}
+              required
+              understood={
+                baseFeeSats === null
+                  ? null
+                  : t.common.sats(baseFeeSats.toLocaleString())
+              }
+              error={t.common.satsUnclear}
+            />
           </div>
         </div>
         <div className="space-y-3 border-t lw-hairline pt-5">
@@ -1000,7 +1015,10 @@ function ForwardingConfigDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t.common.cancel}
           </Button>
-          <Button onClick={() => void submit()} disabled={!valid || loading}>
+          <Button
+            onClick={() => void submit()}
+            disabled={!valid || baseFeeSats === null || loading}
+          >
             {loading && <Spinner data-icon="inline-start" size={16} />}
             {action.enabled ? f.saveChanges : f.saveAndEnable}
           </Button>
