@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
 import { InputGroup, InputGroupText } from '@/components/ui/input-group'
 import { useMutation, invalidateApiPath } from '@/lib/client/hooks/use-api'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { cn } from '@/lib/utils'
@@ -99,7 +100,7 @@ function useDebouncedSave(
   const valueRef = useRef(value)
   const pendingRef = useRef<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const resetLater = useTimeout()
   // Keep callbacks fresh without re-creating handlers on every render.
   const saveRef = useRef(save)
   const invalidRef = useRef(isInvalid)
@@ -116,24 +117,28 @@ function useDebouncedSave(
     }
   }
 
-  const runSave = useCallback(async (next: string) => {
-    pendingRef.current = null
-    if (invalidRef.current?.(next)) return
-    if (lastSavedRef.current === next) return
-    // Before the answer: the previous value typed back meanwhile is a change.
-    lastSavedRef.current = next
-    setStatus('saving')
-    try {
-      await saveRef.current(next)
-      setStatus('saved')
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
-      savedTimerRef.current = setTimeout(() => setStatus('idle'), 1500)
-    } catch (err) {
-      if (lastSavedRef.current === next) lastSavedRef.current = null
-      setStatus('error')
-      toast.error(err instanceof Error ? err.message : 'Failed to save setting')
-    }
-  }, [])
+  const runSave = useCallback(
+    async (next: string) => {
+      pendingRef.current = null
+      if (invalidRef.current?.(next)) return
+      if (lastSavedRef.current === next) return
+      // Before the answer: the previous value typed back meanwhile is a change.
+      lastSavedRef.current = next
+      setStatus('saving')
+      try {
+        await saveRef.current(next)
+        setStatus('saved')
+        resetLater(() => setStatus('idle'), 1500)
+      } catch (err) {
+        if (lastSavedRef.current === next) lastSavedRef.current = null
+        setStatus('error')
+        toast.error(
+          err instanceof Error ? err.message : 'Failed to save setting'
+        )
+      }
+    },
+    [resetLater]
+  )
 
   const handleChange = useCallback(
     (next: string) => {
@@ -164,13 +169,7 @@ function useDebouncedSave(
     }
   }, [runSave])
 
-  useEffect(
-    () => () => {
-      flush()
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
-    },
-    [flush]
-  )
+  useEffect(() => flush, [flush])
 
   return { status, handleChange, flush }
 }
@@ -393,27 +392,24 @@ export function SettingSwitch({
  */
 export function useSaveStatus() {
   const [status, setStatus] = useState<SaveStatus>('idle')
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const resetLater = useTimeout()
 
-  useEffect(
-    () => () => {
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
+  const run = useCallback(
+    async (fn: () => Promise<void>) => {
+      setStatus('saving')
+      try {
+        await fn()
+        setStatus('saved')
+        resetLater(() => setStatus('idle'), 1500)
+      } catch (err) {
+        setStatus('error')
+        toast.error(
+          err instanceof Error ? err.message : 'Failed to save setting'
+        )
+      }
     },
-    []
+    [resetLater]
   )
-
-  const run = useCallback(async (fn: () => Promise<void>) => {
-    setStatus('saving')
-    try {
-      await fn()
-      setStatus('saved')
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
-      savedTimerRef.current = setTimeout(() => setStatus('idle'), 1500)
-    } catch (err) {
-      setStatus('error')
-      toast.error(err instanceof Error ? err.message : 'Failed to save setting')
-    }
-  }, [])
 
   return { status, run }
 }
