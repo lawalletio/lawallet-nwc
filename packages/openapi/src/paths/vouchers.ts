@@ -131,14 +131,16 @@ registry.registerPath({
   summary: 'Remove a voucher from the caller’s stash.',
   description:
     'Local only — the coupon stays valid at the merchant for anyone holding ' +
-    'the nonce. Voiding is the merchant’s call, not ours.',
+    'the nonce. Voiding is the merchant’s call, not ours. Refused with 409 ' +
+    'while the voucher is being sent.',
   operationId: 'wallet.vouchers.delete',
   security: protectedSecurity,
   request: { params: z.object({ id: z.string() }) },
   responses: {
     200: inlineJsonResponse('Removed.', z.object({ deleted: z.boolean() })),
     ...commonErrorResponses,
-    404: responses.notFound
+    404: responses.notFound,
+    409: responses.conflict
   }
 })
 

@@ -41,6 +41,7 @@ import { POST as Refresh } from '@/app/api/wallet/vouchers/[id]/refresh/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { requireUserId, resolveAccountByPubkey } from '@/lib/auth/account'
 import { fetchVoucherStatus } from '@/lib/vouchers/status'
+import { eventBus } from '@/lib/events/event-bus'
 
 const pubkey = 'a'.repeat(64)
 
@@ -187,7 +188,7 @@ describe('DELETE /api/wallet/vouchers/[id]', () => {
     vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
       voucherRow() as any
     )
-    vi.mocked(prismaMock.voucher.delete).mockResolvedValue({} as any)
+    vi.mocked(prismaMock.voucher.deleteMany).mockResolvedValue({ count: 1 })
 
     const response = await DetailDelete(
       createNextRequest('http://localhost:3000/api/wallet/vouchers/voucher-1', {
@@ -195,10 +196,26 @@ describe('DELETE /api/wallet/vouchers/[id]', () => {
       }),
       ctx()
     )
-    await assertResponse(response, 200)
-    expect(prismaMock.voucher.delete).toHaveBeenCalledWith({
-      where: { id: 'voucher-1' }
+    await expect(assertResponse(response, 200)).resolves.toEqual({
+      deleted: true
     })
+  })
+
+  it('refuses while the voucher is being sent', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
+      voucherRow({ status: 'TRANSFER_PENDING' }) as any
+    )
+    vi.mocked(prismaMock.voucher.deleteMany).mockResolvedValue({ count: 0 })
+
+    const response = await DetailDelete(
+      createNextRequest('http://localhost:3000/api/wallet/vouchers/voucher-1', {
+        method: 'DELETE'
+      }),
+      ctx()
+    )
+    expect(response.status).toBe(409)
+    expect(eventBus.emit).not.toHaveBeenCalled()
   })
 })
 

@@ -62,6 +62,7 @@ import { TRANSFER_SETTLE_MS } from '@/lib/vouchers/transition'
 import { ValidationError } from '@/types/server/errors'
 import { POST as callback } from '@/app/api/lud16/[username]/cb/route'
 import { POST as sendRoute } from '@/app/api/wallet/vouchers/[id]/send/route'
+import { DELETE as removeRoute } from '@/app/api/wallet/vouchers/[id]/route'
 import { POST as refreshRoute } from '@/app/api/wallet/vouchers/[id]/refresh/route'
 
 const MINTED = { status: 'MINTED' as const, claimedAt: null, expiresAt: null }
@@ -166,6 +167,14 @@ describe.skipIf(!runDatabaseTests)('voucher transfers (real Postgres)', () => {
       voucher: { status: string }
     }
   }
+
+  const remove = () =>
+    removeRoute(
+      createNextRequest('http://localhost:3000/api/wallet/vouchers/x', {
+        method: 'DELETE'
+      }),
+      createParamsPromise({ id: voucherId })
+    )
 
   const journal = () =>
     prisma.voucherTransfer.findUniqueOrThrow({
@@ -273,6 +282,23 @@ describe.skipIf(!runDatabaseTests)('voucher transfers (real Postgres)', () => {
         checked: true,
         voucher: { status: 'MINTED' }
       })
+    })
+
+    it('cannot remove a voucher while it is being sent, and can once it is back', async () => {
+      const delivery = held<never>()
+      vi.mocked(deliverVoucher).mockImplementation(delivery.call)
+      const sending = send()
+      await delivery.reached
+
+      expect((await remove()).status).toBe(409)
+      expect((await sent()).nonce).toBe(nonce)
+
+      delivery.answer(
+        Promise.reject(new ValidationError('No vouchers here')) as never
+      )
+      expect((await sending).status).toBe(400)
+      expect((await remove()).status).toBe(200)
+      expect(await prisma.voucher.count({ where: { id: voucherId } })).toBe(0)
     })
 
     it('gets back at once a voucher that never left, with the coupon service down', async () => {
