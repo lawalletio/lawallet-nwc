@@ -54,7 +54,14 @@ export function UnresolvedPaymentNotice({
         <AlertTitle>{labels.title(amount)}</AlertTitle>
         <AlertDescription>{labels.body}</AlertDescription>
       </Alert>
-      <Button type="button" size="lg" disabled={checking} onClick={check}>
+      {/* Next to a form, the form keeps the screen's one primary button. */}
+      <Button
+        type="button"
+        size="lg"
+        variant={onPayAgain ? 'default' : 'secondary'}
+        disabled={checking}
+        onClick={check}
+      >
         {checking && <Spinner size={16} className="text-current" />}
         {checking ? labels.checking : labels.check}
       </Button>

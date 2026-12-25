@@ -14,6 +14,7 @@ const wallet = vi.hoisted(() => ({
 const getNwcClient = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/client/nwc/nwc-client', () => ({ getNwcClient }))
 
+import { clearSessionCaches } from '@/lib/client/cache/session-cache'
 import { checkPayment, payInvoice } from '@/lib/client/nwc/pay'
 import {
   saveUnresolvedPayment,
@@ -340,6 +341,31 @@ describe('a payment to a destination with one that has no outcome', () => {
     wallet.lookupInvoice.mockResolvedValue({ state: 'failed' })
     await expect(send(true, invoice)).rejects.toMatchObject(UNCONFIRMED)
     expect(unresolvedPayments('ana')).toMatchObject([{ repeated: true }])
+  })
+
+  it('is found after a reload, by the wallet that was asked', async () => {
+    stored()
+    window.localStorage.setItem('lawallet-unresolved-payment:ana:x', '{broken')
+    wallet.lookupInvoice.mockResolvedValue({
+      type: 'outgoing',
+      state: 'settled',
+      preimage: invoice.preimage
+    })
+    const from = (walletId: string) =>
+      payInvoice(NWC, invoice.bolt11, undefined, { account: 'ana', walletId })
+
+    await expect(from('w2')).rejects.toMatchObject(UNCONFIRMED)
+    expect(wallet.lookupInvoice).not.toHaveBeenCalled()
+    await expect(from('w1')).resolves.toMatchObject({
+      preimage: invoice.preimage
+    })
+    expect(wallet.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('is still on record after signing out', async () => {
+    stored()
+    await clearSessionCaches()
+    expect(unresolvedPayments('ana')).toHaveLength(1)
   })
 
   it('is recorded when storage is not available', async () => {
