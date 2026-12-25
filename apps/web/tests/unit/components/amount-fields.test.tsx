@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetHarness, respond } from '@/tests/helpers/client-hooks'
@@ -347,6 +347,60 @@ describe('sats in the wallet settings', () => {
     expect(screen.getByText('2,500 sats')).toBeInTheDocument()
     await debounce()
     expect(saves.at(-1)!.body).toMatchObject({ [key]: '2500' })
+  })
+
+  describe.each([
+    [
+      'Paid registration',
+      'registration_ln_enabled',
+      'registration_price',
+      { registration_ln_address: 'admin@example.com' }
+    ],
+    [
+      'Sats bonus',
+      'card_sats_bonus_enabled',
+      'card_sats_bonus_amount',
+      { card_sats_bonus_wallet_id: 'w-1' }
+    ]
+  ])('the %s switch', (title, enabledKey, amountKey, stored) => {
+    async function toggle(enabled: boolean, amount: string) {
+      settings = {
+        ...(stored as unknown as Record<string, string>),
+        [enabledKey]: String(enabled),
+        [amountKey]: amount
+      }
+      const saves = respond('post', '/api/settings', {})
+      const user = setup(<WalletTab />)
+      let row = await screen.findByText(title)
+      while (!within(row).queryByRole('switch')) row = row.parentElement!
+      const control = within(row).getByRole('switch')
+      await waitFor(() =>
+        expect(control).toHaveAttribute('aria-checked', String(enabled))
+      )
+      await user.click(control)
+      await debounce()
+      return { saves, control }
+    }
+
+    it('does not turn on with an amount nobody can read', async () => {
+      const { saves, control } = await toggle(false, '1.5')
+      expect(saves).toHaveLength(0)
+      expect(control).toHaveAttribute('aria-checked', 'false')
+    })
+
+    it('turns off anyway, and leaves the stored amount alone', async () => {
+      const { saves } = await toggle(true, '1.5')
+      expect(saves.at(-1)!.body).toMatchObject({ [enabledKey]: 'false' })
+      expect(saves.at(-1)!.body).not.toHaveProperty(amountKey)
+    })
+
+    it('takes the default when no amount is stored', async () => {
+      const { saves } = await toggle(false, '')
+      expect(saves.at(-1)!.body).toMatchObject({
+        [enabledKey]: 'true',
+        [amountKey]: expect.stringMatching(/^(21|1000)$/)
+      })
+    })
   })
 })
 

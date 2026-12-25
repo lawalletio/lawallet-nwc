@@ -3,14 +3,15 @@
  * written cannot be told for certain: the form shows it and does not go on.
  */
 
-function read(text: string, thousands: '.' | ',', decimals: '.' | ',') {
-  const match = new RegExp(
-    `^(\\d+|[1-9]\\d{0,2}(?:\\${thousands}\\d{3})+)(?:\\${decimals}(\\d{1,2}))?$`
-  ).exec(text)
+/** "20.000,50" */
+const DOT_THOUSANDS = /^(\d+|[1-9]\d{0,2}(?:\.\d{3})+)(?:,(\d{1,2}))?$/
+/** "20,000.50" */
+const COMMA_THOUSANDS = /^(\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.(\d{1,2}))?$/
+
+function read(text: string, format: RegExp) {
+  const match = format.exec(text)
   if (!match) return null
-  const value = Number(
-    `${match[1].replaceAll(thousands, '')}.${match[2] ?? '0'}`
-  )
+  const value = Number(`${match[1].replace(/[.,]/g, '')}.${match[2] ?? '0'}`)
   return value <= Number.MAX_SAFE_INTEGER ? value : null
 }
 
@@ -28,14 +29,14 @@ const digitsOf = (text: string, currency: RegExp) =>
  */
 export function parseArs(text: string): number | null {
   const typed = digitsOf(text.replace(/^\s*(?:ARS|\$)/i, ''), /ARS\s*$/i)
-  const value = read(typed, '.', ',')
+  const value = read(typed, DOT_THOUSANDS)
   if (value !== null || /^\d{1,3},\d{3}$/.test(typed)) return value
-  return read(typed, ',', '.')
+  return read(typed, COMMA_THOUSANDS)
 }
 
 /** Sats have no decimals: a separator is only good for groups of three. */
 export function parseSats(text: string): number | null {
   const typed = digitsOf(text, /sats?\s*$/i)
   if (/[.,]\d{1,2}$/.test(typed)) return null
-  return read(typed, '.', ',') ?? read(typed, ',', '.')
+  return read(typed, DOT_THOUSANDS) ?? read(typed, COMMA_THOUSANDS)
 }
