@@ -544,17 +544,17 @@ describe('CashOutScreen transfer status', () => {
     [
       'FAILED',
       'Transfer failed',
-      'The provider reported a failure. Contact the community admin with this order.'
+      'The provider reported a failure. Contact the community admin with the order id below.'
     ],
     [
       'EXPIRED',
       'Order expired',
-      'The order was never paid, so no funds moved.'
+      'The order was closed and we saw no payment for it. If you did pay it, contact the community admin with the order id below.'
     ],
     [
       'CANCELED',
       'Order canceled',
-      'The order was never paid, so no funds moved.'
+      'The order was closed and we saw no payment for it. If you did pay it, contact the community admin with the order id below.'
     ]
   ])('explains a %s order', async (status, title, body) => {
     respond('get', '/api/wallet/swaps/swap-1', { ...SWAP, status })
@@ -567,6 +567,7 @@ describe('CashOutScreen transfer status', () => {
       await screen.findByRole('heading', { name: title })
     ).toBeInTheDocument()
     expect(screen.getByText(body)).toBeInTheDocument()
+    expect(screen.getByText('swap-1')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'View receipt' })).toBeNull()
   })
 
