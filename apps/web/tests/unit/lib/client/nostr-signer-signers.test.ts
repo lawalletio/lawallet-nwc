@@ -222,6 +222,8 @@ describe('createNsecSigner', () => {
   })
 
   it('keeps the key in memory only: nothing is written to browser storage or cookies', () => {
+    window.localStorage.clear()
+    window.sessionStorage.clear()
     const before = browserState()
 
     createNsecSigner(hex)
