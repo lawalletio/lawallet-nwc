@@ -381,6 +381,22 @@ describe('WalletTab', () => {
     expect(patches[0]).toEqual({ card_sats_bonus_enabled: 'false' })
   })
 
+  it('keeps an amount typed before the treasury wallet is chosen', async () => {
+    const { patches } = serveSettings()
+    const user = await mount()
+    await user.click(switchFor('Sats bonus'))
+    const amount = screen.getByLabelText('Amount')
+
+    await user.clear(amount)
+    await user.type(amount, '2100')
+    await user.tab()
+
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(patches[0]).toEqual({ card_sats_bonus_enabled: 'false' })
+    expect(switchFor('Sats bonus')).toBeChecked()
+    expect(amount).toHaveValue(2100)
+  })
+
   it('shows the bonus off after an amount of zero turned it off', async () => {
     const { patches } = serveSettings({
       card_sats_bonus_enabled: 'true',
