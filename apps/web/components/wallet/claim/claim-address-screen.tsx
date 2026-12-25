@@ -117,11 +117,13 @@ export function ClaimAddressScreen({
             <div className="flex flex-col gap-3">
               <h1 className="lw-headline text-foreground">{tc.heading}</h1>
               <p className="text-base leading-relaxed text-muted-foreground">
-                {fromActivate
-                  ? freeBonus
-                    ? tc.introActivateFree
-                    : tc.introActivate
-                  : tc.intro}
+                {flow.alreadyPaid
+                  ? tc.introPaid
+                  : fromActivate
+                    ? freeBonus
+                      ? tc.introActivateFree
+                      : tc.introActivate
+                    : tc.intro}
               </p>
               {cardBonus != null && (
                 <p className="flex items-center gap-2 text-sm font-medium text-success">
