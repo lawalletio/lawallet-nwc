@@ -145,15 +145,18 @@ export default function VoucherDetailPage() {
                   Refresh status
                 </Button>
               ) : null}
-              <Button
-                variant="ghost"
-                className="text-danger sm:ml-auto"
-                onClick={handleDelete}
-                disabled={deleting}
-              >
-                <Trash2 data-icon="inline-start" />
-                Remove
-              </Button>
+              {/* While it is being sent, this row is the only copy of the code. */}
+              {voucher.status === 'TRANSFER_PENDING' ? null : (
+                <Button
+                  variant="ghost"
+                  className="text-danger sm:ml-auto"
+                  onClick={handleDelete}
+                  disabled={deleting}
+                >
+                  <Trash2 data-icon="inline-start" />
+                  Remove
+                </Button>
+              )}
             </div>
           </>
         )}
