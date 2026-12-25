@@ -17,7 +17,9 @@ import {
   isRuledOut,
   isSuperseded,
   journalRejection,
+  mayBeSubmitted,
   maySubmitAgain,
+  NOT_SUBMITTED,
   paymentErrorCode,
   rejection,
   reviewForward,
@@ -214,8 +216,10 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   let previous: ProxyForwardAttempt | null = latest
   if (latest && ['PENDING', 'UNKNOWN'].includes(latest.status)) {
     const resolution = await reconcileExistingAttempt(
+      current,
       latest,
-      config.row.walletId
+      config.row.walletId,
+      config.connectionString
     )
     if (resolution === 'SUCCEEDED') {
       const settled = await prisma.proxyForwardAttempt.findUnique({
@@ -382,15 +386,8 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   emitProxyActivityUpdated()
 
   const bridge = await getListenerConfig()
-  const result = await listenerNwcPayment(bridge, {
-    requestId,
-    walletId: config.row.walletId,
-    invoice: invoice.bolt11,
-    paymentHash: invoice.paymentHash,
-    idempotencyScope: current.id,
-    attemptNo,
-    waitMs: 8000
-  })
+  const result =
+    (await submitAttempt(bridge, config.row.walletId, attempt)) ?? NOT_SUBMITTED
   if (result.ok) {
     await settleAttempt(attempt, result.preimage, result.feesPaidMsats)
     const settled = {
@@ -448,11 +445,42 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   return false
 }
 
+/**
+ * Every submission of an attempt goes through here. Null when it was not made,
+ * because this attempt is over or another one of the payment is not ruled out.
+ */
+async function submitAttempt(
+  bridge: Awaited<ReturnType<typeof getListenerConfig>>,
+  walletId: string,
+  attempt: ProxyForwardAttempt
+) {
+  const { proxyPaymentId } = attempt
+  if (
+    !(await mayBeSubmitted(
+      prisma.proxyForwardAttempt,
+      { proxyPaymentId },
+      attempt
+    ))
+  ) {
+    return null
+  }
+  return listenerNwcPayment(bridge, {
+    requestId: attempt.requestId,
+    walletId,
+    invoice: attempt.bolt11,
+    paymentHash: attempt.paymentHash,
+    idempotencyScope: proxyPaymentId,
+    attemptNo: attempt.attemptNo,
+    waitMs: 8000
+  })
+}
+
 /** Applies `reviewForward` to a proxied payment, storing a settlement. */
 async function reviewAttempts(
-  payment: PaymentWithAttempts,
+  payment: Pick<ProxyPayment, 'id'>,
   latest: ProxyForwardAttempt,
-  connectionString: string
+  connectionString: string,
+  resending = false
 ): Promise<
   | { outcome: 'SETTLED'; settled: ProxyForwardAttempt }
   | { outcome: 'RULED_OUT'; latest: ProxyForwardAttempt }
@@ -463,7 +491,8 @@ async function reviewAttempts(
     await getListenerConfig(),
     connectionString,
     { proxyPaymentId: payment.id },
-    latest
+    latest,
+    resending
   )
   if (review.outcome === 'RULED_OUT') return review
   if (review.outcome === 'SETTLED') {
@@ -595,8 +624,10 @@ async function reconcileSourceInvoice(
 }
 
 async function reconcileExistingAttempt(
+  payment: Pick<ProxyPayment, 'id'>,
   attempt: ProxyForwardAttempt,
-  walletId: string
+  walletId: string,
+  connectionString: string
 ): Promise<'SUCCEEDED' | 'RETRY' | 'WAIT'> {
   const bridge = await getListenerConfig()
   const journal = await getListenerNwcPayment(bridge, attempt.requestId)
@@ -632,18 +663,18 @@ async function reconcileExistingAttempt(
   // Nothing to join: the wallet may have it, and the listener does not say.
   if (!maySubmitAgain(attempt)) return resolveUnknownAttempt(attempt, bridge)
 
+  // An earlier attempt may have settled since this one was made, or be about
+  // to: the next pass completes the payment with it.
+  const review = await reviewAttempts(payment, attempt, connectionString, true)
+  if (review.outcome !== 'RULED_OUT') {
+    return 'WAIT'
+  }
+
   // If a worker crashed after persisting the attempt but before POSTing it,
   // submitting the exact same request id safely creates or joins the listener
   // journal. It can never publish a competing payment.
-  const submitted = await listenerNwcPayment(bridge, {
-    requestId: attempt.requestId,
-    walletId,
-    paymentHash: attempt.paymentHash,
-    invoice: attempt.bolt11,
-    idempotencyScope: attempt.proxyPaymentId,
-    attemptNo: attempt.attemptNo,
-    waitMs: 8000
-  })
+  const submitted = await submitAttempt(bridge, walletId, attempt)
+  if (!submitted) return 'WAIT'
   if (submitted.ok) {
     await settleAttempt(attempt, submitted.preimage, submitted.feesPaidMsats)
     return 'SUCCEEDED'
