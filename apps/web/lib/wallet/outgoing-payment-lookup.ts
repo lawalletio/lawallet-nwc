@@ -163,11 +163,12 @@ interface AttemptFilter {
   id?: { notIn: string[] }
   paymentHash?: string
   proxyPaymentId?: string
-  legId?: { in: string[] }
+  legId?: string
+  OR?: object[]
 }
 
 /** Which attempts belong to one forward. */
-type Forward = Pick<AttemptFilter, 'proxyPaymentId' | 'legId'>
+type Forward = Pick<AttemptFilter, 'proxyPaymentId' | 'legId' | 'OR'>
 
 /** `prisma.proxyForwardAttempt` or `prisma.remoteWalletForwardAttempt`. */
 export interface AttemptTable<A extends PaymentAttempt> {
