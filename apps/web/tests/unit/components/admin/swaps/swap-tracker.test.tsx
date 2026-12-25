@@ -191,22 +191,22 @@ describe('SwapTracker status', () => {
     [
       'EXPIRED',
       'Order expired.',
-      'The invoice was never paid, so no funds moved.'
+      'We saw no payment before this order expired. If you did pay it, contact the community admin with the order id below.'
     ],
     [
       'CANCELED',
       'Order canceled.',
-      'You canceled this order before paying it. No funds moved.'
+      'You canceled this order and we saw no payment for it. If you did pay it, contact the community admin with the order id below.'
     ]
   ] as const)(
-    'shows a %s order as unpaid and closed',
+    'shows a %s order as closed, with no payment seen',
     async (status, title, body) => {
       current = swapDto({ status })
       setup()
 
       await headline(title)
       expect(screen.getByText(body)).toBeInTheDocument()
-      expect(screen.getByText('Not paid')).toBeInTheDocument()
+      expect(screen.getByText('No payment seen')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /^Pay / })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Check status' })).toBeNull()
       expect(cancelButton()).toBeNull()
@@ -431,33 +431,29 @@ describe('SwapTracker cancel', () => {
     )
   })
 
-  // Correct: a deposit the server already saw on chain is money sent; the
-  // order must not be offered for cancel with "No funds have moved".
-  it.fails(
-    'offers no cancel once the USDT deposit was seen on chain',
-    async () => {
-      current = swapDto({
-        network: 'polygon',
-        amountSats: 0,
+  // A deposit seen on chain is money sent.
+  it('offers no cancel once the USDT deposit was seen on chain', async () => {
+    current = swapDto({
+      network: 'polygon',
+      amountSats: 0,
+      amountUsdt: 8,
+      bolt11: null,
+      payinAddress: USDT_ADDRESS,
+      payinTx: {
+        hash: '0xt',
         amountUsdt: 8,
-        bolt11: null,
-        payinAddress: USDT_ADDRESS,
-        payinTx: {
-          hash: '0xt',
-          amountUsdt: 8,
-          confirmations: 3,
-          explorerUrl: 'https://polygonscan.com/tx/0xt'
-        }
-      })
-      setup()
+        confirmations: 3,
+        explorerUrl: 'https://polygonscan.com/tx/0xt'
+      }
+    })
+    setup()
 
-      await headline('Waiting for your payment.')
-      expect(screen.getByRole('status')).toHaveTextContent(
-        '8 USDT received · 3 confirmations'
-      )
-      expect(cancelButton()).toBeNull()
-    }
-  )
+    await headline('Deposit seen. Waiting for the provider.')
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '8 USDT received · 3 confirmations'
+    )
+    expect(cancelButton()).toBeNull()
+  })
 })
 
 describe('SwapTracker pay', () => {
