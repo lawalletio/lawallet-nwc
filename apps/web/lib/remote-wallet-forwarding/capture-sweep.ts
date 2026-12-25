@@ -28,8 +28,19 @@ const MAX_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000
  */
 const OVERLAP_MS = 60 * 60 * 1000
 
-/** One page is plenty at a 10-minute cadence; the cursor picks up the rest. */
+/** The most rows asked for at once. A wallet may answer with fewer. */
 const PAGE_LIMIT = 50
+
+/**
+ * Requests per wallet per sweep. Cutting a week down to one second takes ten
+ * steps of two requests at most, so a sweep that runs out has still moved the
+ * cursor, and the next one goes on from there.
+ *
+ * ponytail: a wallet that ignores `from` and `until` never shows a window
+ * whole, so it costs the full count each time and only its newest page is
+ * certain to be read. Remember it per wallet if one turns up.
+ */
+const MAX_REQUESTS = 30
 
 /**
  * Wallets swept per invocation. This runs inside `after()` behind the webhook,
@@ -133,17 +144,14 @@ async function sweepAction(action: SweepableAction): Promise<number> {
     action.remoteWallet.config
   ) as { connectionString: string }
 
-  const transactions = await listIncoming(connectionString, {
-    from: Math.floor(floor / 1000),
-    until: Math.ceil(now / 1000)
-  })
-
+  const seen = new Set<string>()
   let recovered = 0
-  for (const transaction of transactions) {
-    if (transaction.type !== 'incoming') continue
-    if (!transaction.settled_at) continue
+  const capture = async (transaction: RawIncomingTransaction) => {
+    if (transaction.type !== 'incoming') return
+    if (!transaction.settled_at) return
     const paymentHash = transaction.payment_hash
-    if (!paymentHash || !/^[0-9a-f]{64}$/i.test(paymentHash)) continue
+    if (!paymentHash || !/^[0-9a-f]{64}$/i.test(paymentHash)) return
+    if (seen.has(paymentHash)) return
     const receiptId = await captureForwardingReceipt({
       eventKey: eventKeyFor(action.remoteWalletId, paymentHash),
       walletId: action.remoteWalletId,
@@ -156,27 +164,106 @@ async function sweepAction(action: SweepableAction): Promise<number> {
         invoice: transaction.invoice
       }
     })
+    seen.add(paymentHash)
     if (receiptId) recovered++
   }
 
-  // Stamp the cursor even on a clean sweep — the throttle is what keeps this
-  // to one `list_transactions` per wallet per interval.
-  await prisma.remoteWalletReceiveAction.update({
-    where: { id: action.id },
-    data: { lastSweepAt: new Date(now) }
-  })
+  // Wallets list the newest payment first, and which one that is can change
+  // while we read. So a window that does not fit in one page is not paged
+  // through: it is cut short, read oldest part first, and the cursor only ever
+  // passes a window the wallet has shown whole.
+  const end = Math.ceil(now / 1000)
+  let from = Math.floor(floor / 1000)
+  let until = end
+  let requests = 0
+  let finished = false
+  while (!finished && requests < MAX_REQUESTS) {
+    const result = await readWindow(
+      connectionString,
+      { from, until },
+      MAX_REQUESTS - requests,
+      capture
+    )
+    requests += result.requests
+    if (!result.whole) {
+      until = from + Math.max(1, Math.floor((until - from) / 4))
+      continue
+    }
+    // Stamp the cursor even on a clean sweep — the throttle is what keeps this
+    // to one sweep per wallet per interval. Everything up to `until` is read,
+    // and the next sweep starts OVERLAP_MS before the cursor.
+    await prisma.remoteWalletReceiveAction.update({
+      where: { id: action.id },
+      data: { lastSweepAt: new Date(Math.min(now, until * 1000 + OVERLAP_MS)) }
+    })
+    finished = until >= end
+    // Both ends are inclusive, so the edge second is read twice: a wallet that
+    // keeps fractions of a second shows only its start in the earlier window.
+    const width = until - from
+    from = until
+    until = Math.min(end, from + width * 2)
+  }
+  if (!finished) {
+    logger.warn(
+      { remoteWalletId: action.remoteWalletId, requests },
+      'remote_wallet_forwarding.capture_sweep_unfinished'
+    )
+  }
 
   if (recovered > 0) {
     logger.warn(
       {
         remoteWalletId: action.remoteWalletId,
-        scanned: transactions.length,
+        scanned: seen.size,
         recovered
       },
       'remote_wallet_forwarding.capture_sweep_recovered'
     )
   }
   return recovered
+}
+
+/**
+ * Hands every row the wallet shows for a window to `capture`, and says whether
+ * that was all of them. A short page alone does not say so, because a wallet
+ * may cap its pages below our limit: either its `total_count` agrees, or a
+ * request past the rows already read brings nothing new.
+ */
+async function readWindow(
+  connectionString: string,
+  window: { from: number; until: number },
+  maxRequests: number,
+  capture: (transaction: RawIncomingTransaction) => Promise<void>
+): Promise<{ whole: boolean; requests: number }> {
+  const canBeCut = window.until - window.from > 1
+  const hashes = new Set<string | undefined>()
+  let offset = 0
+  let requests = 0
+  while (requests < maxRequests) {
+    const { transactions, totalCount } = await listIncoming(connectionString, {
+      ...window,
+      offset
+    })
+    requests++
+    const before = hashes.size
+    for (const transaction of transactions) {
+      hashes.add(transaction.payment_hash)
+      await capture(transaction)
+    }
+    const fullPage = transactions.length >= PAGE_LIMIT
+    const more = offset > 0 && hashes.size > before
+    offset += transactions.length
+    if (
+      transactions.length === 0 ||
+      hashes.size === before ||
+      (totalCount !== undefined && offset >= totalCount)
+    ) {
+      return { whole: true, requests }
+    }
+    // A single second is as short as a window gets; page through that one.
+    if (canBeCut && (fullPage || more)) return { whole: false, requests }
+  }
+  return { whole: false, requests }
 }
 
 /**
@@ -187,11 +274,10 @@ async function sweepAction(action: SweepableAction): Promise<number> {
  */
 async function listIncoming(
   connectionString: string,
-  window: { from: number; until: number }
-): Promise<RawIncomingTransaction[]> {
+  page: { from: number; until: number; offset: number }
+): Promise<{ transactions: RawIncomingTransaction[]; totalCount?: number }> {
   const params = {
-    from: window.from,
-    until: window.until,
+    ...page,
     limit: PAGE_LIMIT,
     type: 'incoming',
     unpaid: false
@@ -199,14 +285,13 @@ async function listIncoming(
   const bridge = await resolveListenerBridge()
   if (bridge.enabled) {
     try {
-      const res = await listenerNwcRequest<{
-        transactions?: RawIncomingTransaction[]
-      }>(bridge, {
-        connectionString,
-        method: 'list_transactions',
-        params
-      })
-      return res.transactions ?? []
+      return readList(
+        await listenerNwcRequest<ListAnswer>(bridge, {
+          connectionString,
+          method: 'list_transactions',
+          params
+        })
+      )
     } catch (err) {
       if (!(err instanceof ListenerUnavailableError)) throw err
       logger.warn(
@@ -216,10 +301,28 @@ async function listIncoming(
     }
   }
   const client = await getServerNwcClient(connectionString)
-  const res = (await client.listTransactions(
-    params as Parameters<typeof client.listTransactions>[0]
-  )) as { transactions?: RawIncomingTransaction[] }
-  return res.transactions ?? []
+  return readList(
+    (await client.listTransactions(
+      params as Parameters<typeof client.listTransactions>[0]
+    )) as ListAnswer
+  )
+}
+
+interface ListAnswer {
+  transactions?: RawIncomingTransaction[]
+  total_count?: number
+}
+
+/** An answer without a list is a failed sweep, not an empty wallet. */
+function readList(answer: ListAnswer) {
+  if (!Array.isArray(answer.transactions)) {
+    throw new Error('Wallet answered list_transactions without a list')
+  }
+  return {
+    transactions: answer.transactions,
+    totalCount:
+      typeof answer.total_count === 'number' ? answer.total_count : undefined
+  }
 }
 
 /**

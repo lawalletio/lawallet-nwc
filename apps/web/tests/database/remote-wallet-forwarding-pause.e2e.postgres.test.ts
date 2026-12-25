@@ -268,5 +268,25 @@ describe.skipIf(!runDatabaseTests)(
         })
       expect(receiptsAfterReenable).toBe(0)
     })
+
+    it('writes one receipt for a payment two sweeps see', async () => {
+      listenerNwcRequest.mockResolvedValue({
+        transactions: [
+          {
+            ...disabledWindowPayment,
+            payment_hash: hash('b'),
+            settled_at: Math.floor(Date.now() / 1000) + 1
+          }
+        ],
+        total_count: 1
+      })
+
+      await expect(sweepMissedPayments({ force: true })).resolves.toBe(1)
+      await expect(sweepMissedPayments({ force: true })).resolves.toBe(0)
+
+      expect(
+        await prisma.remoteWalletForwardReceipt.count({ where: { walletId } })
+      ).toBe(1)
+    })
   }
 )
