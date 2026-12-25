@@ -165,7 +165,10 @@ service worker serves logos and icons cache-first at fixed URLs.
   `claim.ts` for every claim path), landing `app/w/[token]`.
 - A timeout or unknown error keeps a claim PENDING; only
   `PRE_FLIGHT_REJECTIONS` (`lib/wallet/payment-outcome.ts`) or a lookup proving
-  failure may release it. Never weaken this: it is the double-spend guard.
+  failure may release it. A lookup proves failure only if the wallet has
+  reported `failed` (`expired` alone proves nothing), at least 24 hours have
+  passed since the claim, and the invoice has expired. Never weaken this: it is
+  the double-spend guard.
 
 ## MCP server + OAuth (reference: `docs/MCP.md`)
 

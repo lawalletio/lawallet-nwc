@@ -4,10 +4,12 @@ import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
 import { reportError } from '@/lib/observability/report'
 import {
+  NOT_STARTED,
   preimageMatchesPaymentHash,
   succeedCardPaymentAttempt
 } from '@/lib/card-payments/lifecycle'
 import { reportSettledAfterRejection } from '@/lib/card-payments/late-proof'
+import { isPreFlightCode } from '@/lib/wallet/payment-outcome'
 import { msatsToSats, type PaymentSentEvent } from '../shared'
 
 /** The card payment this wallet made for this hash, whatever its status. */
@@ -20,6 +22,20 @@ export async function findAttempt(event: PaymentSentEvent) {
       }
     }
   })
+}
+
+/**
+ * Whether the wallet's proof can be this attempt's when a released link shares
+ * the invoice. A rejection rules that out only if its code proves that nothing
+ * was sent: any other rejection can still turn out paid.
+ */
+export function mayHavePaid(
+  attempt: Awaited<ReturnType<typeof findAttempt>>
+): boolean {
+  if (!attempt) return false
+  if (attempt.status !== 'REJECTED') return true
+  const code = attempt.errorCode ?? undefined
+  return code !== NOT_STARTED && !isPreFlightCode(code)
 }
 
 /**

@@ -55,7 +55,22 @@ Opening or previewing the link never claims it.
 A link can be claimed **exactly once**. If a payment attempt fails before
 anything was sent, the link stays claimable. If the outcome is uncertain (a
 slow route or a held invoice), the link waits in **Paying** until the payment
-settles or provably fails. It is never paid twice.
+settles or provably fails.
+
+If your wallet reports the payment as failed, the link stays in **Paying** for
+at least 24 hours before it can be claimed again, and longer if the recipient's
+invoice is still valid then (some wallets make invoices that last a week) or
+asks for a long settlement time. The list shows since when and why. Some
+wallets report a failure and settle the payment afterwards, and a link freed
+too early could be paid twice. The link's own expiry is not extended: if it
+passes meanwhile, the link comes back as **Expired** and you can create a new
+one. A payment your wallet refuses before sending anything, for example for
+lack of balance, frees the link at once.
+
+A link can stay in **Paying** for longer, even for good, when your wallet never
+says what became of the payment: it was offline until the invoice expired, or
+its connection no longer works. You cannot permanently delete a wallet while
+one of its links is in **Paying**.
 
 ## Reclaiming
 

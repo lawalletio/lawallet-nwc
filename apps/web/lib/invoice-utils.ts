@@ -52,6 +52,11 @@ export function parseExactPaymentInvoice(bolt11: string): {
   amountMsats: number
   expiresAt: number
   descriptionHash: string | null
+  /**
+   * Blocks the last hop may take to settle. BOLT-11's default is 18. When the
+   * invoice names several, wallets disagree on which counts: the longest.
+   */
+  minFinalCltvBlocks: number
 } {
   let decoded: ReturnType<typeof bolt11Codec.decode>
   try {
@@ -79,7 +84,13 @@ export function parseExactPaymentInvoice(bolt11: string): {
     paymentHash,
     amountMsats,
     expiresAt: expiresAtSeconds! * 1000,
-    descriptionHash
+    descriptionHash,
+    minFinalCltvBlocks: Math.max(
+      18,
+      ...decoded.tags
+        .filter(tag => tag.tagName === 'min_final_cltv_expiry')
+        .map(tag => Number(tag.data))
+    )
   }
 }
 

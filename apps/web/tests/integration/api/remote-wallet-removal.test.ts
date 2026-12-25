@@ -354,6 +354,25 @@ describe('asking the wallet about its open payments', () => {
     expectUntouched()
   })
 
+  it('does not take a confirmation when another lookup of a claim got ahead', async () => {
+    list('withdrawLink').mockResolvedValue([
+      { id: 'l1', status: 'PENDING', paymentHash }
+    ] as never)
+    // The claim changed since it was read, so this lookup is not made.
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
+      count: 0
+    })
+    vi.mocked(prismaMock.withdrawLink.count).mockResolvedValue(1)
+
+    const res = await retire('delete', undefined, undefined, '1')
+
+    expect(res.status).toBe(409)
+    expect(await errorOf(res)).toMatchObject({
+      details: { reason: 'UNCHECKED_PAYMENTS', unchecked: 1 }
+    })
+    expectUntouched()
+  })
+
   it('takes a claim or an MCP payment that is still running as it is', async () => {
     list('withdrawLink').mockResolvedValue([
       { id: 'l1', status: 'PENDING', paymentHash }

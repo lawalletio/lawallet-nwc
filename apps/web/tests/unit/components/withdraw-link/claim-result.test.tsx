@@ -34,13 +34,13 @@ describe('ClaimSuccess', () => {
 })
 
 describe('ClaimPending', () => {
-  it('announces a payment still on its way and tells the visitor it keeps going', () => {
+  it('announces a payment not confirmed yet and tells the visitor there is nothing to do', () => {
     render(<ClaimPending />)
 
     const status = screen.getByRole('status')
-    expect(status).toHaveTextContent('Payment on its way')
+    expect(status).toHaveTextContent('Payment not confirmed yet')
     expect(status).toHaveTextContent(
-      'Lightning is routing your sats. This page updates by itself, and you can close it: the payment keeps going.'
+      'It usually takes seconds, but it can take a day or more. You don’t need to do anything: this page updates by itself, and you can close it.'
     )
     // Unresolved is not failed: nothing invites a second attempt.
     expect(screen.queryByRole('button')).toBeNull()

@@ -125,7 +125,7 @@ describe.skipIf(!runDatabaseTests)(
             omit: { updatedAt: true }
           })
       },
-      link: async (claimedAt: Date | null) => {
+      link: async (claimedAt: Date | null, data: object = {}) => {
         const row = await prisma.withdrawLink.create({
           data: {
             userId: id,
@@ -136,9 +136,11 @@ describe.skipIf(!runDatabaseTests)(
             tokenEnc: 'x',
             status: 'PENDING',
             paymentHash: paid.paymentHash,
+            bolt11: paid.bolt11,
             claimedAt,
             // Long before anybody claimed it.
-            createdAt: daysAgo(400)
+            createdAt: daysAgo(400),
+            ...data
           }
         })
         return () =>
@@ -475,6 +477,65 @@ describe.skipIf(!runDatabaseTests)(
 
         expect((await remove()).details.reason).toBe('OPEN_PAYMENT')
         expect(wallet.card).not.toHaveBeenCalled()
+      })
+
+      describe('about a withdraw link', () => {
+        const NOTED = 'WALLET_REPORTS_FAILED'
+
+        it('even when it was looked up a moment ago', async () => {
+          const read = await OPEN.link(daysAgo(31), {
+            nextReconcileAt: new Date(Date.now() + 15_000)
+          })
+          wallet.link.mockResolvedValue({
+            state: 'settled',
+            preimage: paid.preimage
+          })
+          expect((await remove()).status).toBe(204)
+          expect((await read()).status).toBe('PAID')
+        })
+
+        // The same rule as any other lookup: a day since the claim, and an
+        // invoice nobody can pay any more.
+        it.each([
+          ['the claim is not a day old', 23 / 24, 7200, 'OPEN_PAYMENT'],
+          ['the invoice can still be paid', 31, 0, 'UNRESOLVED_PAYMENTS'],
+          ['it expired minutes ago', 31, 3900, 'UNRESOLVED_PAYMENTS']
+        ])(
+          'a failure does not release it while %s',
+          async (_case, days, ageSeconds, reason) => {
+            paid = signedInvoice({ ageSeconds })
+            const read = await OPEN.link(daysAgo(days))
+            wallet.link.mockResolvedValue({ state: 'failed' })
+
+            expect((await remove()).details.reason).toBe(reason)
+            expect(wallet.link).toHaveBeenCalledOnce()
+            expect(await read()).toMatchObject({
+              status: 'PENDING',
+              paymentHash: paid.paymentHash,
+              lastError: NOTED
+            })
+          }
+        )
+
+        it.each([
+          [null, 'PENDING', 409],
+          [NOTED, 'ACTIVE', 204]
+        ])(
+          'an expired invoice releases it only after a failure (%s)',
+          async (lastError, result, code) => {
+            const read = await OPEN.link(daysAgo(31), { lastError })
+            wallet.link.mockResolvedValue({ state: 'expired' })
+
+            expect((await remove()).status).toBe(code)
+            expect((await read()).status).toBe(result)
+          }
+        )
+
+        it('and one that does not answer was asked, after a few seconds', async () => {
+          await OPEN.link(daysAgo(31))
+          wallet.link.mockReturnValue(new Promise(() => {}))
+          expect((await remove()).details.reason).toBe('UNRESOLVED_PAYMENTS')
+        }, 10_000)
       })
 
       it('and a lookup that breaks proves nothing', async () => {
