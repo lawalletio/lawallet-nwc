@@ -115,6 +115,17 @@ describe('SwapTracker status', () => {
     expect(onNew).toHaveBeenCalledOnce()
   })
 
+  it('says that a swap could not be loaded, and loads it again', async () => {
+    respondError('get', SWAP_PATH, 503, 'Database unavailable')
+    setup()
+
+    expect(await screen.findByText('Database unavailable')).toBeInTheDocument()
+    expect(screen.queryByText('Swap not found.')).toBeNull()
+    respond('get', SWAP_PATH, current)
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await headline('Waiting for your payment.')
+  })
+
   it('shows an unpaid order as waiting for payment, with the order details', async () => {
     setup()
 

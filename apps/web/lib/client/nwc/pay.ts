@@ -131,7 +131,7 @@ type WalletAnswer =
  * Asks the wallet what became of a payment. `expired` is about the invoice: a
  * payment of it can still be in flight.
  */
-async function lookupPayment(
+export async function lookupPayment(
   nwcString: string,
   id: string
 ): Promise<WalletAnswer> {

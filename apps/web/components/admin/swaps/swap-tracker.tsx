@@ -12,6 +12,8 @@ import {
   Zap
 } from 'lucide-react'
 import { useAuth } from '@/components/admin/auth-context'
+import { EndpointError } from '@/components/admin/endpoint-error'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,6 +28,7 @@ import {
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { ApiClientError } from '@/lib/client/api-client'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 import { formatDateTime } from '@/lib/client/format'
@@ -183,6 +186,16 @@ export function SwapTracker({
   }
 
   if (error && !swap) {
+    // Only a 404 says that there is no such order.
+    if (!(error instanceof ApiClientError && error.status === 404)) {
+      return (
+        <EndpointError
+          error={error}
+          label="Couldn’t load this swap"
+          onRetry={() => void refetch()}
+        />
+      )
+    }
     return (
       <Card>
         <div className="flex flex-col items-center gap-4 py-8 text-center">
@@ -574,7 +587,7 @@ function PayPanel({
   return <LightningPayPanel swap={swap} refetch={refetch} />
 }
 
-/** Of a `closed` order only a payment without an outcome is left to settle. */
+/** Of a `closed` order only a payment made, or without an outcome, is left. */
 function LightningPayPanel({
   swap,
   refetch,
@@ -604,6 +617,22 @@ function LightningPayPanel({
     }
   }
 
+  async function checkProof(paymentHash: string) {
+    try {
+      if (await payment.sendProof(swap.id, paymentHash)) {
+        toast.success('Payment confirmed')
+      } else {
+        toast.error('None of your wallets answered with the proof')
+      }
+    } catch (err) {
+      toast.error(
+        `The proof could not be sent: ${err instanceof Error ? err.message : 'unknown error'}`
+      )
+    }
+    // The provider may know of the payment without it.
+    await refetch()
+  }
+
   async function pay(again: string[] = []) {
     setError(null)
     try {
@@ -620,6 +649,16 @@ function LightningPayPanel({
     } finally {
       setStep(0)
     }
+  }
+
+  // Not offered to pay again: only its proof is missing.
+  if (payment.paidHash && !paying) {
+    return (
+      <PaidNotice
+        ready={!!payment.wallets || !payment.walletsLoading}
+        onCheck={() => checkProof(payment.paidHash!)}
+      />
+    )
   }
 
   const notice = payment.unresolved && !paying && (
@@ -664,6 +703,39 @@ function LightningPayPanel({
           Invoice expires {formatDateTime(swap.expiresAt)}
         </p>
       )}
+    </div>
+  )
+}
+
+/** The invoice is paid, and the order does not know it. */
+function PaidNotice({
+  ready,
+  onCheck
+}: {
+  ready: boolean
+  /** Handles its own errors. */
+  onCheck: () => Promise<void>
+}) {
+  const [checking, setChecking] = useState(false)
+  async function check() {
+    setChecking(true)
+    await onCheck()
+    setChecking(false)
+  }
+  return (
+    <div className="flex animate-fade flex-col gap-3">
+      <Alert variant="warning">
+        <CircleAlert className="size-4" aria-hidden />
+        <AlertTitle>You already paid this order.</AlertTitle>
+        <AlertDescription>
+          The order does not show the payment yet. Do not pay it again: check
+          the payment to send its proof from your wallet.
+        </AlertDescription>
+      </Alert>
+      <Button size="lg" disabled={checking || !ready} onClick={check}>
+        {checking && <Spinner size={16} className="text-current" />}
+        {checking ? 'Checking…' : 'Check payment'}
+      </Button>
     </div>
   )
 }
