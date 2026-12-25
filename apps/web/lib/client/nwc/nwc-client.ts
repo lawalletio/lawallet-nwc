@@ -24,6 +24,9 @@ export async function getNwcClient(nwcString: string): Promise<NWCClientT> {
   if (existing) return existing
 
   const { NWCClient } = await loadSdk()
+  // Another first call may have opened it while the SDK loaded.
+  const opened = clients.get(nwcString)
+  if (opened) return opened
   const client = new NWCClient({ nostrWalletConnectUrl: nwcString })
   clients.set(nwcString, client)
   return client

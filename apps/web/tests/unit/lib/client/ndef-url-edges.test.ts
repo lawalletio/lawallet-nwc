@@ -95,18 +95,14 @@ describe('ndefRecordToUrl', () => {
     ).toBe(CARD)
   })
 
-  // Wrong in the source: the text frame's status byte 0x02 is read as a URI prefix.
-  it.fails(
-    'reads a text-framed link with a 2-letter language in a record of an unknown type',
-    () => {
-      expect(
-        ndefRecordToUrl({
-          recordType: 'unknown',
-          data: Uint8Array.from([0x02, ...bytes(`en${CARD}`)])
-        })
-      ).toBe(CARD)
-    }
-  )
+  it('reads a text-framed link with a 2-letter language in a record of an unknown type', () => {
+    expect(
+      ndefRecordToUrl({
+        recordType: 'unknown',
+        data: Uint8Array.from([0x02, ...bytes(`en${CARD}`)])
+      })
+    ).toBe(CARD)
+  })
 })
 
 describe('firstBoltcardUrl', () => {
