@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { NostrProfile } from '@/lib/nostr/profile'
+import {
+  ProfileSignerMismatchError,
+  ProfileUnreadableError,
+  type NostrProfile
+} from '@/lib/nostr/profile'
 
 const mocks = vi.hoisted(() => ({
   back: vi.fn(),
@@ -10,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   requestSigner: vi.fn(),
   profile: null as object | null,
   profileLoading: false,
+  unread: false,
   updateProfile: vi.fn(),
   publishProfile: vi.fn(),
   upload: vi.fn(),
@@ -36,6 +41,7 @@ vi.mock('@/lib/client/nostr-profile', () => ({
   useNostrProfile: () => ({
     profile: mocks.profile,
     loading: mocks.profileLoading,
+    unread: mocks.unread,
     updateProfile: mocks.updateProfile
   })
 }))
@@ -66,6 +72,7 @@ const ANA = {
 } as NostrProfile
 const PUBLISHED = { ...ANA, displayName: 'Ana Maria' } as NostrProfile
 const SIGNER = mocks.signer
+const PUBKEY = 'b'.repeat(64)
 
 const nameField = () => screen.getByLabelText('Name')
 const aboutField = () => screen.getByLabelText('About')
@@ -106,6 +113,7 @@ beforeEach(() => {
   mocks.signer = SIGNER
   mocks.profile = ANA
   mocks.profileLoading = false
+  mocks.unread = false
   mocks.uploading = false
   mocks.progress = 0
   mocks.publishProfile.mockResolvedValue(PUBLISHED)
@@ -170,6 +178,19 @@ describe('ProfileScreen — what it shows', () => {
     expect(nameField()).toHaveValue('Ana Maria')
   })
 
+  it('fills in a profile that arrives late around what was already typed', async () => {
+    mocks.profile = null
+    const user = userEvent.setup()
+    const { rerender } = render(<ProfileScreen />)
+
+    await user.type(nameField(), 'Ana Maria')
+    mocks.profile = ANA
+    rerender(<ProfileScreen />)
+
+    expect(nameField()).toHaveValue('Ana Maria')
+    expect(aboutField()).toHaveValue('Bitcoiner')
+  })
+
   it('goes back to the previous screen', async () => {
     render(<ProfileScreen />)
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
@@ -204,16 +225,118 @@ describe('ProfileScreen — saving', () => {
       expect(mocks.replace).toHaveBeenCalledWith('/wallet/settings')
     )
     expect(mocks.publishProfile).toHaveBeenCalledTimes(1)
-    expect(mocks.publishProfile).toHaveBeenCalledWith(SIGNER, ANA, {
-      displayName: 'Ana Maria',
-      name: 'Ana Maria',
-      about: 'Runs a node',
-      picture: 'https://cdn.example/ana.png'
-    })
+    expect(mocks.publishProfile).toHaveBeenCalledWith(
+      SIGNER,
+      { pubkey: PUBKEY, filledWith: ANA, latest: ANA, unread: false },
+      {
+        displayName: 'Ana Maria',
+        name: 'Ana Maria',
+        about: 'Runs a node',
+        picture: 'https://cdn.example/ana.png'
+      }
+    )
     expect(mocks.requestSigner).not.toHaveBeenCalled()
     // The new profile shows at once, without waiting for a relay to echo it.
     expect(mocks.updateProfile).toHaveBeenCalledWith(PUBLISHED)
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Profile saved')
+  })
+
+  it('leaves both names alone when only the bio was edited', async () => {
+    const user = userEvent.setup()
+    render(<ProfileScreen />)
+
+    await user.type(aboutField(), '!')
+    await user.click(save())
+
+    await waitFor(() => expect(mocks.publishProfile).toHaveBeenCalled())
+    expect(mocks.publishProfile.mock.calls[0][2]).toEqual({
+      about: 'Bitcoiner!',
+      picture: 'https://cdn.example/ana.png'
+    })
+  })
+
+  it.each([{ name: 'ana' }, { name: 'ana', displayName: ' Ana ' }])(
+    'does not turn an untouched name into an edit: %o',
+    async profile => {
+      mocks.profile = profile
+      const user = userEvent.setup()
+      render(<ProfileScreen />)
+
+      await user.type(aboutField(), 'Bitcoiner')
+      await user.click(save())
+
+      await waitFor(() => expect(mocks.publishProfile).toHaveBeenCalled())
+      expect(mocks.publishProfile.mock.calls[0][2]).toEqual({
+        about: 'Bitcoiner'
+      })
+    }
+  )
+
+  it('compares with the profile that filled the form, not with a later one', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ProfileScreen />)
+    const later = { ...ANA, about: 'Changed elsewhere', displayName: 'Anita' }
+    mocks.profile = later
+    rerender(<ProfileScreen />)
+
+    await user.click(save())
+
+    await waitFor(() => expect(mocks.publishProfile).toHaveBeenCalled())
+    const [, form, patch] = mocks.publishProfile.mock.calls[0]
+    expect(form).toMatchObject({ filledWith: ANA, latest: later })
+    expect(patch).not.toHaveProperty('displayName')
+  })
+
+  it('says so when the profile could not be looked up', async () => {
+    mocks.profile = null
+    mocks.unread = true
+    const user = userEvent.setup()
+    render(<ProfileScreen />)
+
+    await user.type(nameField(), 'Ana')
+    await user.click(save())
+
+    await waitFor(() => expect(mocks.publishProfile).toHaveBeenCalled())
+    expect(mocks.publishProfile.mock.calls[0][1]).toMatchObject({
+      filledWith: null,
+      unread: true
+    })
+  })
+
+  it('explains that the profile belongs to another key', async () => {
+    mocks.publishProfile.mockRejectedValue(
+      // Not the error's own text, which is only in English.
+      Object.assign(new ProfileSignerMismatchError(), { message: 'raw' })
+    )
+    render(<ProfileScreen />)
+
+    await userEvent.click(save())
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        'This profile belongs to another key. Sign in with that key to edit it.'
+      )
+    )
+    expect(mocks.replace).not.toHaveBeenCalled()
+  })
+
+  it('says nothing was changed and can try again when the profile cannot be read', async () => {
+    mocks.publishProfile.mockRejectedValueOnce(new ProfileUnreadableError())
+    const user = userEvent.setup()
+    render(<ProfileScreen />)
+
+    await user.click(save())
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        'We could not read your current profile, so nothing was changed. Try saving again.'
+      )
+    )
+    expect(mocks.replace).not.toHaveBeenCalled()
+
+    await user.click(save())
+    await waitFor(() =>
+      expect(mocks.replace).toHaveBeenCalledWith('/wallet/settings')
+    )
   })
 
   it('opens the wallet after a first-time setup', async () => {
@@ -225,12 +348,11 @@ describe('ProfileScreen — saving', () => {
     await user.click(save())
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/wallet'))
-    expect(mocks.publishProfile).toHaveBeenCalledWith(SIGNER, null, {
-      displayName: 'Ana',
-      name: 'Ana',
-      about: '',
-      picture: undefined
-    })
+    expect(mocks.publishProfile).toHaveBeenCalledWith(
+      SIGNER,
+      { pubkey: PUBKEY, filledWith: null, latest: null, unread: false },
+      { displayName: 'Ana', name: 'Ana', about: '', picture: undefined }
+    )
   })
 
   it('asks the user to unlock a signer when the session has none', async () => {

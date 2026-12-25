@@ -42,6 +42,7 @@ vi.mock('@/lib/client/nostr-profile', () => ({
   useNostrProfile: () => ({
     profile: null,
     loading: false,
+    unread: true,
     updateProfile: mocks.updateProfile
   })
 }))
@@ -367,7 +368,11 @@ describe('MergeDialog', () => {
     await waitFor(() =>
       expect(publishProfile).toHaveBeenCalledWith(
         expect.objectContaining({ getPublicKey: expect.any(Function) }),
-        null,
+        expect.objectContaining({
+          pubkey: PK_C,
+          filledWith: null,
+          unread: true
+        }),
         { picture: 'https://img/bob.png', displayName: 'Bob' }
       )
     )
