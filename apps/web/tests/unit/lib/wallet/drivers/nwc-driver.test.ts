@@ -74,7 +74,11 @@ import {
   PaymentOutcomeUnknownError,
   PaymentRejectedError
 } from '@/lib/wallet/drivers/errors'
-import { nwcDriver } from '@/lib/wallet/drivers/nwc-driver'
+import {
+  lookupDirectNwcPayment,
+  nwcDriver,
+  reconcileDirectNwcPayment
+} from '@/lib/wallet/drivers/nwc-driver'
 import {
   closeAllServerNwcClients,
   closeServerNwcClient,
@@ -716,6 +720,34 @@ describe('nwcDriver', () => {
     })
   })
 
+  describe('lookupDirectNwcPayment', () => {
+    it.each([
+      [{ state: 'pending' }, 'recorded'],
+      [{ state: 'expired' }, 'recorded'],
+      [{ state: 'settled' }, 'recorded'],
+      [{ state: 'settled', preimage: 'b2'.repeat(32) }, 'recorded'],
+      [{ state: 'failed' }, 'rejected'],
+      [{ state: 'pending', type: 'incoming' }, null]
+    ])('reads %o as %s', async (tx, expected) => {
+      lookupInvoiceMock.mockResolvedValue(tx)
+      const hash = 'c3'.repeat(32)
+      expect(await lookupDirectNwcPayment(CONFIG.connectionString, hash)).toBe(
+        expected
+      )
+      // Its older sibling has no word for "there is a record".
+      expect(
+        await reconcileDirectNwcPayment(CONFIG.connectionString, hash)
+      ).toBe(expected === 'recorded' ? null : expected)
+    })
+
+    it('reads an error as no answer', async () => {
+      lookupInvoiceMock.mockRejectedValueOnce(new Error('NOT_FOUND'))
+      expect(
+        await lookupDirectNwcPayment(CONFIG.connectionString, 'c3'.repeat(32))
+      ).toBeNull()
+    })
+  })
+
   describe('lookupPayment (withdraw-link reconcile)', () => {
     const PREIMAGE = 'a1'.repeat(32)
     const HASH = createHash('sha256')
@@ -752,6 +784,24 @@ describe('nwcDriver', () => {
       ).resolves.toEqual({ state: 'failed' })
 
       lookupInvoiceMock.mockResolvedValueOnce({ state: 'pending' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'pending' })
+
+      // An incoming row is the invoice this wallet issued, not our payment.
+      for (const state of ['failed', 'settled']) {
+        lookupInvoiceMock.mockResolvedValueOnce({
+          type: 'incoming',
+          state,
+          preimage: PREIMAGE
+        })
+        await expect(
+          nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+        ).resolves.toEqual({ state: 'pending' })
+      }
+
+      // Expired describes the invoice, not the payment.
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'expired' })
       await expect(
         nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
       ).resolves.toEqual({ state: 'pending' })

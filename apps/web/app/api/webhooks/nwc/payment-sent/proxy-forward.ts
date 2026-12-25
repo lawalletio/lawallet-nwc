@@ -7,15 +7,13 @@ import type { PaymentSentEvent } from '../shared'
 /**
  * The proxy forward attempt this payment may settle. An older or already
  * rejected attempt counts: the wallet reporting it paid is the proof the proxy
- * reconciler waits for.
+ * reconciler waits for. So does a SUCCEEDED one, which nothing below changes:
+ * skipping it would let a second delivery settle an older rejected attempt.
  */
 export async function findAttempt(event: PaymentSentEvent) {
   if (!event.payment.preimage) return null
   return prisma.proxyForwardAttempt.findFirst({
-    where: {
-      paymentHash: event.payment.paymentHash.toLowerCase(),
-      status: { in: ['PENDING', 'UNKNOWN', 'REJECTED', 'EXPIRED'] }
-    },
+    where: { paymentHash: event.payment.paymentHash.toLowerCase() },
     orderBy: { createdAt: 'desc' }
   })
 }

@@ -5,7 +5,8 @@ import {
   hexToNsec,
   nsecToHex,
   validateNsec,
-  parseBunkerUrl
+  parseBunkerUrl,
+  isBunkerRelayUrl
 } from '@/lib/nostr'
 
 describe('generatePrivateKey', () => {
@@ -111,5 +112,46 @@ describe('parseBunkerUrl', () => {
 
   it('throws for invalid URL format', () => {
     expect(() => parseBunkerUrl('not-a-url')).toThrow()
+  })
+
+  it.each([
+    ['wss://relay.example.com', true],
+    ['wss://relay.example.com:7777/path', true],
+    ['ws://localhost:7777', true],
+    ['ws://127.0.0.1:7777', true],
+    ['ws://[::1]:7777', true],
+    // Without TLS: the local network and Tor only.
+    ['ws://127.1.2.3:7777', true],
+    ['ws://192.168.1.10:7777', true],
+    ['ws://10.0.0.2', true],
+    ['ws://172.16.0.2', true],
+    ['ws://[fd12:3456::1]:7777', true],
+    ['ws://umbrel.local:4848', true],
+    [`ws://${'a'.repeat(56)}.onion`, true],
+    // Another host, and what the relay client turns into it.
+    ['ws://relay.example.com', false],
+    ['ws://8.8.8.8', false],
+    ['ws://172.32.0.2', false],
+    ['ws://[2606:4700::1]', false],
+    // Public names that only look local.
+    ['ws://127.example.com', false],
+    ['ws://10.0.0.2.example.com', false],
+    ['ws://localhost.example.com', false],
+    ['ws://umbrel.local.example.com', false],
+    ['ws://fd12.example.com', false],
+    ['http://relay.example.com', false],
+    ['https://relay.example.com', false],
+    ['relay.example.com', false],
+    ['', false]
+  ])('relay %s allowed: %s', (relay, allowed) => {
+    expect(isBunkerRelayUrl(relay)).toBe(allowed)
+    const url = `bunker://${'d'.repeat(64)}?relay=${encodeURIComponent(relay)}`
+    if (allowed) expect(parseBunkerUrl(url).relays).toEqual([relay])
+    else expect(() => parseBunkerUrl(url)).toThrow('Invalid bunker URL')
+  })
+
+  it('refuses a URL with one relay it would not connect to among good ones', () => {
+    const url = `bunker://${'d'.repeat(64)}?relay=wss://r1.com&relay=ws://r2.com`
+    expect(() => parseBunkerUrl(url)).toThrow('Invalid bunker URL')
   })
 })

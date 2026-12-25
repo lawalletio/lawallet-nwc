@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const mocks = vi.hoisted(() => ({
   login: vi.fn(),
-  signer: { getPublicKey: vi.fn() },
+  signer: { getPublicKey: vi.fn(), close: vi.fn() },
   replace: vi.fn()
 }))
 
@@ -27,6 +27,7 @@ vi.mock('@/lib/client/nostr-signer', async importOriginal => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
+import { createNostrConnectSigner } from '@/lib/client/nostr-signer'
 import { NostrLoginMethods } from '@/components/wallet/onboarding/nostr-login-methods'
 
 const SECRET_HEX = 'a'.repeat(64)
@@ -69,7 +70,55 @@ describe('wallet Nostr sign-in', () => {
     expect(mocks.login.mock.calls[0]).toEqual([
       mocks.signer,
       'bunker',
-      { secret: bunkerUrl }
+      { secret: bunkerUrl },
+      expect.any(Function)
     ])
+  })
+
+  it('goes nowhere when the screen was left before the signer approved', async () => {
+    const stored = vi.fn()
+    let approve = () => {}
+    mocks.login.mockImplementation(
+      async (_signer, _method, credentials, proceed: () => void) => {
+        await new Promise<void>(resolve => {
+          approve = resolve
+        })
+        proceed()
+        stored(credentials)
+      }
+    )
+    const { unmount } = render(<NostrLoginMethods />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: /bunker/i }))
+    await user.click(screen.getByRole('button', { name: /paste url/i }))
+    await user.type(
+      screen.getByLabelText('Bunker URL'),
+      `bunker://${'b'.repeat(64)}?relay=wss://relay.example`
+    )
+    await user.click(screen.getByRole('button', { name: /sign in|log in/i }))
+    await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
+
+    unmount()
+    await act(async () => approve())
+
+    expect(mocks.signer.close).toHaveBeenCalledTimes(1)
+    expect(stored).not.toHaveBeenCalled()
+    expect(mocks.replace).not.toHaveBeenCalled()
+  })
+
+  it('keeps the QR connection when the screen renders again', async () => {
+    const { rerender } = render(<NostrLoginMethods />)
+    await userEvent.setup().click(screen.getByRole('tab', { name: /bunker/i }))
+    await waitFor(() =>
+      expect(createNostrConnectSigner).toHaveBeenCalledTimes(1)
+    )
+    const { signal } = vi.mocked(createNostrConnectSigner).mock.calls[0][0]
+
+    // A new `onSuccess` every time.
+    rerender(<NostrLoginMethods />)
+    await act(() => new Promise(resolve => requestAnimationFrame(resolve)))
+
+    expect(signal!.aborted).toBe(false)
+    expect(createNostrConnectSigner).toHaveBeenCalledTimes(1)
   })
 })

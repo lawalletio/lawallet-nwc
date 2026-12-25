@@ -15,7 +15,10 @@ const TIMEOUT_MS = 10_000
 const MAX_RESPONSE_BYTES = 32 * 1024
 
 export type DeliveryOutcome =
-  { status: 'ACCEPTED' } | { status: 'ERROR'; reason: string }
+  | { status: 'ACCEPTED' }
+  | { status: 'ERROR'; reason: string }
+  /** The voucher was posted and no usable answer came back. */
+  | { status: 'UNKNOWN'; reason: string }
 
 /**
  * Hand a voucher to a lightning address.
@@ -23,6 +26,9 @@ export type DeliveryOutcome =
  * Resolves the recipient's LUD-16 payRequest, checks it advertises
  * `allowVouchers`, and POSTs the coupon to the callback **it** named — the
  * recipient's own document is the only acceptable source for that URL.
+ *
+ * Throws only while the voucher is still here. Once it is posted the recipient
+ * may have taken it, so a lost answer is the `UNKNOWN` outcome, not an error.
  *
  * Both hops go through the same resolve-check-pin discipline as every other
  * outbound call in this codebase: the address is user-supplied, so this is an
@@ -72,20 +78,36 @@ export async function deliverVoucher(input: {
     throw new ValidationError('Recipient callback must use https')
   }
 
-  const answer = await pinnedJsonRequest(callback, 'POST', {
-    action: 'voucher',
-    nonce: input.nonce,
-    voucher: input.voucherEvent,
-    ...(input.comment ? { comment: input.comment } : {})
-  })
+  // Outside the `try`: a callback host we refuse or cannot resolve means the
+  // voucher was never posted.
+  const pinned = await resolveSafeAddress(callback.hostname)
+  let answer: unknown
+  try {
+    answer = await pinnedJsonRequest(
+      callback,
+      'POST',
+      {
+        action: 'voucher',
+        nonce: input.nonce,
+        voucher: input.voucherEvent,
+        ...(input.comment ? { comment: input.comment } : {})
+      },
+      pinned
+    )
+  } catch (err) {
+    return {
+      status: 'UNKNOWN',
+      reason: err instanceof Error ? err.message : String(err)
+    }
+  }
 
   const parsed = voucherTransferResponseSchema.safeParse(answer)
-  if (!parsed.success) {
-    throw new ServiceUnavailableError(
-      'Recipient returned an unrecognized response'
-    )
-  }
-  return parsed.data
+  return parsed.success
+    ? parsed.data
+    : {
+        status: 'UNKNOWN',
+        reason: 'Recipient returned an unrecognized response'
+      }
 }
 
 /**
@@ -99,9 +121,11 @@ export async function deliverVoucher(input: {
 export async function pinnedJsonRequest(
   url: URL,
   method: 'GET' | 'POST',
-  payload?: unknown
+  payload?: unknown,
+  /** The checked addresses, when the caller already resolved the host. */
+  resolved?: SafeAddress[]
 ): Promise<unknown> {
-  const pinned = await resolveSafeAddress(url.hostname)
+  const pinned = resolved ?? (await resolveSafeAddress(url.hostname))
   const body = payload === undefined ? undefined : JSON.stringify(payload)
   const response = await pinnedRequest(url, pinned, {
     method,

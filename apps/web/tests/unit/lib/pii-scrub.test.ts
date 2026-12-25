@@ -6,7 +6,8 @@ import {
   scrubEvent,
   scrubLog,
   redactPathBearerTokens,
-  BEARER_TOKEN_PATH_PATTERNS
+  BEARER_TOKEN_PATH_PATTERNS,
+  EMAIL_OR_RUN
 } from '@/lib/observability/pii'
 
 const HEX_A = 'a'.repeat(64)
@@ -58,6 +59,29 @@ describe('scrubPii', () => {
   it('redacts email-shaped addresses', () => {
     const out = scrubPii('LUD-16 lookup for alice@example.com failed')
     expect(out).toBe('LUD-16 lookup for [redacted] failed')
+  })
+
+  it('redacts every address, next to each other or to other text', () => {
+    for (const [text, expected] of [
+      ['a@b.com', '[redacted]'],
+      ['<a.b+c@d-e.co.uk>, x', '<[redacted]>, x'],
+      ['a@b.com,c@d.com;e@f.org', '[redacted],[redacted];[redacted]'],
+      ['a@b.com_c@d.com', '[redacted][redacted]'],
+      ['a@b@c.com', 'a@[redacted]'],
+      ['next@16.5.0', 'next@16.5.0'],
+      ['user@localhost', 'user@localhost']
+    ]) {
+      expect(scrubPii(text)).toBe(expected)
+    }
+  })
+
+  it('looks at each character run once when searching for addresses', () => {
+    // A search that restarts inside a run it already read is quadratic in the
+    // length of the run. One match per run means it resumes after the run.
+    const run = 'a'.repeat(1000)
+    expect(run.match(EMAIL_OR_RUN)).toEqual([run])
+    expect(`${run} ${run}@ ${run}`.match(EMAIL_OR_RUN)).toEqual([run, run, run])
+    expect(scrubPii(`${run} ${run}@ ${run}`)).toBe(`${run} ${run}@ ${run}`)
   })
 
   it('does not mangle route paths containing lnurlp', () => {
@@ -320,6 +344,78 @@ describe('scrubEvent', () => {
         contexts: { trace: { data: { 'http.status_code': 500 } } }
       }).contexts!.trace!.data
     ).toEqual({ 'http.status_code': 500 })
+  })
+
+  it('scrubs nested objects and arrays in every record', () => {
+    const token = 'c'.repeat(32)
+    const nested = () => ({
+      arguments: [
+        `opening https://w.example/w/${token}`,
+        { url: `/w/${token}`, tries: 2, ok: true, none: null },
+        [`nsec1${'q'.repeat(58)}`]
+      ]
+    })
+    const clean = {
+      arguments: [
+        'opening https://w.example/w/[token]',
+        { url: '/w/[token]', tries: 2, ok: true, none: null },
+        ['[redacted]']
+      ]
+    }
+    const out = scrubEvent({
+      breadcrumbs: [{ data: nested() }],
+      spans: [{ data: nested() }],
+      extra: nested(),
+      contexts: { state: nested(), trace: { data: nested() } }
+    })
+    expect(out).toEqual({
+      breadcrumbs: [{ data: clean }],
+      spans: [{ data: clean }],
+      extra: clean,
+      contexts: { state: clean, trace: { data: clean } }
+    })
+  })
+
+  it('keeps text that only starts like a URL as it was written', () => {
+    const text = 'TypeError: cannot read "x"\n    at run (app.js:1:2)'
+    const out = scrubEvent({ breadcrumbs: [{ data: { arguments: [text] } }] })
+    expect(out.breadcrumbs![0]!.data).toEqual({ arguments: [text] })
+  })
+
+  it('scrubs page URLs in stack frames and leaves script paths alone', () => {
+    const token = 'c'.repeat(32)
+    const frame = (path?: string) => ({ filename: path, abs_path: path })
+    const scripts = [
+      'app:///_next/static/chunks/app/wallet/(app)/[id]/page-0a1b2c.js',
+      'https://w.example/_next/static/chunks/next@16.5.0-canary.js',
+      '/var/task/apps/web/.next/server/chunks/[root-of-the-server]__a1.js',
+      'node:internal/process/task_queues'
+    ]
+    const out = scrubEvent({
+      exception: {
+        values: [
+          {
+            stacktrace: {
+              frames: [
+                frame(`https://w.example/w/${token}?k1=${token}`),
+                // The Next.js SDK swaps the page's origin for `app://`.
+                frame(`app:///wallet/activate/${token}`),
+                frame(`https://w.example/w/${token}#/_next/`),
+                frame(),
+                ...scripts.map(frame)
+              ]
+            }
+          },
+          { value: 'no stack' }
+        ]
+      }
+    })
+    const frames = out.exception!.values![0]!.stacktrace!.frames!
+    expect(JSON.stringify(out)).not.toContain(token)
+    expect(frames[0]!.filename).toMatch(/^https:\/\/w\.example\/w\/\[token\]/)
+    expect(frames[0]!.abs_path).toBe(frames[0]!.filename)
+    expect(frames[1]).toEqual(frame('app:///wallet/activate/[id]'))
+    expect(frames.slice(3)).toEqual([frame(), ...scripts.map(frame)])
   })
 
   it('scrubs query strings, span descriptions, and unparseable request URLs', () => {
