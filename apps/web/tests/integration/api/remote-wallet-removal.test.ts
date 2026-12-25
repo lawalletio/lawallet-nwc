@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteWalletStatus } from '@/lib/generated/prisma'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  noOpenPayments,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 import {
   createRemoteWalletFixture,
   createUserFixture
@@ -24,14 +28,17 @@ vi.mock('@/lib/auth/unified-auth', () => ({
 }))
 
 const getBalance = vi.hoisted(() => vi.fn())
+const lookupPayment = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/wallet/drivers', async importOriginal => ({
   ...(await importOriginal<object>()),
-  driverForWallet: () => ({ driver: { getBalance }, config: {} })
+  driverForWallet: () => ({ driver: { getBalance }, config: {} }),
+  lookupDirectNwcPayment: lookupPayment
 }))
 
 import { DELETE, PATCH } from '@/app/api/remote-wallets/[id]/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { findOperation } from '@/lib/mcp/catalog'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 import { dispatchOperation } from '@/lib/mcp/dispatch'
 import type { McpCaller } from '@/lib/mcp/types'
 
@@ -43,7 +50,8 @@ const WAYS: Retire[] = ['delete', 'permanent', 'revoke', 'mark dead']
 async function retire(
   how: Retire,
   confirm?: string,
-  status: RemoteWalletStatus = how === 'permanent' ? 'DEAD' : 'ACTIVE'
+  status: RemoteWalletStatus = how === 'permanent' ? 'DEAD' : 'ACTIVE',
+  unresolved?: string
 ) {
   const wallet = createRemoteWalletFixture({
     id: 'w1',
@@ -57,7 +65,10 @@ async function retire(
   vi.mocked(prismaMock.remoteWallet.findUniqueOrThrow).mockResolvedValue(
     wallet as never
   )
-  const headers = confirm ? { 'x-confirm-balance': confirm } : undefined
+  const headers = {
+    ...(confirm && { 'x-confirm-balance': confirm }),
+    ...(unresolved && { 'x-confirm-unresolved': unresolved })
+  }
   const params = createParamsPromise({ id: 'w1' })
   if (how === 'revoke' || how === 'mark dead') {
     const body = { status: how === 'revoke' ? 'REVOKED' : 'DEAD' }
@@ -96,6 +107,8 @@ beforeEach(() => {
   } as never)
   vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
   getBalance.mockReset().mockResolvedValue({ balanceSats: 0 })
+  lookupPayment.mockReset().mockResolvedValue(null)
+  noOpenPayments()
 })
 
 describe('removing a wallet that may hold sats', () => {
@@ -266,6 +279,104 @@ describe('removing a wallet with a payment in progress', () => {
   )
 })
 
+// What counts as old, and that nothing changes for those payments, is covered
+// against Postgres in `remote-wallet-old-payments.postgres.test.ts`.
+describe('removing a wallet whose old payments never got a result', () => {
+  beforeEach(() => {
+    vi.mocked(prismaMock.cardPaymentAttempt.count).mockResolvedValue(2)
+    vi.mocked(prismaMock.remoteWalletForwardReceipt.count).mockResolvedValue(1)
+  })
+
+  it.each(WAYS)('%s: needs the exact number confirmed', async how => {
+    const res = await retire(how)
+    expect(res.status).toBe(409)
+    expect(await errorOf(res)).toMatchObject({
+      message: expect.stringMatching(/^3 payments or automatic forwards/),
+      details: { reason: 'UNRESOLVED_PAYMENTS', unresolved: 3 }
+    })
+    expect((await retire(how, undefined, undefined, '2')).status).toBe(409)
+    expectUntouched()
+
+    expect((await retire(how, undefined, undefined, '3')).ok).toBe(true)
+  })
+
+  it('still asks for the balance on its own', async () => {
+    getBalance.mockResolvedValue({ balanceSats: 1234 })
+    const res = await retire('delete', undefined, undefined, '3')
+    expect((await errorOf(res)).details.reason).toBe('BALANCE_NOT_CONFIRMED')
+    expectUntouched()
+  })
+})
+
+describe('asking the wallet about its open payments', () => {
+  const { bolt11, paymentHash } = signedInvoice({ ageSeconds: 7200 })
+  const attempt = {
+    id: 'p1',
+    requestId: 'r1',
+    walletId: 'w1',
+    status: 'UNKNOWN',
+    transport: 'DIRECT',
+    bolt11,
+    paymentHash
+  }
+  const list = (model: 'cardPaymentAttempt' | 'withdrawLink' | 'mcpPayment') =>
+    vi.mocked(prismaMock[model].findMany)
+
+  it('looks up a card payment only once its invoice has expired', async () => {
+    list('cardPaymentAttempt').mockResolvedValue([
+      attempt,
+      { ...attempt, id: 'p2', ...signedInvoice() }
+    ] as never)
+
+    expect((await retire('delete')).status).toBe(204)
+
+    expect(lookupPayment.mock.calls.map(([, hash]) => hash)).toEqual([
+      paymentHash
+    ])
+  })
+
+  it('does not take a confirmation when a lookup could not be recorded', async () => {
+    list('cardPaymentAttempt').mockResolvedValue([attempt] as never)
+    // A proof that does not match, noted in a database that is down.
+    lookupPayment.mockResolvedValue({ preimage: '00', feesPaidSats: 0 })
+    vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mockRejectedValue(
+      new Error('database down')
+    )
+    vi.mocked(prismaMock.cardPaymentAttempt.count).mockResolvedValue(1)
+
+    const res = await retire('delete', undefined, undefined, '1')
+
+    expect(res.status).toBe(409)
+    expect(await errorOf(res)).toMatchObject({
+      message: expect.stringMatching(/^1 payment .* Try again in a moment/),
+      details: { reason: 'UNCHECKED_PAYMENTS', unchecked: 1 }
+    })
+    expectUntouched()
+  })
+
+  it('takes a claim or an MCP payment that is still running as it is', async () => {
+    list('withdrawLink').mockResolvedValue([
+      { id: 'l1', status: 'PENDING', paymentHash }
+    ] as never)
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockResolvedValue({
+      count: 0
+    })
+    list('mcpPayment').mockResolvedValue([
+      {
+        id: 'm1',
+        status: 'PENDING',
+        createdAt: new Date(),
+        grant: { id: 'g1', spendLimitSats: null, client: { name: 'x' } }
+      }
+    ] as never)
+
+    expect((await retire('delete')).status).toBe(204)
+
+    expect(prismaMock.withdrawLink.updateMany).toHaveBeenCalledTimes(1)
+    expect(prismaMock.mcpPayment.updateMany).not.toHaveBeenCalled()
+  })
+})
+
 describe('through MCP', () => {
   const caller = {
     request: createNextRequest('/api/mcp', {
@@ -295,6 +406,17 @@ describe('through MCP', () => {
     expect(status).toBe(409)
     expect(body).toMatchObject({
       error: { message: expect.stringContaining('remove it in the web app') }
+    })
+    expectUntouched()
+  })
+
+  it('sends the owner to the app for an old payment with no result', async () => {
+    vi.mocked(prismaMock.mcpPayment.count).mockResolvedValue(1)
+    expect(await viaMcp()).toMatchObject({
+      status: 409,
+      body: {
+        error: { message: expect.stringMatching(/^1 payment .*web app/) }
+      }
     })
     expectUntouched()
   })
