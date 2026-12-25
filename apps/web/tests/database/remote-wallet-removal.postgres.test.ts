@@ -697,7 +697,7 @@ describe.skipIf(!runDatabaseTests)(
         expect(await address('first')).toMatchObject({ remoteWalletId: main })
       })
 
-      it('a tap that read it before does not pay from it', async () => {
+      it('a tap that read it before does not pay from it, and both finish', async () => {
         const cid = randomUUID().replaceAll('-', '').slice(0, 14)
         await prisma.ntag424.create({
           data: { cid, k0: '0', k1: '1', k2: '2', k3: '3', k4: '4', ctr: 1 }
@@ -706,20 +706,54 @@ describe.skipIf(!runDatabaseTests)(
           where: { id: `plain-${id}` },
           data: { ntag424Cid: cid }
         })
+        // Holding this row stops the removal after it wrote the wallet and
+        // before it reaches the cards.
+        await prisma.remoteWalletReceiveAction.create({
+          data: { remoteWalletId: old }
+        })
+        let release!: () => void
+        const gate = new Promise<void>(resolve => (release = resolve))
+        let locked!: () => void
+        const holding = new Promise<void>(resolve => (locked = resolve))
+        const holder = prisma.$transaction(async tx => {
+          await tx.$queryRaw`
+            SELECT "id" FROM "RemoteWalletReceiveAction"
+            WHERE "remoteWalletId" = ${old} FOR UPDATE
+          `
+          locked()
+          await gate
+        })
+        await holding
+        const waiting = (sessions: number) =>
+          vi.waitFor(
+            async () => {
+              const blocked = await prisma.$queryRaw<unknown[]>`
+                SELECT "pid" FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+              `
+              expect(blocked).toHaveLength(sessions)
+            },
+            { timeout: 4000 }
+          )
 
-        const claim = await duringRemoval(() =>
-          claimCardPaymentAttempt({
-            cardId: `plain-${id}`,
-            ntag424Cid: cid,
-            counter: 2,
-            walletId: old,
-            paymentHash: 'ab'.repeat(32),
-            bolt11: 'lnbc1',
-            amountMsats: 1000,
-            transport: 'DIRECT'
-          })
-        )
+        const removing = remove(old)
+        await waiting(1)
+        const claiming = claimCardPaymentAttempt({
+          cardId: `plain-${id}`,
+          ntag424Cid: cid,
+          counter: 2,
+          walletId: old,
+          paymentHash: 'ab'.repeat(32),
+          bolt11: 'lnbc1',
+          amountMsats: 1000,
+          transport: 'DIRECT'
+        })
+        await Promise.race([claiming, waiting(2)])
+        release()
+        await holder
 
+        const [removed, claim] = await Promise.all([removing, claiming])
+        expect(removed.status).toBe(204)
         expect(claim).toEqual({ outcome: 'NOT_CLAIMED' })
         expect(
           await prisma.cardPaymentAttempt.count({ where: { walletId: old } })
