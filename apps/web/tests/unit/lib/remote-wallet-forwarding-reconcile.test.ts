@@ -1800,7 +1800,8 @@ describe('remote wallet forwarding safety', () => {
               leg({
                 id: 'leg-old',
                 status: 'SUPERSEDED',
-                batchAnchorId: 'leg-old'
+                batchAnchorId: 'leg-old',
+                createdAt: new Date(0)
               })
             ]
           : []) as never
