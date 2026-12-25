@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type {
+  Prisma,
   RemoteWalletForwardAttempt,
   RemoteWalletForwardLeg,
   RemoteWalletForwardReceipt
@@ -258,7 +259,15 @@ async function reconcileOne(id: string, workerId: string): Promise<boolean> {
   receipt = materialized
 
   for (const leg of receipt.legs.sort((a, b) => a.position - b.position)) {
-    if (leg.status === 'SUCCEEDED' || leg.status === 'SUPERSEDED') continue
+    // A residual leg goes out with the next batch to its destination, never as
+    // a payment of its own that nobody would follow once its receipt is over.
+    if (
+      leg.residual ||
+      leg.status === 'SUCCEEDED' ||
+      leg.status === 'SUPERSEDED'
+    ) {
+      continue
+    }
     const stillActive = await prisma.remoteWalletReceiveAction.findFirst({
       where: { id: receipt.actionId, enabled: true },
       select: { id: true }
@@ -1220,21 +1229,21 @@ async function completeBatch(
   )
   const feeShares = largestRemainderShares(routingFee, weights)
   const completedAt = new Date()
-  const settled = await prisma.$transaction(
+  const settleLegs = () =>
     members.map((member, index) => {
       const reserve = reserveShares[index]
       const fee = feeShares[index]
       const forwarded = forwardedShares[index]
       const planned = member.requestedAmountMsats - reserve
-      const unused = reserve > fee ? reserve - fee : BigInt(0)
       return prisma.remoteWalletForwardLeg.updateMany({
         where: { id: member.id, status: { not: 'SUCCEEDED' } },
         data: {
           status: 'SUCCEEDED',
-          forwardedAmountMsats: forwarded,
+          // The rounding can leave a leg of a few msats with nothing.
+          forwardedAmountMsats: forwarded > BigInt(0) ? forwarded : null,
           routingFeeMsats: fee,
           routingReserveMsats: reserve,
-          unusedRoutingReserveMsats: unused,
+          unusedRoutingReserveMsats: reserve > fee ? reserve - fee : BigInt(0),
           routingFeeOverageMsats: fee > reserve ? fee - reserve : BigInt(0),
           destinationShortfallMsats: planned - forwarded,
           lastError: null,
@@ -1242,14 +1251,27 @@ async function completeBatch(
         }
       })
     })
+  const residuals = await residualLegs(
+    // Only legs settled just now: completing a batch again must not leave its
+    // reserve twice.
+    members.flatMap((leg, index) =>
+      leg.residual || leg.status === 'SUCCEEDED'
+        ? []
+        : [{ leg, unusedMsats: reserveShares[index] - feeShares[index] }]
+    )
   )
-  for (const [index, member] of members.entries()) {
-    const unused = reserveShares[index] - feeShares[index]
-    // Only for a leg settled just now: completing a batch again must not leave
-    // its reserve twice.
-    if (settled[index].count > 0 && !member.residual && unused > BigInt(0)) {
-      await carryUnusedReserve(anchorId, member, unused)
-    }
+  try {
+    await prisma.$transaction([
+      ...settleLegs(),
+      prisma.remoteWalletForwardLeg.createMany({ data: residuals })
+    ])
+  } catch (error) {
+    // Losing the carry must never undo a settled forwarding batch.
+    logger.warn(
+      { err: error, batchAnchorId: anchorId },
+      'remote_wallet_forwarding.residual_carry_failed'
+    )
+    await prisma.$transaction(settleLegs())
   }
   await refreshCompletedBatchReceipts(anchorId, currentReceiptId)
 }
@@ -1260,38 +1282,34 @@ async function completeBatch(
  * of leaving it stranded in the source wallet. Each leg leaves its own, on its
  * own receipt, which can then never forward more than its target.
  */
-async function carryUnusedReserve(
-  anchorId: string,
-  leg: RemoteWalletForwardLeg,
-  unusedMsats: bigint
-): Promise<void> {
-  const { receiptId, destination, allocationBps } = leg
-  try {
-    await prisma.$transaction(async tx => {
-      const last = await tx.remoteWalletForwardLeg.findFirst({
-        where: { receiptId },
-        orderBy: { position: 'desc' },
-        select: { position: true }
-      })
-      await tx.remoteWalletForwardLeg.create({
-        data: {
-          receiptId,
-          position: (last?.position ?? -1) + 1,
-          destination,
-          allocationBps,
-          requestedAmountMsats: unusedMsats,
-          residual: true,
-          lastError: FORWARDING_AMOUNT_TOO_SMALL_ERROR
-        }
-      })
-    })
-  } catch (error) {
-    // Losing the carry must never undo a settled forwarding batch.
-    logger.warn(
-      { err: error, batchAnchorId: anchorId, destination },
-      'remote_wallet_forwarding.residual_carry_failed'
-    )
+async function residualLegs(
+  settled: { leg: RemoteWalletForwardLeg; unusedMsats: bigint }[]
+): Promise<Prisma.RemoteWalletForwardLegCreateManyInput[]> {
+  const unused = settled.filter(({ unusedMsats }) => unusedMsats > BigInt(0))
+  if (unused.length === 0) return []
+  const siblings = await prisma.remoteWalletForwardLeg.findMany({
+    where: { receiptId: { in: unused.map(({ leg }) => leg.receiptId) } },
+    select: { receiptId: true, position: true }
+  })
+  const last = new Map<string, number>()
+  for (const { receiptId, position } of siblings) {
+    last.set(receiptId, Math.max(last.get(receiptId) ?? 0, position))
   }
+  return unused.map(({ leg, unusedMsats }) => {
+    const position = (last.get(leg.receiptId) ?? 0) + 1
+    last.set(leg.receiptId, position)
+    return {
+      // One per leg, whoever settles it.
+      id: `${leg.id}-reserve`,
+      receiptId: leg.receiptId,
+      position,
+      destination: leg.destination,
+      allocationBps: leg.allocationBps,
+      requestedAmountMsats: unusedMsats,
+      residual: true,
+      lastError: FORWARDING_AMOUNT_TOO_SMALL_ERROR
+    }
+  })
 }
 
 async function refreshCompletedBatchReceipts(
@@ -1384,7 +1402,12 @@ async function finalizeReceipt(
       shortfallMsats: shortfall,
       lastError,
       nextRetryAt: new Date(Date.now() + RETRY_MS),
-      completedAt: complete ? new Date() : null,
+      // Not now: a residual leg paid later refreshes a completed receipt.
+      completedAt: complete
+        ? new Date(
+            Math.max(...settlementLegs.map(leg => Number(leg.completedAt)))
+          )
+        : null,
       leaseOwner: null,
       leaseExpiresAt: null
     }
