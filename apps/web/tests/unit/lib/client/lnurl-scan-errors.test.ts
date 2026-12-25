@@ -257,8 +257,7 @@ describe('submitLnurlWithdraw', () => {
     ).toBe('rejected')
   })
 
-  // Wrong in the source: only `status: ERROR` is a refusal, LUD-03 asks for `status: OK`.
-  it.fails.each([
+  it.each([
     ['an HTML page', () => new Response('<html>Sign in to Wi-Fi</html>')],
     ['an empty object', () => json({})]
   ])(
@@ -266,9 +265,10 @@ describe('submitLnurlWithdraw', () => {
     async (_label, answer) => {
       stubFetch(async () => answer())
 
-      await expect(
-        submitLnurlWithdraw(CALLBACK, 'k1', 'lnbc1invoice')
-      ).rejects.toBeInstanceOf(LnurlError)
+      expect(
+        (await rejection(submitLnurlWithdraw(CALLBACK, 'k1', 'lnbc1invoice')))
+          .code
+      ).toBe('invalidResponse')
     }
   )
 })
