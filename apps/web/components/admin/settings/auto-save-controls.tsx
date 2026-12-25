@@ -92,8 +92,9 @@ function useDebouncedSave(
   }
 ) {
   const [status, setStatus] = useState<SaveStatus>('idle')
-  // What the server holds, so a value typed back to it is not sent again.
-  const lastSavedRef = useRef<string>(value)
+  // The last value sent or loaded, so typing it again sends nothing. Null after
+  // a failed save: what the server holds is not known then.
+  const lastSavedRef = useRef<string | null>(value)
   const lastTypedRef = useRef<string>(value)
   const valueRef = useRef(value)
   const pendingRef = useRef<string | null>(null)
@@ -119,14 +120,16 @@ function useDebouncedSave(
     pendingRef.current = null
     if (invalidRef.current?.(next)) return
     if (lastSavedRef.current === next) return
+    // Before the answer: the previous value typed back meanwhile is a change.
+    lastSavedRef.current = next
     setStatus('saving')
     try {
       await saveRef.current(next)
-      lastSavedRef.current = next
       setStatus('saved')
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
       savedTimerRef.current = setTimeout(() => setStatus('idle'), 1500)
     } catch (err) {
+      if (lastSavedRef.current === next) lastSavedRef.current = null
       setStatus('error')
       toast.error(err instanceof Error ? err.message : 'Failed to save setting')
     }

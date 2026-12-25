@@ -29,6 +29,21 @@ import {
   SelectValue
 } from '@/components/ui/select'
 
+/**
+ * A switch whose fields disappear with it. Those save a pending edit on their
+ * way out, with the callback of the render that still showed them on, so the
+ * save reads the switch from the ref.
+ */
+function useSwitchState() {
+  const [on, setOn] = useState(false)
+  const ref = useRef(false)
+  const set = useCallback((next: boolean) => {
+    ref.current = next
+    setOn(next)
+  }, [])
+  return [on, set, ref] as const
+}
+
 export function WalletTab() {
   const { data: settings, loading: settingsLoading } = useSettings()
   const saveSetting = useSettingSaver()
@@ -37,7 +52,8 @@ export function WalletTab() {
   const [registrationLnAddress, setRegistrationLnAddress] = useState('')
   const [registrationPrice, setRegistrationPrice] = useState('21')
   const [registrationUserEnabled, setRegistrationUserEnabled] = useState(true)
-  const [registrationEnabled, setRegistrationEnabled] = useState(false)
+  const [registrationEnabled, setRegistrationEnabled, registrationEnabledRef] =
+    useSwitchState()
   const [registrationAdminBypass, setRegistrationAdminBypass] = useState(true)
   const [registrationFirstFree, setRegistrationFirstFree] = useState(false)
   const [lncurlEnabled, setLncurlEnabled] = useState(false)
@@ -46,7 +62,8 @@ export function WalletTab() {
   const [lncurlAutoRecreate, setLncurlAutoRecreate] = useState(false)
   const [paidToggleSaving, setPaidToggleSaving] = useState(false)
   const [cardFreeLnEnabled, setCardFreeLnEnabled] = useState(true)
-  const [cardSatsEnabled, setCardSatsEnabled] = useState(false)
+  const [cardSatsEnabled, setCardSatsEnabled, cardSatsEnabledRef] =
+    useSwitchState()
   const [cardSatsAmount, setCardSatsAmount] = useState('1000')
   const [cardSatsWalletId, setCardSatsWalletId] = useState('')
   const [satsToggleSaving, setSatsToggleSaving] = useState(false)
@@ -79,7 +96,7 @@ export function WalletTab() {
     setCardSatsEnabled(settings.card_sats_bonus_enabled === 'true')
     setCardSatsAmount(bonusAmount)
     setCardSatsWalletId(settings.card_sats_bonus_wallet_id ?? '')
-  }, [settings, bonusAmount])
+  }, [settings, bonusAmount, setRegistrationEnabled, setCardSatsEnabled])
 
   const hydratedRef = useRef(false)
   useEffect(() => {
@@ -93,7 +110,7 @@ export function WalletTab() {
   // so the toggle + address + price persist together as one unit.
   const persistPaid = useCallback(
     async (patch: { enabled?: boolean; address?: string; price?: string }) => {
-      const enabled = patch.enabled ?? registrationEnabled
+      const enabled = patch.enabled ?? registrationEnabledRef.current
       const address = (patch.address ?? registrationLnAddress).trim()
       const price = (patch.price ?? registrationPrice) || '21'
       // Can't enable paid registration without a payment address — keep the DB
@@ -108,7 +125,12 @@ export function WalletTab() {
         registration_price: price
       })
     },
-    [saveSetting, registrationEnabled, registrationLnAddress, registrationPrice]
+    [
+      saveSetting,
+      registrationEnabledRef,
+      registrationLnAddress,
+      registrationPrice
+    ]
   )
 
   async function handlePaidToggle(next: boolean) {
@@ -136,7 +158,7 @@ export function WalletTab() {
       amount?: string
       walletId?: string
     }) => {
-      const enabled = patch.enabled ?? cardSatsEnabled
+      const enabled = patch.enabled ?? cardSatsEnabledRef.current
       const amount = (patch.amount ?? cardSatsAmount) || '1000'
       const walletId = (patch.walletId ?? cardSatsWalletId).trim()
       if (enabled && (!walletId || Number.parseInt(amount, 10) <= 0)) {
@@ -158,7 +180,8 @@ export function WalletTab() {
     [
       saveSetting,
       bonusAmount,
-      cardSatsEnabled,
+      setCardSatsEnabled,
+      cardSatsEnabledRef,
       cardSatsAmount,
       cardSatsWalletId
     ]

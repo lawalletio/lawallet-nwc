@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
@@ -140,7 +146,7 @@ describe('WalletTab', () => {
     expect(
       screen.getByText('Enter a payment address to activate paid registration.')
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Price')).toHaveValue(21)
+    expect(screen.getByLabelText('Price')).toHaveDisplayValue('21')
     await settle()
     expect(patches).toHaveLength(0)
   })
@@ -222,6 +228,49 @@ describe('WalletTab', () => {
     expect(patches[0]).toMatchObject({ registration_ln_enabled: 'false' })
     expect(screen.queryByLabelText('Payment address')).toBeNull()
   })
+
+  // The field that goes away saves its pending edit after the switch did.
+  it.each([
+    [
+      'Paid registration',
+      'Price',
+      'registration_ln_enabled',
+      {
+        registration_ln_enabled: 'true',
+        registration_ln_address: 'treasury@lacrypta.ar',
+        registration_price: '100'
+      }
+    ],
+    [
+      'Sats bonus',
+      'Amount',
+      'card_sats_bonus_enabled',
+      {
+        card_sats_bonus_enabled: 'true',
+        card_sats_bonus_amount: '100',
+        card_sats_bonus_wallet_id: 'w-treasury'
+      }
+    ]
+  ])(
+    'stays off when %s is turned off right after typing',
+    async (title, label, key, stored) => {
+      const { patches } = serveSettings(stored)
+      await mount()
+
+      // No blur between the two, as a tap on some browsers.
+      fireEvent.change(screen.getByLabelText(label), {
+        target: { value: '500' }
+      })
+      fireEvent.click(switchFor(title))
+
+      await waitFor(() => expect(switchFor(title)).toBeEnabled())
+      await settle()
+      expect(patches.length).toBeGreaterThan(0)
+      expect(patches.map(p => p[key])).not.toContain('true')
+      expect(patches.at(-1)).toMatchObject({ [key]: 'false' })
+      expect(Object.values(patches.at(-1)!)).toContain('500')
+    }
+  )
 
   it("keeps paid registration off and shows the server's error when the payment address cannot be reached", async () => {
     serveSettings(
@@ -394,7 +443,7 @@ describe('WalletTab', () => {
     await waitFor(() => expect(patches).toHaveLength(1))
     expect(patches[0]).toEqual({ card_sats_bonus_enabled: 'false' })
     expect(switchFor('Sats bonus')).toBeChecked()
-    expect(amount).toHaveValue(2100)
+    expect(amount).toHaveDisplayValue('2100')
   })
 
   it('shows the bonus off after an amount of zero turned it off', async () => {

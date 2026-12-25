@@ -222,6 +222,37 @@ describe('SettingTextInput', () => {
     expect(save.mock.calls).toEqual([['La Crypta!'], ['La Crypta']])
   })
 
+  it('saves the original value when it is typed back while another one is being saved', async () => {
+    const user = userEvent.setup()
+    const { save, resolve } = pendingSave<string>()
+    render(<TextField save={save} initial="Old name" />)
+
+    await user.type(field(), '!')
+    await user.tab()
+    await user.type(field(), '{Backspace}')
+    await user.tab()
+    await resolve()
+
+    expect(save.mock.calls).toEqual([['Old name!'], ['Old name']])
+  })
+
+  it('sends the original value after a failed save, which may have been stored', async () => {
+    const user = userEvent.setup()
+    const save = vi
+      .fn<Save>()
+      .mockRejectedValueOnce(new Error('No answer'))
+      .mockResolvedValue(undefined)
+    render(<TextField save={save} initial="Old name" />)
+
+    await user.type(field(), '!')
+    await user.tab()
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    await user.type(field(), '{Backspace}')
+    await user.tab()
+
+    expect(save.mock.calls).toEqual([['Old name!'], ['Old name']])
+  })
+
   // A save sends the other settings on screen along (a price goes with its
   // payment address), so one from an earlier render would write old ones back.
   it('saves through the callback of the last render, not of the one that was typed in', async () => {
