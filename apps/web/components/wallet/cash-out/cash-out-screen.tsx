@@ -111,7 +111,8 @@ export function CashOutScreen() {
 
   const [amount, setAmount] = useState('')
   const [destination, setDestination] = useState('')
-  const [holderName, setHolderName] = useState('')
+  // Null until typed: the name the lookup found is used meanwhile.
+  const [typedName, setTypedName] = useState<string | null>(null)
   const [provider, setProvider] = useState<Provider | null>(null)
   const [network, setNetwork] = useState<SwapNetwork>('lightning')
   const [payjoin, setPayjoin] = useState(false)
@@ -192,8 +193,7 @@ export function CashOutScreen() {
       .then(data => {
         if (cancelled) return
         setLookupResult({ key: lookupKey, data })
-        const owner = data?.owners[0]?.name
-        if (owner) setHolderName(owner)
+        if (data?.owners[0]?.name) setTypedName(null)
       })
     return () => {
       cancelled = true
@@ -201,13 +201,18 @@ export function CashOutScreen() {
   }, [apiClient, lookupKey])
   const lookup:
     | { status: 'idle' | 'loading' | 'missing' }
-    | { status: 'found'; data: AliasLookup } = !lookupKey
-    ? { status: 'idle' }
-    : lookupResult?.key !== lookupKey
-      ? { status: 'loading' }
-      : lookupResult.data
-        ? { status: 'found', data: lookupResult.data }
-        : { status: 'missing' }
+    | { status: 'found'; data: AliasLookup } =
+    !aliasEnabled || !destValid
+      ? { status: 'idle' }
+      : lookupResult?.key !== dest
+        ? { status: 'loading' }
+        : lookupResult.data
+          ? { status: 'found', data: lookupResult.data }
+          : { status: 'missing' }
+  const holderName =
+    typedName ??
+    (lookup.status === 'found' ? lookup.data.owners[0]?.name : null) ??
+    ''
 
   // Poll the transfer until the provider settles it — and, for an on-chain
   // order, from the deposit screen until Bull Bitcoin sees the transaction.
@@ -530,7 +535,11 @@ export function CashOutScreen() {
             spellCheck={false}
             placeholder={t.cashOut.destinationPlaceholder}
             value={destination}
-            onChange={e => setDestination(e.target.value)}
+            onChange={e => {
+              setDestination(e.target.value)
+              // The name belongs to the account it was given for.
+              setTypedName(null)
+            }}
             aria-invalid={dest !== '' && !destValid}
           />
           {dest !== '' && !destValid && (
@@ -572,7 +581,7 @@ export function CashOutScreen() {
           <Input
             id="cash-out-holder"
             value={holderName}
-            onChange={e => setHolderName(e.target.value)}
+            onChange={e => setTypedName(e.target.value)}
           />
         </div>
 
