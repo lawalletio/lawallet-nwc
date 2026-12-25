@@ -487,14 +487,14 @@ Two workflows run on every pull request and on every push to `main`.
 
 `.github/workflows/ci.yml`:
 
-| Job             | Command                                           | Notes                                                                    |
-| --------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Lint            | `pnpm turbo run lint`, then `pnpm format:check`   | ESLint, and Prettier over the whole tree                                 |
-| Type Check      | `pnpm turbo run typecheck`                        |                                                                          |
-| Test            | `pnpm turbo run test:coverage`                    | Enforces the coverage thresholds; uploads `lcov.info` to Codecov         |
-| Test (Postgres) | `vitest run tests/database --no-file-parallelism` | The Postgres tier against a service container; fails on any skipped test |
-| Docs Drift      | `pnpm docs:check` and `pnpm deploy:check`         | Generated docs and deployment env lists match the code                   |
-| Build           | `pnpm turbo run build --filter=@lawallet-nwc/web` |                                                                          |
+| Job             | Command                                                                           | Notes                                                                         |
+| --------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Lint            | `pnpm turbo run lint`, then `pnpm format:check`                                   | ESLint, and Prettier over the whole tree                                      |
+| Type Check      | `pnpm turbo run typecheck`                                                        |                                                                               |
+| Test            | `pnpm turbo run test:coverage`                                                    | Enforces the coverage thresholds; uploads `lcov.info` to Codecov              |
+| Test (Postgres) | `vitest run tests/database --no-file-parallelism`                                 | The Postgres tier against a service container; fails on any skipped test      |
+| Docs Drift      | `pnpm docs:check` and `pnpm deploy:check`                                         | Generated docs and deployment env lists match the code                        |
+| Build           | `pnpm turbo run build --filter=@lawallet-nwc/web --filter=@lawallet-nwc/listener` | The web app and the listener; no other pull request check builds the listener |
 
 The Codecov upload needs the `CODECOV_TOKEN` repository secret.
 
