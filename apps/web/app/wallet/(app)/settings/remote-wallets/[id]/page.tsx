@@ -50,7 +50,7 @@ export default function WalletRemoteWalletDetailPage() {
           <div className="flex flex-1 items-center justify-center">
             <Spinner />
           </div>
-        ) : wallet.error && !isNotFound(wallet.error) ? (
+        ) : wallet.error && !wallet.data && !isNotFound(wallet.error) ? (
           <SettingsEmpty
             icon={<TriangleAlert />}
             tone="danger"
@@ -67,7 +67,7 @@ export default function WalletRemoteWalletDetailPage() {
               {t.common.retry}
             </Button>
           </SettingsEmpty>
-        ) : wallet.error || !wallet.data ? (
+        ) : !wallet.data || isNotFound(wallet.error) ? (
           <div className="lw-card flex items-center gap-3 rounded-2xl p-4 text-sm text-muted-foreground">
             <IconDisc tone="danger">
               <CircleAlert />

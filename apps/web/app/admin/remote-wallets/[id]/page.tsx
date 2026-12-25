@@ -117,13 +117,13 @@ export default function RemoteWalletDetailPage() {
           <div className="flex items-center justify-center py-24">
             <Spinner size={24} className="text-muted-foreground" />
           </div>
-        ) : error && !isNotFound(error) ? (
+        ) : error && !wallet && !isNotFound(error) ? (
           <EndpointError
             error={error}
             label="Couldn’t load this wallet"
             onRetry={() => void refetch()}
           />
-        ) : error || !wallet ? (
+        ) : !wallet || isNotFound(error) ? (
           <div
             role="alert"
             className="lw-tint lw-tint-danger flex animate-fade flex-col items-center gap-3 rounded-3xl px-6 py-12 text-center text-sm"
