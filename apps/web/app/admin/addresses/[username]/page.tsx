@@ -30,7 +30,6 @@ import { LightningAddressHero } from '@/components/admin/lightning-address-hero'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import {

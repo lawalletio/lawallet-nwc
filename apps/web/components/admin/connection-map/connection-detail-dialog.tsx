@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import type { WalletAddress } from '@/lib/client/hooks/use-wallet-addresses'
 import type { RemoteWalletData } from '@/lib/client/hooks/use-remote-wallets'

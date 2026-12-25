@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { AtSign, CreditCard, Plus, Star, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'

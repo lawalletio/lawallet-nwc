@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowRight, AtSign, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'

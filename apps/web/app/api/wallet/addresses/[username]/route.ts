@@ -35,7 +35,6 @@ import {
   assertNoForwardingCycle,
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
-import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import {
   isBolt12OffersActive,
   isSilentPaymentsActive,

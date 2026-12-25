@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { CircleAlert, Wallet } from 'lucide-react'
 import { useParams, useRouter } from 'next/navigation'
 import { Badge } from '@/components/ui/badge'
