@@ -127,6 +127,9 @@ function attempt(overrides: Record<string, unknown> = {}) {
     routingFeeMsats: null,
     errorCode: null,
     errorMessage: null,
+    unpaidProof: null,
+    inDoubt: false,
+    walletRecordAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     resolvedAt: null,
@@ -204,7 +207,7 @@ describe('proxy reconciler error paths', () => {
     vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
       count: 1
     })
-    vi.mocked(prismaMock.proxyForwardAttempt.findFirst).mockResolvedValue(null)
+    vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue([])
     vi.mocked(prismaMock.proxyForwardAttempt.create).mockResolvedValue(
       attempt() as never
     )
@@ -409,25 +412,32 @@ describe('proxy reconciler error paths', () => {
       ['its resubmission comes back pending', 'submit', 'pending', 'PENDING'],
       ['its resubmission comes back unknown', 'submit', 'unknown', 'UNKNOWN']
     ])(
-      'waits on a live attempt without a wallet lookup or a new invoice when %s',
+      'waits on a live attempt without a new invoice when %s',
       async (_case, source, status, stored) => {
         load(payment({ attempts: [attempt()] }))
         const answer = { ok: false, status, requestId: 'e'.repeat(64) }
         if (source === 'journal')
           getListenerNwcPayment.mockResolvedValue(answer)
         else listenerNwcPayment.mockResolvedValue(answer)
+        listenerNwcRequest.mockResolvedValue({ state: 'pending' })
 
         const result = await run()
 
         expect(result).toEqual({ claimed: 1, completed: 0, failed: 0 })
-        expect(listenerNwcRequest).not.toHaveBeenCalled()
+        // `pending` is still with the listener. `unknown` is not, so only the
+        // wallet can say.
+        expect(listenerNwcRequest).toHaveBeenCalledTimes(
+          status === 'unknown' ? 1 : 0
+        )
         expect(requestDestinationInvoice).not.toHaveBeenCalled()
         expect(prismaMock.proxyForwardAttempt.create).not.toHaveBeenCalled()
         expect(listenerNwcPayment).toHaveBeenCalledTimes(
           source === 'journal' ? 0 : 1
         )
         expect(attemptWrites()).toEqual([
-          { status: stored, errorCode: status, errorMessage: null }
+          { status: stored, errorCode: status, errorMessage: null },
+          // The wallet has it.
+          ...(status === 'unknown' ? [{ inDoubt: true }] : [])
         ])
         expectReleasedToWait()
       }

@@ -21,27 +21,42 @@ This is separate from courtesy wallet provisioning through LNCurl, described in
    `FORWARDING`, requests the exact net destination invoice, persists it, and
    submits it through the listener's idempotent payment journal.
 5. Pending or unknown outgoing results retain the same invoice and request id.
-   Nothing is paid again, and no invoice is written off as expired, until the
-   reconciler has asked the proxy wallet (`lookup_invoice`) what became of the
-   payment:
-   - The wallet proves it settled (a preimage matching the payment hash): the
-     payment completes.
-   - The wallet rules it out (`failed`, `expired` or `NOT_FOUND`): the same
-     invoice is retried, or a new one is requested if it has expired.
-   - The wallet answers, but not about this payment (it refuses the lookup or
-     does not support it, or returns the unpaid invoice it issued itself): a
-     failure the wallet reported itself stands and is retried. An attempt whose
-     outcome is unknown, expired or not, keeps waiting; that includes a
-     resubmission answered with `not_started`, which may come from this app's
-     own circuit rather than the listener's journal.
-   - The payment is in flight, settled without a provable preimage, or the
-     wallet cannot be asked (busy, timeout, listener down): nothing is paid.
+   Nothing is paid again, and no invoice is written off as expired, until every
+   attempt made so far is ruled out. Each attempt stores what is known about it:
+   - **A proof that no money left** (`unpaidProof`), never removed: the listener
+     never sent it (`NOT_DISPATCHED`); the wallet refused it before sending
+     anything (`REJECTED_BEFORE_SENDING`, the codes in `PRE_FLIGHT_REJECTIONS`);
+     `lookup_invoice` found no such payment after the wallet had answered
+     (`NO_RECORD`); or it answered `failed` about this attempt
+     (`CONFIRMED_FAILED`).
+   - **A doubt that it may still settle** (`inDoubt`): the wallet said `pending`,
+     whatever the proof. On an attempt without a proof, also: it said `expired`,
+     or it could not say (it refuses the lookup, is busy or out of reach,
+     returns the invoice it issued itself, or reports a settlement without a
+     valid preimage). Only `failed` or "no such payment" removes a doubt.
+
+   An attempt is ruled out when it has a proof and no doubt. The forward is paid
+   again, on the same invoice while it is live or on a new one, only when every
+   attempt of the forward is ruled out. Anything else is `UNKNOWN` in the same pass, and its owner
+   cannot change the destination. A settlement the wallet proves completes the
+   payment at any point. Wallet forwarding applies the same rule, in
+   `apps/web/lib/wallet/outgoing-payment-lookup.ts`.
+
+   Because a wallet may stop reporting `failed` once the invoice expires, it is
+   asked early: right after a rejection that proves nothing by itself, and on
+   every pass over an unknown attempt whose invoice can still be paid. On such an
+   attempt "no such payment" proves nothing, since the request may not have
+   reached the wallet yet. When several attempts used the same invoice, `failed`
+   counts only for the one the wallet's date can be matched to, and for none when
+   it cannot. An attempt the listener is still waiting on (`pending`) is not
+   looked up until its invoice expires.
 
    While it waits the payment stays in `FORWARDING` and is checked again on the
    next pass. A wait that follows a lookup is logged as a warning, unless the
-   wallet answered a plain `pending`. An attempt the listener still reports as
-   pending or unknown, with its invoice not yet expired, waits without a lookup
-   and without a log.
+   wallet answered a plain `pending`. A wait has no end of its own when the wallet
+   never gives a usable answer: for instance a wallet that refuses
+   `lookup_invoice`, or one that only says `expired` about an attempt nobody could
+   check in time.
 
 6. A successful NIP-57 payment publishes its kind `9735` receipt. Receipt
    retries never repeat the Lightning payment.
