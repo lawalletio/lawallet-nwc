@@ -368,13 +368,13 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
         title="Paid from here"
         description="Local cards or swaps that paid this invoice."
         cardPayments={local.cardPayments.filter(p => p.status === 'SUCCEEDED')}
-        swaps={local.swaps.filter(s => s.paidAt)}
+        swaps={local.swaps.filter(isPaidSwap)}
       />
       <PaymentsSection
         title="Other attempts"
         description="Local cards or swaps that used this invoice, with no confirmed payment."
         cardPayments={local.cardPayments.filter(p => p.status !== 'SUCCEEDED')}
-        swaps={local.swaps.filter(s => !s.paidAt)}
+        swaps={local.swaps.filter(s => !isPaidSwap(s))}
       />
 
       {node && <NodeSection node={node} />}
@@ -391,6 +391,10 @@ function LookupResult({ data }: { data: InvoiceLookupResult }) {
     </>
   )
 }
+
+/** As on the page of the swap: a delivered one was paid, dated or not. */
+const isPaidSwap = (swap: { status: string; paidAt: Date | null }) =>
+  swap.paidAt !== null || swap.status === 'COMPLETED'
 
 function PaymentsSection({
   title,

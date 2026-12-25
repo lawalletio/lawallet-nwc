@@ -28,7 +28,7 @@ vi.mock('@/components/ui/qr-scanner', () => ({
 
 import InvoiceLookupPage from '@/app/admin/tools/invoice-lookup/page'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
-import { Role } from '@/lib/auth/permissions'
+import { Permission, Role } from '@/lib/auth/permissions'
 import { truncateNpub } from '@/lib/client/format'
 
 const LOOKUP = '/api/admin/tools/invoice'
@@ -408,6 +408,48 @@ describe('/admin/tools/invoice-lookup', () => {
       ).toBeInTheDocument()
     })
 
+    it('lists a delivered swap as a payer even when its payment has no date', async () => {
+      const invoice = signedInvoice()
+      const swap = {
+        id: 'swap-3',
+        provider: 'WAPU',
+        status: 'EXPIRED',
+        amountArs: '15000',
+        destination: 'alias.mp',
+        paidAt: null,
+        createdAt: '2026-10-01T09:00:00.000Z',
+        user: null
+      }
+      respond(
+        'get',
+        LOOKUP,
+        found(invoice, {
+          local: {
+            invoice: null,
+            cardPayments: [],
+            swaps: [
+              swap,
+              {
+                ...swap,
+                id: 'swap-4',
+                status: 'COMPLETED',
+                destination: 'done.mp'
+              }
+            ]
+          }
+        })
+      )
+      await paste(invoice.bolt11)
+
+      await screen.findByText('Paid from here', undefined, SLOW)
+      expect(
+        section('Paid from here').getByText(/→ done\.mp/)
+      ).toBeInTheDocument()
+      const other = section('Other attempts')
+      expect(other.getByText(/→ alias\.mp/)).toBeInTheDocument()
+      expect(other.queryByText(/→ done\.mp/)).toBeNull()
+    })
+
     it('links wallets and swaps only for whoever can open them', async () => {
       const invoice = signedInvoice()
       const swap = {
@@ -466,6 +508,44 @@ describe('/admin/tools/invoice-lookup', () => {
       expect(paid.getByRole('link', { name: /card-7/ })).toBeInTheDocument()
       expect(paid.getByText('w-9').closest('a')).toBeNull()
       expect(paid.queryByText(/→/)).toBeNull()
+    })
+
+    it('names the card that paid without a link when the session may not read cards', async () => {
+      const invoice = signedInvoice()
+      respond(
+        'get',
+        LOOKUP,
+        found(invoice, {
+          local: {
+            invoice: null,
+            cardPayments: [
+              {
+                id: 'cp-1',
+                walletId: 'w-9',
+                amountMsats: '1000000',
+                status: 'SUCCEEDED',
+                transport: 'DIRECT',
+                preimage: null,
+                feesPaidMsats: null,
+                errorCode: null,
+                createdAt: '2026-10-01T10:00:00.000Z',
+                resolvedAt: null,
+                card: { id: 'card-7', title: null, username: null, user: null }
+              }
+            ],
+            swaps: []
+          }
+        })
+      )
+      signInAs(Role.ADMIN, {
+        isAuthorized: permission => permission !== Permission.CARDS_READ
+      })
+      await paste(invoice.bolt11)
+
+      await screen.findByText('Paid from here', undefined, SLOW)
+      const paid = section('Paid from here')
+      expect(paid.getByText(/^card-7/).closest('a')).toBeNull()
+      expect(paid.getByRole('link', { name: 'w-9' })).toBeInTheDocument()
     })
 
     it('shows the public node behind an external invoice', async () => {
