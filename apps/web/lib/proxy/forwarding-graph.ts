@@ -9,8 +9,7 @@ import { MAX_FORWARD_HOPS } from './forward-hops'
  * another service it is no longer ours.
  */
 type Node =
-  | { kind: 'address'; username: string }
-  | { kind: 'wallet'; walletId: string }
+  { kind: 'address'; username: string } | { kind: 'wallet'; walletId: string }
 
 /**
  * Edges a payment can travel inside this instance:
@@ -60,7 +59,9 @@ async function localNodes(addresses: string[]): Promise<Node[]> {
 }
 
 const key = (node: Node) =>
-  node.kind === 'wallet' ? `wallet:${node.walletId}` : `address:${node.username}`
+  node.kind === 'wallet'
+    ? `wallet:${node.walletId}`
+    : `address:${node.username}`
 
 /**
  * Rejects a destination that would let a payment arriving at `from` reach

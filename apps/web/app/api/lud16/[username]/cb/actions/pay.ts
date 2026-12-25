@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { LUD06CallbackSuccess } from '@/types/lnurl'
 import { prisma } from '@/lib/prisma'
 import {
-  InternalServerError,
   NotFoundError,
   ServiceUnavailableError,
   ValidationError
@@ -15,6 +14,7 @@ import {
 import { validateQuery } from '@/lib/validation/middleware'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { isSelfCall } from '@/lib/proxy/self-call'
+import { loadLud16Address } from '../../load-address'
 import {
   LUD16_MAX_SENDABLE_MSATS,
   LUD16_MIN_SENDABLE_MSATS,
@@ -76,28 +76,9 @@ export default async function pay(
       .replace(/[\x00-\x1f\x7f]/g, '')
       .slice(0, LUD12_MAX_COMMENT_LENGTH) || undefined
 
-  // Same shape as the metadata route — pull the address's bound wallet and
-  // Same shape as the metadata route so /cb stays in lockstep with the
+  // The same loader as the metadata route, so /cb stays in lockstep with the
   // LUD-16 lookup.
-  const lightningAddress = await prisma.lightningAddress.findUnique({
-    where: { username },
-    include: {
-      remoteWallet: {
-        select: { id: true, type: true, config: true, status: true }
-      },
-      user: {
-        select: {
-          id: true,
-          pubkey: true,
-          nostrIdentities: {
-            where: { isPrimary: true },
-            select: { pubkey: true },
-            take: 1
-          }
-        }
-      }
-    }
-  })
+  const lightningAddress = await loadLud16Address(username)
 
   if (!lightningAddress) {
     throw new NotFoundError('Lightning address not found')
@@ -417,7 +398,7 @@ export default async function pay(
 
   const pr = made.bolt11
   if (!pr) {
-    throw new InternalServerError('Failed to generate invoice')
+    throw new ServiceUnavailableError('Wallet returned no invoice')
   }
 
   if (

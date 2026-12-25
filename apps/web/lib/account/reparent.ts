@@ -44,6 +44,11 @@ export interface ReparentParams {
     hasPrimaryAddress: boolean
     wallets: { id: string; name: string }[]
   }
+  /**
+   * Close the withdraw links to new claims instead of keeping them claimable.
+   * A claim in flight still settles.
+   */
+  revokeLinks?: boolean
 }
 
 export interface ReparentResult {
@@ -53,8 +58,9 @@ export interface ReparentResult {
 
 /**
  * Re-parents every resource account `fromId` owns onto `toId`: addresses,
- * wallets and their history, cards, designs, invoices, vouchers, activation
- * bonuses and the activity log. Shared by account merge and card recovery.
+ * wallets and their history, cards, designs, invoices, vouchers, withdraw
+ * links, poll answers, activation bonuses and the activity log. Shared by
+ * account merge and card recovery.
  *
  * Login material is deliberately NOT touched — identities, passkeys, the
  * managed key, OAuth grants and the User row stay put. Merge moves them
@@ -70,7 +76,7 @@ export interface ReparentResult {
  */
 export async function reparentAccountResources(
   tx: Tx,
-  { fromId, toId, target, incoming }: ReparentParams
+  { fromId, toId, target, incoming, revokeLinks = false }: ReparentParams
 ): Promise<ReparentResult> {
   if (target.hasPrimaryAddress) {
     await tx.lightningAddress.updateMany({
@@ -165,6 +171,45 @@ export async function reparentAccountResources(
   // Cash-outs (swaps) are payment history; they cascade on User delete.
   await tx.swap.updateMany({
     where: { userId: fromId },
+    data: { userId: toId }
+  })
+  // Links follow the wallet that pays them, in every state: a claim in flight
+  // settles by link id, whoever owns the row. Attempts hang off the link.
+  // After the wallets: moving those locks out `createWithdrawLink`, so no link
+  // can appear on the old account from here on. One statement, so a claim that
+  // changes a link's state meanwhile cannot slip between revoke and move.
+  // `revokedAt` on a PENDING link keeps the gate shut if its claim is released.
+  if (revokeLinks) {
+    await tx.$executeRaw`
+      UPDATE "WithdrawLink"
+         SET "userId" = ${toId},
+             "revokedAt" = CASE WHEN "status" IN ('ACTIVE', 'PENDING')
+                                THEN NOW() AT TIME ZONE 'UTC'
+                                ELSE "revokedAt" END,
+             "status" = CASE WHEN "status" = 'ACTIVE'
+                             THEN 'REVOKED'::"WithdrawLinkStatus"
+                             ELSE "status" END,
+             "updatedAt" = NOW() AT TIME ZONE 'UTC'
+       WHERE "userId" = ${fromId}
+    `
+  } else {
+    await tx.withdrawLink.updateMany({
+      where: { userId: fromId },
+      data: { userId: toId }
+    })
+  }
+  // Invoices still being issued for the addresses that just moved.
+  await tx.proxyInvoiceIntent.updateMany({
+    where: { userId: fromId },
+    data: { userId: toId }
+  })
+  // One answer per person and poll: where both answered, the target's stands
+  // and the incoming row stays behind.
+  await tx.pollResponse.updateMany({
+    where: {
+      userId: fromId,
+      poll: { responses: { none: { userId: toId } } }
+    },
     data: { userId: toId }
   })
   // Linked emails follow the account they sign in to.
