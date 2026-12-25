@@ -32,9 +32,16 @@ const OVERLAP_MS = 60 * 60 * 1000
 const PAGE_LIMIT = 50
 
 /**
- * Requests per wallet per sweep. Cutting a week down to one second takes ten
- * steps of two requests at most, so a sweep that uses them all has still moved
- * the cursor, and the next one goes on from there.
+ * The first window asked for; the next ones double. A wallet swept on time has
+ * less than this to read. Going up from a short window, instead of cutting a
+ * long one down, lets a slow wallet move its cursor on its first requests.
+ */
+const FIRST_WINDOW_S = 2 * 60 * 60
+
+/**
+ * Requests per wallet per sweep. Cutting two hours down to one second takes
+ * seven steps of two requests at most, so a sweep that uses them all has still
+ * moved the cursor, and the next one goes on from there.
  *
  * ponytail: a wallet that ignores `from` and `until` never shows a window
  * whole, so it costs the full count each time and only its newest page is
@@ -42,20 +49,19 @@ const PAGE_LIMIT = 50
  */
 const MAX_REQUESTS = 30
 
-/** What every wallet gets: its newest page, and whether there is more. */
-const MIN_REQUESTS = 2
-
 /**
- * Time one run may spend, over all its wallets, on requests past
- * MIN_REQUESTS. The receipts already on the books are paid after the sweep, so
- * one wallet with a long or slow history must not hold up everybody's.
+ * Time for one wallet, and for a whole run. The receipts already on the books
+ * are paid after the sweep, so a slow wallet must not hold up everybody's.
+ * Looked at before each request: a run can go over by one of them.
  */
-const CATCH_UP_MS = 20_000
+const WALLET_BUDGET_MS = 8_000
+const RUN_BUDGET_MS = 20_000
 
 /**
  * Wallets swept per invocation. This runs inside `after()` behind the webhook,
  * so an unbounded serial loop would stretch a request's tail by one relay
- * round-trip per wallet. Oldest cursor first, so the rest catch up next tick.
+ * round-trip per wallet. The one that waited longest goes first, so the rest
+ * catch up next tick.
  *
  * ponytail: serial and capped. Batch concurrently only if sweep latency ever
  * shows up in listener tick timings.
@@ -107,20 +113,22 @@ export async function sweepMissedPayments(
       remoteWalletId: true,
       enabledAt: true,
       lastSweepAt: true,
+      sweptThroughAt: true,
       remoteWallet: { select: { id: true, type: true, config: true } }
     },
     orderBy: { lastSweepAt: { sort: 'asc', nulls: 'first' } },
     take: MAX_ACTIONS_PER_SWEEP
   })
 
-  // The query picks the wallets that waited longest; the order among them is
-  // left to chance, or the first one could use up CATCH_UP_MS every time.
-  actions.sort(() => Math.random() - 0.5)
-  const catchUpUntil = Date.now() + CATCH_UP_MS
+  const runEnds = Date.now() + RUN_BUDGET_MS
   let recovered = 0
   for (const action of actions) {
+    // The wallets left over were not taken, so they are first in the next run.
+    if (Date.now() >= runEnds) break
     try {
-      recovered += await sweepAction(action, catchUpUntil)
+      const cursor = await takeAction(action)
+      if (!cursor) continue
+      recovered += await sweepAction(action, cursor, runEnds)
     } catch (error) {
       // A wallet that can't be swept must not stall the others, and the
       // reconciler behind us still has real work to do.
@@ -142,17 +150,43 @@ type SweepableAction = {
   remoteWalletId: string
   enabledAt: Date | null
   lastSweepAt: Date | null
+  sweptThroughAt: Date | null
   remoteWallet: { id: string; type: string; config: unknown }
+}
+
+/**
+ * Stamps `lastSweepAt` before anything is asked, on the condition that it is
+ * still the value read. Of two runs at once one gets the wallet, and a wallet
+ * that then fails or runs out of time waits its interval at the back of the
+ * queue like any other.
+ *
+ * The cursor is written with it, because from here on `lastSweepAt` no longer
+ * says how far a row without one was read.
+ *
+ * @returns where to read from, or null if another run took the wallet.
+ */
+async function takeAction(action: SweepableAction): Promise<Date | null> {
+  const cursor =
+    action.sweptThroughAt ??
+    action.lastSweepAt ??
+    action.enabledAt ??
+    new Date(0)
+  const { count } = await prisma.remoteWalletReceiveAction.updateMany({
+    where: { id: action.id, lastSweepAt: action.lastSweepAt },
+    data: { lastSweepAt: new Date(), sweptThroughAt: cursor }
+  })
+  return count === 1 ? cursor : null
 }
 
 async function sweepAction(
   action: SweepableAction,
-  catchUpUntil: number
+  cursor: Date,
+  runEnds: number
 ): Promise<number> {
   const now = Date.now()
   const floor = Math.max(
     action.enabledAt?.getTime() ?? 0,
-    action.lastSweepAt ? action.lastSweepAt.getTime() - OVERLAP_MS : 0,
+    cursor.getTime() - OVERLAP_MS,
     now - MAX_LOOKBACK_MS
   )
   const { connectionString } = decryptRemoteWalletConfig(
@@ -191,11 +225,10 @@ async function sweepAction(
   // passes a window the wallet has shown whole.
   const end = Math.ceil(now / 1000)
   let from = Math.floor(floor / 1000)
-  let until = end
+  let until = Math.min(end, from + FIRST_WINDOW_S)
   let requests = 0
-  const mayAsk = () =>
-    requests < MIN_REQUESTS ||
-    (requests < MAX_REQUESTS && Date.now() < catchUpUntil)
+  const stopAt = Math.min(now + WALLET_BUDGET_MS, runEnds)
+  const mayAsk = () => requests < MAX_REQUESTS && Date.now() < stopAt
   let finished = false
   while (!finished && mayAsk()) {
     const window = { from, until }
@@ -211,12 +244,13 @@ async function sweepAction(
       until = from + Math.max(1, Math.floor((until - from) / 4))
       continue
     }
-    // Stamp the cursor even on a clean sweep — the throttle is what keeps this
-    // to one sweep per wallet per interval. Everything up to `until` is read,
-    // and the next sweep starts OVERLAP_MS before the cursor.
+    // Saved after each window, so that running out of time keeps what was read.
+    // The next sweep starts OVERLAP_MS before the cursor.
     await prisma.remoteWalletReceiveAction.update({
       where: { id: action.id },
-      data: { lastSweepAt: new Date(Math.min(now, until * 1000 + OVERLAP_MS)) }
+      data: {
+        sweptThroughAt: new Date(Math.min(now, until * 1000 + OVERLAP_MS))
+      }
     })
     finished = until >= end
     // Both ends are inclusive, so the edge second is read twice: a wallet that

@@ -53,6 +53,7 @@ import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
 const receiveAction = prismaMock.remoteWalletReceiveAction as unknown as {
   findMany: Mock
   update: Mock
+  updateMany: Mock
 }
 
 const HOUR = 60 * 60 * 1000
@@ -62,7 +63,8 @@ function action(overrides: Record<string, unknown> = {}) {
     id: 'action-1',
     remoteWalletId: 'wallet-1',
     enabledAt: new Date(Date.now() - 2 * HOUR),
-    lastSweepAt: null,
+    lastSweepAt: null as Date | null,
+    sweptThroughAt: null as Date | null,
     remoteWallet: {
       id: 'wallet-1',
       type: 'NWC',
@@ -94,6 +96,7 @@ beforeEach(() => {
   captureForwardingReceipt.mockResolvedValue('receipt-1')
   receiveAction.findMany.mockResolvedValue([action()])
   receiveAction.update.mockResolvedValue({})
+  receiveAction.updateMany.mockResolvedValue({ count: 1 })
 })
 
 describe('sweepMissedPayments', () => {
@@ -219,11 +222,14 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
   const DAY = 24 * HOUR
   /** The receipts table: its unique key makes a second capture a no-op. */
   let captured: Set<string>
+  /** The receive actions table, answered the way the queries ask for it. */
+  let actions: ReturnType<typeof action>[]
   let current: ReturnType<typeof action>
+  const sweepNow = () => sweepMissedPayments({ force: true })
 
   /** Payments the cursor has passed, so no later sweep will look at them. */
   function skipped(wallet: ReturnType<typeof fakeWallet>) {
-    const covered = (current.lastSweepAt as Date | null)?.getTime() ?? 0
+    const covered = current.sweptThroughAt?.getTime() ?? 0
     return wallet.rows.filter(
       row => row.at * 1000 < covered - HOUR && !captured.has(row.hash)
     )
@@ -240,9 +246,32 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
       return `receipt-${captured.size}`
     })
     current = action({ enabledAt: new Date(NOW.getTime() - 5 * DAY) })
-    receiveAction.findMany.mockImplementation(async () => [{ ...current }])
-    receiveAction.update.mockImplementation(async ({ data }) =>
-      Object.assign(current, data)
+    actions = [current]
+    const waited = (row: (typeof actions)[number]) =>
+      row.lastSweepAt?.getTime() ?? 0
+    receiveAction.findMany.mockImplementation(async ({ where, take }) => {
+      const due = where.OR?.[1].lastSweepAt.lte.getTime() ?? Infinity
+      return actions
+        .filter(row => waited(row) <= due)
+        .sort((a, b) => waited(a) - waited(b))
+        .slice(0, take)
+        .map(row => ({ ...row }))
+    })
+    receiveAction.updateMany.mockImplementation(async ({ where, data }) => {
+      const rows = actions.filter(
+        row =>
+          row.id === where.id &&
+          (!('lastSweepAt' in where) ||
+            row.lastSweepAt?.getTime() === where.lastSweepAt?.getTime())
+      )
+      rows.forEach(row => Object.assign(row, data))
+      return { count: rows.length }
+    })
+    receiveAction.update.mockImplementation(async ({ where, data }) =>
+      Object.assign(
+        actions.find(row => row.id === where.id)!,
+        data
+      )
     )
   })
 
@@ -265,13 +294,13 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
     // A wallet with short pages needs more than one sweep.
     let recovered = 0
     for (let i = 0; i < 4; i++) {
-      recovered += await sweepMissedPayments()
+      recovered += await sweepNow()
       expect(skipped(wallet)).toEqual([])
     }
 
     expect(captured.size).toBe(130)
     expect(recovered).toBe(130)
-    expect(current.lastSweepAt).toEqual(NOW)
+    expect(current.sweptThroughAt).toEqual(NOW)
   })
 
   it('captures payments that share one second, more of them than fit in a page', async () => {
@@ -280,19 +309,20 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
     wallet.receive(nowSec - 80_000)
     wallet.receive(nowSec - 60)
 
-    await sweepMissedPayments()
-    expect(skipped(wallet)).toEqual([])
-    await sweepMissedPayments()
+    for (let i = 0; i < 3; i++) {
+      await sweepNow()
+      expect(skipped(wallet)).toEqual([])
+    }
 
     expect(captured.size).toBe(122)
-    expect(current.lastSweepAt).toEqual(NOW)
+    expect(current.sweptThroughAt).toEqual(NOW)
   })
 
   it('captures payments that fall within a second on the edge of two windows', async () => {
     const wallet = fakeWallet({ totalCount: true })
     for (let i = 0; i < 300; i++) wallet.receive(nowSec - 4_000 - i + 0.5)
 
-    for (let i = 0; i < 3; i++) await sweepMissedPayments()
+    for (let i = 0; i < 3; i++) await sweepNow()
 
     expect(captured.size).toBe(300)
   })
@@ -302,7 +332,7 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
     for (let i = 0; i < 400; i++) wallet.receive(nowSec - 40_000)
 
     for (let i = 0; i < 3; i++) {
-      await sweepMissedPayments()
+      await sweepNow()
       expect(captured.size).toBeLessThan(400)
       expect(skipped(wallet)).toEqual([])
     }
@@ -312,51 +342,156 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
     const wallet = fakeWallet({ totalCount: true })
     for (let i = 0; i < 3_000; i++) wallet.receive(nowSec - 60 - i * 100)
 
-    await expect(sweepMissedPayments()).resolves.toBeGreaterThan(50)
+    await expect(sweepNow()).resolves.toBeGreaterThan(50)
 
     expect(wallet.requests).toBe(30)
-    const cursor = current.lastSweepAt as Date | null
+    const cursor = current.sweptThroughAt
     expect(cursor!.getTime()).toBeLessThan(NOW.getTime())
     expect(skipped(wallet)).toEqual([])
 
     for (let sweep = 0; sweep < 20 && captured.size < 3_000; sweep++) {
-      const before = (current.lastSweepAt as Date | null)!.getTime()
-      await sweepMissedPayments()
-      expect((current.lastSweepAt as Date | null)!.getTime()).toBeGreaterThan(
-        before
-      )
+      const before = current.sweptThroughAt!.getTime()
+      await sweepNow()
+      expect(current.sweptThroughAt!.getTime()).toBeGreaterThan(before)
       expect(skipped(wallet)).toEqual([])
     }
     expect(captured.size).toBe(3_000)
   })
 
-  it('spends 20 seconds on catching up, over all the wallets of a run', async () => {
+  /** Wallets with a long history, all asked through the same slow relay. */
+  function slowWallets(count: number, msPerRequest: number) {
     const wallet = fakeWallet({ totalCount: true })
     for (let i = 0; i < 3_000; i++) wallet.receive(nowSec - 60 - i * 100)
-    const started = Date.now()
     wallet.afterRequest = () => {
-      vi.setSystemTime(Date.now() + 4_000)
+      vi.setSystemTime(Date.now() + msPerRequest)
     }
-    const wallets = Array.from({ length: 5 }, (_, i) =>
-      action({
-        id: `action-${i}`,
-        remoteWalletId: `wallet-${i}`,
-        enabledAt: new Date(NOW.getTime() - 5 * DAY)
-      })
+    const enabledAt = new Date(NOW.getTime() - 5 * DAY)
+    actions = Array.from({ length: count }, (_, i) =>
+      action({ id: `action-${i}`, remoteWalletId: `wallet-${i}`, enabledAt })
     )
-    receiveAction.findMany.mockResolvedValue(wallets)
+    captured = new Set()
+    captureForwardingReceipt.mockImplementation(async event => {
+      captured.add(event.walletId)
+      return 'receipt'
+    })
+    return { wallet, enabledAt }
+  }
+
+  it('gives a wallet 8 seconds and a run 20, and keeps what each one read', async () => {
+    const { wallet, enabledAt } = slowWallets(5, 1_500)
 
     await sweepMissedPayments()
 
-    // The first wallet asks at 0, 4, 8, 12 and 16 s; every other one still
-    // gets its two requests.
-    expect(wallet.requests).toBe(5 + 4 * 2)
-    expect(Date.now() - started).toBe(13 * 4_000)
+    // Six requests for a wallet, at 0 to 7.5 s: two wallets take 18 s, and the
+    // third asks at 18 and 19.5 s.
+    expect(wallet.requests).toBe(6 + 6 + 2)
+    expect(Date.now() - NOW.getTime()).toBe(21_000)
+    const [first, second, third, ...rest] = actions
+    for (const swept of [first, second, third]) {
+      expect(swept.sweptThroughAt!.getTime()).toBeGreaterThan(
+        enabledAt.getTime() + HOUR
+      )
+    }
+    expect(rest.map(row => row.lastSweepAt)).toEqual([null, null])
   })
+
+  it('takes the wallets a run did not get to first in the next one', async () => {
+    slowWallets(5, 1_500)
+    await sweepMissedPayments()
+    captured.clear()
+
+    await sweepMissedPayments()
+
+    expect([...captured]).toEqual(['wallet-3', 'wallet-4'])
+  })
+
+  it('makes progress on a wallet that answers only two requests in its time', async () => {
+    const wallet = fakeWallet()
+    for (let i = 0; i < 200; i++) wallet.receive(nowSec - 60 - i * 1_000)
+    wallet.afterRequest = () => {
+      vi.setSystemTime(Date.now() + 4_000)
+    }
+
+    for (let sweep = 0; sweep < 5; sweep++) {
+      const before = current.sweptThroughAt?.getTime() ?? 0
+      wallet.requests = 0
+      await sweepNow()
+      expect(wallet.requests).toBe(2)
+      expect(current.sweptThroughAt!.getTime()).toBeGreaterThan(before)
+      expect(skipped(wallet)).toEqual([])
+    }
+  })
+
+  it('sweeps a wallet once when two runs find it at the same time', async () => {
+    const wallet = fakeWallet({ totalCount: true })
+    wallet.receive(nowSec - 5 * 24 * 3_600 + 60)
+
+    const recovered = await Promise.all([sweepNow(), sweepNow()])
+
+    expect(recovered.sort()).toEqual([0, 1])
+    const windows = listenerNwcRequest.mock.calls.map(
+      ([, input]) => input.params.from
+    )
+    expect(new Set(windows).size).toBe(windows.length)
+  })
+
+  it.each([
+    [
+      'fails',
+      () =>
+        listenerNwcRequest.mockRejectedValueOnce(
+          new DriverRemoteError('NWC wallet error (INTERNAL): busy', {
+            code: 'INTERNAL'
+          })
+        )
+    ],
+    [
+      'does not finish',
+      () =>
+        listenerNwcRequest.mockImplementationOnce(async () => {
+          vi.setSystemTime(Date.now() + 8_000)
+          return {
+            transactions: Array.from({ length: 50 }, (_, i) =>
+              settled({ payment_hash: i.toString(16).padStart(64, 'f') })
+            )
+          }
+        })
+    ]
+  ])(
+    'a wallet that %s waits ten minutes behind the others, and then starts where it was',
+    async (_label, misbehave) => {
+      const wallet = fakeWallet({ totalCount: true })
+      wallet.receive(nowSec - 5 * 24 * 3_600 + 60)
+      misbehave()
+
+      await sweepMissedPayments()
+      expect(listenerNwcRequest).toHaveBeenCalledTimes(1)
+      await sweepMissedPayments()
+      expect(listenerNwcRequest).toHaveBeenCalledTimes(1)
+
+      vi.setSystemTime(NOW.getTime() + 10 * 60_000 + 8_000)
+      actions.push(
+        action({
+          id: 'action-2',
+          remoteWalletId: 'wallet-2',
+          enabledAt: new Date(Date.now() - HOUR),
+          lastSweepAt: new Date(NOW.getTime() - HOUR)
+        })
+      )
+      await sweepMissedPayments()
+
+      const from = listenerNwcRequest.mock.calls.map(
+        ([, input]) => input.params.from
+      )
+      expect(from[1]).toBe(Math.floor((Date.now() - HOUR) / 1000))
+      expect(from[2]).toBe(from[0])
+      expect(captured.has(wallet.rows[0].hash)).toBe(true)
+    }
+  )
 
   it('misses none when payments arrive and rows move to the top while it reads', async () => {
     const wallet = fakeWallet({ pageCap: 10 })
-    for (let i = 0; i < 100; i++) wallet.receive(nowSec - 60 - i * 3_000)
+    for (let i = 0; i < 100; i++) wallet.receive(nowSec - 60 - i * 600)
     let changes = 0
     wallet.afterRequest = () => {
       if (++changes > 40) return
@@ -368,7 +503,7 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
     }
 
     for (let sweep = 0; sweep < 12; sweep++) {
-      await sweepMissedPayments()
+      await sweepNow()
       expect(skipped(wallet)).toEqual([])
       vi.setSystemTime(Date.now() + 10 * 60 * 1_000)
     }
@@ -383,13 +518,13 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
       if (wallet.requests === 6) throw new Error('relay timeout')
     }
 
-    await sweepMissedPayments()
+    await sweepNow()
 
-    const cursor = (current.lastSweepAt as Date | null)!
+    const cursor = current.sweptThroughAt!
     expect(cursor.getTime()).toBeLessThan(NOW.getTime())
     expect(skipped(wallet)).toEqual([])
 
-    await sweepMissedPayments()
+    await sweepNow()
     expect(captured.size).toBe(130)
   })
 
@@ -399,15 +534,16 @@ describe('sweepMissedPayments with more payments than fit in one answer', () => 
     ['the wallet gives no count, so the end is asked for', 3, {}, 2],
     ['the wallet repeats its page', 3, { ignoresOffset: true }, 2]
   ])(
-    'finishes in one window when %s',
+    'reads the time since a recent sweep in one window when %s',
     async (_label, payments, options, requests) => {
+      current.sweptThroughAt = new Date(NOW.getTime() - 10 * 60_000)
       const wallet = fakeWallet(options)
       for (let i = 0; i < payments; i++) wallet.receive(nowSec - 60 - i)
 
-      await expect(sweepMissedPayments()).resolves.toBe(payments)
+      await expect(sweepNow()).resolves.toBe(payments)
 
       expect(wallet.requests).toBe(requests)
-      expect(current.lastSweepAt).toEqual(NOW)
+      expect(current.sweptThroughAt).toEqual(NOW)
     }
   )
 })
