@@ -2,7 +2,7 @@ import { reviewExpiredAttempt } from '@/app/api/cards/[id]/scan/cb/actions/pay'
 import { logger } from '@/lib/logger'
 import { reconcile as reconcileMcpPayment } from '@/lib/mcp/wallet-tools'
 import { prisma } from '@/lib/prisma'
-import { reconcileWithdrawLink } from '@/lib/withdraw-links/reconcile'
+import { lookUpWithdrawLink } from '@/lib/withdraw-links/reconcile'
 
 /**
  * Asks the wallet once, read-only, what became of all its payments with no
@@ -30,7 +30,11 @@ export async function reviewOpenPayments(walletId: string): Promise<number> {
   ])
   const reviews = await Promise.allSettled([
     ...cards.map(reviewExpiredAttempt),
-    ...links.map(reconcileWithdrawLink),
+    // Even if it was looked up a moment ago: the owner is waiting to decide.
+    ...links.map(async link => {
+      const { skipped } = await lookUpWithdrawLink(link, { evenIfNotDue: true })
+      return !skipped
+    }),
     ...sent.map(({ grant, ...payment }) =>
       reconcileMcpPayment(payment, {
         id: grant.id,

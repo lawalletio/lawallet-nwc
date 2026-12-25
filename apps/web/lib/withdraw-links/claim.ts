@@ -69,8 +69,9 @@ function repeatOutcome(link: WithdrawLink): ClaimOutcome | null {
 /**
  * Pays `rawInvoice` from the link's wallet, at most once per link.
  *
- * Order: validate the invoice (nothing consumed on failure) → answer a repeat
- * of the current claim from the row → check the paying wallet → the gate (one
+ * Order: validate the invoice (nothing consumed on failure; a repeat of the
+ * current claim is exempt from the lifetime check) → answer a repeat of the
+ * current claim from the row → check the paying wallet → the gate (one
  * conditional update: ACTIVE, not revoked, not expired → PENDING) → pay with a
  * per-attempt requestId → resolve exactly once. Nothing before the gate can
  * dispatch, and only the single gate winner ever does.
@@ -79,7 +80,14 @@ export async function claimWithdrawLink(
   initial: WithdrawLink,
   rawInvoice: string
 ): Promise<ClaimOutcome> {
-  const invoice = validateClaimInvoice(rawInvoice, initial.amountSats)
+  const invoice = validateClaimInvoice(rawInvoice, initial.amountSats, {
+    // Only a claim still on the row can be repeated. A released claim's
+    // invoice gets the full check, and the attempt table refuses its hash.
+    repeatOf:
+      initial.status === 'PENDING' || initial.status === 'PAID'
+        ? initial.paymentHash
+        : null
+  })
   let link = initial
 
   if (link.paymentHash === invoice.paymentHash) {
@@ -111,7 +119,10 @@ export async function claimWithdrawLink(
           id: link.id,
           status: 'ACTIVE',
           revokedAt: null,
-          expiresAt: { gt: now }
+          expiresAt: { gt: now },
+          // A released claim whose proof arrived late: the link is paid, even
+          // in the instant before its row says so.
+          attempts: { none: { preimage: { not: null } } }
         },
         data: {
           status: 'PENDING',
@@ -220,8 +231,14 @@ async function pay(
           'withdraw_link.payment_outcome_unknown'
         )
         reportError(error, 'withdraw-link', 'warning')
-        await noteUnresolved(link, 'OUTCOME_UNKNOWN')
-        return 'PENDING'
+        await noteUnresolved(link, {
+          reason: 'OUTCOME_UNKNOWN',
+          replaces: null
+        })
+        // Ask now: with a short invoice the next lookup may come too late to
+        // see a failure reported.
+        const asked = await reconcileWithdrawLink(link, { evenIfNotDue: true })
+        return asked.status === 'PAID' ? 'PAID' : 'PENDING'
       }
     )
     .catch(err => {
