@@ -104,19 +104,36 @@ describe('ConnectionMapMobile', () => {
     ).toBeInTheDocument()
   })
 
-  // The tabs look only at the lists, so a failed read looks like an empty one.
-  it.fails(
-    'does not say there is no address when they cannot be read',
-    async () => {
-      serveConnectionMap(ACCOUNT)
-      respondError('get', '/api/wallet/addresses', 500, 'Something broke')
-      render(<ConnectionMapMobile />)
-      await tab(/Wallets/)
-      await settle(60)
+  it('does not say there is no address when they cannot be read', async () => {
+    serveConnectionMap(ACCOUNT)
+    respondError('get', '/api/wallet/addresses', 500, 'Something broke')
+    render(<ConnectionMapMobile />)
+    await tab(/Wallets/)
+    await settle(60)
 
-      expect(screen.queryByText('No Lightning addresses yet.')).toBeNull()
-    }
-  )
+    expect(screen.queryByText('No Lightning addresses yet.')).toBeNull()
+    expect(
+      screen.getByText('Could not read your addresses')
+    ).toBeInTheDocument()
+
+    serveConnectionMap(ACCOUNT)
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(
+      await screen.findByRole('button', { name: 'Open alice details' })
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['/api/remote-wallets', /Wallets/, 'Could not read your wallets'],
+    ['/api/wallet/cards', /Cards/, 'Could not read your cards']
+  ] as const)('says so in its tab when %s fails', async (path, name, text) => {
+    serveConnectionMap(ACCOUNT)
+    respondError('get', path, 500, 'Something broke')
+    render(<ConnectionMapMobile />)
+    await userEvent.click(await tab(name))
+
+    expect(await screen.findByText(text)).toBeInTheDocument()
+  })
 
   it('opens the address that is tapped, marked primary through its wallet', async () => {
     serveConnectionMap(ACCOUNT)

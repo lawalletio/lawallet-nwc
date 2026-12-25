@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { Spinner } from '@/components/ui/spinner'
 import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
 import { useMyAddresses } from '@/lib/client/hooks/use-wallet-addresses'
@@ -19,6 +20,28 @@ import { DestinationTab } from './destination-tab'
 import { withDerivedPrimaryWalletFlags } from '../primary-wallet'
 import { indexProxyDestinations } from '../proxy-destinations'
 
+/** A tab's list, or why it is not there: a list that was not read is not empty. */
+function WhenRead({
+  read,
+  label,
+  children
+}: {
+  read: { data: unknown; error: Error | null; refetch: () => unknown }
+  label: string
+  children: React.ReactNode
+}) {
+  if (read.data) return <>{children}</>
+  if (!read.error)
+    return <Spinner size={24} className="mx-auto mt-8 text-muted-foreground" />
+  return (
+    <EndpointError
+      error={read.error}
+      label={label}
+      onRetry={() => void read.refetch()}
+    />
+  )
+}
+
 /**
  * Mobile / tablet (<1024 px) Connection Map — three tabs (Addresses ·
  * Wallets · Cards) instead of the desktop xyflow canvas (#235). Same
@@ -29,11 +52,14 @@ import { indexProxyDestinations } from '../proxy-destinations'
  */
 export function ConnectionMapMobile() {
   const { data: settings } = useSettings()
-  const { data: wallets, loading: walletsLoading } = useRemoteWallets()
-  const { data: addresses, loading: addressesLoading } = useMyAddresses()
+  const walletsRead = useRemoteWallets()
+  const addressesRead = useMyAddresses()
+  const { data: wallets, loading: walletsLoading } = walletsRead
+  const { data: addresses, loading: addressesLoading } = addressesRead
   // `/api/wallet/cards` is per-caller — every authenticated user gets the
   // cards paired to themselves (an admin included). Mirrors the desktop map.
-  const { data: cards, loading: cardsLoading } = useMyCards()
+  const cardsRead = useMyCards()
+  const { data: cards, loading: cardsLoading } = cardsRead
   const { data: forwardingMap, loading: forwardingLoading } =
     useRemoteWalletForwardingMap()
 
@@ -117,26 +143,35 @@ export function ConnectionMapMobile() {
             room at the end. */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-4">
           <TabsContent value="addresses" className="mt-0">
-            <AddressTab
-              addresses={addressList}
-              wallets={walletList}
-              onOpenDetail={username => setSelected({ kind: 'la', username })}
-            />
+            <WhenRead
+              read={addressesRead}
+              label="Could not read your addresses"
+            >
+              <AddressTab
+                addresses={addressList}
+                wallets={walletList}
+                onOpenDetail={username => setSelected({ kind: 'la', username })}
+              />
+            </WhenRead>
           </TabsContent>
           <TabsContent value="wallets" className="mt-0">
-            <WalletTab
-              wallets={walletList}
-              addresses={addressList}
-              cards={cardList}
-              onOpenDetail={id => setSelected({ kind: 'wallet', id })}
-            />
+            <WhenRead read={walletsRead} label="Could not read your wallets">
+              <WalletTab
+                wallets={walletList}
+                addresses={addressList}
+                cards={cardList}
+                onOpenDetail={id => setSelected({ kind: 'wallet', id })}
+              />
+            </WhenRead>
           </TabsContent>
           <TabsContent value="cards" className="mt-0">
-            <CardTab
-              cards={cardList}
-              wallets={walletList}
-              onOpenDetail={id => setSelected({ kind: 'card', id })}
-            />
+            <WhenRead read={cardsRead} label="Could not read your cards">
+              <CardTab
+                cards={cardList}
+                wallets={walletList}
+                onOpenDetail={id => setSelected({ kind: 'card', id })}
+              />
+            </WhenRead>
           </TabsContent>
           {proxyDestinations.length > 0 ? (
             <TabsContent value="destinations" className="mt-0">

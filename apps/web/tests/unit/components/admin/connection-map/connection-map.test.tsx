@@ -224,23 +224,59 @@ describe('ConnectionMap graph', () => {
     ).toBeNull()
   })
 
-  // The map looks only at the lists, so failed reads look like an empty account.
-  it.fails(
-    'does not say there is nothing when the account cannot be read',
-    async () => {
-      serveConnectionMap({})
-      for (const path of [
-        '/api/remote-wallets',
-        '/api/wallet/addresses',
-        '/api/wallet/cards'
-      ])
-        respondError('get', path, 500, 'Something broke')
-      render(<ConnectionMap />)
-      await settle(60)
+  it('does not say there is nothing when the account cannot be read', async () => {
+    serveConnectionMap({})
+    for (const path of [
+      '/api/remote-wallets',
+      '/api/wallet/addresses',
+      '/api/wallet/cards'
+    ])
+      respondError('get', path, 500, 'Something broke')
+    render(<ConnectionMap />)
 
-      expect(screen.queryByText('Nothing here yet.')).toBeNull()
+    expect(await screen.findByText('Something broke')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing here yet.')).toBeNull()
+  })
+
+  it.each(['/api/wallet/addresses', '/api/wallet/cards'])(
+    'says that part is missing when only %s cannot be read',
+    async path => {
+      serveConnectionMap({ wallets: [wallet({ id: 'w1', name: 'Savings' })] })
+      respondError('get', path, 500, 'Something broke')
+      render(<ConnectionMap />)
+
+      expect(
+        await screen.findByText('Part of your account could not be read')
+      ).toBeInTheDocument()
     }
   )
+
+  it('says what is missing when one list cannot be read, and reads it again', async () => {
+    const data = {
+      settings: { lncurl_enabled: 'true' },
+      addresses: [address({ username: 'alice' })],
+      wallets: [wallet({ id: 'w1', name: 'Savings' })]
+    }
+    serveConnectionMap(data)
+    respondError('get', '/api/remote-wallets', 500, 'Something broke')
+    render(<ConnectionMap />)
+
+    expect(
+      await screen.findByText('Part of your account could not be read')
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('la:alice')).toBeInTheDocument()
+    // Whoever owns wallets that were not read is not offered a first one.
+    expect(
+      screen.queryByRole('button', { name: 'Create LNCurl wallet' })
+    ).toBeNull()
+
+    serveConnectionMap(data)
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('wallet:w1')).toHaveTextContent('Savings')
+    expect(
+      screen.queryByText('Part of your account could not be read')
+    ).toBeNull()
+  })
 
   it('offers a free LNCurl wallet in place of the missing wallet column and creates it', async () => {
     const data = {
@@ -463,30 +499,25 @@ describe('ConnectionMap binding', () => {
     ).toBe('source')
   })
 
-  // The canvas reports the end of the drag with what it was released on; the
-  // handler does not look and unbinds, as if it had been empty space.
-  it.fails(
-    'keeps the wallet when the wire is released on a wrong dot',
-    async () => {
-      await setup()
-      const puts = respond(
-        'put',
-        '/api/wallet/addresses/alice',
-        address({ username: 'alice' })
-      )
+  it('keeps the wallet when the wire is released on a wrong dot', async () => {
+    await setup()
+    const puts = respond(
+      'put',
+      '/api/wallet/addresses/alice',
+      address({ username: 'alice' })
+    )
 
-      await act(() => {
-        canvas().onReconnectStart!(noEvent, edge('e:la:alice->w1'), 'target')
-        canvas().onReconnectEnd!(noEvent, edge('e:la:alice->w1'), 'target', {
-          isValid: false,
-          toHandle: { nodeId: 'card:card-1', type: 'target' }
-        } as never)
-      })
-      await settle(60)
+    await act(() => {
+      canvas().onReconnectStart!(noEvent, edge('e:la:alice->w1'), 'target')
+      canvas().onReconnectEnd!(noEvent, edge('e:la:alice->w1'), 'target', {
+        isValid: false,
+        toHandle: { nodeId: 'card:card-1', type: 'target' }
+      } as never)
+    })
+    await settle(60)
 
-      expect(puts).toHaveLength(0)
-    }
-  )
+    expect(puts).toHaveLength(0)
+  })
 
   it('disconnects an address whose wire is dropped on empty space', async () => {
     const data = await setup()
