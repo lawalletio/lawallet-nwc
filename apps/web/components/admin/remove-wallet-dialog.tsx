@@ -15,49 +15,66 @@ import {
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
+import { useMyCards } from '@/lib/client/hooks/use-cards'
 import {
   unconfirmedBalance,
   useRemoteWalletMutations,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
+import {
+  useMyAddresses,
+  type WalletAddress
+} from '@/lib/client/hooks/use-wallet-addresses'
+
+interface RemoveWalletDialogProps {
+  wallet: RemoteWalletData
+  /** Drops an archived wallet for good instead of the soft delete. */
+  permanent?: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onRemoved?: () => void
+}
 
 /**
- * Confirms retiring a wallet: the soft delete of the wallets list, or with
- * `permanent` the final removal of an archived one.
+ * Confirms retiring a wallet, saying what becomes of the cards and addresses
+ * on it before the click.
  *
  * The server refuses when the wallet holds sats or does not answer. The dialog
  * then says so and the next click confirms exactly that reading; if it changed
  * meanwhile the server refuses again with the new one.
  */
-export function RemoveWalletDialog({
+export function RemoveWalletDialog(props: RemoveWalletDialogProps) {
+  return (
+    <AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
+      <AlertDialogContent>
+        <RemoveWallet {...props} />
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+/** Mounted while the dialog is open, so every opening starts afresh. */
+function RemoveWallet({
   wallet,
   permanent = false,
-  open,
   onOpenChange,
   onRemoved
-}: {
-  wallet: RemoteWalletData
-  permanent?: boolean
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onRemoved?: () => void
-}) {
+}: RemoveWalletDialogProps) {
   // undefined: nothing to confirm yet; null: the wallet did not answer.
   const [balance, setBalance] = useState<number | null>()
   const { deleteWallet, permanentlyDeleteWallet, loading } =
     useRemoteWalletMutations()
-
-  function changeOpen(next: boolean) {
-    setBalance(undefined)
-    onOpenChange(next)
-  }
+  const addresses = useMyAddresses()
+  const cards = useMyCards()
+  const failed = addresses.error || cards.error
+  const checking = !failed && (!addresses.data || !cards.data)
 
   async function handleRemove() {
     const remove = permanent ? permanentlyDeleteWallet : deleteWallet
     try {
       await remove(wallet.id, balance)
       toast.success(`“${wallet.name}” ${permanent ? 'removed' : 'deleted'}`)
-      changeOpen(false)
+      onOpenChange(false)
       onRemoved?.()
     } catch (err) {
       const held = unconfirmedBalance(err)
@@ -74,49 +91,120 @@ export function RemoveWalletDialog({
   }
 
   return (
-    <AlertDialog open={open} onOpenChange={changeOpen}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {permanent
-              ? `Remove “${wallet.name}” permanently?`
-              : `Delete “${wallet.name}”?`}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {permanent
-              ? 'This deletes the archived wallet and its history for good. This can’t be undone.'
-              : 'The wallet is soft-deleted: it disappears from this list and any Lightning addresses or Cards bound to it will fall back to your primary wallet (or become unconfigured if you have none). The underlying record is kept for audit and cannot be re-enabled.'}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {balance !== undefined && (
-          <Alert variant="warning">
-            <AlertDescription>
-              {balance === null
-                ? 'This wallet did not answer, so it may still hold sats. If you remove it you lose access to them from here.'
-                : `This wallet still holds ${balance.toLocaleString('en-US')} sats. If you remove it you lose access to them from here.`}
-            </AlertDescription>
-          </Alert>
+    <>
+      <AlertDialogHeader>
+        <AlertDialogTitle>
+          {permanent
+            ? `Remove “${wallet.name}” permanently?`
+            : `Delete “${wallet.name}”?`}
+        </AlertDialogTitle>
+        <AlertDialogDescription>
+          {permanent
+            ? 'This deletes the archived wallet and its history for good. This can’t be undone.'
+            : 'It disappears from this list. The record is kept for audit and cannot be re-enabled.'}
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <div className="flex flex-col gap-1 text-sm" aria-live="polite">
+        {checking ? (
+          <span className="flex items-center gap-2 text-muted-foreground">
+            <Spinner className="size-4" />
+            Checking what uses this wallet…
+          </span>
+        ) : addresses.data && cards.data ? (
+          removalEffects(wallet.id, addresses.data, cards.data).map(line => (
+            <p key={line}>{line}</p>
+          ))
+        ) : (
+          <p>
+            Could not check what uses this wallet. Its cards and addresses move
+            to your primary wallet, or stop working if there is none.
+          </p>
         )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={loading}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={e => {
-              // Stay open until the server answers.
-              e.preventDefault()
-              handleRemove()
-            }}
-            disabled={loading}
-            className={buttonVariants({ variant: 'destructive' })}
-          >
-            {loading && <Spinner className="size-4" />}
-            {balance !== undefined
-              ? 'Remove anyway'
-              : permanent
-                ? 'Remove permanently'
-                : 'Delete'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      </div>
+      {balance !== undefined && (
+        <Alert variant="warning">
+          <AlertDescription>
+            {balance === null
+              ? 'This wallet did not answer, so it may still hold sats. If you remove it you lose access to them from here.'
+              : `This wallet still holds ${balance.toLocaleString('en-US')} sats. If you remove it you lose access to them from here.`}
+          </AlertDescription>
+        </Alert>
+      )}
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={loading}>Cancel</AlertDialogCancel>
+        <AlertDialogAction
+          onClick={e => {
+            // Stay open until the server answers.
+            e.preventDefault()
+            handleRemove()
+          }}
+          disabled={loading || checking}
+          className={buttonVariants({ variant: 'destructive' })}
+        >
+          {loading && <Spinner className="size-4" />}
+          {balance !== undefined
+            ? 'Remove anyway'
+            : permanent
+              ? 'Remove permanently'
+              : 'Delete'}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </>
   )
+}
+
+/** What the server does with the cards and addresses of a removed wallet. */
+function removalEffects(
+  walletId: string,
+  addresses: WalletAddress[],
+  cards: Array<{
+    remoteWalletId?: string | null
+    disabled?: boolean
+    blocked?: boolean
+  }>
+): string[] {
+  const isOnIt = (address: WalletAddress) =>
+    address.mode === 'CUSTOM_NWC' && address.remoteWalletId === walletId
+  const primary = addresses.find(address => address.isPrimary)
+  const removesPrimary = !!primary && isOnIt(primary)
+  // NONE also covers a primary wallet that is disabled or gone.
+  const usable = primary && !removesPrimary && primary.nwcMode !== 'NONE'
+  const target = usable ? `“${primary.remoteWalletName}”` : null
+
+  // Cards with no wallet of their own already pay from the primary one.
+  const moved = cards.filter(
+    card =>
+      card.remoteWalletId === walletId ||
+      (removesPrimary && !card.remoteWalletId)
+  )
+  const others = addresses.filter(a => !a.isPrimary && isOnIt(a)).length
+  const cardCount = `${moved.length} ${moved.length === 1 ? 'card' : 'cards'}`
+  const addressCount = `${others} ${others === 1 ? 'address' : 'addresses'}`
+
+  const lines: string[] = []
+  if (removesPrimary) {
+    lines.push(
+      `This is your primary wallet: ${primary.username} stops receiving until you choose another one.`
+    )
+  }
+  if (moved.length > 0) {
+    lines.push(
+      !target
+        ? `${cardCount} will stop paying until you choose a primary wallet.`
+        : primary?.nwcMode === 'RECEIVE'
+          ? `${cardCount} will use ${target}, which is set to receive only, so they may stop paying.`
+          : `${cardCount} will pay from ${target}.`
+    )
+  }
+  if (others > 0) {
+    lines.push(
+      target
+        ? `${addressCount} will receive in ${target}.`
+        : `${addressCount} will stop receiving until you connect another wallet.`
+    )
+  }
+  if (moved.some(card => card.disabled || card.blocked)) {
+    lines.push('Disabled or blocked cards stay that way.')
+  }
+  return lines.length > 0 ? lines : ['No card or address uses this wallet.']
 }

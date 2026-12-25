@@ -1,8 +1,11 @@
 import type { Prisma, RemoteWallet } from '@/lib/generated/prisma'
+import { ActivityEvent, logActivity } from '@/lib/activity-log'
+import { eventBus } from '@/lib/events/event-bus'
 import { logger } from '@/lib/logger'
 import { prisma } from '@/lib/prisma'
 import { readWalletBalance } from '@/lib/wallet/last-balance'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { getPrimaryRemoteWalletIdForUser } from '@/lib/wallet/primary-wallet'
 import { ConflictError } from '@/types/server/errors'
 
 /**
@@ -83,4 +86,89 @@ export async function assertBalanceConfirmed(
       : `This wallet still holds ${balanceSats.toLocaleString('en-US')} sats. Move them out first, or remove it in the web app if you accept losing access to them.`,
     { reason: 'BALANCE_NOT_CONFIRMED', balanceSats }
   )
+}
+
+/** What a removed wallet served, and the primary wallet that serves it now. */
+export interface WalletMove {
+  /** Null when there is no usable primary wallet: nothing serves them. */
+  target: { id: string; name: string } | null
+  cardIds: string[]
+  usernames: string[]
+}
+
+/**
+ * Hands the owner's cards and addresses of a wallet being removed to their
+ * primary wallet. A card with no wallet of its own pays from the primary one,
+ * so cards are only released; an address must name its wallet, so it is rebound
+ * or, with no usable primary, left IDLE.
+ *
+ * Only the binding changes: a disabled or blocked card stays that way, and a
+ * payment already made keeps its own `walletId`, so it is never looked up or
+ * repeated in another wallet.
+ *
+ * Call it after `clearPrimaryWalletLinkToWallet`, which releases the primary
+ * address when the wallet being removed is the primary one, and otherwise
+ * updates the primary wallet's row: that lock keeps it from being removed at
+ * the same time and leaving these addresses on a wallet that is gone.
+ */
+export async function moveBindingsToPrimary(
+  userId: string,
+  walletId: string,
+  tx: Prisma.TransactionClient
+): Promise<WalletMove> {
+  const primaryId = await getPrimaryRemoteWalletIdForUser(userId, tx)
+  const target = primaryId
+    ? await tx.remoteWallet.findFirst({
+        where: { id: primaryId, status: 'ACTIVE' },
+        select: { id: true, name: true }
+      })
+    : null
+  const cards = await tx.card.updateManyAndReturn({
+    where: { userId, remoteWalletId: walletId },
+    data: { remoteWalletId: null },
+    select: { id: true }
+  })
+  const addresses = await tx.lightningAddress.updateManyAndReturn({
+    where: { userId, remoteWalletId: walletId, mode: 'CUSTOM_NWC' },
+    data: target
+      ? { remoteWalletId: target.id }
+      : { mode: 'IDLE', redirect: null, remoteWalletId: null },
+    select: { username: true }
+  })
+  return {
+    target,
+    cardIds: cards.map(card => card.id),
+    usernames: addresses.map(address => address.username)
+  }
+}
+
+/** Records a finished removal, and refreshes the screens that list cards. */
+export function announceRemoval(
+  wallet: RemoteWallet,
+  { target, cardIds, usernames }: WalletMove
+): void {
+  if (cardIds.length > 0) {
+    eventBus.emit({ type: 'cards:updated', timestamp: Date.now() })
+  }
+  const moved = [
+    cardIds.length > 0 && `cards: ${cardIds.length}`,
+    usernames.length > 0 && `addresses: ${usernames.length}`
+  ].filter(Boolean)
+  const where = target ? `now on "${target.name}"` : 'left without a wallet'
+  logActivity.fireAndForget({
+    category: 'NWC',
+    event: ActivityEvent.NWC_WALLET_REMOVED,
+    message:
+      moved.length > 0
+        ? `Wallet "${wallet.name}" removed (${moved.join(', ')} ${where})`
+        : `Wallet "${wallet.name}" removed`,
+    userId: wallet.userId,
+    metadata: {
+      walletId: wallet.id,
+      wasPrimary: wallet.isDefault,
+      movedToWalletId: target?.id ?? null,
+      cardIds,
+      usernames
+    }
+  })
 }

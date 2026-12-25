@@ -299,9 +299,9 @@ export function useRemoteWalletMutations() {
     },
 
     /**
-     * Soft-delete. Server flips `status → REVOKED`; if this wallet backs the
-     * primary address, that address becomes unconfigured. The wallet vanishes
-     * from the default list (which excludes REVOKED) but the row stays for audit.
+     * Soft-delete. Server flips `status → REVOKED` and moves the cards and
+     * addresses on it to the primary wallet; if this wallet backs the primary
+     * address, that address becomes unconfigured. The wallet vanishes from the default list (which excludes REVOKED) but the row stays for audit.
      * `confirmed` repeats what {@link unconfirmedBalance} found in a refusal.
      */
     deleteWallet: async (id: string, confirmed?: number | null) => {
@@ -313,6 +313,8 @@ export function useRemoteWalletMutations() {
       )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
+      invalidateApiPath('/api/wallet/cards')
+      invalidateApiPath('/api/cards')
       invalidateApiPath('/api/users/me')
     },
 
@@ -331,6 +333,8 @@ export function useRemoteWalletMutations() {
       )
       invalidateApiPath('/api/remote-wallets')
       invalidateApiPath('/api/wallet/addresses')
+      invalidateApiPath('/api/wallet/cards')
+      invalidateApiPath('/api/cards')
       invalidateApiPath('/api/users/me')
     },
 
