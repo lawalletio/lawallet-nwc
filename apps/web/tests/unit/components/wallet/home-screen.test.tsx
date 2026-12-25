@@ -190,6 +190,17 @@ function renderHome() {
   )
 }
 
+/** The account now uses another wallet while the home screen stays open. */
+function switchWallet(view: ReturnType<typeof renderHome>) {
+  const other = 'nostr+walletconnect://another-wallet'
+  setMe({ nwcString: other, effectiveNwcString: other })
+  view.rerender(
+    <WalletNwcProvider>
+      <HomeScreen />
+    </WalletNwcProvider>
+  )
+}
+
 const activityRows = () =>
   screen.queryAllByRole('link', { name: /^Payment \d+,/ })
 
@@ -616,6 +627,44 @@ describe('HomeScreen recent activity', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText('Couldn’t load activity.')).toBeNull()
   })
+
+  it('drops an answer of the previous wallet that arrives after a wallet change', async () => {
+    let answerPrevious!: (list: NwcTransaction[]) => void
+    mocks.listTransactions.mockImplementation((nwc: string) =>
+      nwc === NWC
+        ? new Promise(resolve => {
+            answerPrevious = resolve
+          })
+        : Promise.resolve([tx(2)])
+    )
+    const view = renderHome()
+    await waitFor(() => expect(mocks.listTransactions).toHaveBeenCalledOnce())
+
+    switchWallet(view)
+    await screen.findByRole('link', { name: /^Payment 2,/ })
+    await act(async () => answerPrevious([tx(1)]))
+
+    expect(activityRows()).toHaveLength(1)
+    expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
+  })
+
+  // Correct: the preview belongs to one wallet. Today the rows of the previous
+  // wallet stay on screen, mixed with those of the new one.
+  it.fails(
+    'shows only the payments of the new wallet after a wallet change',
+    async () => {
+      mocks.listTransactions.mockImplementation(async (nwc: string) =>
+        nwc === NWC ? [tx(1)] : [tx(2)]
+      )
+      const view = renderHome()
+      await screen.findByRole('link', { name: /^Payment 1,/ })
+
+      switchWallet(view)
+      await screen.findByRole('link', { name: /^Payment 2,/ })
+
+      expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
+    }
+  )
 
   it('shows a payment the moment the wallet reports it and reloads the list', async () => {
     mocks.listTransactions.mockResolvedValueOnce([tx(2)])

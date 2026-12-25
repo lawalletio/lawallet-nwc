@@ -343,16 +343,18 @@ describe('ActivityScreen offline cache', () => {
 
   // Correct behaviour: with cached rows on screen a failed refresh leaves the
   // list open-ended, so paging resumes when the wallet is reachable again.
-  // Today the failure handler reads the list from a stale closure (always
-  // empty on first load) and marks the history as finished.
+  // Today the failure handler asks the list as it was when the load began
+  // (always empty on first load) and marks the history as finished.
   it.fails(
     'does not claim the end was reached when only the cache could be shown',
     async () => {
       await upsertMany(nwcCacheKey(NWC), [tx(5)])
-      mocks.listTransactions.mockRejectedValue(new Error('Relay unreachable'))
+      const answer = deferred<NwcTransaction[]>()
+      mocks.listTransactions.mockReturnValue(answer.promise)
 
       renderScreen()
       await row(5)
+      await act(async () => answer.reject(new Error('Relay unreachable')))
       await screen.findByText('Relay unreachable')
 
       expect(screen.queryByText('You’ve reached the end.')).toBeNull()
@@ -370,6 +372,50 @@ describe('ActivityScreen offline cache', () => {
         (await readRecent(nwcCacheKey(NWC), 25)).map(t => t.paymentHash)
       ).toEqual(['hash-1', 'hash-2'])
     )
+  })
+})
+
+describe('ActivityScreen when the wallet changes while it is open', () => {
+  const OTHER = 'nostr+walletconnect://another-wallet'
+
+  function switchWallet(view: ReturnType<typeof renderScreen>) {
+    mocks.me = { effectiveNwcString: OTHER, nwcString: '' }
+    view.rerender(
+      <WalletNwcProvider>
+        <ActivityScreen />
+      </WalletNwcProvider>
+    )
+  }
+
+  it('drops an answer of the previous wallet that arrives late', async () => {
+    const previous = deferred<NwcTransaction[]>()
+    mocks.listTransactions.mockImplementation((nwc: string) =>
+      nwc === NWC ? previous.promise : Promise.resolve([tx(2)])
+    )
+    const view = renderScreen()
+    await waitFor(() => expect(mocks.listTransactions).toHaveBeenCalledOnce())
+
+    switchWallet(view)
+    await row(2)
+    await act(async () => previous.resolve([tx(1)]))
+
+    expect(rows()).toHaveLength(1)
+    expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
+  })
+
+  // Correct: the list belongs to one wallet. Today the rows of the previous
+  // wallet stay on screen, mixed with those of the new one.
+  it.fails('shows only the payments of the new wallet', async () => {
+    mocks.listTransactions.mockImplementation(async (nwc: string) =>
+      nwc === NWC ? [tx(1)] : [tx(2)]
+    )
+    const view = renderScreen()
+    await row(1)
+
+    switchWallet(view)
+    await row(2)
+
+    expect(screen.queryByRole('link', { name: /^Payment 1,/ })).toBeNull()
   })
 })
 
