@@ -68,8 +68,20 @@ the wallet is asked first.
 A `payment_sent` notification can settle an attempt while a pass is working on
 it, or settle an older attempt after a newer one was created. The pass looks
 for a settled attempt again right before creating another one: if it finds one
-it completes the legs that attempt covered and pays nothing. Legs that joined
-the batch after that attempt go back to `READY` for a batch of their own.
+it completes the legs that attempt covers and pays nothing.
+
+Each attempt stores the legs it covers (`coveredLegIds`) before it is sent. The
+batch can change afterwards, so everything is decided by covered leg:
+
+- An attempt that settles completes its legs and no other.
+- A leg is paid only when every attempt that covers it is ruled out. Another
+  attempt settling does not rule one out.
+- When two attempts that cover a leg settle, both proofs are kept and the receipt
+  says so in its last error, also when it is `COMPLETED`. An attempt whose legs
+  are all paid or replaced is still looked up, for 30 days.
+- For an attempt from before this column the legs are worked out once: the latest
+  one covers its whole batch, and an earlier one is matched by date and amount. If
+  that leaves a doubt, the receipts are held as `UNKNOWN` with a reason.
 
 Legs run sequentially within a receipt; separate
 receipts may run concurrently. Succeeded legs are never reversed.
@@ -81,13 +93,16 @@ invoice from satisfying two forwarding obligations.
 ## Configuration and retries
 
 Changing destinations or fees is atomic and does not require pausing the
-action. It is rejected while any attempt is `PENDING`/`UNKNOWN`. Paid legs
+action. It is rejected while an attempt that covers an open leg is not ruled
+out. Paid legs
 stay immutable; non-residual open legs are superseded and the remaining
 amount is allocated under the new revision, while residual legs stay
 payable. A revision is rejected if its new target is less than the amount
 already paid plus outstanding residual balances.
 
-Disabling or archiving a wallet pauses its action. Automatic retries use the
+Disabling or archiving a wallet pauses its action. While an action is paused
+nothing is sent, but the payments already made are still looked up, so that the
+owner can change the destination once they are resolved. Automatic retries use the
 listener's existing ten-minute reconciliation wake-up. Manual retry only
 advances safe `READY`, `REJECTED`, or `EXPIRED` legs; it cannot re-dispatch an
 uncertain payment.

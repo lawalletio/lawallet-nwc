@@ -1444,7 +1444,7 @@ describe('POST /api/webhooks/nwc — payment_sent across domains', () => {
     })
     expect(prismaMock.remoteWalletForwardReceipt.update).toHaveBeenCalledWith({
       where: { id: 'forward-receipt-1' },
-      data: { nextRetryAt: expect.any(Date), lastError: null }
+      data: { nextRetryAt: expect.any(Date) }
     })
     expect(reconcileRemoteWalletForwardingMock).toHaveBeenCalledWith({
       ids: ['forward-receipt-1']

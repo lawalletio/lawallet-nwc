@@ -156,6 +156,7 @@ interface Forward {
   /** The `payment_sent` webhook of the wallet that pays. */
   webhook(paymentHash: string): Promise<unknown>
   attempts(): Promise<Row[]>
+  completed(): Promise<boolean>
   update(attemptNo: number, data: Record<string, unknown>): Promise<unknown>
 }
 interface WalletForward extends Forward {
@@ -296,6 +297,12 @@ describe.skipIf(!runDatabaseTests)(
           const attempt = await proxyWebhook.findAttempt(event as never)
           return proxyWebhook.settleFromPaymentSent(event as never, attempt!)
         },
+        completed: async () =>
+          (
+            await prisma.proxyPayment.findUniqueOrThrow({
+              where: { id: paymentId }
+            })
+          ).status === 'COMPLETED',
         attempts: () =>
           prisma.proxyForwardAttempt.findMany({
             where: { proxyPaymentId: paymentId },
@@ -378,6 +385,11 @@ describe.skipIf(!runDatabaseTests)(
           walletIds: [walletId]
         })
       }
+      const receiptOf = (id: string) =>
+        prisma.remoteWalletForwardReceipt.findUniqueOrThrow({
+          where: { id },
+          include: { legs: { orderBy: { position: 'asc' } } }
+        })
       await receive(receiptId)
       const where = { leg: { receiptId } }
       return {
@@ -415,6 +427,8 @@ describe.skipIf(!runDatabaseTests)(
           const attempt = await walletWebhook.findAttempt(event as never)
           return walletWebhook.settleFromPaymentSent(event as never, attempt!)
         },
+        completed: async () =>
+          (await receiptOf(receiptId)).status === 'COMPLETED',
         attempts: () =>
           prisma.remoteWalletForwardAttempt.findMany({
             where,
@@ -722,17 +736,17 @@ describe.skipIf(!runDatabaseTests)(
             return failed()()
           })
           expect(payments).toHaveLength(2)
-          expect(await pass(refused)).toBe(true)
+          await pass(refused)
+          expect(await forward.completed()).toBe(true)
           expect(payments).toHaveLength(2)
         })
 
         it('does not send it when the first one settles at the last moment', async () => {
           const [{ paymentHash }] = await forward.attempts()
-          expect(
-            await pass(() => forward.webhook(paymentHash).then(() => expired()))
-          ).toBe(false)
+          await pass(() => forward.webhook(paymentHash).then(() => expired()))
           expect(payments).toHaveLength(2)
-          expect(await pass(refused)).toBe(true)
+          await pass(refused)
+          expect(await forward.completed()).toBe(true)
           expect(payments).toHaveLength(2)
         })
       })
@@ -1008,7 +1022,11 @@ describe.skipIf(!runDatabaseTests)(
       )
       expect(await forward.pass()).toMatchObject({ completed: 1 })
       expect((await forward.leg()).status).toBe('SUCCEEDED')
-      expect(await prisma.remoteWalletForwardLeg.count(batch)).toBe(1)
+      const legs = await prisma.remoteWalletForwardLeg.findMany(batch)
+      expect(legs.map(leg => leg.status).sort()).toEqual([
+        'REJECTED',
+        'SUCCEEDED'
+      ])
 
       // The rest is still owed, and goes out with the next payment.
       expect(await forward.another()).toMatchObject({ completed: 1 })
