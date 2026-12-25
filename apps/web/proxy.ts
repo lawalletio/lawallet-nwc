@@ -18,7 +18,9 @@ import { NextRequest, NextResponse } from 'next/server'
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  // `X-Confirm-Balance` confirms removing a wallet that holds sats.
+  'Access-Control-Allow-Headers':
+    'Authorization, Content-Type, X-Confirm-Balance',
   'Access-Control-Max-Age': '86400'
 } as const
 
