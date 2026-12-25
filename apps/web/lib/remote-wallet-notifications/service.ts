@@ -200,6 +200,7 @@ export async function retryRemoteWalletNotificationDelivery(
     where: { id: delivery.id },
     data: {
       status: 'REJECTED',
+      attemptCount: 0,
       nextRetryAt: new Date(),
       leaseOwner: null,
       leaseExpiresAt: null
