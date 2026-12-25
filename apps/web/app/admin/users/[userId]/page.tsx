@@ -103,7 +103,7 @@ export default function UserDetailPage({
   const { data: settings } = useSettings()
   const {
     profile,
-    unread: profileUnread,
+    retryLookup: retryProfileLookup,
     updateProfile
   } = useNostrProfile(user?.pubkey ?? null, { force: true })
   const { pubkey: callerPubkey, role: callerRole, isAuthorized } = useAuth()
@@ -613,7 +613,7 @@ export default function UserDetailPage({
           open={editingProfile}
           onOpenChange={setEditingProfile}
           profile={profile}
-          unread={profileUnread}
+          retryLookup={retryProfileLookup}
           pubkey={user.pubkey}
           onPublished={next => updateProfile(next)}
         />

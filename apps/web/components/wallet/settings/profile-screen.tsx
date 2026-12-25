@@ -32,7 +32,8 @@ export function ProfileScreen() {
   const t = useT()
   const p = t.settings.profileScreen
   const { pubkey, signer, requestSigner } = useAuth()
-  const { profile, loading, unread, updateProfile } = useNostrProfile(pubkey)
+  const { profile, loading, retryLookup, updateProfile } =
+    useNostrProfile(pubkey)
   const { upload, progress, uploading } = useBlossomUpload()
 
   const [name, setName] = useState('')
@@ -77,15 +78,17 @@ export function ProfileScreen() {
 
   async function handleSave() {
     setSaving(true)
+    // Read together with the fields: a profile that arrives while the signer
+    // is being unlocked fills a form that this save no longer sees.
+    const filled = filledWith.current
     try {
       const activeSigner = signer ?? (await requestSigner())
-      const filled = filledWith.current
       const trimmed = name.trim()
       const renamed =
         trimmed !== (filled?.displayName || filled?.name || '').trim()
       const next = await publishProfile(
         activeSigner,
-        { pubkey, filledWith: filled, latest: profile, unread },
+        { pubkey, filledWith: filled, latest: profile, retryLookup },
         {
           // One field stands for both names, so both follow it when edited.
           ...(renamed && { displayName: trimmed, name: trimmed }),

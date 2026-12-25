@@ -15,6 +15,7 @@ import {
   ProfileUnreadableError,
   type NostrProfile
 } from '@/lib/nostr/profile'
+import type { RetryProfileLookup } from '@/lib/client/nostr-profile'
 
 export interface ProfileFields {
   name?: string
@@ -46,8 +47,11 @@ export interface ProfileForm {
   filledWith: NostrProfile | null
   /** The copy known by now, when a newer one arrived after filling the form. */
   latest?: NostrProfile | null
-  /** The profile could not be looked up, so having none proves nothing. */
-  unread?: boolean
+  /**
+   * Present when the profile could not be looked up, so having none proves
+   * nothing yet: looks it up again.
+   */
+  retryLookup?: RetryProfileLookup
 }
 
 /**
@@ -67,22 +71,23 @@ export interface ProfileForm {
  */
 export async function publishProfile(
   signer: NostrSigner,
-  { pubkey, filledWith, latest, unread }: ProfileForm,
+  { pubkey, filledWith, latest, retryLookup }: ProfileForm,
   patch: ProfileFields
 ): Promise<NostrProfile> {
   const signerPubkey = await signer.getPublicKey()
   if (signerPubkey !== pubkey) throw new ProfileSignerMismatchError()
 
-  const shown = latest ?? filledWith
+  const retried = await retryLookup?.()
+  const shown = retried?.profile ?? latest ?? filledWith
   const { newest, missed } = await readNewest(signerPubkey, 0)
   // Most relays are enough when there is something to check their answer with:
   // the date of the profile shown, or a lookup that found none either.
   // Otherwise a silent relay may be the one that knows better.
-  const checked = shown ? newest && shown.createdAt : !unread
-  if (
-    missed > (checked ? DEFAULT_NOSTR_RELAYS.length / 2 : 0) ||
-    (newest && newest.created_at < (shown?.createdAt ?? 0))
-  ) {
+  const checked = shown ? newest && shown.createdAt : !retried?.unread
+  // The relays only have copies older than the one shown. If they all answered,
+  // no relay kept it: its fields are written again over their newest copy.
+  const lost = newest && newest.created_at < (shown?.createdAt ?? 0)
+  if (missed > (checked && !lost ? DEFAULT_NOSTR_RELAYS.length / 2 : 0)) {
     throw new ProfileUnreadableError()
   }
 
@@ -93,7 +98,9 @@ export async function publishProfile(
     string
   ][]) {
     const known = shown?.[field]
-    if (!published && known !== undefined) merged[key] = known
+    // A field missing from the lost copy was not in the profile any more.
+    if (lost) delete merged[key]
+    if ((lost || !published) && known !== undefined) merged[key] = known
     const value = patch[field]
     const filled = filledWith?.[field] ?? ''
     if (value !== undefined && value.trim() !== filled.trim()) {
@@ -105,10 +112,15 @@ export async function publishProfile(
   const template = {
     kind: 0,
     content,
-    tags: newest?.tags ?? [],
+    // These two are about the old event itself: one would delete the new one
+    // later (NIP-40), the other makes relays refuse it (NIP-70).
+    tags: (newest?.tags ?? []).filter(
+      ([name]) => name !== 'expiration' && name !== '-'
+    ),
     created_at: Math.max(
       Math.floor(Date.now() / 1000),
-      (newest?.created_at ?? 0) + 1
+      (newest?.created_at ?? 0) + 1,
+      (shown?.createdAt ?? 0) + 1
     )
   }
 

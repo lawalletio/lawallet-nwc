@@ -330,6 +330,27 @@ describe('useBlossomUpload — signing', () => {
     expect(decodeAuth(puts[0].auth).pubkey).toBe(pubkey)
   })
 
+  it('is uploading from the start, while the user unlocks a signer', async () => {
+    let dismiss = (_: Error) => {}
+    ctx.auth.signer = null
+    ctx.auth.requestSigner = vi.fn(
+      () => new Promise((_, reject) => (dismiss = reject))
+    )
+    const { result } = renderHook(() => useBlossomUpload())
+
+    let outcome!: Promise<unknown>
+    act(() => {
+      outcome = result.current.upload(pngFile()).catch((e: unknown) => e)
+    })
+    expect(result.current.uploading).toBe(true)
+
+    await act(async () => {
+      dismiss(new Error('Signer unlock cancelled'))
+      await outcome
+    })
+    expect(result.current.uploading).toBe(false)
+  })
+
   it('uploads nothing when the user dismisses the unlock dialog', async () => {
     ctx.auth.signer = null
     ctx.auth.requestSigner = vi.fn(async () => {

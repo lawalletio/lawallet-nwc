@@ -99,7 +99,11 @@ afterEach(() => {
 /** A form of the signer's own profile, filled with `profile`. */
 const form = (
   profile: Partial<NostrProfile> | null,
-  rest: { latest?: Partial<NostrProfile>; unread?: boolean } = {}
+  rest: {
+    latest?: Partial<NostrProfile>
+    /** What looking the profile up again finds. */
+    retried?: { profile: Partial<NostrProfile> | null; unread: boolean }
+  } = {}
 ) => {
   const full = (p: Partial<NostrProfile>) => ({
     pubkey,
@@ -111,7 +115,12 @@ const form = (
     pubkey,
     filledWith: profile && full(profile),
     latest: rest.latest && full(rest.latest),
-    unread: rest.unread
+    retryLookup:
+      rest.retried &&
+      (async () => ({
+        unread: rest.retried!.unread,
+        profile: rest.retried!.profile && full(rest.retried!.profile)
+      }))
   }
 }
 
@@ -343,21 +352,25 @@ describe('publishProfile', () => {
     expect(relay.published).toEqual([])
   })
 
-  it('publishes nothing over a copy older than the one shown', async () => {
+  it('publishes nothing over a copy older than the one shown while a relay is silent', async () => {
+    vi.useFakeTimers()
+    relay.silent = DEFAULT_NOSTR_RELAYS.slice(0, 1)
     onRelays({ name: 'alice', about: 'old bio', lud16: 'old@a.test' }, 100)
     const shown = { name: 'alice', lud16: 'new@a.test', createdAt: 200 }
 
-    await expect(
-      publishProfile(signer, form(shown), { name: 'bob' })
-    ).rejects.toThrow(ProfileUnreadableError)
+    expect(
+      await settled(publishProfile(signer, form(shown), { name: 'bob' }))
+    ).toBeInstanceOf(ProfileUnreadableError)
     // The form can be older than what the app knows by the time it is saved.
-    await expect(
-      publishProfile(
-        signer,
-        form({ ...shown, createdAt: 100 }, { latest: shown }),
-        { name: 'bob' }
+    expect(
+      await settled(
+        publishProfile(
+          signer,
+          form({ ...shown, createdAt: 100 }, { latest: shown }),
+          { name: 'bob' }
+        )
       )
-    ).rejects.toThrow(ProfileUnreadableError)
+    ).toBeInstanceOf(ProfileUnreadableError)
 
     expect(relay.published).toEqual([])
   })
@@ -412,12 +425,16 @@ describe('publishProfile', () => {
     ).toMatchObject({ name: 'bob' })
   })
 
-  it('needs every relay when the lookup that fills the form failed', async () => {
+  it('needs every relay when the lookup fails again', async () => {
     vi.useFakeTimers()
     relay.silent = DEFAULT_NOSTR_RELAYS.slice(0, 1)
     const save = () =>
       settled(
-        publishProfile(signer, form(null, { unread: true }), { name: 'bob' })
+        publishProfile(
+          signer,
+          form(null, { retried: { profile: null, unread: true } }),
+          { name: 'bob' }
+        )
       )
 
     expect(await save()).toBeInstanceOf(ProfileUnreadableError)
@@ -427,9 +444,74 @@ describe('publishProfile', () => {
     expect(await save()).toMatchObject({ name: 'bob' })
   })
 
-  it('keeps the tags of the published event', async () => {
+  it('needs only most relays when looking it up again finds no profile', async () => {
+    vi.useFakeTimers()
+    relay.silent = DEFAULT_NOSTR_RELAYS.slice(0, 1)
+
+    expect(
+      await settled(
+        publishProfile(
+          signer,
+          form(null, { retried: { profile: null, unread: false } }),
+          { name: 'bob' }
+        )
+      )
+    ).toMatchObject({ name: 'bob' })
+  })
+
+  it('writes over the profile that looking it up again finds', async () => {
+    const found = { name: 'alice', about: 'my bio', createdAt: 200 }
+    onRelays({ name: 'alice', about: 'my bio' }, 200)
+    // The blank bio is a form that was never filled, not an edit.
+    const save = () =>
+      publishProfile(
+        signer,
+        form(null, { retried: { profile: found, unread: false } }),
+        { name: 'bob', about: '' }
+      )
+
+    await save()
+    expect(sent()).toEqual({ name: 'bob', about: 'my bio' })
+
+    // Its date counts too.
+    vi.useFakeTimers()
+    onRelays({ name: 'alice' }, 100)
+    relay.silent = DEFAULT_NOSTR_RELAYS.slice(0, 1)
+    expect(await settled(save())).toBeInstanceOf(ProfileUnreadableError)
+  })
+
+  it('writes the profile shown again when no relay kept it', async () => {
+    const later = Math.floor(Date.now() / 1000) + 1000
+    onRelays(
+      { name: 'old', about: 'old bio', lud16: 'old@a.test', pronouns: 'she' },
+      100
+    )
+
+    await publishProfile(
+      signer,
+      form({ name: 'alice', lud16: 'new@a.test', createdAt: later }),
+      { name: 'bob' }
+    )
+
+    // The bio was no longer in the profile shown, so it does not come back.
+    expect(sent()).toEqual({
+      name: 'bob',
+      lud16: 'new@a.test',
+      pronouns: 'she'
+    })
+    // Newer than the lost one, in case a relay had it after all.
+    expect(relay.published[0].event.created_at).toBe(later + 1)
+  })
+
+  it('keeps the tags of the published event, except those about the event itself', async () => {
     const tags = [['emoji', 'nut', 'https://img.test/nut.png']]
-    relay.claims = [{ created_at: 1, content: '{"name":"alice"}', tags }]
+    relay.claims = [
+      {
+        created_at: 1,
+        content: '{"name":"alice"}',
+        tags: [['-'], ...tags, ['expiration', '1900000000']]
+      }
+    ]
 
     await publishProfile(signer, form(null), { name: 'bob' })
 

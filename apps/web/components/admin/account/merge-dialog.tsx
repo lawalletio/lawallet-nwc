@@ -193,7 +193,7 @@ export function MergeDialog({
   // merges over, and the cache entry to seed after a successful publish.
   const {
     profile: mainProfile,
-    unread,
+    retryLookup,
     updateProfile
   } = useNostrProfile(mainPubkey || null)
 
@@ -339,7 +339,7 @@ export function MergeDialog({
       }
       const published = await publishProfile(
         signer,
-        { pubkey: mainPubkey, filledWith: current, unread },
+        { pubkey: mainPubkey, filledWith: current, retryLookup },
         patch
       )
       updateProfile(published)
