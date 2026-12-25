@@ -14,6 +14,7 @@ function createModelMock() {
     createMany: vi.fn(),
     update: vi.fn(),
     updateMany: vi.fn(),
+    updateManyAndReturn: vi.fn(async (): Promise<unknown[]> => []),
     delete: vi.fn(),
     deleteMany: vi.fn(),
     upsert: vi.fn(),
@@ -99,6 +100,7 @@ function createPrismaMock(): PrismaClient {
     poll: createModelMock(),
     pollResponse: createModelMock(),
     accountRecovery: createModelMock(),
+    revokedDeviceToken: createModelMock(),
     $transaction: vi.fn(fn => {
       if (typeof fn === 'function') {
         return fn(prismaMock)
@@ -196,4 +198,17 @@ export function resetPrismaMock() {
   ;(prismaMock.$queryRaw as ReturnType<typeof vi.fn>).mockImplementation(
     answerRawQuery
   )
+}
+
+/** No wallet has a payment without a final result, as its removal checks. */
+export function noOpenPayments() {
+  for (const model of [
+    prismaMock.cardPaymentAttempt,
+    prismaMock.withdrawLink,
+    prismaMock.mcpPayment,
+    prismaMock.remoteWalletForwardReceipt
+  ]) {
+    ;(model.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    ;(model.count as ReturnType<typeof vi.fn>).mockResolvedValue(0)
+  }
 }

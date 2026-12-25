@@ -37,6 +37,7 @@ import {
   idParam,
   jwtRequestSchema,
   qrJwtGenerateSchema,
+  qrJwtRevokeSchema,
   lightningAddressModeSchema,
   lud16CallbackQuerySchema,
   lud16UsernameParam,
@@ -357,7 +358,10 @@ export const schemas = {
   ),
   InvoiceClaimRequest: registry.register(
     'InvoiceClaimRequest',
-    claimInvoiceSchema
+    // The same extension as in apps/web/lib/validation/schemas.ts.
+    claimInvoiceSchema.extend({
+      username: createInvoiceSchema.shape.metadata.unwrap().shape.username
+    })
   ),
 
   // ── JWT ───────────────────────────────────────────────────────────────
@@ -365,6 +369,10 @@ export const schemas = {
   QrJwtGenerateRequest: registry.register(
     'QrJwtGenerateRequest',
     qrJwtGenerateSchema
+  ),
+  QrJwtRevokeRequest: registry.register(
+    'QrJwtRevokeRequest',
+    qrJwtRevokeSchema
   ),
 
   // ── Passkeys ──────────────────────────────────────────────────────────

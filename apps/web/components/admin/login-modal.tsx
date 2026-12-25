@@ -52,8 +52,6 @@ interface LoginModalProps {
   open: boolean
   /** When provided, the dialog is dismissible (used on landing page). */
   onOpenChange?: (open: boolean) => void
-  /** Called after successful login. Use for redirect, etc. */
-  onSuccess?: () => void
 }
 
 type Step = LoginStep
@@ -73,7 +71,7 @@ const STEP_DESCRIPTIONS: Record<Step, string> = {
   passkey: 'Use a passkey — Face ID, Touch ID, or your screen lock.'
 }
 
-export function LoginModal({ open, onOpenChange, onSuccess }: LoginModalProps) {
+export function LoginModal({ open, onOpenChange }: LoginModalProps) {
   const dismissible = !!onOpenChange
   const [bunkerBusy, setBunkerBusy] = useState(false)
   const initialStep: Step = 'choose'

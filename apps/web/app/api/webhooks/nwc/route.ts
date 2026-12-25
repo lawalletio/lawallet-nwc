@@ -201,13 +201,18 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
           break
         }
         const claim = await claimLookup
-        if (claim) {
-          await withdrawLink.settleFromPaymentSent(event, claim)
-          break
-        }
-        const cardAttempt = await cardLookup
-        if (cardAttempt) {
+        // One invoice, tried by a link that let it go and by a card of the
+        // same wallet: the proof is the card's. If the link had sent it too,
+        // the payment may be the link's own, so the link gets it as well and
+        // is not paid again. The card goes first: if either write fails, the
+        // next delivery still finds the claim released and does both.
+        const cardAttempt = !claim || claim.released ? await cardLookup : null
+        const paidByCard = cardPayment.mayHavePaid(cardAttempt)
+        if (cardAttempt && (!claim || paidByCard)) {
           await cardPayment.settleFromPaymentSent(event, cardAttempt)
+        }
+        if (claim && !(paidByCard && claim.notSent)) {
+          await withdrawLink.settleFromPaymentSent(event, claim)
         }
       }
       break

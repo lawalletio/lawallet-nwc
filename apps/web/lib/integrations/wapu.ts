@@ -1,5 +1,4 @@
 import { ServiceUnavailableError, ValidationError } from '@/types/server/errors'
-import type { UsdtNetwork } from '@lawallet-nwc/shared'
 import type { SwapProvider } from './swap-provider'
 import { TRANSFER_UNCONFIRMED, normalizeSwapStatus } from './swap-provider'
 import { isUsdtNetwork } from './usdt-chain'

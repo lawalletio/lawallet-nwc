@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
-import b11 from 'bolt11'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpPayment, RemoteWallet } from '@/lib/generated/prisma'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 
 const mocks = vi.hoisted(() => ({
   driverForWallet: vi.fn(),
@@ -144,45 +144,8 @@ function paymentRow(overrides: Partial<McpPayment> = {}): McpPayment {
 }
 
 /** A real signed BOLT11 invoice; `sats: null` makes a zero-amount one. */
-function invoice({
-  sats = 100,
-  msats,
-  expirySeconds = 3600,
-  ageSeconds = 0
-}: {
-  sats?: number | null
-  msats?: string
-  expirySeconds?: number
-  ageSeconds?: number
-} = {}) {
-  const preimage = crypto.randomBytes(32)
-  const paymentHash = crypto.createHash('sha256').update(preimage).digest('hex')
-  const amount =
-    msats !== undefined
-      ? { millisatoshis: msats }
-      : sats === null
-        ? {}
-        : { satoshis: sats }
-  const encoded = b11.encode({
-    ...amount,
-    timestamp: Math.floor(Date.now() / 1000) - ageSeconds,
-    tags: [
-      { tagName: 'payment_hash', data: paymentHash },
-      {
-        tagName: 'payment_secret',
-        data: crypto.randomBytes(32).toString('hex')
-      },
-      { tagName: 'description', data: 'mcp test' },
-      { tagName: 'expire_time', data: expirySeconds }
-    ]
-  })
-  const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
-  return {
-    bolt11: paymentRequest as string,
-    paymentHash,
-    preimage: preimage.toString('hex')
-  }
-}
+const invoice = (options: Parameters<typeof signedInvoice>[0] = {}) =>
+  signedInvoice({ sats: 100, description: 'mcp test', ...options })
 
 function tool(name: string) {
   const found = walletTools.find(candidate => candidate.name === name)
@@ -903,6 +866,20 @@ describe('wallet_pay_invoice preconditions', () => {
 })
 
 describe('wallet_pay_invoice', () => {
+  it('claims nothing when the wallet stopped being active meanwhile', async () => {
+    ledger()
+    vi.mocked(prismaMock.$queryRaw)
+      .mockResolvedValueOnce([{ id: GRANT_ID }] as never)
+      .mockResolvedValueOnce([])
+
+    await expect(
+      call('wallet_pay_invoice', { bolt11: invoice({ sats: 100 }).bolt11 })
+    ).rejects.toThrow(/removed or disabled a moment ago. Nothing was sent/)
+
+    expect(prismaMock.mcpPayment.create).not.toHaveBeenCalled()
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
   it('claims, pays once and records the verified result', async () => {
     ledger({ spent: 200, fees: 2 })
     const inv = invoice({ sats: 100 })

@@ -7,6 +7,7 @@ import {
   Check,
   Clock,
   Copy,
+  Lock,
   RefreshCw,
   Wallet
 } from 'lucide-react'
@@ -17,6 +18,9 @@ import { Spinner } from '@/components/ui/spinner'
 import { ScreenHeader } from '@/components/wallet/shared/screen-header'
 import { SuccessHeroCard } from '@/components/wallet/new-address-dialog'
 import { useNewAddressFlow } from '@/components/wallet/claim/use-new-address-flow'
+import { useAuth } from '@/components/admin/auth-context'
+import { useSettings } from '@/lib/client/hooks/use-settings'
+import { Role } from '@/lib/auth/permissions'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import {
   readActivationBonus,
@@ -68,6 +72,14 @@ export function ClaimAddressScreen({
     onCreated: handleCreated
   })
 
+  // Only the first step: an invoice that was already issued can still be paid.
+  const { role } = useAuth()
+  const { data: settings } = useSettings()
+  const closed =
+    flow.step === 'username' &&
+    settings?.registration_user_enabled === 'false' &&
+    role !== Role.ADMIN
+
   function goToWallet() {
     router.replace('/wallet')
   }
@@ -108,7 +120,26 @@ export function ClaimAddressScreen({
         />
       )}
 
-      {flow.step === 'username' && (
+      {closed && (
+        <div className="flex flex-1 animate-fade flex-col items-center justify-center gap-6 px-4 pb-6 text-center">
+          <span className="flex size-16 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+            <Lock className="size-7" aria-hidden />
+          </span>
+          <div className="flex flex-col gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+              {tc.closedTitle}
+            </h1>
+            <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
+              {tc.closedBody}
+            </p>
+          </div>
+          <Button size="lg" className="w-full" onClick={goToWallet}>
+            {tc.goToWallet}
+          </Button>
+        </div>
+      )}
+
+      {flow.step === 'username' && !closed && (
         <form
           onSubmit={flow.handleSubmit}
           className="flex flex-1 flex-col justify-between gap-8 px-4 pb-6 pt-2"
@@ -117,11 +148,13 @@ export function ClaimAddressScreen({
             <div className="flex flex-col gap-3">
               <h1 className="lw-headline text-foreground">{tc.heading}</h1>
               <p className="text-base leading-relaxed text-muted-foreground">
-                {fromActivate
-                  ? freeBonus
-                    ? tc.introActivateFree
-                    : tc.introActivate
-                  : tc.intro}
+                {flow.alreadyPaid
+                  ? tc.introPaid
+                  : fromActivate
+                    ? freeBonus
+                      ? tc.introActivateFree
+                      : tc.introActivate
+                    : tc.intro}
               </p>
               {cardBonus != null && (
                 <p className="flex items-center gap-2 text-sm font-medium text-success">
