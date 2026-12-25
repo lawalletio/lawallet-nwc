@@ -347,6 +347,17 @@ describe('SendPreviewStep payer note', () => {
     expect(payQuotedInvoiceMock).toHaveBeenCalledTimes(1)
   })
 
+  it('does not warn about a payment the user went on after', async () => {
+    quotePaymentMock.mockResolvedValue(quote(null))
+    leavesUnresolved({ passed: true })
+    render(<SendPreviewStep />)
+    await pay()
+    expect(
+      await screen.findByRole('button', { name: /Pay 1,000 sats/ })
+    ).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Check payment' })).toBeNull()
+  })
+
   it('warns about the invoice on screen also after a later payment', async () => {
     quotePaymentMock.mockResolvedValue({
       ...quote(null),

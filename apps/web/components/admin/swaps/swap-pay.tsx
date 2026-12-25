@@ -85,8 +85,8 @@ export function useSwapPayment(swap: Swap | null) {
   /** `onStep`: 1 connecting, 2 paying, 3 confirming. */
   async function pay(
     swap: Pick<Swap, 'id' | 'bolt11' | 'destination'>,
-    onStep?: (step: number) => void,
-    again = false
+    onStep: (step: number) => void,
+    again: boolean
   ) {
     const bolt11 = swap.bolt11
     if (!bolt11) throw new Error('This order is paid on-chain')
@@ -97,12 +97,12 @@ export function useSwapPayment(swap: Swap | null) {
       orderId: swap.id,
       again
     }
-    onStep?.(1)
+    onStep(1)
     if (method === WEBLN) {
       const webln = window.webln
       if (!webln) throw new Error('No browser extension found')
       await webln.enable()
-      onStep?.(2)
+      onStep(2)
       ;({ preimage } = await payWithWebLn(webln, bolt11, options).catch(
         async err => {
           // An extension cannot be asked again; the order's provider can.
@@ -121,7 +121,7 @@ export function useSwapPayment(swap: Swap | null) {
       const { connectionString } = await apiClient.get<{
         connectionString: string
       }>(`/api/remote-wallets/${selectedWallet.id}/connection-string`)
-      onStep?.(2)
+      onStep(2)
       ;({ preimage } = await payInvoice(connectionString, bolt11, undefined, {
         ...options,
         walletId: selectedWallet.id
@@ -129,7 +129,7 @@ export function useSwapPayment(swap: Swap | null) {
     } else {
       throw new Error('Choose a wallet first')
     }
-    onStep?.(3)
+    onStep(3)
     // Paid either way; the provider check catches up if this proof fails.
     // Without a preimage it was the provider who said so.
     if (preimage) {

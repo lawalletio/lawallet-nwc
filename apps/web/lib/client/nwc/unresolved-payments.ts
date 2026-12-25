@@ -11,6 +11,12 @@ const PREFIX = 'lawallet-unresolved-payment:'
  */
 const EXPIRY_MARGIN_MS = 3600_000
 
+/**
+ * How long a record that warns of nothing is kept after that: without it, an
+ * old failure would pass for the answer about a new attempt at the invoice.
+ */
+const KEEP_MS = 30 * 24 * 3600_000
+
 /** Whose payment it is, where it goes and what pays it. */
 export interface PaymentContext {
   /** Pubkey of the account. */
@@ -114,14 +120,14 @@ function remove(key: string): void {
   }
 }
 
-/** Drops what no longer warns of anything nor can be paid again. */
+/** Drops what warns of nothing and is about an invoice nobody pays anymore. */
 function prune(): void {
   for (const [key, value] of stored(PREFIX)) {
     const [payment] = parse(value)
     if (
       payment &&
       (payment.passed || payment.attempts.length === 0) &&
-      isOver(payment)
+      Math.max(payment.expiresAt ?? 0, payment.sentAt) + KEEP_MS < Date.now()
     ) {
       remove(key)
     }

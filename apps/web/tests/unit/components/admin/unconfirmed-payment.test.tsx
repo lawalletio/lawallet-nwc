@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -37,6 +38,7 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import { toast } from 'sonner'
 import {
+  destinationDigest,
   dismissPayment,
   saveUnresolvedPayment,
   unresolvedPayments
@@ -221,9 +223,11 @@ describe('an unconfirmed payment in the admin', () => {
     respond('get', '/api/wallet/swaps/swap-1', swap())
     render(<SwapTracker swapId="swap-1" onNew={vi.fn()} />)
     await click(/^Pay 1,000/)
-    const record = unresolvedPayments('user-pubkey')[0]
+    await screen.findByRole('alert')
+    const [record] = unresolvedPayments('user-pubkey')
     // Another page asked: this one has to read the connection.
-    saveUnresolvedPayment({ ...record, walletId: 'gone' })
+    window.localStorage.clear()
+    act(() => saveUnresolvedPayment({ ...record, walletId: 'gone' }))
     respondError('get', '/api/remote-wallets/gone/connection-string', 404, 'x')
     await click('Check payment')
     await waitFor(() =>
@@ -470,6 +474,26 @@ describe('paying again in the admin', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(wallet.payInvoice).toHaveBeenCalledTimes(2)
   }, 20_000)
+
+  it('warns about the next destination before asking for the amount', async () => {
+    const next = signedInvoice({ sats: null })
+    await openPanelToSend(invoice.bolt11)
+    await screen.findByRole('alert', {}, { timeout: 4000 })
+    const [record] = unresolvedPayments('user-pubkey')
+    saveUnresolvedPayment({
+      ...record,
+      id: next.paymentHash,
+      to: destinationDigest(next.paymentHash)
+    })
+    await again()
+    await screen.findByRole('button', { name: 'Continue' })
+    const field = screen.getByPlaceholderText('Lightning address or invoice')
+    await userEvent.clear(field)
+    await userEvent.type(field, next.bolt11)
+    await click('Continue')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(wallet.payInvoice).toHaveBeenCalledTimes(1)
+  }, 15_000)
 
   it('takes the word of the user that it was not paid', async () => {
     await openWizardToSend()

@@ -147,7 +147,9 @@ describe('payInvoice', () => {
     ['is only the invoice', { type: 'incoming', state: 'pending' }]
   ])('leaves an unanswered payment open when it %s', async (_, tx) => {
     wallet.payInvoice.mockRejectedValue(timeout())
-    wallet.lookupInvoice.mockResolvedValue(tx)
+    // The wallet that issued the invoice knows its preimage before it is paid.
+    const issued = tx.type === 'incoming' && { preimage: invoice.preimage }
+    wallet.lookupInvoice.mockResolvedValue({ ...tx, ...issued })
 
     await expect(pay()).rejects.toMatchObject({
       ...UNCONFIRMED,
@@ -373,6 +375,8 @@ describe('a payment to a destination with one that has no outcome', () => {
       destination: 'carol@example.com'
     })
     expect(wallet.payInvoice).toHaveBeenCalledTimes(3)
+    // Nor do those payments close the warning.
+    await expect(send()).rejects.toMatchObject(UNCONFIRMED)
   })
 
   it.each([
@@ -501,14 +505,15 @@ describe('a payment to a destination with one that has no outcome', () => {
     unresolvedPayments('ana').forEach(dismissPayment)
   })
 
-  it('is forgotten once it warns of nothing and cannot be paid', () => {
-    const old = { expiresAt: Date.now() - 2 * HOUR, sentAt: 1 }
-    const others = ['closed', 'passed', 'open', 'valid', 'recent']
+  it('is forgotten a month after it warns of nothing and cannot be paid', () => {
+    const old = { expiresAt: Date.now() - 31 * 24 * HOUR, sentAt: 1 }
+    const others = ['closed', 'passed', 'open', 'valid', 'recent', 'lately']
     others.forEach(id =>
       stored({
         id,
-        ...(id === 'valid' ? {} : old),
+        ...(id === 'valid' ? { sentAt: 1 } : old),
         ...(id === 'recent' && { sentAt: Date.now() }),
+        ...(id === 'lately' && { expiresAt: Date.now() - 29 * 24 * HOUR }),
         ...(id === 'open' ? {} : { attempts: [], failures: [1] }),
         ...(id === 'passed' && { attempts: ['1'], passed: true })
       })
@@ -518,7 +523,8 @@ describe('a payment to a destination with one that has no outcome', () => {
     expect(others.filter(id => left.includes(id))).toEqual([
       'open',
       'valid',
-      'recent'
+      'recent',
+      'lately'
     ])
   })
 })
