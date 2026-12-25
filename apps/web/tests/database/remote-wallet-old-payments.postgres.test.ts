@@ -104,7 +104,7 @@ describe.skipIf(!runDatabaseTests)(
 
     /** One payment of each kind, made `at`, that has no final result. */
     const OPEN = {
-      card: async (at: Date, bolt11 = 'lnbc1') => {
+      card: async (at: Date, bolt11 = paid.bolt11) => {
         const row = await prisma.cardPaymentAttempt.create({
           data: {
             requestId: randomUUID(),
@@ -121,7 +121,8 @@ describe.skipIf(!runDatabaseTests)(
         })
         return () =>
           prisma.cardPaymentAttempt.findUniqueOrThrow({
-            where: { id: row.id }
+            where: { id: row.id },
+            omit: { updatedAt: true }
           })
       },
       link: async (claimedAt: Date | null) => {
@@ -147,13 +148,13 @@ describe.skipIf(!runDatabaseTests)(
             omit: { nextReconcileAt: true, updatedAt: true }
           })
       },
-      mcp: async (at: Date) => {
+      mcp: async (at: Date, paymentHash = paid.paymentHash) => {
         const row = await prisma.mcpPayment.create({
           data: {
             grantId: id,
             userId: id,
             walletId: id,
-            paymentHash: paid.paymentHash,
+            paymentHash,
             bolt11: 'lnbc1',
             amountSats: 1,
             status: 'UNKNOWN',
@@ -173,7 +174,9 @@ describe.skipIf(!runDatabaseTests)(
     async function createReceipt(
       at: Date,
       status: 'BLOCKED' | 'COMPLETED',
-      attempts: Date[]
+      attempts: Date[],
+      // Another part of the same money, whose last try was turned down.
+      rejected = false
     ) {
       const row = await prisma.remoteWalletForwardReceipt.create({
         data: {
@@ -191,25 +194,42 @@ describe.skipIf(!runDatabaseTests)(
           status,
           createdAt: at,
           legs: {
-            create: {
-              position: 0,
-              destination: 'a@example.com',
-              allocationBps: 10000,
-              requestedAmountMsats: BigInt(1000),
-              status: 'READY',
-              attempts: {
-                create: attempts.map((createdAt, i) => ({
-                  attemptNo: i + 1,
-                  bolt11: 'lnbc1',
-                  paymentHash: randomUUID(),
-                  amountMsats: BigInt(1000),
-                  expiresAt: createdAt,
-                  requestId: randomUUID(),
-                  status: 'UNKNOWN',
-                  createdAt
-                }))
-              }
-            }
+            create: [
+              {
+                position: 0,
+                destination: 'a@example.com',
+                allocationBps: 10000,
+                requestedAmountMsats: BigInt(1000),
+                status: attempts.length > 0 ? 'UNKNOWN' : 'READY',
+                attempts: {
+                  create: attempts.map((createdAt, i) => ({
+                    attemptNo: i + 1,
+                    bolt11: 'lnbc1',
+                    paymentHash: randomUUID(),
+                    amountMsats: BigInt(1000),
+                    expiresAt: createdAt,
+                    requestId: randomUUID(),
+                    status: 'UNKNOWN' as const,
+                    createdAt
+                  }))
+                }
+              },
+              ...(rejected || status === 'COMPLETED'
+                ? [
+                    {
+                      position: 1,
+                      destination: 'b@example.com',
+                      allocationBps: 1,
+                      requestedAmountMsats: BigInt(1000),
+                      // The leftover a finished forward keeps for the next one.
+                      residual: !rejected,
+                      status: rejected
+                        ? ('REJECTED' as const)
+                        : ('READY' as const)
+                    }
+                  ]
+                : [])
+            ]
           }
         }
       })
@@ -275,7 +295,13 @@ describe.skipIf(!runDatabaseTests)(
 
         expect(await remove()).toEqual({
           status: 409,
-          details: { reason: 'UNRESOLVED_PAYMENTS', unresolved: 1 }
+          details: {
+            reason: 'UNRESOLVED_PAYMENTS',
+            unresolved: 1,
+            unknownResult: kind === 'receipt' ? 0 : 1,
+            notForwarded: kind === 'receipt' ? 1 : 0,
+            cards: kind === 'card' ? 1 : 0
+          }
         })
         expect(await status()).toBe('ACTIVE')
 
@@ -311,9 +337,25 @@ describe.skipIf(!runDatabaseTests)(
       // Still one: a forward counts once, however many attempts it took.
       await createReceipt(daysAgo(60), 'BLOCKED', [daysAgo(60), daysAgo(50)])
 
-      expect((await remove(5)).details.unresolved).toBe(6)
+      for (const wrong of [5, 7]) {
+        expect((await remove(wrong)).details.unresolved).toBe(6)
+      }
       expect(await status()).toBe('ACTIVE')
       expect((await remove(6)).status).toBe(204)
+    })
+
+    it('tells money that was never sent from a payment in doubt, in one forward too', async () => {
+      await createReceipt(daysAgo(31), 'BLOCKED', [daysAgo(31)], true)
+      const waiting = await OPEN.receipt(daysAgo(31))
+      await prisma.remoteWalletForwardLeg.deleteMany({
+        where: { receiptId: (await waiting()).id }
+      })
+
+      expect((await remove()).details).toMatchObject({
+        unresolved: 2,
+        unknownResult: 1,
+        notForwarded: 2
+      })
     })
 
     it('does not ask about what another wallet left', async () => {
@@ -398,6 +440,33 @@ describe.skipIf(!runDatabaseTests)(
         await OPEN.mcp(daysAgo(1))
         wallet.mcp.mockResolvedValue('rejected')
         expect((await remove(undefined, { how: 'revoke' })).status).toBe(200)
+      })
+
+      it('about every one of them, the oldest included', async () => {
+        const read = await OPEN.mcp(daysAgo(60))
+        for (let i = 0; i < 6; i++) await OPEN.mcp(daysAgo(31), randomUUID())
+        wallet.mcp.mockImplementation(async hash =>
+          hash === paid.paymentHash
+            ? { preimage: paid.preimage, feesPaidSats: 0 }
+            : null
+        )
+
+        expect((await remove(7)).details.unresolved).toBe(6)
+        expect((await read()).status).toBe('SUCCEEDED')
+        expect(wallet.mcp).toHaveBeenCalledTimes(7)
+        expect((await remove(6)).status).toBe(204)
+      })
+
+      it('and one it could not be asked about is not confirmed', async () => {
+        await OPEN.mcp(daysAgo(31))
+        // Its invoice can still be paid, so it is not looked up yet.
+        await OPEN.card(daysAgo(31), signedInvoice().bolt11)
+
+        expect(await remove(2)).toEqual({
+          status: 409,
+          details: { reason: 'UNCHECKED_PAYMENTS', unchecked: 1 }
+        })
+        expect(await status()).toBe('ACTIVE')
       })
 
       it('but not about a tap whose invoice can still be paid', async () => {

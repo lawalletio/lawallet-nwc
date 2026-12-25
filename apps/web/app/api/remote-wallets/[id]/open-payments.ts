@@ -4,36 +4,28 @@ import { reconcile as reconcileMcpPayment } from '@/lib/mcp/wallet-tools'
 import { prisma } from '@/lib/prisma'
 import { reconcileWithdrawLink } from '@/lib/withdraw-links/reconcile'
 
-/** Newest payments of each kind looked up per call. */
-const MAX_LOOKUPS = 5
-
 /**
- * Asks the wallet once, read-only, what became of its payments with no final
- * result, each through the lookup its own screens use: only what that lookup
+ * Asks the wallet once, read-only, what became of all its payments with no
+ * final result, each through the lookup its own screens use: only what that lookup
  * takes as proof settles or releases one. Never sends a payment.
  *
  * Automatic forwards are left to their own reconciler, which looks them up on
  * every run while the wallet is active and its forwarding is on.
+ *
+ * Returns how many could not be asked about. A wallet that does not answer in
+ * the few seconds each lookup waits was asked.
+ *
+ * ponytail: all at once, over the one connection the wallet has here; batch
+ * them if a wallet ever piles up hundreds.
  */
-export async function reviewOpenPayments(walletId: string): Promise<void> {
+export async function reviewOpenPayments(walletId: string): Promise<number> {
   const status = { in: ['PENDING' as const, 'UNKNOWN' as const] }
-  const newest = {
-    orderBy: { createdAt: 'desc' as const },
-    take: MAX_LOOKUPS
-  }
   const [cards, links, sent] = await Promise.all([
-    prisma.cardPaymentAttempt.findMany({
-      where: { walletId, status },
-      ...newest
-    }),
-    prisma.withdrawLink.findMany({
-      where: { walletId, status: 'PENDING' },
-      ...newest
-    }),
+    prisma.cardPaymentAttempt.findMany({ where: { walletId, status } }),
+    prisma.withdrawLink.findMany({ where: { walletId, status: 'PENDING' } }),
     prisma.mcpPayment.findMany({
       where: { walletId, status },
-      include: { grant: { include: { client: { select: { name: true } } } } },
-      ...newest
+      include: { grant: { include: { client: { select: { name: true } } } } }
     })
   ])
   const reviews = await Promise.allSettled([
@@ -47,12 +39,17 @@ export async function reviewOpenPayments(walletId: string): Promise<void> {
       })
     )
   ])
+  let unchecked = 0
   for (const review of reviews) {
-    if (review.status === 'rejected') {
+    if (review.status === 'fulfilled') {
+      if (review.value === false) unchecked++
+    } else {
+      unchecked++
       logger.warn(
         { err: review.reason, walletId },
         'wallet.remove_review_failed'
       )
     }
   }
+  return unchecked
 }

@@ -718,7 +718,7 @@ const confirmRemovalHeaders = z.object({
   }),
   'x-confirm-unresolved': z.string().optional().openapi({
     description:
-      'Confirms removing a wallet whose only payments or automatic forwards without a final result are over 30 days old. Repeat `details.unresolved` from the 409. They stay as they are: nothing is released, refunded or sent again.',
+      'Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).',
     example: '1'
   })
 })

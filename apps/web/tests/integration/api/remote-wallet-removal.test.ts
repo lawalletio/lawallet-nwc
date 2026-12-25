@@ -335,14 +335,23 @@ describe('asking the wallet about its open payments', () => {
     ])
   })
 
-  it('goes on when a lookup cannot be recorded', async () => {
+  it('does not take a confirmation when a lookup could not be recorded', async () => {
     list('cardPaymentAttempt').mockResolvedValue([attempt] as never)
     // A proof that does not match, noted in a database that is down.
     lookupPayment.mockResolvedValue({ preimage: '00', feesPaidSats: 0 })
     vi.mocked(prismaMock.cardPaymentAttempt.updateMany).mockRejectedValue(
       new Error('database down')
     )
-    expect((await retire('delete')).status).toBe(204)
+    vi.mocked(prismaMock.cardPaymentAttempt.count).mockResolvedValue(1)
+
+    const res = await retire('delete', undefined, undefined, '1')
+
+    expect(res.status).toBe(409)
+    expect(await errorOf(res)).toMatchObject({
+      message: expect.stringMatching(/^1 payment .* Try again in a moment/),
+      details: { reason: 'UNCHECKED_PAYMENTS', unchecked: 1 }
+    })
+    expectUntouched()
   })
 
   it('takes a claim or an MCP payment that is still running as it is', async () => {

@@ -17,7 +17,10 @@ vi.mock('sonner', () => ({ toast }))
 
 import { RemoveWalletDialog } from '@/components/admin/remove-wallet-dialog'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
-import type { RemoteWalletData } from '@/lib/client/hooks/use-remote-wallets'
+import type {
+  RemoteWalletData,
+  UnresolvedPayments
+} from '@/lib/client/hooks/use-remote-wallets'
 
 const wallet = {
   id: 'w1',
@@ -35,7 +38,12 @@ const wallet = {
  * unresolved payments, or 204 for `done`.
  */
 function answerWith(
-  ...answers: Array<number | null | 'done' | { unresolved: number }>
+  ...answers: Array<
+    | number
+    | null
+    | 'done'
+    | (Partial<UnresolvedPayments> & { unresolved: number })
+  >
 ) {
   const seen: Array<{
     url: string
@@ -59,7 +67,13 @@ function answerWith(
             code: 'CONFLICT',
             details:
               answer && typeof answer === 'object'
-                ? { reason: 'UNRESOLVED_PAYMENTS', ...answer }
+                ? {
+                    reason: 'UNRESOLVED_PAYMENTS',
+                    unknownResult: answer.unresolved,
+                    notForwarded: 0,
+                    cards: 0,
+                    ...answer
+                  }
                 : { reason: 'BALANCE_NOT_CONFIRMED', balanceSats: answer }
           }
         },
@@ -208,6 +222,42 @@ describe('RemoveWalletDialog', () => {
     ])
     expect(toast.error).not.toHaveBeenCalled()
   })
+
+  it.each([
+    [1, false, /^1 card made one .* cannot pay, from any wallet, until its/],
+    [2, false, /^2 cards made some .* until their results arrive\.$/],
+    [1, true, /^1 card made one .* so that card will not pay again, from any/],
+    [2, true, /^2 cards made some .* so those cards will not pay again/]
+  ])(
+    'says what becomes of %i cards with such a payment (permanent: %s)',
+    async (cards, permanent, line) => {
+      answerWith({ unresolved: cards, cards })
+      const { user } = open(permanent)
+
+      await user.click(
+        await button(permanent ? 'Remove permanently' : 'Delete')
+      )
+
+      expect(await screen.findByText(line)).toBeVisible()
+    }
+  )
+
+  it.each([
+    [1, /^1 automatic forward was never completed: .* will not be\.$/],
+    [2, /^2 automatic forwards were never completed/]
+  ])(
+    'says that money %i forwards never sent stays unsent',
+    async (notForwarded, line) => {
+      answerWith({ unresolved: notForwarded, unknownResult: 0, notForwarded })
+      const { user } = open()
+
+      await user.click(await button('Delete'))
+
+      expect(await screen.findByText(line)).toBeVisible()
+      expect(screen.queryByText(/may never know/)).toBeNull()
+      expect(screen.queryByText(/ made /)).toBeNull()
+    }
+  )
 
   it('shows any other refusal as it comes', async () => {
     server.use(

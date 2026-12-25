@@ -174,12 +174,24 @@ export interface UpdateRemoteWalletInput {
   status?: RemoteWalletData['status']
 }
 
+/** What a wallet leaves unfinished; see `assertNoOpenPayments` on the server. */
+export interface UnresolvedPayments {
+  /** How many there are: the number to confirm. */
+  unresolved: number
+  /** Those that may have been paid, or not. */
+  unknownResult: number
+  /** Automatic forwards with money that was never sent. */
+  notForwarded: number
+  /** Cards that cannot pay until their payment has a result. */
+  cards: number
+}
+
 /** What the owner accepted to leave behind when removing a wallet. */
 export interface RemovalConfirmation {
   /** The sats it holds, or null when the wallet did not answer. */
   balance?: number | null
   /** Payments that never got a final result. */
-  unresolved?: number
+  unresolved?: UnresolvedPayments
 }
 
 /**
@@ -191,13 +203,13 @@ export function confirmationNeeded(
 ): RemovalConfirmation | undefined {
   if (!(err instanceof ApiClientError)) return undefined
   const details = err.details as
-    | { reason?: string; balanceSats?: number | null; unresolved?: number }
+    | ({ reason?: string; balanceSats?: number | null } & UnresolvedPayments)
     | undefined
   switch (details?.reason) {
     case 'BALANCE_NOT_CONFIRMED':
       return { balance: details.balanceSats }
     case 'UNRESOLVED_PAYMENTS':
-      return { unresolved: details.unresolved }
+      return { unresolved: details }
   }
 }
 
@@ -207,7 +219,7 @@ function confirmationHeaders({ balance, unresolved }: RemovalConfirmation) {
       'x-confirm-balance': String(balance ?? 'unknown')
     }),
     ...(unresolved !== undefined && {
-      'x-confirm-unresolved': String(unresolved)
+      'x-confirm-unresolved': String(unresolved.unresolved)
     })
   }
 }

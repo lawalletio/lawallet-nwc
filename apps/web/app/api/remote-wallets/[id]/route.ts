@@ -113,8 +113,8 @@ export const PATCH = withErrorHandling(
       (body.status === 'REVOKED' || body.status === 'DEAD') &&
       body.status !== wallet.status
     if (retires) {
-      await reviewOpenPayments(id)
-      await assertNoOpenPayments(id, request)
+      const unchecked = await reviewOpenPayments(id)
+      await assertNoOpenPayments(id, request, { unchecked })
       await assertBalanceConfirmed(wallet, request)
     }
 
@@ -168,7 +168,7 @@ export const PATCH = withErrorHandling(
           if (retires) {
             move = await moveBindingsToPrimary(userId, id, request, tx)
             // Last, so a payment that started meanwhile undoes all of it.
-            await assertNoOpenPayments(id, request, tx)
+            await assertNoOpenPayments(id, request, { client: tx })
           } else {
             await clearPrimaryWalletLinkToWallet(userId, id, tx)
           }
@@ -245,8 +245,8 @@ export const DELETE = withErrorHandling(
     // A revoked wallet was already confirmed; only dropping its row for good,
     // credentials included, asks again.
     const confirmRemoval = async () => {
-      await reviewOpenPayments(id)
-      await assertNoOpenPayments(id, request)
+      const unchecked = await reviewOpenPayments(id)
+      await assertNoOpenPayments(id, request, { unchecked })
       if (permanent || wallet.status !== 'REVOKED') {
         await assertBalanceConfirmed(wallet, request)
       }
@@ -276,7 +276,7 @@ export const DELETE = withErrorHandling(
           SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
         `
         const moved = await moveBindingsToPrimary(userId, id, request, tx)
-        await assertNoOpenPayments(id, request, tx)
+        await assertNoOpenPayments(id, request, { client: tx })
         await tx.remoteWallet.delete({ where: { id } })
         return moved
       })
@@ -305,7 +305,7 @@ export const DELETE = withErrorHandling(
         data: { enabled: false, pausedAt: new Date() }
       })
       const moved = await moveBindingsToPrimary(userId, id, request, tx)
-      await assertNoOpenPayments(id, request, tx)
+      await assertNoOpenPayments(id, request, { client: tx })
       return moved
     })
     announceRemoval(wallet, move)

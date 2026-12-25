@@ -20,7 +20,8 @@ import {
   confirmationNeeded,
   useRemoteWalletMutations,
   type RemovalConfirmation,
-  type RemoteWalletData
+  type RemoteWalletData,
+  type UnresolvedPayments
 } from '@/lib/client/hooks/use-remote-wallets'
 import {
   useMyAddresses,
@@ -123,14 +124,12 @@ function RemoveWallet({
           </p>
         )}
       </div>
-      {unresolved !== undefined && (
+      {unresolved && (
         <Alert variant="warning">
           <AlertDescription>
-            {unresolved === 1
-              ? '1 payment or automatic forward from this wallet had no final result in over 30 days. It stays that way: nothing is sent again or refunded, and'
-              : `${unresolved} payments or automatic forwards from this wallet had no final result in over 30 days. They stay that way: nothing is sent again or refunded, and`}{' '}
-            without this wallet you may never know how{' '}
-            {unresolved === 1 ? 'it' : 'they'} ended.
+            {leftUnfinished(unresolved, permanent).map(line => (
+              <p key={line}>{line}</p>
+            ))}
           </AlertDescription>
         </Alert>
       )}
@@ -155,7 +154,7 @@ function RemoveWallet({
           className={buttonVariants({ variant: 'destructive' })}
         >
           {loading && <Spinner className="size-4" />}
-          {balance !== undefined || unresolved !== undefined
+          {balance !== undefined || unresolved
             ? 'Remove anyway'
             : permanent
               ? 'Remove permanently'
@@ -164,6 +163,36 @@ function RemoveWallet({
       </AlertDialogFooter>
     </>
   )
+}
+
+/** What removing the wallet means for what it never finished. */
+function leftUnfinished(
+  { unknownResult, notForwarded, cards }: UnresolvedPayments,
+  permanent: boolean
+): string[] {
+  const lines: string[] = []
+  if (unknownResult > 0) {
+    lines.push(
+      unknownResult === 1
+        ? '1 payment or automatic forward from this wallet had no final result in over 30 days. It stays that way: nothing is sent again or refunded, and without this wallet you may never know how it ended.'
+        : `${unknownResult} payments or automatic forwards from this wallet had no final result in over 30 days. They stay that way: nothing is sent again or refunded, and without this wallet you may never know how they ended.`
+    )
+  }
+  if (cards > 0) {
+    const one = cards === 1
+    const made = `${one ? '1 card made one' : `${cards} cards made some`} of those payments`
+    lines.push(
+      permanent
+        ? `${made}. ${one ? 'Its result' : 'Their results'} can no longer arrive, so ${one ? 'that card' : 'those cards'} will not pay again, from any wallet.`
+        : `${made} and cannot pay, from any wallet, until ${one ? 'its result arrives' : 'their results arrive'}.`
+    )
+  }
+  if (notForwarded > 0) {
+    lines.push(
+      `${notForwarded === 1 ? '1 automatic forward was' : `${notForwarded} automatic forwards were`} never completed: money received over 30 days ago was not forwarded and will not be.`
+    )
+  }
+  return lines
 }
 
 /** What the server does with the cards and addresses of a removed wallet. */

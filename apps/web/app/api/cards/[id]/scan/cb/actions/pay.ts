@@ -332,11 +332,14 @@ function reconcileInBackground(attempt: CardPaymentAttempt): void {
 /**
  * Asks once more what became of an attempt nobody is waiting on. Only once its
  * invoice has expired: from then on `resumeAttempt` never submits it again.
+ * Returns whether it asked.
  */
 export async function reviewExpiredAttempt(
   attempt: CardPaymentAttempt
-): Promise<void> {
-  if (invoiceHasExpired(attempt.bolt11)) await resumeAttempt(attempt)
+): Promise<boolean> {
+  if (!invoiceHasExpired(attempt.bolt11)) return false
+  await resumeAttempt(attempt)
+  return true
 }
 
 async function resumeAttempt(
