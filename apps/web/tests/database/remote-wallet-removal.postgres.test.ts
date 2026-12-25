@@ -36,6 +36,9 @@ vi.mock('@/lib/prisma', async () => {
 
 import { prisma } from '@/lib/prisma'
 import { DELETE, PATCH } from '@/app/api/remote-wallets/[id]/route'
+import { findOperation } from '@/lib/mcp/catalog'
+import { dispatchOperation } from '@/lib/mcp/dispatch'
+import type { McpCaller } from '@/lib/mcp/types'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 
@@ -260,6 +263,42 @@ describe.skipIf(!runDatabaseTests)(
         mode: 'IDLE',
         remoteWalletId: null
       })
+    })
+
+    it.each([
+      ['remoteWallets.delete', {}],
+      ['remoteWallets.update', { status: 'REVOKED' }],
+      ['remoteWallets.update', { status: 'DEAD' }]
+    ])('is not moved by an assistant: %s %o', async (operation, args) => {
+      const viaMcp = () =>
+        dispatchOperation(findOperation(operation)!, { id: old, ...args }, {
+          request: createNextRequest('/api/mcp', { method: 'POST' }),
+          authorization: 'Bearer session'
+        } as unknown as McpCaller)
+
+      expect(await viaMcp()).toMatchObject({
+        status: 409,
+        body: {
+          error: {
+            message: expect.stringContaining('Remove it in the web app')
+          }
+        }
+      })
+      expect(await card('plain')).toMatchObject({ remoteWalletId: old })
+      expect(await address('second')).toMatchObject({ remoteWalletId: old })
+      expect(
+        await prisma.remoteWallet.findUniqueOrThrow({ where: { id: old } })
+      ).toMatchObject({ status: 'ACTIVE' })
+
+      // One that serves nothing can still go.
+      await prisma.card.updateMany({
+        where: { userId: `owner-${id}` },
+        data: { remoteWalletId: null }
+      })
+      await prisma.lightningAddress.delete({
+        where: { username: `second-${id}` }
+      })
+      expect((await viaMcp()).status).toBeLessThan(300)
     })
 
     it('stays where it is while a payment has no final result', async () => {

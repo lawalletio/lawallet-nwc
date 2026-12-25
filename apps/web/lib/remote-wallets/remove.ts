@@ -2,6 +2,7 @@ import type { Prisma, RemoteWallet } from '@/lib/generated/prisma'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { eventBus } from '@/lib/events/event-bus'
 import { logger } from '@/lib/logger'
+import { MCP_CALL_HEADER } from '@/lib/mcp/types'
 import { prisma } from '@/lib/prisma'
 import { readWalletBalance } from '@/lib/wallet/last-balance'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
@@ -110,10 +111,14 @@ export interface WalletMove {
  * address when the wallet being removed is the primary one, and otherwise
  * updates the primary wallet's row: that lock keeps it from being removed at
  * the same time and leaving these addresses on a wallet that is gone.
+ *
+ * @throws {ConflictError} Through MCP, when anything would move: an assistant
+ *   may not change which wallet a card spends from or an address pays into.
  */
 export async function moveBindingsToPrimary(
   userId: string,
   walletId: string,
+  request: Request,
   tx: Prisma.TransactionClient
 ): Promise<WalletMove> {
   const primaryId = await getPrimaryRemoteWalletIdForUser(userId, tx)
@@ -135,6 +140,15 @@ export async function moveBindingsToPrimary(
       : { mode: 'IDLE', redirect: null, remoteWalletId: null },
     select: { username: true }
   })
+  if (
+    request.headers.has(MCP_CALL_HEADER) &&
+    cards.length + addresses.length > 0
+  ) {
+    throw new ConflictError(
+      'This wallet still has cards or addresses. Remove it in the web app, which shows where they would move.',
+      { reason: 'STILL_IN_USE' }
+    )
+  }
   return {
     target,
     cardIds: cards.map(card => card.id),

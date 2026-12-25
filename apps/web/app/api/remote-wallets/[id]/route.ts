@@ -160,7 +160,7 @@ export const PATCH = withErrorHandling(
         if (body.status === 'REVOKED' || body.status === 'DEAD') {
           await clearPrimaryWalletLinkToWallet(userId, id, tx)
           if (retires) {
-            move = await moveBindingsToPrimary(userId, id, tx)
+            move = await moveBindingsToPrimary(userId, id, request, tx)
             // Last, so a payment that started meanwhile undoes all of it.
             await assertNoOpenPayments(id, tx)
           }
@@ -265,7 +265,7 @@ export const DELETE = withErrorHandling(
           SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
         `
         await clearPrimaryWalletLinkToWallet(userId, id, tx)
-        const moved = await moveBindingsToPrimary(userId, id, tx)
+        const moved = await moveBindingsToPrimary(userId, id, request, tx)
         await assertNoOpenPayments(id, tx)
         await tx.remoteWallet.delete({ where: { id } })
         return moved
@@ -295,7 +295,7 @@ export const DELETE = withErrorHandling(
         data: { enabled: false, pausedAt: new Date() }
       })
       await clearPrimaryWalletLinkToWallet(userId, id, tx)
-      const moved = await moveBindingsToPrimary(userId, id, tx)
+      const moved = await moveBindingsToPrimary(userId, id, request, tx)
       await assertNoOpenPayments(id, tx)
       return moved
     })
