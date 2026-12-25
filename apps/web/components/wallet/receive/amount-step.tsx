@@ -51,6 +51,10 @@ export function ReceiveAmountStep() {
   const [description, setDescription] = useState('')
   const [loading, setLoading] = useState(false)
   const noteRef = useRef<HTMLInputElement>(null)
+  // Enter reaches `create` without the button, so `loading` cannot lock it.
+  const creating = useRef(false)
+  // The wallet can answer after the user left; that invoice is not wanted.
+  const left = useRef(false)
 
   useEffect(() => {
     // Re-entering this route always starts a new request. A leftover
@@ -58,10 +62,15 @@ export function ReceiveAmountStep() {
     // keypad (or get reused if the user backs from the invoice screen).
     receiveActions.reset()
     trackEvent(AnalyticsEvent.WALLET_RECEIVE_STARTED)
+    left.current = false
+    return () => {
+      left.current = true
+    }
   }, [])
 
   async function create() {
-    if (canonicalAmount === null) return
+    if (canonicalAmount === null || creating.current) return
+    creating.current = true
     setLoading(true)
     receiveActions.setAmount(canonicalAmount)
     receiveActions.setDescription(description)
@@ -81,19 +90,23 @@ export function ReceiveAmountStep() {
         invalidateApiPath('/api/users/me')
         invalidateApiPath('/api/remote-wallets')
       }
+      if (left.current) return
       if (!nwc) {
         toast.error(t.receive.noWallet)
         return
       }
       const invoice = await makeInvoice(nwc, canonicalAmount, description)
+      if (left.current) return
       trackEvent(AnalyticsEvent.WALLET_RECEIVE_INVOICE_GENERATED)
       receiveActions.setInvoice(invoice)
       router.push('/wallet/receive/invoice')
     } catch (err) {
+      if (left.current) return
       const message = nwcErrorText(t, err)
       receiveActions.setError(message)
       toast.error(message)
     } finally {
+      creating.current = false
       setLoading(false)
     }
   }
