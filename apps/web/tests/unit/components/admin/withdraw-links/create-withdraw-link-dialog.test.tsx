@@ -252,8 +252,7 @@ describe('CreateWithdrawLinkDialog', () => {
     expect(screen.getByRole('button', { name: 'Create link' })).toBeEnabled()
   })
 
-  // The server says so with `reachable: false`; the form shows only the figure.
-  it.fails('does not show an unreachable wallet as empty', async () => {
+  it('does not show an unreachable wallet as empty', async () => {
     const user = userEvent.setup()
     const reads = respond('get', '/api/remote-wallets/w-main/balance', {
       balanceSats: 0,
@@ -264,6 +263,11 @@ describe('CreateWithdrawLinkDialog', () => {
     await settle()
 
     expect(screen.queryByText('Balance: 0 sats')).toBeNull()
+    expect(
+      screen.getByText('Balance unavailable: the wallet did not answer.')
+    ).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Amount'), '100')
+    expect(screen.queryByText(/More than this wallet holds/)).toBeNull()
   })
 
   it.each([

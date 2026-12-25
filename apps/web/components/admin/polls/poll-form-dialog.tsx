@@ -71,14 +71,17 @@ const POLL_TYPES = [
   }
 ] as const
 
-const slugify = (text: string) =>
+/** A slug while it is being typed: a dash at the end may get a word after it. */
+const slugInput = (text: string) =>
   text
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/^-+/, '')
     .slice(0, 40)
+
+const slugify = (text: string) => slugInput(text).replace(/-+$/, '')
 
 type OptionRow = { key: number; id: string; label: string; idTouched: boolean }
 
@@ -231,8 +234,9 @@ export function PollFormDialog({
                 placeholder="usdt-tech"
                 onChange={e => {
                   setSlugTouched(true)
-                  setSlug(slugify(e.target.value))
+                  setSlug(slugInput(e.target.value))
                 }}
+                onBlur={() => setSlug(slugify(slug))}
               />
             </div>
           </div>
@@ -322,9 +326,12 @@ export function PollFormDialog({
                         className="h-8 rounded-md px-3 font-mono text-xs text-muted-foreground"
                         onChange={e =>
                           updateRow(row.key, {
-                            id: slugify(e.target.value),
+                            id: slugInput(e.target.value),
                             idTouched: true
                           })
+                        }
+                        onBlur={() =>
+                          updateRow(row.key, { id: slugify(row.id) })
                         }
                       />
                     </div>

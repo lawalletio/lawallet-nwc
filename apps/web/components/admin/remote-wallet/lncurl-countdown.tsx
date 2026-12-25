@@ -46,6 +46,12 @@ export function LncurlCountdown({
     return <CountdownShell parts={null} dying={false} />
   }
 
+  // Only wallets that still exist get here, so an empty one is waiting for its
+  // first deposit (or its last charge), not gone.
+  if (balanceSats <= 0) {
+    return <CountdownShell parts={null} dying={false} urgent empty />
+  }
+
   const remainingMs = Math.max(0, target - now)
   if (remainingMs <= 0) {
     return <CountdownShell parts={null} dying />
@@ -77,11 +83,13 @@ export function LncurlCountdown({
 function CountdownShell({
   parts,
   dying,
-  urgent = false
+  urgent = false,
+  empty = false
 }: {
   parts: { label: string; value: number }[] | null
   dying: boolean
   urgent?: boolean
+  empty?: boolean
 }) {
   return (
     <div
@@ -101,7 +109,11 @@ function CountdownShell({
         ) : (
           <Hourglass className="size-4" aria-hidden />
         )}
-        {dying ? 'Out of sats — destroyed' : 'Self-destructs in'}
+        {dying
+          ? 'Out of sats — destroyed'
+          : empty
+            ? 'Empty — top it up to keep it'
+            : 'Self-destructs in'}
       </div>
       {parts && (
         <div className="grid grid-cols-4 gap-2">
