@@ -114,10 +114,14 @@ describe('paying an address', () => {
           { headers: { 'Access-Control-Allow-Origin': '*' } }
         )
     ]
-  ])('goes on without a note when the recipient %s', async (_, answer) => {
-    recipientAnswers(answer)
+  ])('drops the note and goes on when the recipient %s', async (_, answer) => {
+    let release = () => {}
+    const typed = new Promise<void>(resolve => (release = resolve))
+    recipientAnswers(() => typed.then(answer))
     const user = mount()
     await user.type(note()!, 'for lunch')
+    expect(note()).toHaveValue('for lunch')
+    release()
     await waitFor(() => expect(note()).toBeNull())
 
     await user.click(screen.getByRole('button', { name: 'Enter 5' }))
