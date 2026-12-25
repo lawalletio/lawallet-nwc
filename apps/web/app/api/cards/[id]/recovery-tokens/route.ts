@@ -134,7 +134,7 @@ export const POST = withErrorHandling(
       level: 'WARN',
       message: `Recovery QR issued for card ${id}`,
       userId: issuer?.id ?? undefined,
-      metadata: { cardId: id, tokenId: token.id, ownerUserId: card.userId }
+      metadata: { cardId: id, ownerUserId: card.userId }
     })
 
     return NextResponse.json(

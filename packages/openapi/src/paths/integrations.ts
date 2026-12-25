@@ -390,8 +390,10 @@ registry.registerPath({
   summary: 'Cancel an unpaid cash-out order.',
   description:
     'Local cancel (the providers have no cancel call): the provider is ' +
-    'checked first, and 409 is returned once the order is paid or settled. ' +
-    'A later valid payment proof reopens the order. Idempotent.',
+    'checked first, and the chain for a USDT order. 409 once the order is ' +
+    'settled, paid or has a payment on its way; 503 when that cannot be ' +
+    'checked, and the order stays open. A later valid payment proof reopens ' +
+    'the order. Idempotent.',
   operationId: 'wallet.swaps.cancel',
   security: protectedSecurity,
   request: { params: z.object({ id: z.string() }) },
@@ -399,7 +401,9 @@ registry.registerPath({
     200: inlineJsonResponse('The canceled swap.', swapSchema),
     ...commonErrorResponses,
     404: responses.notFound,
-    409: responses.conflict
+    409: responses.conflict,
+    429: responses.rateLimited,
+    503: responses.serviceUnavailable
   }
 })
 

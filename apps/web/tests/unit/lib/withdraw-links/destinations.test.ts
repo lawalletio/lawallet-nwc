@@ -251,6 +251,26 @@ describe('loadSourceWallet', () => {
     ).resolves.toBeNull()
   })
 
+  it('pays a new claim only for the owner of the wallet, and looks payments up for anyone', async () => {
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+      ...nwc,
+      userId: 'new-owner'
+    } as never)
+    vi.mocked(driverForWallet).mockReturnValue({
+      driver: canFund,
+      config: {}
+    } as never)
+    vi.mocked(nwcWalletCanSend).mockResolvedValue(true)
+    const load = (ownerId?: string) =>
+      loadSourceWallet('source-wallet', { requireSend: true, ownerId })
+
+    await expect(load('old-owner')).resolves.toBeNull()
+    await expect(load('new-owner')).resolves.not.toBeNull()
+    await expect(
+      loadSourceWallet('source-wallet', { requireSend: false })
+    ).resolves.not.toBeNull()
+  })
+
   it('skips the send probe when only a lookup is needed', async () => {
     vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
       nwc as never

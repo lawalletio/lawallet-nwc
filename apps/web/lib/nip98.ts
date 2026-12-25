@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { nip98, NostrEvent } from 'nostr-tools'
 import { resolveConfiguredApiUrl } from '@/lib/public-url'
-import { isLocalHost } from '@/lib/public-url-utils'
+import { isLanHostname } from '@/lib/public-url-utils'
 
 /**
  * Server-side NIP-98 token validation.
@@ -28,20 +28,6 @@ function decodeNip98Token(base64Event: string): NostrEvent {
     console.error('Failed to parse event:', error)
     throw new Error('Invalid event format')
   }
-}
-
-/**
- * Whether a hostname is only reachable on the local network: localhost, mDNS
- * (`umbrel.local`) or a private IPv4 address.
- */
-function isLanHostname(hostname: string): boolean {
-  return (
-    isLocalHost(hostname) ||
-    hostname.endsWith('.local') ||
-    /^10\.\d+\.\d+\.\d+$/.test(hostname) ||
-    /^192\.168\.\d+\.\d+$/.test(hostname) ||
-    /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(hostname)
-  )
 }
 
 /** Origins named by the request itself (`X-Forwarded-*`, `Host`, the URL). */

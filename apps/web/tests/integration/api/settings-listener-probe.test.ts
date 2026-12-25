@@ -3,7 +3,10 @@ import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { AuthorizationError } from '@/types/server/errors'
 
 vi.mock('@/lib/config', () => ({
-  getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
+  getConfig: vi.fn(() => ({
+    maintenance: { enabled: false },
+    requestLimits: { maxJsonSize: 1024 }
+  }))
 }))
 
 const noopLogger = vi.hoisted(() => ({
@@ -23,8 +26,8 @@ vi.mock('@/lib/prisma', () => ({ prisma: {} }))
 
 vi.mock('@/lib/middleware/maintenance', () => ({ checkMaintenance: vi.fn() }))
 
-vi.mock('@/lib/settings-auth', () => ({
-  authenticateSettingsWriteRequest: vi.fn()
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
 }))
 
 const listenerState = vi.hoisted(() => ({
@@ -45,7 +48,8 @@ vi.mock('@/lib/listener-config', () => ({
 }))
 
 import { POST } from '@/app/api/settings/listener-probe/route'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 
 const SECRET = 'probe-shared-secret-0123456789abcdef!!!!'
 
@@ -70,8 +74,10 @@ const probeRequest = (body: unknown) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(authenticateSettingsWriteRequest).mockReset()
-  vi.mocked(authenticateSettingsWriteRequest).mockResolvedValue('a'.repeat(64))
+  vi.mocked(authenticateWithPermission).mockReset()
+  vi.mocked(authenticateWithPermission).mockResolvedValue({
+    pubkey: 'a'.repeat(64)
+  } as never)
   listenerState.url = null
   listenerState.secret = null
 })
@@ -82,13 +88,32 @@ afterEach(() => {
 
 describe('POST /api/settings/listener-probe', () => {
   it('requires settings write permission', async () => {
-    vi.mocked(authenticateSettingsWriteRequest).mockRejectedValue(
+    vi.mocked(authenticateWithPermission).mockRejectedValue(
       new AuthorizationError('nope')
     )
     const res = await POST(
       probeRequest({ url: 'http://listener.test:4100', secret: SECRET })
     )
     expect(res.status).toBe(403)
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
+  })
+
+  it('answers 413 to a body over the JSON limit, before authenticating', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await POST(
+      probeRequest({
+        url: 'http://listener.test:4100',
+        secret: SECRET,
+        padding: 'x'.repeat(2048)
+      })
+    )
+    expect(res.status).toBe(413)
+    expect(authenticateWithPermission).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('rejects a malformed URL', async () => {

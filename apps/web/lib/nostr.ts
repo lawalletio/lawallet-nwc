@@ -1,6 +1,7 @@
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
 import { bytesToHex, hexToBytes } from 'nostr-tools/utils'
+import { isLanHostname } from '@/lib/public-url-utils'
 
 /**
  * @returns A freshly-generated 32-byte Nostr secret key as lowercase hex.
@@ -71,19 +72,54 @@ export function privateKeyToHex(key: string): string {
 }
 
 /**
+ * A relay a bunker URL may name: `wss:` anywhere, `ws:` only on this device,
+ * the local network or Tor (`.onion` encrypts by itself). The URL is pasted
+ * from elsewhere, and the relay client would otherwise connect without TLS to
+ * any host it names (it turns `http:` into `ws:`).
+ */
+export function isBunkerRelayUrl(value: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(value)
+    return (
+      protocol === 'wss:' ||
+      (protocol === 'ws:' &&
+        (isLanHostname(hostname) ||
+          hostname.endsWith('.onion') ||
+          // IPv6 loopback and private (fc00::/7) addresses.
+          /^\[(::1\]|f[cd][0-9a-f]{2}:)/.test(hostname)))
+    )
+  } catch {
+    return false
+  }
+}
+
+/** The bunker URL is well formed but names a relay we do not connect to. */
+export class BunkerRelayError extends Error {
+  constructor() {
+    super('Invalid bunker URL: a relay must use wss://')
+  }
+}
+
+/**
  * Parses a NIP-46 `bunker://` URL into its components.
  *
  * @returns Remote signer pubkey, the list of relays to use, and the optional
  *   one-time secret used to authorise the initial connect.
- * @throws {Error} `'Invalid bunker URL'` when the pubkey or relays are missing.
+ * @throws {Error} `'Invalid bunker URL'` when the pubkey or relays are
+ *   missing.
+ * @throws {BunkerRelayError} When a relay is not one {@link isBunkerRelayUrl}
+ *   accepts.
  */
 export function parseBunkerUrl(url: string) {
   const u = new URL(url)
-  const remoteUserPubkey = u.hostname // hex
+  // Lower-case: relays match the signer's replies by this exact string, and
+  // `hostname` keeps the case it was typed in for a scheme like `bunker:`.
+  const remoteUserPubkey = u.hostname.toLowerCase()
   const relays = u.searchParams.getAll('relay')
   const secret = u.searchParams.get('secret') ?? undefined
   if (!remoteUserPubkey || relays.length === 0) {
     throw new Error('Invalid bunker URL')
   }
+  if (!relays.every(isBunkerRelayUrl)) throw new BunkerRelayError()
   return { remoteUserPubkey, relays, secret }
 }

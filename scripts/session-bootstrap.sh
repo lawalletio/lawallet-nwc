@@ -11,6 +11,19 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Put the Node version from .nvmrc first on PATH, when nvm has it installed:
+# for this script, and (through CLAUDE_ENV_FILE) for every shell command of the
+# session. A shell that starts on an older Node otherwise fails in ways that
+# look like code errors.
+node_version="$(tr -d '[:space:]' 2>/dev/null <"$root/.nvmrc" || true)"
+node_bin="${NVM_DIR:-$HOME/.nvm}/versions/node/v${node_version#v}/bin"
+if [[ -x "$node_bin/node" ]]; then
+  export PATH="$node_bin:$PATH"
+  if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
+    echo "export PATH=\"$node_bin:\$PATH\"" >>"$CLAUDE_ENV_FILE"
+  fi
+fi
+
 # An env file already exists (hand-written .env or generated .env.local):
 # leave everything alone.
 if [[ -e "$root/apps/web/.env" || -e "$root/apps/web/.env.local" ]]; then

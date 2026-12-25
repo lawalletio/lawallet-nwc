@@ -31,6 +31,14 @@ ACTIVE ──claim gate──▶ PENDING ──preimage verified──▶ PAID  
 `EXPIRED` is **derived**: an `ACTIVE` row with `expiresAt <= now`. No cron
 ever flips state, so a claim can't lose a race with an expiry job.
 
+Links follow the account. A merge moves them as they are. A recovery with a
+card revokes the `ACTIVE` ones and sets `revokedAt` on the `PENDING` ones: a
+claim in flight still settles, by link id, but if the wallet releases it the
+link reads as `REVOKED` and takes no new claim.
+
+A new claim is paid only while the link and its wallet have the same owner.
+The lookup of a payment already sent does not depend on the owner.
+
 ### The gate
 
 Every claim path goes through `claimWithdrawLink()` (`claim.ts`), whatever
@@ -57,8 +65,9 @@ The pay call gets a bounded wait (20 s). What happens next:
 - **Success**: the preimage is verified against the hash (`markPaid`), then PAID.
 - **Pre-flight rejection** (`PRE_FLIGHT_REJECTIONS`: insufficient balance,
   quota, restricted, unauthorized, not implemented, rate limited): the wallet
-  refused before sending anything. The claim is released and the link is
-  claimable again.
+  refused before sending anything. `NOT_SENT` is ours: no relay of the wallet
+  could be reached, so it never got the request. Either way the claim is
+  released and the link is claimable again.
 - **Anything else** (timeout, `PAYMENT_FAILED`, transport error, preimage
   mismatch, process restart): the row stays **PENDING**. LNbits shipped the
   opposite rule as a double-spend

@@ -250,7 +250,6 @@ export const POST = withErrorHandling(
       userId: claimer.id,
       metadata: {
         cardId: token.cardId,
-        tokenId: token.id,
         remoteWalletId: nextWalletId,
         freeLightningAddress: bonuses.freeLightningAddress,
         satsGranted: bonuses.sats.granted,

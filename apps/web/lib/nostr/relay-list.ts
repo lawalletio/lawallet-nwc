@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { DEFAULT_NOSTR_RELAYS, normalizeNostrPubkey } from '@/lib/nostr/profile'
+import { TIMED_OUT, waitAtMost } from '@/lib/wallet/payment-outcome'
 
 /**
  * Server-side NIP-65 (kind:10002) relay-list cache.
@@ -21,7 +22,7 @@ import { DEFAULT_NOSTR_RELAYS, normalizeNostrPubkey } from '@/lib/nostr/profile'
 const RELAY_LIST_CACHE_TTL_MS = 6 * 60 * 60 * 1000 // 6h
 export const RELAY_FETCH_TIMEOUT_MS = 3_000
 // Per-relay EOSE wait handed to `querySync`; kept under the hard cap so the
-// pool returns whatever arrived before `withTimeout` gives up on the call.
+// pool returns whatever arrived before `waitAtMost` gives up on the call.
 export const RELAY_FETCH_MAX_WAIT_MS = 2_500
 // Min interval between relay fetch attempts for a single user. The public,
 // unauthenticated `nostr.json` endpoint can't fan out to relays on every
@@ -103,7 +104,7 @@ interface ResolveRelaysOptions {
  *      `relaysUpdatedAt`) and return it.
  *    - When nothing is resolved — either the user published no NIP-65 list
  *      OR every relay failed/timed out (`nostr-tools` `querySync` resolves `[]`
- *      on failure rather than rejecting, and `withTimeout` resolves `null` on
+ *      on failure rather than rejecting, and `waitAtMost` resolves `TIMED_OUT` on
  *      timeout, so the two are indistinguishable here) — the attempt stamp is
  *      the only write, WITHOUT bumping the 6h freshness
  *      marker, and keep the stored (possibly manual) list. The next request
@@ -147,7 +148,7 @@ export async function resolveUserRelays(
   // concurrent nostr.json requests only the one that moves the marker fetches.
   // This stamp alone never claims freshness — a fetch that resolves nothing
   // (no NIP-65 list, or every relay failed/timed out; `querySync` resolves
-  // `[]` and `withTimeout` resolves `null`, so the two are indistinguishable)
+  // `[]` and `waitAtMost` resolves `TIMED_OUT`, so the two are indistinguishable)
   // leaves it as the only write, and the list is retried after the backoff.
   const claimed = await db.user
     .updateMany({
@@ -222,7 +223,7 @@ async function fetchRelayListsFromRelays(
   const { SimplePool } = await import('nostr-tools/pool')
   const pool = new SimplePool()
   try {
-    const events = await withTimeout(
+    const events = await waitAtMost(
       pool.querySync(
         DEFAULT_NOSTR_RELAYS,
         { kinds: [10002], authors: pubkeys },
@@ -230,7 +231,7 @@ async function fetchRelayListsFromRelays(
       ),
       RELAY_FETCH_TIMEOUT_MS
     )
-    return (events ?? []).map(event => ({
+    return (events === TIMED_OUT ? [] : events).map(event => ({
       pubkey: event.pubkey,
       tags: event.tags,
       created_at: event.created_at
@@ -242,15 +243,4 @@ async function fetchRelayListsFromRelays(
       // best-effort cleanup
     }
   }
-}
-
-/** Resolves `null` if `promise` hasn't settled within `ms`. */
-export function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number
-): Promise<T | null> {
-  return Promise.race([
-    promise,
-    new Promise<null>(resolve => setTimeout(() => resolve(null), ms))
-  ])
 }

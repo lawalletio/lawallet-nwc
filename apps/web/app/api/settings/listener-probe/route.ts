@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
-import { authenticateSettingsWriteRequest } from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { getListenerConfig } from '@/lib/listener-config'
 import {
   listenerProbeRequestSchema,
@@ -9,6 +10,7 @@ import {
   type ListenerProbeResponse
 } from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 
 /**
  * "Test connection" for the Settings → NWC Services tab — mirror of
@@ -23,7 +25,9 @@ import { validateBody } from '@/lib/validation/middleware'
  * whatever URL the caller names would hand it to any server they point at.
  */
 export const POST = withErrorHandling(async (request: NextRequest) => {
-  await authenticateSettingsWriteRequest(request)
+  // Before authentication: verifying a signed request reads the whole body.
+  await checkRequestLimits(request, 'json')
+  await authenticateWithPermission(request, Permission.SETTINGS_WRITE)
 
   const body = await validateBody(request, listenerProbeRequestSchema)
 
