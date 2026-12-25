@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { ApiReferenceReact } from '@scalar/api-reference-react'
+import dynamic from 'next/dynamic'
+// Scalar's stylesheet stays with the route so the cascade order is unchanged.
 import '@scalar/api-reference-react/style.css'
 import { Nip98Modal } from './nip98-modal'
 import { ServerSelector, loadStoredServer } from './server-selector'
@@ -9,7 +10,24 @@ import { Nip07Connect, type Nip07Connection } from './nip07-connect'
 import { LawalletLogo } from './lawallet-logo'
 import { createAutoSignFetch } from './auto-sign-fetch'
 import { badgeVariants, type BadgeProps } from '@/components/ui/badge'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
+
+// Scalar is the bulk of this route's JavaScript and only mounts in the
+// browser (its React wrapper renders an empty node and starts in an effect),
+// so it is fetched after the page shell has painted.
+const ApiReferenceReact = dynamic(
+  () => import('@scalar/api-reference-react').then(m => m.ApiReferenceReact),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex min-h-[60dvh] items-center justify-center">
+        <Spinner />
+        <span className="sr-only">Loading the API reference…</span>
+      </div>
+    )
+  }
+)
 
 type RequiredRole = 'PUBLIC' | 'USER' | 'VIEWER' | 'OPERATOR' | 'ADMIN'
 
@@ -231,21 +249,36 @@ const SCALAR_THEME = `
 }
 `
 
-export function ApiDocsClient() {
+export function ApiDocsClient({
+  defaultServer
+}: {
+  /** API server used until the user picks another; this host when unset. */
+  defaultServer?: string
+}) {
   const [opened, setOpened] = useState<OpenedOperation | null>(null)
   const [ops, setOps] = useState<OperationMeta[]>([])
   const [localUrl, setLocalUrl] = useState<string>('')
   const [serverUrl, setServerUrl] = useState<string>('')
-  const [connection, setConnection] = useState<Nip07Connection | null>(null)
+  const [session, setSession] = useState<Nip07Connection | null>(null)
+  // A session belongs to the server that issued it. Compared on every render,
+  // so an answer that arrives after a server change is never used either.
+  const connection = session?.jwtServerUrl === serverUrl ? session : null
 
-  // Initialize server URL from localStorage on mount; default to the host
-  // this docs page is served from.
+  // Initialize server URL from localStorage on mount; default to the pinned
+  // server or the host this docs page is served from.
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const local = window.location.origin
+    const local = defaultServer || window.location.origin
     setLocalUrl(local)
     setServerUrl(loadStoredServer() ?? local)
-  }, [])
+  }, [defaultServer])
+
+  /** Nothing of the previous server stays: session, open request, answers. */
+  function selectServer(url: string) {
+    setSession(null)
+    setOpened(null)
+    setServerUrl(url)
+  }
 
   // Spec URL passed to Scalar — when serverUrl differs from the default,
   // append it as a query so the route generator embeds it in the doc.
@@ -254,14 +287,6 @@ export function ApiDocsClient() {
     if (serverUrl === localUrl) return '/api/openapi.json'
     return `/api/openapi.json?serverUrl=${encodeURIComponent(serverUrl)}`
   }, [serverUrl, localUrl])
-
-  // Drop the JWT if the user switches the API server — credentials minted
-  // against one host won't be honored by another.
-  useEffect(() => {
-    if (connection && connection.jwtServerUrl !== serverUrl) {
-      setConnection(null)
-    }
-  }, [serverUrl, connection])
 
   // Build a quick lookup of `${METHOD} ${path}` for every operation that
   // accepts NIP-98. The fetch interceptor uses this to decide when to swap
@@ -284,7 +309,8 @@ export function ApiDocsClient() {
     window.fetch = createAutoSignFetch(
       originalFetch,
       nip98Routes,
-      connection.signer
+      connection.signer,
+      connection.jwtServerUrl
     )
     return () => {
       window.fetch = originalFetch
@@ -526,24 +552,29 @@ export function ApiDocsClient() {
             <ServerSelector
               localUrl={localUrl}
               value={serverUrl}
-              onChange={setServerUrl}
+              onChange={selectServer}
             />
           </div>
           <Nip07Connect
+            key={serverUrl}
             serverUrl={serverUrl}
             connection={connection}
-            onChange={setConnection}
+            onChange={setSession}
           />
         </header>
       )}
       {/* `key` forces Scalar to re-mount when the spec URL OR the connected
           JWT changes — the component caches its config internally and won't
           re-fetch otherwise. */}
-      {specUrl && (
+      {serverUrl && (
         <ApiReferenceReact
           key={`${specUrl}|${connection?.jwt ? 'auth' : 'noauth'}`}
           configuration={{
             url: specUrl,
+            // Requests go straight to the server shown above, whatever the
+            // document lists, and never through Scalar's proxy.
+            servers: [{ url: serverUrl }],
+            proxyUrl: '',
             // The kit is dark only and brings its own type: no Scalar preset,
             // no light mode, no fonts from Scalar's CDN.
             theme: 'none',
@@ -565,6 +596,7 @@ export function ApiDocsClient() {
       )}
       {opened && (
         <Nip98Modal
+          serverUrl={serverUrl}
           method={opened.method}
           path={opened.path}
           defaultBody={opened.defaultBody}

@@ -21,7 +21,10 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
   RateLimitPresets: { public: {}, sensitive: {} }
 }))
 vi.mock('@/lib/auth/unified-auth', () => ({ authenticate: vi.fn() }))
-vi.mock('@/lib/auth/account', () => ({ resolveAccountByPubkey: vi.fn() }))
+vi.mock('@/lib/auth/account', () => ({
+  resolveAccountByPubkey: vi.fn(),
+  requireUserId: vi.fn()
+}))
 vi.mock('@/lib/events/event-bus', () => ({ eventBus: { emit: vi.fn() } }))
 vi.mock('@/lib/activity-log', () => ({
   ActivityEvent: {},
@@ -36,8 +39,9 @@ import {
 } from '@/app/api/wallet/vouchers/[id]/route'
 import { POST as Refresh } from '@/app/api/wallet/vouchers/[id]/refresh/route'
 import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId, resolveAccountByPubkey } from '@/lib/auth/account'
 import { fetchVoucherStatus } from '@/lib/vouchers/status'
+import { eventBus } from '@/lib/events/event-bus'
 
 const pubkey = 'a'.repeat(64)
 
@@ -48,6 +52,7 @@ function mockAuth() {
     method: 'jwt'
   })
   vi.mocked(resolveAccountByPubkey).mockResolvedValue({ id: 'user-1' } as any)
+  vi.mocked(requireUserId).mockResolvedValue('user-1')
 }
 
 function voucherRow(overrides: Partial<any> = {}) {
@@ -183,7 +188,7 @@ describe('DELETE /api/wallet/vouchers/[id]', () => {
     vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
       voucherRow() as any
     )
-    vi.mocked(prismaMock.voucher.delete).mockResolvedValue({} as any)
+    vi.mocked(prismaMock.voucher.deleteMany).mockResolvedValue({ count: 1 })
 
     const response = await DetailDelete(
       createNextRequest('http://localhost:3000/api/wallet/vouchers/voucher-1', {
@@ -191,10 +196,26 @@ describe('DELETE /api/wallet/vouchers/[id]', () => {
       }),
       ctx()
     )
-    await assertResponse(response, 200)
-    expect(prismaMock.voucher.delete).toHaveBeenCalledWith({
-      where: { id: 'voucher-1' }
+    await expect(assertResponse(response, 200)).resolves.toEqual({
+      deleted: true
     })
+  })
+
+  it('refuses while the voucher is being sent', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
+      voucherRow({ status: 'TRANSFER_PENDING' }) as any
+    )
+    vi.mocked(prismaMock.voucher.deleteMany).mockResolvedValue({ count: 0 })
+
+    const response = await DetailDelete(
+      createNextRequest('http://localhost:3000/api/wallet/vouchers/voucher-1', {
+        method: 'DELETE'
+      }),
+      ctx()
+    )
+    expect(response.status).toBe(409)
+    expect(eventBus.emit).not.toHaveBeenCalled()
   })
 })
 
@@ -261,6 +282,26 @@ describe('POST /api/wallet/vouchers/[id]/refresh', () => {
     const data = (await assertResponse(response, 200)) as any
 
     expect(data.checked).toBe(false)
+    expect(fetchVoucherStatus).not.toHaveBeenCalled()
+  })
+
+  it('waits longer for a voucher that is being sent', async () => {
+    // Past the 30 s cooldown, but the recipient's swap may still land.
+    mockAuth()
+    vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
+      voucherRow({
+        status: 'TRANSFER_PENDING',
+        statusCheckedAt: new Date(Date.now() - 60_000)
+      }) as any
+    )
+
+    const data = (await assertResponse(
+      await Refresh(refreshRequest(), ctx()),
+      200
+    )) as any
+
+    expect(data.checked).toBe(false)
+    expect(data.voucher.status).toBe('TRANSFER_PENDING')
     expect(fetchVoucherStatus).not.toHaveBeenCalled()
   })
 

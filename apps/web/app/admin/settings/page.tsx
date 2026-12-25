@@ -1,17 +1,46 @@
 'use client'
 
-import React, { Suspense, useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { Spinner } from '@/components/ui/spinner'
-import { BrandingTab } from '@/components/admin/settings/branding-tab'
-import { WalletTab } from '@/components/admin/settings/wallet-tab'
+import { SettingsGate } from '@/components/admin/settings/settings-gate'
 import { InfrastructureTab } from '@/components/admin/settings/infrastructure-tab'
-import { NwcServicesTab } from '@/components/admin/settings/nwc-services-tab'
-import { BackupTab } from '@/components/admin/settings/backup-tab'
 import { useAuth } from '@/components/admin/auth-context'
 import { Role } from '@/lib/auth/permissions'
+
+function TabSpinner() {
+  return (
+    <div className="flex items-center justify-center py-24">
+      <Spinner size={24} />
+    </div>
+  )
+}
+
+// Infrastructure is the default tab, so it ships with the page. The others
+// download when their tab is first opened.
+const BrandingTab = dynamic(
+  () =>
+    import('@/components/admin/settings/branding-tab').then(m => m.BrandingTab),
+  { loading: TabSpinner }
+)
+const WalletTab = dynamic(
+  () => import('@/components/admin/settings/wallet-tab').then(m => m.WalletTab),
+  { loading: TabSpinner }
+)
+const NwcServicesTab = dynamic(
+  () =>
+    import('@/components/admin/settings/nwc-services-tab').then(
+      m => m.NwcServicesTab
+    ),
+  { loading: TabSpinner }
+)
+const BackupTab = dynamic(
+  () => import('@/components/admin/settings/backup-tab').then(m => m.BackupTab),
+  { loading: TabSpinner }
+)
 
 function SettingsContent() {
   const searchParams = useSearchParams()
@@ -41,13 +70,7 @@ function SettingsContent() {
   // away, render a lightweight placeholder instead of the full settings UI.
   // This prevents any of the tabs (Branding/Wallet/Infrastructure) from ever
   // mounting for a user without the ADMIN role.
-  if (!isAdmin) {
-    return (
-      <div className="flex items-center justify-center py-24">
-        <Spinner size={24} />
-      </div>
-    )
-  }
+  if (!isAdmin) return <TabSpinner />
 
   function navigate(url: string) {
     router.push(url)
@@ -87,11 +110,16 @@ function SettingsContent() {
         ]}
       />
 
-      {activeTab === 'infrastructure' && <InfrastructureTab />}
-      {activeTab === 'branding' && <BrandingTab />}
-      {activeTab === 'wallet' && <WalletTab />}
-      {activeTab === 'nwc-services' && <NwcServicesTab />}
-      {activeTab === 'backup' && <BackupTab />}
+      {activeTab === 'backup' ? (
+        <BackupTab />
+      ) : (
+        <SettingsGate>
+          {activeTab === 'infrastructure' && <InfrastructureTab />}
+          {activeTab === 'branding' && <BrandingTab />}
+          {activeTab === 'wallet' && <WalletTab />}
+          {activeTab === 'nwc-services' && <NwcServicesTab />}
+        </SettingsGate>
+      )}
     </div>
   )
 }

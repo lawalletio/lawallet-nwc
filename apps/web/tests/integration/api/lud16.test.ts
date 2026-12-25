@@ -157,6 +157,7 @@ vi.mock('bolt11', () => ({
     decode: vi.fn(() => ({
       millisatoshis: String(minted.amountMsats),
       timeExpireDate: 1_700_000_600,
+      tags: [],
       tagsObject: {
         payment_hash: 'a'.repeat(64),
         ...(minted.descriptionHash
@@ -1704,6 +1705,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       mode: 'CUSTOM_NWC',
       redirect: null,
       remoteWallet: {
+        id: 'wallet-bound',
         type: 'NWC',
         config: { connectionString: BOUND_NWC_URI, mode: 'SEND_RECEIVE' },
         status: 'ACTIVE'

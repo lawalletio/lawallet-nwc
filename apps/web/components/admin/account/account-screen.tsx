@@ -66,6 +66,7 @@ import {
   truncateNpub
 } from '@/lib/client/format'
 import type { NostrIdentitySummary } from '@/lib/validation/schemas'
+import { copyText } from '@/components/ui/copy-text'
 
 const ACCOUNT_TABS = [
   { tab: 'login', label: 'Login methods' },
@@ -118,6 +119,7 @@ export function AccountScreen() {
     ? requestedTab
     : tabs[0].tab
   const {
+    account,
     identities,
     loading,
     error,
@@ -247,7 +249,7 @@ export function AccountScreen() {
 
       {activeTab === 'login' && (
         <div className="stagger-in flex w-full max-w-3xl flex-col gap-5 px-4 py-6 sm:px-6">
-          {error ? (
+          {error && !account ? (
             <div
               role="alert"
               className="lw-tint lw-tint-danger flex flex-col items-center gap-4 rounded-3xl px-6 py-10 text-center"
@@ -444,9 +446,12 @@ function IdentityRow({
 }) {
   const { profile } = useNostrProfile(identity.pubkey)
 
-  function handleCopy() {
-    navigator.clipboard.writeText(toNpub(identity.pubkey))
-    toast.success('npub copied to clipboard')
+  async function handleCopy() {
+    if (await copyText(toNpub(identity.pubkey))) {
+      toast.success('npub copied to clipboard')
+    } else {
+      toast.error('Could not copy')
+    }
   }
 
   return (

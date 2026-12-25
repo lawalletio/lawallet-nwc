@@ -12,10 +12,8 @@ import {
 } from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
-import {
-  authenticateSettingsReadRequest,
-  authenticateSettingsWriteRequest
-} from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { eventBus } from '@/lib/events/event-bus'
 import { probeLud21Support } from '@/lib/lnurl-probe'
 import { buildPublicUrl, parseEndpoint } from '@/lib/public-url-utils'
@@ -58,7 +56,7 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
   // Validate authentication (JWT or NIP-98). Unauthenticated users only get public settings.
   let canReadFullSettings = false
   try {
-    await authenticateSettingsReadRequest(request)
+    await authenticateWithPermission(request, Permission.SETTINGS_READ)
     canReadFullSettings = true
   } catch {
     canReadFullSettings = false
@@ -100,6 +98,9 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
       isotypo_url: settings.isotypo_url,
       community_cover_url: settings.community_cover_url,
       maintenance_enabled: settings.maintenance_enabled,
+      // Lets every form that claims an address say so up front when only
+      // admins may create one, instead of refusing it once it is filled in.
+      registration_user_enabled: settings.registration_user_enabled,
       // LNCurl flags are non-secret feature signals the wallet UI (open to
       // every authenticated user, not just admins/operators with SETTINGS_READ)
       // needs: `lncurl_enabled` gates the "Create LNCurl wallet" option, and
@@ -166,7 +167,10 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
   await checkRequestLimits(request, 'json')
 
   // Validate authentication (JWT or NIP-98)
-  const authenticatedPubkey = await authenticateSettingsWriteRequest(request)
+  const { pubkey: authenticatedPubkey } = await authenticateWithPermission(
+    request,
+    Permission.SETTINGS_WRITE
+  )
 
   // Fetch all settings records from the database
   const settings = await getSettings([

@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation'
 import { ArrowRight, Check, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
-import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
+import { resolvePayingWallet, resolveUserNwc } from '@/lib/client/wallet-nwc'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
 import { useAuth } from '@/components/admin/auth-context'
 import {
   useSendFlow,
@@ -28,6 +29,8 @@ import {
   quotePayment,
   type PaymentQuote
 } from '@/lib/client/nwc'
+import { destinationKey, type PayResult } from '@/lib/client/nwc/pay'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { paymentHashFromBolt11 } from '@/lib/client/payment-receipt'
 import { rememberPaymentDestination } from '@/lib/client/payment-destinations'
 import { useActiveCurrencies } from '@/lib/client/currencies-store'
@@ -39,10 +42,13 @@ import {
 import { cn } from '@/lib/utils'
 import { useT, type Dict } from '@/lib/client/i18n'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
+import { initialsFor } from '@/components/wallet/shared/lightning-address-input'
 
 interface UserMeResponse {
   effectiveNwcString: string | null
   nwcString: string
+  walletId?: string | null
 }
 
 interface RecipientPreviewDetails {
@@ -71,6 +77,7 @@ export function SendPreviewStep() {
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const effectiveNwc = resolveUserNwc(me)
   const [paying, setPaying] = useState(false)
+  const { account, to, check, dismiss } = useUnresolvedPayments()
   const [hydratedContact, setHydratedContact] = useState<Contact | null>(null)
   const [quoteState, setQuoteState] = useState<QuoteState | null>(null)
   const lightningAddress = getLightningAddress(flow.recipient)
@@ -112,6 +119,16 @@ export function SendPreviewStep() {
     }
     return { status: 'error', message: quoteState.message }
   }, [quoteKey, quoteState])
+
+  // While this screen is paying, the record is its own payment.
+  const unresolved = paying
+    ? null
+    : to(
+        flow.recipient && destinationKey(flow.recipient.destination),
+        currentQuote.status === 'ready'
+          ? paymentHashFromBolt11(currentQuote.quote.paymentRequest)
+          : null
+      )
 
   useEffect(() => {
     if (!flow.recipient || flow.amountSats === null) {
@@ -203,8 +220,54 @@ export function SendPreviewStep() {
         ? t.send.preview.quoteUnavailable
         : t.send.preview.quotingPayment
 
-  async function confirm() {
-    if (paying) return
+  function showReceipt(
+    result: PayResult,
+    paid: {
+      amountSats: number
+      paymentHash: string | null
+      comment: string | null
+      settledAt: number
+    }
+  ) {
+    if (lightningAddress) {
+      rememberPaymentDestination(paid.paymentHash, {
+        address: lightningAddress,
+        name: recipientDetails?.displayName || null,
+        avatarUrl: recipientDetails?.avatarUrl ?? null,
+        comment: paid.comment
+      })
+    }
+    sendActions.setResult({
+      ...result,
+      ...paid,
+      recipient: recipientLabel,
+      destination: destinationForReceipt(flow.recipient)
+    })
+    router.replace('/wallet/send/summary')
+  }
+
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    try {
+      const paid = await check(payment)
+      if (!paid) {
+        sendActions.setError(null)
+        toast.success(t.shared.unresolvedPayment.notPaid)
+        return
+      }
+      // The receipt is of that payment: its note was not kept.
+      showReceipt(paid, {
+        amountSats: payment.amountSats ?? flow.amountSats!,
+        paymentHash: payment.id,
+        comment: null,
+        settledAt: payment.sentAt
+      })
+    } catch (err) {
+      toast.error(nwcErrorText(t, err))
+    }
+  }
+
+  async function confirm(again?: string[]) {
+    if (paying || !flow.recipient) return
     if (currentQuote.status !== 'ready') {
       toast.error(
         currentQuote.status === 'error'
@@ -215,9 +278,9 @@ export function SendPreviewStep() {
     }
     setPaying(true)
     try {
-      const nwc = await resolveFreshUserNwc(
+      const { nwc, walletId } = await resolvePayingWallet(
         () => apiClient.get<UserMeResponse>('/api/users/me'),
-        effectiveNwc
+        me
       )
       invalidateApiPath('/api/users/me')
       if (!nwc) {
@@ -225,29 +288,18 @@ export function SendPreviewStep() {
         setPaying(false)
         return
       }
-      const result = await payQuotedInvoice(nwc, currentQuote.quote)
-      const paymentHash = paymentHashFromBolt11(
-        currentQuote.quote.paymentRequest
-      )
-      if (lightningAddress) {
-        rememberPaymentDestination(paymentHash, {
-          address: lightningAddress,
-          name: recipientDetails?.displayName || null,
-          avatarUrl: recipientDetails?.avatarUrl ?? null,
-          comment: currentQuote.quote.comment
-        })
-      }
-      sendActions.setResult({
-        preimage: result.preimage,
-        feesPaidSats: result.feesPaidSats,
+      const result = await payQuotedInvoice(nwc, currentQuote.quote, {
+        account,
+        destination: destinationKey(flow.recipient.destination),
+        walletId,
+        again
+      })
+      showReceipt(result, {
         amountSats: flow.amountSats!,
-        recipient: recipientLabel,
-        paymentHash,
-        destination: destinationForReceipt(flow.recipient),
+        paymentHash: paymentHashFromBolt11(currentQuote.quote.paymentRequest),
         comment: currentQuote.quote.comment,
         settledAt: Date.now()
       })
-      router.replace('/wallet/send/summary')
     } catch (err) {
       const message = nwcErrorText(t, err, t.send.preview.paymentFailed)
       sendActions.setError(message)
@@ -258,7 +310,7 @@ export function SendPreviewStep() {
 
   useEffect(() => {
     confirmRef.current = () => {
-      if (!canPay) return
+      if (!canPay || unresolved) return
       void confirm()
     }
   })
@@ -336,7 +388,7 @@ export function SendPreviewStep() {
 
         <PaymentQuotePanel amountSats={flow.amountSats} state={currentQuote} />
 
-        {flow.error && (
+        {flow.error && !unresolved && (
           <p
             role="alert"
             className="flex items-start justify-center gap-2 px-2 text-sm text-danger"
@@ -348,45 +400,61 @@ export function SendPreviewStep() {
       </div>
 
       <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline sm:border-t-0">
-        <SwipeButton
-          className="sm:hidden"
-          label={
-            currentQuote.status === 'loading'
-              ? t.send.preview.quotingPayment
-              : t.send.preview.swipeToPay
-          }
-          activeLabel={t.send.preview.releaseToConfirm}
-          loadingLabel={t.send.preview.paying}
-          onConfirm={confirm}
-          disabled={!canPay}
-        />
+        {unresolved ? (
+          <UnresolvedPaymentNotice
+            payment={unresolved}
+            labels={t.shared.unresolvedPayment}
+            onCheck={() => checkUnresolved(unresolved)}
+            onPayAgain={confirm}
+            payAgainDisabled={!canPay}
+            onDismiss={payment => {
+              dismiss(payment)
+              sendActions.setError(null)
+            }}
+          />
+        ) : (
+          <>
+            <SwipeButton
+              className="sm:hidden"
+              label={
+                currentQuote.status === 'loading'
+                  ? t.send.preview.quotingPayment
+                  : t.send.preview.swipeToPay
+              }
+              activeLabel={t.send.preview.releaseToConfirm}
+              loadingLabel={t.send.preview.paying}
+              onConfirm={() => confirm()}
+              disabled={!canPay}
+            />
 
-        <Button
-          type="button"
-          size="lg"
-          onClick={confirm}
-          disabled={!canPay}
-          className="relative hidden w-full overflow-hidden sm:inline-flex"
-        >
-          <span
-            className={cn(
-              'flex items-center gap-2 transition-opacity duration-200',
-              paying ? 'opacity-0' : 'opacity-100'
-            )}
-          >
-            {paymentButtonLabel}
-            {currentQuote.status === 'ready' && <ArrowRight />}
-          </span>
-          <span
-            className={cn(
-              'absolute inset-0 flex items-center justify-center gap-2 transition-opacity duration-200',
-              paying ? 'opacity-100' : 'opacity-0'
-            )}
-          >
-            {paying && <Spinner size={16} className="text-current" />}
-            {t.send.preview.paying}
-          </span>
-        </Button>
+            <Button
+              type="button"
+              size="lg"
+              onClick={() => confirm()}
+              disabled={!canPay}
+              className="relative hidden w-full overflow-hidden sm:inline-flex"
+            >
+              <span
+                className={cn(
+                  'flex items-center gap-2 transition-opacity duration-200',
+                  paying ? 'opacity-0' : 'opacity-100'
+                )}
+              >
+                {paymentButtonLabel}
+                {currentQuote.status === 'ready' && <ArrowRight />}
+              </span>
+              <span
+                className={cn(
+                  'absolute inset-0 flex items-center justify-center gap-2 transition-opacity duration-200',
+                  paying ? 'opacity-100' : 'opacity-0'
+                )}
+              >
+                {paying && <Spinner size={16} className="text-current" />}
+                {t.send.preview.paying}
+              </span>
+            </Button>
+          </>
+        )}
       </div>
     </div>
   )
@@ -633,16 +701,6 @@ function labelForRecipient(recipient: ResolvedRecipient, t: Dict): string {
     default:
       return recipient.raw
   }
-}
-
-function initialsFor(source: string): string {
-  const parts = source
-    .replace(/@.*/, '')
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-  const first = parts[0]?.[0] ?? '?'
-  const second = parts.length > 1 ? parts[1]?.[0] : parts[0]?.[1]
-  return `${first}${second ?? ''}`.toUpperCase()
 }
 
 function labelForKind(kind: string, t: Dict): string {

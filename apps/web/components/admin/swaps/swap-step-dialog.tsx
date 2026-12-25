@@ -10,7 +10,7 @@ import {
   Receipt,
   Zap
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -33,6 +33,7 @@ import {
   formatSats,
   formatSwapRate,
   railLabel,
+  unpaidNote,
   type BankAccount,
   type Swap,
   type SwapPhase,
@@ -238,11 +239,7 @@ function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
                 ? `Sent ${formatDateTime(swap.paidAt)}`
                 : phase === 'completed'
                   ? 'Paid'
-                  : phase === 'expired'
-                    ? 'Expired unpaid'
-                    : phase === 'canceled'
-                      ? 'Canceled unpaid'
-                      : 'Waiting for the transaction'
+                  : (unpaidNote(swap, phase) ?? 'Waiting for the transaction')
             }
           />
           {swap.expiresAt && (
@@ -276,11 +273,7 @@ function PaymentBody({ swap, phase }: { swap: Swap; phase: SwapPhase }) {
               ? `Paid ${formatDateTime(swap.paidAt)}`
               : phase === 'completed'
                 ? 'Paid'
-                : phase === 'expired'
-                  ? 'Expired unpaid'
-                  : phase === 'canceled'
-                    ? 'Canceled unpaid'
-                    : 'Waiting for payment'
+                : (unpaidNote(swap, phase) ?? 'Waiting for payment')
           }
         />
         {swap.expiresAt && (
@@ -323,7 +316,7 @@ function TransferBody({
       <Rows>
         <Row label="Amount" value={formatArs(swap.amountArs)} />
         <Row label="Provider status" value={swap.providerStatus ?? '—'} />
-        <Row label="Transfer id" value={swap.externalId} mono copy />
+        <Row label="Provider reference" value={swap.externalId} mono copy />
         {PROVIDER_ETA[swap.provider] && (
           <Row label="Usually takes" value={PROVIDER_ETA[swap.provider]!} />
         )}

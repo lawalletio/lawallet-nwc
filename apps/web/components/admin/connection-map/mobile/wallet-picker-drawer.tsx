@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { Check, Star, Wallet, X } from 'lucide-react'
 import {
   Drawer,

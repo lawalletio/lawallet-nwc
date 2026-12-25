@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import type { Card } from '@/types/card'
-import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import {
+  authenticateWithPermission,
+  authHasPermission
+} from '@/lib/auth/unified-auth'
 import { resolveAccountId } from '@/lib/auth/account'
 import { Permission, Role } from '@/lib/auth/permissions'
+import { lockWalletForBinding } from '@/lib/wallet/primary-wallet'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
   AuthorizationError,
@@ -24,7 +28,11 @@ import {
 
 export const GET = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
-    await authenticateWithPermission(request, Permission.CARDS_READ)
+    const auth = await authenticateWithPermission(
+      request,
+      Permission.CARDS_READ
+    )
+    const canWrite = authHasPermission(auth, Permission.CARDS_WRITE)
     const { id } = validateParams(await params, idParam)
 
     const card = await prisma.card.findUnique({
@@ -77,9 +85,7 @@ export const GET = withErrorHandling(
     // Which of the holder's cards currently holds the MASTER designation. The
     // detail page only loads one card, so it can't derive this itself — and it
     // needs it to warn before switching.
-    const masterCardId = card.userId
-      ? await getMasterCardId(card.userId)
-      : null
+    const masterCardId = card.userId ? await getMasterCardId(card.userId) : null
 
     // Transform to match Card type
     const transformedCard: Card = {
@@ -96,7 +102,7 @@ export const GET = withErrorHandling(
       lastUsedAt: card.lastUsedAt || undefined,
       pubkey: card.user?.pubkey,
       username: card.user?.lightningAddresses?.[0]?.username || undefined,
-      otc: card.otc || undefined,
+      otc: (canWrite && card.otc) || undefined,
       kind: card.kind,
       masterCardId,
       blocked: card.blockedAt !== null,
@@ -213,37 +219,40 @@ export const PATCH = withErrorHandling(
       })
     }
 
-    const updated = await prisma.card.update({
-      where: { id },
-      data: rebinding ? { remoteWalletId: nextWalletId } : {},
-      select: {
-        id: true,
-        createdAt: true,
-        title: true,
-        lastUsedAt: true,
-        username: true,
-        otc: true,
-        remoteWalletId: true,
-        kind: true,
-        blockedAt: true,
-        disabledAt: true,
-        design: {
-          select: {
-            id: true,
-            imageUrl: true,
-            description: true,
-            createdAt: true
-          }
-        },
-        ntag424: {
-          select: {
-            cid: true,
-            ctr: true,
-            createdAt: true
-          }
-        },
-        user: { select: { pubkey: true } }
-      }
+    const updated = await prisma.$transaction(async tx => {
+      if (nextWalletId) await lockWalletForBinding(nextWalletId, tx)
+      return tx.card.update({
+        where: { id },
+        data: rebinding ? { remoteWalletId: nextWalletId } : {},
+        select: {
+          id: true,
+          createdAt: true,
+          title: true,
+          lastUsedAt: true,
+          username: true,
+          otc: true,
+          remoteWalletId: true,
+          kind: true,
+          blockedAt: true,
+          disabledAt: true,
+          design: {
+            select: {
+              id: true,
+              imageUrl: true,
+              description: true,
+              createdAt: true
+            }
+          },
+          ntag424: {
+            select: {
+              cid: true,
+              ctr: true,
+              createdAt: true
+            }
+          },
+          user: { select: { pubkey: true } }
+        }
+      })
     })
 
     eventBus.emit({ type: 'cards:updated', timestamp: Date.now() })

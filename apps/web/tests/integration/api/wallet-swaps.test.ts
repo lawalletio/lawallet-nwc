@@ -29,7 +29,10 @@ vi.mock('@/lib/middleware/rate-limit', () => ({
   RateLimitPresets: { sensitive: {}, auth: {} }
 }))
 vi.mock('@/lib/auth/unified-auth', () => ({ authenticate: vi.fn() }))
-vi.mock('@/lib/auth/account', () => ({ resolveAccountByPubkey: vi.fn() }))
+vi.mock('@/lib/auth/account', () => ({
+  resolveAccountByPubkey: vi.fn(),
+  requireUserId: vi.fn()
+}))
 vi.mock('@/lib/activity-log', () => ({
   ActivityEvent: {},
   logActivity: { fireAndForget: vi.fn() }
@@ -53,7 +56,9 @@ vi.mock('@/lib/integrations/alias', async importActual => ({
 
 import { http, HttpResponse } from 'msw'
 import { server } from '@/tests/mocks/server'
-import { POST } from '@/app/api/wallet/swaps/route'
+import { swapRow } from '@/tests/helpers/swap-store'
+import { signedInvoice } from '@/tests/helpers/bolt11'
+import { GET as List, POST } from '@/app/api/wallet/swaps/route'
 import { POST as PostOnchain } from '@/app/api/wallet/swaps/onchain/route'
 import { POST as PostUsdt } from '@/app/api/wallet/swaps/usdt/route'
 import { GET as QuoteUsdt } from '@/app/api/wallet/swaps/usdt/quote/route'
@@ -61,8 +66,11 @@ import { GET as GetOne } from '@/app/api/wallet/swaps/[id]/route'
 import { GET as Alias } from '@/app/api/wallet/alias/[query]/route'
 import { GET as Receipt } from '@/app/api/wallet/swaps/[id]/receipt/route'
 import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId, resolveAccountByPubkey } from '@/lib/auth/account'
+import { NotFoundError } from '@/types/server/errors'
 import { getIntegrationConfig } from '@/lib/integrations/server'
+import { logActivity } from '@/lib/activity-log'
+import * as bullbitcoin from '@/lib/integrations/bullbitcoin'
 import { getBullOrderSummary } from '@/lib/integrations/bullbitcoin'
 import { lookupAlias } from '@/lib/integrations/alias'
 
@@ -79,9 +87,93 @@ beforeEach(() => {
     method: 'jwt'
   } as any)
   vi.mocked(resolveAccountByPubkey).mockResolvedValue({ id: 'user-1' } as any)
+  vi.mocked(requireUserId).mockResolvedValue('user-1')
+})
+
+describe('GET /api/wallet/swaps', () => {
+  const list = (searchParams: Record<string, string> = {}) =>
+    List(createNextRequest('/api/wallet/swaps', { searchParams }))
+
+  it('returns one page of the cash-outs of the caller', async () => {
+    vi.mocked(prismaMock.swap.findMany).mockResolvedValue([
+      swapRow({ id: 's21' })
+    ])
+    vi.mocked(prismaMock.swap.count).mockResolvedValue(21)
+
+    const res = await list({ page: '3', pageSize: '10' })
+
+    expect(await res.json()).toMatchObject({
+      items: [{ id: 's21', amountArs: 20_000, status: 'PENDING' }],
+      total: 21,
+      page: 3,
+      pageSize: 10
+    })
+    expect(vi.mocked(prismaMock.swap.findMany).mock.calls[0][0]).toMatchObject({
+      where: { userId: 'user-1' },
+      skip: 20,
+      take: 10
+    })
+  })
+
+  it('refuses a page that does not exist', async () => {
+    expect((await list({ page: '0' })).status).toBe(400)
+    expect(prismaMock.swap.findMany).not.toHaveBeenCalled()
+  })
 })
 
 describe('POST /api/wallet/swaps', () => {
+  it('places the order for the caller and answers with the invoice to pay', async () => {
+    const { bolt11, paymentHash } = signedInvoice({ sats: 10_100 })
+    vi.mocked(getIntegrationConfig).mockResolvedValue({
+      enabled: true,
+      configured: true,
+      values: { bullbitcoin_api_key: 'k' }
+    } as any)
+    const createSell = vi.fn(async () => ({
+      externalId: 'order-1',
+      bolt11,
+      amountSats: 10_100,
+      providerStatus: 'Pending',
+      expiresAt: null
+    }))
+    const provider = vi
+      .spyOn(bullbitcoin, 'bullBitcoinProvider')
+      .mockReturnValue({ createSell } as any)
+    vi.mocked(prismaMock.swap.create).mockImplementation((async ({
+      data
+    }: any) => swapRow({ ...data, id: 's-new' })) as any)
+
+    const res = await POST(
+      createNextRequest('http://localhost:3000/api/wallet/swaps', {
+        method: 'POST',
+        body: {
+          provider: 'bullbitcoin',
+          amountArs: 20000,
+          destination: '0000003100010000000001'
+        }
+      })
+    )
+
+    expect(res.status).toBe(201)
+    expect(await res.json()).toMatchObject({
+      id: 's-new',
+      bolt11,
+      paymentHash,
+      status: 'PENDING'
+    })
+    expect(
+      vi.mocked(prismaMock.swap.create).mock.calls[0][0].data
+    ).toMatchObject({ userId: 'user-1', externalId: 'order-1' })
+    // The history says what was ordered, not where the money goes.
+    const [entry] = vi.mocked(logActivity.fireAndForget).mock.lastCall!
+    expect(entry).toMatchObject({
+      userId: 'user-1',
+      metadata: { swapId: 's-new', amountSats: 10_100 }
+    })
+    expect(JSON.stringify(entry)).not.toContain('0000003100010000000001')
+    provider.mockRestore()
+  })
+
   it('404s when the provider is not enabled', async () => {
     const res = await POST(
       createNextRequest('http://localhost:3000/api/wallet/swaps', {
@@ -177,7 +269,9 @@ describe('POST /api/wallet/swaps/onchain', () => {
   })
 
   it('404s for a caller without an account', async () => {
-    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    vi.mocked(requireUserId).mockRejectedValueOnce(
+      new NotFoundError('User not found')
+    )
     const res = await PostOnchain(
       createNextRequest(url, {
         method: 'POST',
@@ -271,7 +365,9 @@ describe('USDT cash-out (Wapu)', () => {
   })
 
   it('404s for a caller without an account', async () => {
-    vi.mocked(resolveAccountByPubkey).mockResolvedValueOnce(null)
+    vi.mocked(requireUserId).mockRejectedValueOnce(
+      new NotFoundError('User not found')
+    )
     const res = await PostUsdt(
       createNextRequest(url, {
         method: 'POST',

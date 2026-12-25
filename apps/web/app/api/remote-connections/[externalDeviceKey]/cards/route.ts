@@ -3,10 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
 import { generateNtag424Values } from '@/lib/ntag424'
 import { randomBytes } from 'crypto'
-import type {
-  CreateCardRequest,
-  InitializeCardResponse
-} from '@/types/remote-connections'
+import type { InitializeCardResponse } from '@/types/remote-connections'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
   AuthenticationError,
@@ -18,14 +15,12 @@ import {
   createRemoteCardSchema
 } from '@/lib/validation/schemas'
 import { validateParams, validateBody } from '@/lib/validation/middleware'
-import { checkRequestLimits } from '@/lib/middleware/request-limits'
 
 export const POST = withErrorHandling(
   async (
     request: Request,
     { params }: { params: Promise<{ externalDeviceKey: string }> }
   ) => {
-    await checkRequestLimits(request, 'json')
     const { externalDeviceKey } = validateParams(
       await params,
       externalDeviceKeyParam

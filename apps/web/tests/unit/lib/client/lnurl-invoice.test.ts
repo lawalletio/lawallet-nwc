@@ -1,12 +1,22 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requestLnurlInvoice } from '@/lib/client/lnurl-invoice'
+import { payLnurl, quotePayment } from '@/lib/client/nwc/pay'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 import { stubFetch } from '@/tests/helpers/stub-fetch'
+
+const payInvoice = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/client/nwc/nwc-client', () => ({
+  getNwcClient: async () => ({ payInvoice })
+}))
+
+const { bolt11: INVOICE, preimage: PREIMAGE } = signedInvoice({ sats: 21 })
 
 const LNURLP_URL = 'https://example.com/.well-known/lnurlp/satoshi'
 const CALLBACK = 'https://example.com/lnurl/cb'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  payInvoice.mockReset()
 })
 
 function metadata(commentAllowed?: number) {
@@ -31,13 +41,13 @@ describe('requestLnurlInvoice', () => {
     const fetchMock = stubFetch(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === LNURLP_URL) return jsonResponse(metadata(5))
-      return jsonResponse({ pr: 'lnbc1comment' })
+      return jsonResponse({ pr: INVOICE })
     })
 
     const invoice = await requestLnurlInvoice(LNURLP_URL, 21, 'hello world')
 
     expect(invoice).toEqual({
-      paymentRequest: 'lnbc1comment',
+      paymentRequest: INVOICE,
       comment: 'hello'
     })
     const callback = new URL(String(fetchMock.mock.calls[1]?.[0]))
@@ -49,7 +59,7 @@ describe('requestLnurlInvoice', () => {
     const fetchMock = stubFetch(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === LNURLP_URL) return jsonResponse(metadata())
-      return jsonResponse({ pr: 'lnbc1plain' })
+      return jsonResponse({ pr: INVOICE })
     })
 
     const invoice = await requestLnurlInvoice(LNURLP_URL, 21, 'thanks')
@@ -64,7 +74,7 @@ describe('requestLnurlInvoice', () => {
     const fetchMock = stubFetch(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === LNURLP_URL) return jsonResponse(metadata(0))
-      return jsonResponse({ pr: 'lnbc1plain' })
+      return jsonResponse({ pr: INVOICE })
     })
 
     const invoice = await requestLnurlInvoice(LNURLP_URL, 21, 'thanks')
@@ -84,13 +94,13 @@ describe('requestLnurlInvoice', () => {
           400
         )
       }
-      return jsonResponse({ pr: 'lnbc1nocomment' })
+      return jsonResponse({ pr: INVOICE })
     })
 
     const invoice = await requestLnurlInvoice(LNURLP_URL, 21, 'thanks')
 
     expect(invoice).toEqual({
-      paymentRequest: 'lnbc1nocomment',
+      paymentRequest: INVOICE,
       comment: null
     })
     expect(fetchMock).toHaveBeenCalledTimes(3)
@@ -107,7 +117,75 @@ describe('requestLnurlInvoice', () => {
     })
 
     await expect(requestLnurlInvoice(LNURLP_URL, 21, 'thanks')).rejects.toThrow(
-      'Recipient callback returned 400'
+      'amount too small'
     )
+  })
+
+  it('reports the status when a refusal carries no reason', async () => {
+    stubFetch(async (input: RequestInfo | URL) =>
+      String(input).startsWith(CALLBACK)
+        ? new Response('Bad gateway', { status: 502 })
+        : jsonResponse(metadata())
+    )
+
+    await expect(requestLnurlInvoice(LNURLP_URL, 100)).rejects.toThrow(
+      'Recipient callback returned 502'
+    )
+  })
+
+  describe.each([
+    ['more than was asked for', () => signedInvoice({ sats: 22 }).bolt11],
+    ['less', () => signedInvoice({ sats: 20 }).bolt11],
+    ['part of a sat more', () => signedInvoice({ msats: '21001' }).bolt11],
+    ['no set amount', () => signedInvoice({ sats: null }).bolt11],
+    ['nothing we can read', () => 'lnbc1nonsense']
+  ])('when the recipient answers with an invoice for %s', (_label, invoice) => {
+    const refusal =
+      'Recipient did not return an invoice for 21 sats. Nothing was paid.'
+
+    beforeEach(() => {
+      const pr = invoice()
+      stubFetch(async (input: RequestInfo | URL) =>
+        jsonResponse(String(input) === LNURLP_URL ? metadata(5) : { pr })
+      )
+    })
+
+    it('does not hand it over, with or without a comment', async () => {
+      await expect(requestLnurlInvoice(LNURLP_URL, 21)).rejects.toThrow(refusal)
+      await expect(requestLnurlInvoice(LNURLP_URL, 21, 'hi')).rejects.toThrow(
+        refusal
+      )
+    })
+
+    it('does not pay it', async () => {
+      await expect(
+        payLnurl('nwc', { lnurlpUrl: LNURLP_URL }, 21)
+      ).rejects.toThrow(refusal)
+      expect(payInvoice).not.toHaveBeenCalled()
+    })
+
+    it('has no quote to confirm', async () => {
+      await expect(
+        quotePayment(
+          { kind: 'lnurl-pay', lnurlpUrl: LNURLP_URL, address: null } as never,
+          21
+        )
+      ).rejects.toThrow(refusal)
+    })
+  })
+
+  it('pays an invoice for the amount that was asked for', async () => {
+    stubFetch(async (input: RequestInfo | URL) =>
+      jsonResponse(String(input) === LNURLP_URL ? metadata() : { pr: INVOICE })
+    )
+    payInvoice.mockResolvedValue({ preimage: PREIMAGE, fees_paid: 1000 })
+
+    await expect(
+      payLnurl('nwc', { lnurlpUrl: LNURLP_URL }, 21)
+    ).resolves.toEqual({ preimage: PREIMAGE, feesPaidSats: 1 })
+    expect(payInvoice).toHaveBeenCalledWith({
+      invoice: INVOICE,
+      amount: undefined
+    })
   })
 })
