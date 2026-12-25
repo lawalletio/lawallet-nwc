@@ -6,6 +6,7 @@ import {
   AuthenticationError,
   ConflictError,
   NotFoundError,
+  ServiceUnavailableError,
   ValidationError
 } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
@@ -112,6 +113,13 @@ export const POST = withErrorHandling(
 
       const metadata = await fetchDestinationMetadata(command.destination, {
         blockedHosts: payment.blockedHosts
+      }).catch(cause => {
+        throw Object.assign(
+          new ServiceUnavailableError(
+            'The new destination did not answer. Check it or try again later'
+          ),
+          { cause }
+        )
       })
       const amountMsats = Number(payment.destinationAmountMsats)
       if (

@@ -201,7 +201,8 @@ registry.registerPath({
     ...commonErrorResponses,
     404: responses.notFound,
     409: responses.conflict,
-    413: responses.payloadTooLarge
+    413: responses.payloadTooLarge,
+    503: responses.serviceUnavailable
   }
 })
 
