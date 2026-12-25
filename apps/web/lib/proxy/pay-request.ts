@@ -5,7 +5,7 @@ import { getListenerConfig } from '@/lib/listener-config'
 import { parseExactPaymentInvoice } from '@/lib/invoice-utils'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import { ServiceUnavailableError, ValidationError } from '@/types/server/errors'
-import { getActiveProxyConfig } from './config'
+import { getActiveProxyConfig, holdProxyConfig } from './config'
 import { calculateProxyAmounts, ceilDivide } from './money'
 import { fetchDestinationMetadata } from './lnurl'
 import { validateZapRequest } from './nostr'
@@ -80,24 +80,33 @@ export async function createProxyPayRequest(input: {
   // Persist the canonical zap/fee/destination commitment before the external
   // wallet can issue a payer-facing invoice. A crash may leave a harmless
   // stale intent, but can never return an uncommitted NIP-57 invoice.
-  const intent = await prisma.proxyInvoiceIntent.create({
-    data: {
-      username: input.username,
-      userId: input.userId,
-      destination: input.destination,
-      blockedHosts: input.blockedHosts,
-      feeBps: config.row.feeBps,
-      grossAmountMsats: BigInt(amounts.grossAmountMsats),
-      serviceFeeMsats: BigInt(amounts.serviceFeeMsats),
-      destinationAmountMsats: BigInt(amounts.destinationAmountMsats),
-      comment: input.comment,
-      zapRequest: zap
-        ? (zap.event as unknown as Prisma.InputJsonValue)
-        : undefined,
-      zapRequestJson: zap?.canonicalJson,
-      descriptionHash,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000)
+  // From here the intent counts as outstanding, so the wallet asked for the
+  // invoice below is still the configured one when the payment settles.
+  const intent = await prisma.$transaction(async tx => {
+    if (!(await holdProxyConfig(tx, config.row))) {
+      throw new ServiceUnavailableError(
+        'The proxy configuration has just changed. Try again'
+      )
     }
+    return tx.proxyInvoiceIntent.create({
+      data: {
+        username: input.username,
+        userId: input.userId,
+        destination: input.destination,
+        blockedHosts: input.blockedHosts,
+        feeBps: config.row.feeBps,
+        grossAmountMsats: BigInt(amounts.grossAmountMsats),
+        serviceFeeMsats: BigInt(amounts.serviceFeeMsats),
+        destinationAmountMsats: BigInt(amounts.destinationAmountMsats),
+        comment: input.comment,
+        zapRequest: zap
+          ? (zap.event as unknown as Prisma.InputJsonValue)
+          : undefined,
+        zapRequestJson: zap?.canonicalJson,
+        descriptionHash,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000)
+      }
+    })
   })
   const { driver, config: walletConfig } = driverForWallet({
     type: 'NWC',
