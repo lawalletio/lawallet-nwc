@@ -37,16 +37,26 @@ describe('SilentPaymentsSection', () => {
     expect(saveSetting).not.toHaveBeenCalled()
   })
 
-  it('keeps both features off when the stored provider is no longer set up', () => {
+  it('cannot turn a feature on when the stored provider is no longer set up', () => {
+    mount({
+      silent_payments_dns_provider: 'vercel_dns',
+      integration_vercel_dns: 'false'
+    })
+
+    expect(silent()).toBeDisabled()
+    expect(bolt12()).toBeDisabled()
+  })
+
+  // The switch is locked in both directions, though the server accepts the
+  // change: the feature stays on until the DNS integration comes back.
+  it.fails('can turn a feature off after its provider went away', () => {
     mount({
       silent_payments_dns_provider: 'vercel_dns',
       silent_payments_enabled: 'true',
       integration_vercel_dns: 'false'
     })
 
-    expect(silent()).toBeChecked()
-    expect(silent()).toBeDisabled()
-    expect(bolt12()).toBeDisabled()
+    expect(silent()).toBeEnabled()
   })
 
   it('offers only the DNS integrations that are set up', async () => {

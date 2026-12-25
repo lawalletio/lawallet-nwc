@@ -217,13 +217,13 @@ describe('EmailSettingsSection', () => {
 
   it("shows the server's error when the default provider cannot be changed", async () => {
     const { user, saveSetting } = mount()
-    saveSetting.mockRejectedValueOnce(new Error('Resend is not configured'))
+    saveSetting.mockRejectedValueOnce(new Error('Setting refused'))
 
     await user.click(provider('Resend'))
     await user.click(screen.getByRole('button', { name: 'Make default' }))
 
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith('Resend is not configured')
+      expect(toast.error).toHaveBeenCalledWith('Setting refused')
     )
     expect(toast.success).not.toHaveBeenCalled()
   })
@@ -338,25 +338,28 @@ describe('EmailSettingsSection', () => {
     ).toBeDisabled()
   })
 
-  it('keeps email login off, with the reasons, until a provider and the key vault are ready', async () => {
-    const { user, saveSetting } = mount({
-      ...READY,
-      email_configured: 'false',
-      key_vault_configured: 'false'
-    })
+  it.each([
+    [
+      'a provider',
+      { email_configured: 'false' },
+      /Configure a default provider and a “from” address first/
+    ],
+    [
+      'the key vault',
+      { key_vault_configured: 'false' },
+      'Requires KEY_VAULT_SECRET (or JWT_SECRET) to be set.'
+    ]
+  ])(
+    'keeps email login off, with the reason, without %s',
+    async (_, missing, why) => {
+      const { user, saveSetting } = mount({ ...READY, ...missing })
 
-    expect(
-      screen.getByText(
-        /Configure a default provider and a “from” address first/
-      )
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Requires KEY_VAULT_SECRET (or JWT_SECRET) to be set.')
-    ).toBeInTheDocument()
-    expect(screen.getByRole('switch')).toBeDisabled()
-    await user.click(screen.getByRole('switch'))
-    expect(saveSetting).not.toHaveBeenCalled()
-  })
+      expect(screen.getByText(why)).toBeInTheDocument()
+      expect(screen.getByRole('switch')).toBeDisabled()
+      await user.click(screen.getByRole('switch'))
+      expect(saveSetting).not.toHaveBeenCalled()
+    }
+  )
 
   it('turns email login on when everything it needs is ready', async () => {
     const { user, saveSetting } = mount()
