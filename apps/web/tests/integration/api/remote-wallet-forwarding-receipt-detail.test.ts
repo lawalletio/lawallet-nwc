@@ -6,8 +6,7 @@ import { createParamsPromise } from '@/tests/helpers/route-helpers'
 // GET /api/remote-wallets/[id]/forwarding-receipts/[receiptId] with the real
 // ownership rules of `loadViewableRemoteWallet`: the wallet owner and an admin
 // holding REMOTE_WALLETS_READ see the receipt, everyone else sees a 404 and
-// nothing of it. "Receipt under another wallet" is covered in
-// tests/integration/api/remote-wallet-forwarding-receipts.test.ts.
+// nothing of it.
 
 const { authenticate, authHasPermission, resolveAccountId } = vi.hoisted(
   () => ({
@@ -126,12 +125,27 @@ function get(params = { id: 'wallet-1', receiptId: 'receipt-1' }) {
   )
 }
 
-/** A refusal that never read the receipt and leaks none of it. */
-async function expectNoReceipt(response: Response, status: number) {
+/** The only receipt in the table; found only by a `where` it satisfies. */
+function stored(overrides: Record<string, unknown> = {}) {
+  const row: Record<string, unknown> = { ...receiptRow(), ...overrides }
+  vi.mocked(prismaMock.remoteWalletForwardReceipt.findFirst).mockImplementation(
+    (async (args: { where: Record<string, unknown> }) =>
+      Object.entries(args.where).every(([key, value]) => row[key] === value)
+        ? row
+        : null) as never
+  )
+}
+
+async function expectRefusal(response: Response, status: number) {
   expect(response.status).toBe(status)
   const text = await response.text()
   expect(text).not.toContain(SOURCE_HASH)
   expect(text).not.toContain('lnbc1')
+}
+
+/** A refusal that never read the receipt and leaks none of it. */
+async function expectNoReceipt(response: Response, status: number) {
+  await expectRefusal(response, status)
   expect(prismaMock.remoteWalletForwardReceipt.findFirst).not.toHaveBeenCalled()
 }
 
@@ -145,9 +159,7 @@ beforeEach(() => {
     id: 'wallet-1',
     userId: 'owner-1'
   } as never)
-  vi.mocked(prismaMock.remoteWalletForwardReceipt.findFirst).mockResolvedValue(
-    receiptRow() as never
-  )
+  stored()
   vi.mocked(prismaMock.invoice.findMany).mockResolvedValue([])
 })
 
@@ -272,6 +284,20 @@ describe('GET /api/remote-wallets/[id]/forwarding-receipts/[receiptId]', () => {
 
     await expectNoReceipt(await get(), 404)
   })
+
+  it.each([
+    ['of another wallet', { walletId: 'wallet-2' }],
+    ['captured for another owner of this wallet', { userId: 'user-2' }],
+    ['with another id', { id: 'receipt-2' }]
+  ])(
+    'answers 404, never the receipt, for one %s, even to an admin',
+    async (_label, columns) => {
+      authHasPermission.mockReturnValue(true)
+      stored(columns)
+
+      await expectRefusal(await get(), 404)
+    }
+  )
 
   it('answers 400 to an empty receipt id', async () => {
     await expectNoReceipt(await get({ id: 'wallet-1', receiptId: '' }), 400)

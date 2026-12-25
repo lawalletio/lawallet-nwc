@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
@@ -206,6 +206,10 @@ describe('POST proxy forwarding recovery: who may act', () => {
 })
 
 describe('POST proxy forwarding recovery: when it may act', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it.each(['FORWARDING', 'READY_TO_FORWARD', 'COMPLETED'])(
     'refuses to retry or re-point a payment that is %s rather than blocked',
     async status => {
@@ -228,6 +232,9 @@ describe('POST proxy forwarding recovery: when it may act', () => {
   )
 
   it('refuses a retry while a worker still holds the payment, and starts no second reconcile', async () => {
+    const now = new Date('2026-08-03T12:00:00.000Z')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now)
     vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
       count: 0
     })
@@ -237,6 +244,15 @@ describe('POST proxy forwarding recovery: when it may act', () => {
       409,
       'Forwarding is already being retried'
     )
+    // Released only while blocked and with its lease free or run out.
+    expect(prismaMock.proxyPayment.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        id: 'proxy-1',
+        status: 'BLOCKED',
+        OR: [{ leaseOwner: null }, { leaseExpiresAt: { lt: now } }]
+      },
+      data: expect.objectContaining({ status: 'READY_TO_FORWARD' })
+    })
     // The audit trail must not claim a retry that never started.
     expect(mocks.fireAndForget).not.toHaveBeenCalledWith(
       expect.objectContaining({
