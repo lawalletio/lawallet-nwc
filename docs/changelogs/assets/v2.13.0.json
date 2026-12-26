@@ -1,0 +1,36 @@
+{
+  "headline": ["Share", "sats.", "Safely."],
+  "tagline": "One-time withdraw links, a new design and safer payments.",
+  "cards": [
+    {
+      "dot": "green",
+      "title": "Withdraw links",
+      "text": "A link or QR that can be claimed once"
+    },
+    {
+      "dot": "green",
+      "title": "New design",
+      "text": "Wallet and admin on the new brand kit"
+    },
+    {
+      "dot": "green",
+      "title": "Safer payments",
+      "text": "No retry until the first attempt is ruled out"
+    },
+    {
+      "dot": "yellow",
+      "title": "Full backups",
+      "text": "A restore that would lose data is refused"
+    },
+    {
+      "dot": "red",
+      "title": "Hardened",
+      "text": "Revocable tokens and guarded relays"
+    },
+    {
+      "dot": "yellow",
+      "title": "Faster admin",
+      "text": "Long lists load one page at a time"
+    }
+  ]
+}
