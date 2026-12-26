@@ -83,14 +83,16 @@ the same key.
 
 | User handle                                                  | Meaning                               | Key                                                                          |
 | ------------------------------------------------------------ | ------------------------------------- | ---------------------------------------------------------------------------- |
-| UUID, or any other untagged value                            | LaWallet passkey from before the tags | Derived: PRF salt label `lawallet-nsec-prf-v1`, HKDF info `lawallet-nsec-v1` |
+| UUID, or none returned                                       | LaWallet passkey from before the tags | Derived: PRF salt label `lawallet-nsec-prf-v1`, HKDF info `lawallet-nsec-v1` |
 | `4E 50 4B 01`, `01`, `02`, then 16 random bytes (22 in all)  | LaWallet passkey                      | Derived, same as above                                                       |
 | `4E 50 4B 01`, `01`, `01`, then 16 random bytes (22 in all)  | Common `nostr-passkey` parameter set  | Derived: `nostr-passkey:derive:v1`, `nostr-passkey:nsec:v1`                  |
 | `4E 50 4B 01`, `02`, then the 32-byte public key (37 in all) | LaWallet copy of an imported key      | Decrypted from the record in the passkey's `largeBlob`                       |
 
 A client must read the handle before it derives anything. Deriving a key from a
-passkey that stores one gives a different, empty account. Handles LaWallet does
-not know are refused.
+passkey that stores one gives a different, empty account. An untagged handle of
+exactly 32 bytes is a public key (an older stored passkey), and one of 33 bytes
+starting with `03` holds a key. LaWallet refuses both at sign-in, and any tagged
+handle not listed here.
 
 ## Passkeys from other apps
 
