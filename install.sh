@@ -6,7 +6,7 @@ LAWALLET_HOME="${LAWALLET_HOME:-${HOME:+${HOME}/.lawallet}}"
 LAWALLET_HOME="${LAWALLET_HOME:-$PWD/.lawallet}"
 # The release this script installs. scripts/release.mjs rewrites this line with
 # every version bump, so the copy on main always names the latest release.
-LAWALLET_VERSION="${LAWALLET_VERSION:-2.12.0}"
+LAWALLET_VERSION="${LAWALLET_VERSION:-2.13.0}"
 # Run the CLI from a local checkout instead of downloading it (CLI development).
 LAWALLET_CLI_DIR="${LAWALLET_CLI_DIR:-}"
 LAWALLET_CLI_ARCHIVE_URL="${LAWALLET_CLI_ARCHIVE_URL:-https://github.com/lawalletio/lawallet-nwc/archive/refs/tags/v${LAWALLET_VERSION}.tar.gz}"
