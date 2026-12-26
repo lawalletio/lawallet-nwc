@@ -19,6 +19,12 @@ type ReadArgs = {
   orderBy?: { createdAt?: 'asc' | 'desc' }
   take?: number
 }
+type Identity = {
+  pubkey: string
+  userId: string
+  isPrimary: boolean
+  label: string | null
+}
 type TxModel = Record<
   'findMany' | 'findFirst' | 'create' | 'update' | 'upsert' | 'deleteMany',
   Mock
@@ -90,6 +96,8 @@ export function backupDb(initial: Tables = {}) {
     /** `${op}:${table}` for every write issued, committed or not, in order. */
     writes: [] as string[],
     transactions: 0,
+    /** Primary Nostr identities: no backup table, written with the users. */
+    identities: [] as Identity[],
     tx: {} as Record<string, TxModel>,
     /** Write calls made on the root client instead of a transaction. */
     writesOutsideTx(): number {
@@ -150,6 +158,34 @@ export function backupDb(initial: Tables = {}) {
     )
   }
 
+  ;(db.tx as Record<string, unknown>).nostrIdentity = {
+    findMany: vi.fn(async () => db.identities.filter(i => i.label !== null)),
+    // Deleting the users cascades into their identities.
+    createMany: vi.fn(async ({ data }: { data: Identity[] }) => {
+      const userIds = new Set(working.users.map(u => u.id))
+      db.identities = db.identities.filter(i => userIds.has(i.userId))
+      const taken = new Set(db.identities.map(i => i.pubkey))
+      const added = data.filter(i => !taken.has(i.pubkey))
+      db.identities.push(...added)
+      return { count: added.length }
+    })
+  }
+
+  // Taking the proxy lock, and what a transaction counts once it holds it.
+  Object.assign(db.tx, {
+    $executeRaw: vi.fn(async () => 0),
+    proxyPayment: {
+      count: vi.fn((args: never) => prismaMock.proxyPayment.count(args))
+    },
+    proxyInvoiceIntent: {
+      count: vi.fn((args: never) => prismaMock.proxyInvoiceIntent.count(args))
+    }
+  })
+
+  // No proxy payment or invoice in flight unless a test says so.
+  vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(0)
+  vi.mocked(prismaMock.proxyInvoiceIntent.count).mockResolvedValue(0)
+  vi.mocked(prismaMock.invoice.count).mockResolvedValue(0)
   ;(prismaMock.$transaction as unknown as Mock).mockImplementation(
     async (fn: (tx: unknown) => Promise<unknown>) => {
       db.transactions++
@@ -285,6 +321,27 @@ export const row = {
     expiresAt: T,
     paidAt: T,
     createdAt: T,
+    ...over
+  }),
+  /** The singleton LUD-16 proxy configuration; both secrets as plaintext. */
+  proxyConfig: (over: Row = {}): Row => ({
+    id: 'default',
+    enabled: true,
+    feeBps: 50,
+    walletId: '__lawallet_proxy__',
+    nwcCiphertext: null,
+    receiptNsecCiphertext: null,
+    receiptPubkey: null,
+    capabilities: null,
+    balanceMsats: null,
+    lastProbeAt: null,
+    lastProbeError: null,
+    lastListenerSeenAt: null,
+    lastCronAt: null,
+    archivedAt: null,
+    archivedReason: null,
+    createdAt: T,
+    updatedAt: T,
     ...over
   }),
   activityLog: (id: string, over: Row = {}): Row => ({

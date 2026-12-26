@@ -155,7 +155,10 @@ describe('POST /api/admin/backup/export — the download', () => {
 
     const parsed = await archiveOf(res)
     expect(parsed.manifest.encrypted).toBe(false)
-    expect(Object.keys(parsed.tables)).toEqual(['settings'])
+    expect(Object.keys(parsed.tables)).toEqual([
+      'settings',
+      'proxyServiceConfig'
+    ])
     expect(parsed.tables.settings).toEqual([
       expect.objectContaining({ name: 'domain', value: 'example.com' })
     ])
