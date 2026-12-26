@@ -4469,7 +4469,7 @@
           "Account"
         ],
         "summary": "Permanently delete the caller’s account.",
-        "description": "Deletes the caller’s account and everything it owns in one transaction: linked Nostr identities, passkeys, the custodied key, lightning addresses (the usernames become claimable again), remote wallets with their forwarding and notification config, vouchers, and OAuth grants. Paired cards are unpaired and returned to inventory, not deleted. Invoices, activity logs and card bonus records are kept with the user reference cleared. The body is optional; send `{ \"confirm\": \"DELETE\" }` to confirm explicitly. Refused for the instance root and for the last admin. Not reversible.",
+        "description": "Deletes the caller’s account and everything it owns in one transaction: linked Nostr identities, passkeys, the custodied key, lightning addresses (the usernames become claimable again), remote wallets with their forwarding and notification config, vouchers, and OAuth grants. Paired cards are unpaired and returned to inventory, not deleted. Invoices, activity logs and card bonus records are kept with the user reference cleared. The body is optional; send `{ \"confirm\": \"DELETE\" }` to confirm explicitly. Refused for the instance root and for the last admin, and with 409 while a wallet that was not removed holds sats or does not answer. Not reversible.",
         "operationId": "account.delete",
         "security": [
           {
@@ -4477,6 +4477,19 @@
           },
           {
             "NIP98": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms deleting the account although its wallets still hold sats or do not answer. Repeat the `balanceSats` of every entry in `details.wallets` from the 409, in order and separated by commas, with `unknown` for null.",
+              "example": "1234,unknown"
+            },
+            "required": false,
+            "description": "Confirms deleting the account although its wallets still hold sats or do not answer. Repeat the `balanceSats` of every entry in `details.wallets` from the 409, in order and separated by commas, with `unknown` for null.",
+            "name": "x-confirm-balance",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -4532,6 +4545,16 @@
           },
           "404": {
             "description": "No account exists for the authenticated pubkey.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A wallet still holds sats or did not answer. `details.reason` is `BALANCE_NOT_CONFIRMED` and `details.wallets` lists each one as `{ id, name, balanceSats }`, with null when it did not answer.",
             "content": {
               "application/json": {
                 "schema": {
