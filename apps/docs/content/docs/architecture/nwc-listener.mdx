@@ -77,7 +77,7 @@ variable is unset, the secret is `LISTENER_AUTH_SECRET`.
 
 | Endpoint                          | Auth   | Purpose                                                    |
 | --------------------------------- | ------ | ---------------------------------------------------------- |
-| `GET /health`                     | none   | Liveness, used by container healthchecks                   |
+| `GET /health`                     | none   | Health — `503` once the service can no longer do its job   |
 | `GET /ready`                      | none   | Capability advertisement and ready/not-ready wallet counts |
 | `GET /status`                     | Bearer | Relays, connections, counters, recent events               |
 | `POST /v1/nwc/payments`           | Bearer | Start or join an idempotent card payment                   |

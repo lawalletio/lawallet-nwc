@@ -100,7 +100,9 @@ internet.
   URL leaves the listener reconciling only every five minutes instead of on
   every change. Neon publishes the direct host as `DATABASE_URL_UNPOOLED` (the
   pooled one has a `-pooler` suffix); on Supabase use port `5432`, not the
-  `6543` pooler.
+  `6543` pooler. The listener refuses to boot on a host ending in `-pooler` or
+  on port `6543`. If that endpoint is a pooler in **session** mode, set
+  `LISTENER_ALLOW_POOLED_DATABASE_URL=true`.
 </Callout>
 
 ## Hosting options for Vercel/Netlify deployments
@@ -191,7 +193,9 @@ must not be copied into the listener environment.
 
 ## Health & failure modes
 
-- `GET /health` — liveness (used by container healthchecks).
+- `GET /health` — health, used by container healthchecks: `503` once Postgres
+  has given no answer for 45 seconds or no full reconcile has run for three
+  `RECONCILE_INTERVAL_MS`. A slow database or one failed probe does not flip it.
 - `GET /ready` — unauthenticated capability/readiness probe. Confirm it lists
   `"nwc_payments_v1"` and shows ready/not-ready wallet counts.
 - `GET /status` — authenticated status (relays, connections, counters) —

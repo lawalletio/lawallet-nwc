@@ -236,8 +236,21 @@ the store, the `/status` feed and the webhook payload. Rules:
 - Window: `from = max(cursor − CATCHUP_OVERLAP_SECONDS, now −
 CATCHUP_MAX_WINDOW_HOURS)`, `until = now` (after the live subscription is
   re-established, so the overlap is dedup-covered).
-- The cursor only advances after a successful run — failures retry the same
-  window next time. Live events also advance it (`GREATEST`, never backward).
+- The cursor only advances after a run that covered its whole window —
+  failures retry the same window next time. Nothing else moves it: a live
+  event says nothing about the events before it, so letting it advance the
+  cursor would put an event the relay dropped out of reach of every later run.
+- A window with more settled transactions than one run pages through (20 pages
+  of 50) does not advance the cursor either. What was read is delivered, and
+  the next run reads the newest 1000 again (dedup absorbs them). That only
+  helps a wallet that drops back under the cap: the window never starts
+  earlier than `now − CATCHUP_MAX_WINDOW_HOURS`, so a wallet that stays above
+  1000 settled transactions per window never has its oldest ones read, and
+  they are lost once they age out. Each such run logs
+  `catchup.pagination_capped`.
+- A page ends the scan when the wallet's `total_count` says everything was
+  read, or, for a wallet that sends no total, when the page is shorter than
+  the 50 asked for. An empty page always ends it.
 
 ## Auto-archival (dead and idle wallets)
 
@@ -356,8 +369,8 @@ Disable the whole feature per deployment with
 
 | Endpoint                          | Auth   | Description                                                                                                                               |
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                     | none   | Liveness (+ informational `db` flag)                                                                                                      |
-| `GET /ready`                      | none   | Readiness, `nwc_payments_v1` capability, and ready/not-ready wallet counts                                                                |
+| `GET /health`                     | none   | `200` while the service can do its job, `503` once Postgres has gone unanswered for 45s or no full reconcile has run for 3 intervals      |
+| `GET /ready`                      | none   | Readiness, `nwc_payments_v1` capability, and ready/not-ready wallet counts. `503` under the same conditions as `/health`                  |
 | `GET /status`                     | Bearer | Relays, connections, counters, recent events. **Never 5xx** — each part degrades independently and a failed part is named in `degraded[]` |
 | `POST /v1/nwc/payments`           | Bearer | Start or join an idempotent wallet-ID-routed card payment                                                                                 |
 | `GET /v1/nwc/payments/:requestId` | Bearer | Read/reconcile a durable payment outcome without publishing                                                                               |
@@ -367,10 +380,6 @@ All request and response shapes are Zod schemas in
 `packages/shared/src/listener.ts`, imported by both services. `GET /status`
 answers `listenerStatusResponseSchema`; web proxies it to the dashboard through
 `GET /api/admin/listener/status`.
-
-`GET /health` always answers `200 {"status":"ok","db":<boolean>}`. The `db`
-flag is informational, so an orchestrator does not restart the container for a
-short Postgres outage.
 
 ### Resilience
 
@@ -399,8 +408,20 @@ probes:
 }
 ```
 
+Both endpoints answer `503` (`status: "unhealthy"` / `"not_ready"`) when the
+service is cut off from its database or its reconcile loop has stopped:
+Postgres unanswered for 45 seconds, or no full reconcile for three
+`RECONCILE_INTERVAL_MS` (15 minutes by default). `/health` also returns `db`
+(this probe's result) and `reconcileAgeSeconds`. Any answer from Postgres
+resets the 45 seconds: the probe's own `SELECT 1` (stamped when it arrives,
+even after the probe's 750 ms deadline), the `LISTEN` heartbeat every 30
+seconds, and a reconcile read. So a database that is slow but answering stays
+`200`, and so does a single failed probe. Web reads a non-2xx `/ready` as
+"pay direct".
+
 The HTTP server starts only after database/schema bootstrap and the initial
-wallet reconcile. An individual wallet can still be negotiating or errored;
+wallet reconcile, so a slow start shows up as a refused connection, never as a
+`503`. An individual wallet can still be negotiating or errored;
 that is reflected in the counts and does not make the optional service itself
 unready.
 
@@ -550,13 +571,34 @@ Delivery: up to `WEBHOOK_MAX_ATTEMPTS` (default 5) inline attempts with
 backoff (1s→2min); 2xx = delivered, 4xx≠429 = failed-for-now, 5xx/429/network
 = retry. Anything not delivered inline
 is persisted `failed` with a `webhook_next_attempt_at` gate and picked up by a
-sweep every 5 minutes — one attempt per event per sweep, with exponential
+sweep every 5 minutes — one attempt per event per round, with exponential
 backoff (2min→1h cap) per event. There is **no attempt cap**: a payment
 webhook keeps retrying until apps/web accepts it or the event is pruned.
 `pruneEvents()` (`store.ts`) deletes events older than `EVENT_RETENTION_DAYS`
 (30 by default) whatever their delivery status, so a web outage shorter than
 that heals with no data loss and no DLQ, and a longer one loses the events
 that aged out.
+
+The backoff only paces retries against a web app that is down. The first 2xx
+of a sweep lifts it for the whole backlog, and the sweep keeps taking rounds
+(50 events, 8 at a time) until nothing is left or a whole round is refused. A
+backlog that is entirely backed off is probed on every sweep, oldest event
+first, so recovery starts within five minutes of web coming back. A probe that
+web answers with a 4xx says something about that event only, so the next one
+is tried (up to 8); any other failure means web is still down and ends the
+probe.
+
+A live event always starts its inline delivery. A recovered (catch-up) event
+that arrives while 32 deliveries are already in flight is shed: it stays
+`pending` and the sweep delivers it. Each shed event logs `webhook.shed` and
+counts in `/status` `counters.webhooksShed`.
+
+If Postgres rejects a write for an incoming event (a stall, a failover), it is
+retried three times (after 1 s, 5 s and 15 s) before it is given up with a
+`notification.store_failed` error naming the event key and the write: `event`
+(the insert) or `request` (the journal row that a `payment_sent` preimage
+settles). The event is stored and sent to web before the journal row is tried.
+Catch-up reads it again later for wallets that support `list_transactions`.
 
 Observability: `/status` `counters.webhooksPending` is a live gauge of
 currently-undelivered webhooks (0 = fully caught up). When the oldest
@@ -592,7 +634,7 @@ Upgrading into a release that adds one never means editing a deployment —
 | `RELAY_MAX_SUBS_PER_SOCKET`     | REQs per shared relay socket before another socket to that relay is opened                     | `100`                                |
 | `CONNECT_STAGGER_MS`            | Minimum gap between wallet connect starts (0 disables)                                         | `200`                                |
 | `WEBHOOK_MAX_ATTEMPTS`          | Inline delivery attempts                                                                       | `5`                                  |
-| `EVENT_RETENTION_DAYS`          | Dedup/feed retention                                                                           | `30`                                 |
+| `EVENT_RETENTION_DAYS`          | Dedup/feed retention (values below 2 are raised to 2)                                          | `30`                                 |
 | `CATCHUP_ENABLED`               | Missed-event recovery on/off                                                                   | `true`                               |
 | `CATCHUP_MAX_WINDOW_HOURS`      | Furthest back a catch-up looks                                                                 | `24`                                 |
 | `CATCHUP_OVERLAP_SECONDS`       | Overlap subtracted from the cursor                                                             | `300`                                |
@@ -680,7 +722,12 @@ Three constraints bite on managed platforms:
   mode poolers (PgBouncer, Neon's `-pooler` host, Supabase's `:6543`) silently
   drop `LISTEN/NOTIFY`. Use the unpooled host — Neon exposes it as
   `DATABASE_URL_UNPOOLED`. Symptom: wallets only reconcile on the 5-minute
-  `RECONCILE_INTERVAL_MS` safety net instead of instantly.
+  `RECONCILE_INTERVAL_MS` safety net instead of instantly. The listener
+  refuses to boot on an endpoint that looks pooled: a host whose first label
+  ends in `-pooler` (Neon), or port `6543` on any host (Supabase's transaction
+  pooler; `pnpm deploy:fly` refuses both as well). Neither tells a transaction
+  pooler from a session one, so a session-mode pooler behind such a name is
+  let through with `LISTENER_ALLOW_POOLED_DATABASE_URL=true`.
 - **On Vercel, add the shared secrets with `--no-sensitive`.** `vercel env add`
   defaults Production variables to sensitive/write-only: `vercel env pull`
   returns them empty and the value is unrecoverable. `NWC_VAULT_SECRET` added
