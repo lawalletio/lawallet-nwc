@@ -87,6 +87,9 @@ describe('backup archive (parseBackupFile)', () => {
         updatedAt: USER.createdAt
       }
     ])
+    ;(
+      prismaMock.proxyServiceConfig.findMany as ReturnType<typeof vi.fn>
+    ).mockResolvedValue([])
     const { buffer } = await buildBackup(['settings'], options, undefined)
     const parsed = await parseBackupFile(toFile(buffer))
     expect(parsed.manifest.schemaVersion).toBe(BACKUP_SCHEMA_VERSION)
@@ -248,6 +251,21 @@ describe('backup archive (parseBackupFile)', () => {
     await expect(parseBackupFile(toFile(bytes))).rejects.toThrow(
       /missing data for/
     )
+  })
+
+  it('refuses an archive that would not fit in memory once unzipped, without unzipping it', async () => {
+    const bytes = buildZip({ settings: [] })
+    // The sizes the central directory declares: 300 MB for each file.
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    for (let i = 0; i < bytes.length - 4; i++) {
+      if (view.getUint32(i, true) === 0x02014b50) {
+        view.setUint32(i + 24, 300 * 1024 * 1024, true)
+      }
+    }
+
+    await expect(
+      parseBackupFile(new File([new Uint8Array(bytes)], 'backup.zip'))
+    ).rejects.toThrow('too large to restore: more than 512 MB once unzipped')
   })
 
   it('throws when the bytes are not a valid zip at all', async () => {

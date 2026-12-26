@@ -37,8 +37,8 @@ describe('backup tables', () => {
       const resolved = resolveTables(['settings', 'core', 'settings'])
       // No duplicates.
       expect(new Set(resolved).size).toBe(resolved.length)
-      // settings sorts to the end per BACKUP_TABLE_ORDER, despite being listed first.
-      expect(resolved[resolved.length - 1]).toBe('settings')
+      // The settings tables sort to the end per BACKUP_TABLE_ORDER, despite being listed first.
+      expect(resolved.slice(-2)).toEqual(['settings', 'proxyServiceConfig'])
       expect(resolved).toContain('users')
     })
 

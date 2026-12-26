@@ -7,6 +7,7 @@ import {
 } from '@/lib/validation/schemas'
 import { ApiError, ValidationError } from '@/types/server/errors'
 import { decryptArchive, isEncryptedArchive } from '@/lib/backup/crypto'
+import { BACKUP_MAX_EXPANDED_BYTES } from '@/lib/backup/limits'
 import { fromNdjson, sha256, utf8Decode } from '@/lib/backup/serialize'
 
 /** Distinct error codes so the wizard can prompt for a password. */
@@ -49,11 +50,20 @@ export async function parseBackupFile(
     }
   }
 
+  let expanded = 0
   let entries: Record<string, Uint8Array>
   try {
-    entries = unzipSync(zipBytes)
+    entries = unzipSync(zipBytes, {
+      filter: file =>
+        (expanded += file.originalSize) <= BACKUP_MAX_EXPANDED_BYTES
+    })
   } catch {
     throw new ValidationError('This file is not a valid backup archive.')
+  }
+  if (expanded > BACKUP_MAX_EXPANDED_BYTES) {
+    throw new ValidationError(
+      `This backup is too large to restore: more than ${BACKUP_MAX_EXPANDED_BYTES / 1024 / 1024} MB once unzipped.`
+    )
   }
 
   const manifestBytes = entries['manifest.json']

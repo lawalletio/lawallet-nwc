@@ -68,9 +68,13 @@ describe('buildBackup — what the archive includes and excludes', () => {
     const { buffer, manifest } = await buildBackup(['settings'], defaults)
     const files = unzipSync(new Uint8Array(buffer))
 
-    expect(Object.keys(manifest.tables)).toEqual(['settings'])
+    expect(Object.keys(manifest.tables)).toEqual([
+      'settings',
+      'proxyServiceConfig'
+    ])
     expect(Object.keys(files).filter(f => f.startsWith('tables/'))).toEqual([
-      'tables/settings.ndjson'
+      'tables/settings.ndjson',
+      'tables/proxyServiceConfig.ndjson'
     ])
     expect(
       Buffer.from(files['tables/settings.ndjson']).toString()

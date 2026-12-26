@@ -223,6 +223,34 @@ describe('backup export (buildBackup)', () => {
     )
   })
 
+  it.each([
+    ['nwcCiphertext', 'NWC connection string'],
+    ['receiptNsecCiphertext', 'zap receipt signing key']
+  ])(
+    'says what to do when the proxy secret in %s cannot be opened',
+    async (column, name) => {
+      ;(
+        prismaMock.settings.findMany as ReturnType<typeof vi.fn>
+      ).mockResolvedValue([])
+      ;(
+        prismaMock.proxyServiceConfig.findMany as ReturnType<typeof vi.fn>
+      ).mockResolvedValue([
+        {
+          id: 'default',
+          nwcCiphertext: null,
+          receiptNsecCiphertext: null,
+          [column]: Buffer.from('sealed under another key')
+        }
+      ])
+
+      await expect(
+        buildBackup(['settings'], options, undefined)
+      ).rejects.toThrow(
+        `the LUD-16 proxy's ${name} cannot be opened with this instance's NWC_VAULT_SECRET. Enter it again in the LUD-16 proxy settings, then export.`
+      )
+    }
+  )
+
   it('round-trips an encrypted archive with the correct password', async () => {
     const { buffer } = await buildBackup(['core'], options, 'hunter2')
     const file = new File([new Uint8Array(buffer)], 'backup.zip.enc')

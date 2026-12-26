@@ -42,7 +42,8 @@ export const BACKUP_CATEGORIES: CategoryMeta[] = [
   {
     key: 'settings',
     label: 'System settings',
-    description: 'Domain, branding, and infrastructure configuration.',
+    description:
+      'Domain, branding, and infrastructure configuration, and the LUD-16 proxy service with its wallet connection and zap signing key.',
     defaultOn: true
   },
   {
@@ -83,6 +84,7 @@ export const TABLE_LABELS: Record<BackupTableName, string> = {
   invoices: 'Invoices',
   activityLogs: 'Activity logs',
   settings: 'Settings',
+  proxyServiceConfig: 'LUD-16 proxy service',
   nostrProfileCache: 'Cached profiles',
   nostrProfileImageCache: 'Cached images',
   pluginRecords: 'Plugin records'

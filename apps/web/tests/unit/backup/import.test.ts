@@ -413,24 +413,20 @@ describe('applyBackup — atomic transaction rollback counters', () => {
       expect(result.tables.pluginRecords!.failed).toBe(1)
     })
 
-    it('preserves per-row validation failures across an atomic rollback', async () => {
+    it('refuses an archive with an invalid row before it opens a transaction', async () => {
       seedSettingsReplace()
-      transactionRejectsAfterCallback('Transaction already closed')
 
       const invalidRow = { ...SETTINGS_ROW, name: '' }
-      const result = await applyBackup(
-        buildParsedBackup(['settings'], {
-          settings: [SETTINGS_ROW, invalidRow]
-        }),
-        atomicReplace
-      )
+      await expect(
+        applyBackup(
+          buildParsedBackup(['settings'], {
+            settings: [SETTINGS_ROW, invalidRow]
+          }),
+          atomicReplace
+        )
+      ).rejects.toThrow('rows that are not valid: settings (1)')
 
-      expect(result.tables.settings!.imported).toBe(0)
-      expect(result.tables.settings!.failed).toBe(2)
-      expect(result.tables.settings!.notes).toEqual([
-        { id: 'row-1', reason: 'invalid-row' }
-      ])
-      expect(result.hadErrors).toBe(true)
+      expect(prismaMock.$transaction).not.toHaveBeenCalled()
     })
 
     it('reports an unknown outcome, not a rollback, when the client stops waiting for the COMMIT', async () => {
@@ -566,6 +562,31 @@ describe('applyBackup — atomic transaction rollback counters', () => {
       expect(result.errors[0].table).toBe('settings')
       expect(result.tables.settings!.failed).toBe(1)
     })
+  })
+
+  describe('non-atomic — COMMIT the client stopped waiting for', () => {
+    const message =
+      'Database operation failed: the commit timed out; outcome unknown: verify the data'
+
+    it.each([
+      ['merge', nonAtomicMerge, seedSettingsMerge, { table: 'settings' }],
+      ['replace', { ...atomicReplace, atomic: false }, seedSettingsReplace, {}]
+    ] as const)(
+      'reports an unknown outcome, not a rollback, in %s mode',
+      async (_mode, resolution, seed, where) => {
+        seed()
+        transactionRejectsAfterCallback('Query read timeout')
+
+        const result = await applyBackup(
+          buildParsedBackup(['settings'], { settings: [SETTINGS_ROW] }),
+          resolution
+        )
+
+        expect(result.hadErrors).toBe(true)
+        expect(result.errors).toEqual([{ ...where, message }])
+        expect(result.tables.settings).toMatchObject({ imported: 1, failed: 0 })
+      }
+    )
   })
 })
 
