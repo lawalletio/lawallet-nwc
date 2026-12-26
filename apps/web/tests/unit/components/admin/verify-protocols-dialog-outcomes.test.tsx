@@ -310,20 +310,16 @@ describe('VerifyProtocolsDialog — outcomes', () => {
       expect(asked).toEqual([])
     })
 
-    // The scan left behind goes on as well: both share one "cancelled" flag.
-    it.fails(
-      'verifies each address once when it is opened again before the list arrived',
-      async () => {
-        const { asked, release } = slowList()
-        const { close, open } = renderDialog()
-        await settle(30)
-        close()
-        open()
-        release()
-        await screen.findByText('Done')
-        await settle(60)
-        expect(asked).toEqual(['alice'])
-      }
-    )
+    it('verifies each address once when it is opened again before the list arrived', async () => {
+      const { asked, release } = slowList()
+      const { close, open } = renderDialog()
+      await settle(30)
+      close()
+      open()
+      release()
+      await screen.findByText('Done')
+      await settle(60)
+      expect(asked).toEqual(['alice'])
+    })
   })
 })

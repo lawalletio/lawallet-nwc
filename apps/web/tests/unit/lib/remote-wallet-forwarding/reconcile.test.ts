@@ -579,12 +579,12 @@ describe('a receipt that changes while it is being reconciled', () => {
     ).toHaveBeenCalledWith(blockedReceiptWrite('db unavailable'))
   })
 
-  it('sends no notification for a forward another worker finalised first', async () => {
+  it('neither counts nor announces a forward another worker finalised first', async () => {
     vi.mocked(
       prismaMock.remoteWalletForwardReceipt.updateMany
     ).mockResolvedValue({ count: 0 })
 
-    await run()
+    await expect(run()).resolves.toMatchObject({ completed: 0, failed: 0 })
 
     expect(listenerNwcPayment).toHaveBeenCalledOnce()
     expect(enqueueNotifications).not.toHaveBeenCalled()

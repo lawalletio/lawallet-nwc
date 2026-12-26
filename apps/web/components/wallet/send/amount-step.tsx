@@ -53,8 +53,7 @@ export function SendAmountStep() {
     displayUnit,
     activeCurrencies,
     integerOnly,
-    fixedDecimalDigits,
-    maxDecimalDigits
+    fixedDecimalDigits
   } = useAmountCurrencyInput()
   const [details, setDetails] = useState<RecipientDetails | null>(null)
   const [note, setNote] = useState(flow.comment)
@@ -205,7 +204,6 @@ export function SendAmountStep() {
           onChange={onAmountChange}
           integerOnly={integerOnly}
           fixedDecimalDigits={fixedDecimalDigits}
-          maxDecimalDigits={maxDecimalDigits}
           noteRef={showNote ? noteRef : undefined}
           onSubmit={next}
           className="min-h-0 flex-1 grid-rows-4 gap-2"

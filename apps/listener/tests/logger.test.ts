@@ -94,8 +94,7 @@ describe('logger', () => {
       expect(lines[1]).toMatchObject({ suppressed: 4 })
     })
 
-    // An error among the arguments is written as `{}`.
-    it.fails('keeps the message of an error the SDK prints', async () => {
+    it('keeps the message of an error the SDK prints', async () => {
       const { logger, patchConsole, lines } = await boot()
       patchConsole(logger)
 

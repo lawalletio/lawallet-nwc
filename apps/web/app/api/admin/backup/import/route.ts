@@ -26,7 +26,9 @@ export const POST = withErrorHandling(async (request: Request) => {
   const auth = await authenticateWithRole(request, Role.ADMIN)
   await checkRequestLimits(request, BACKUP_UPLOAD_LIMIT)
 
-  const formData = await request.formData()
+  const formData = await request.formData().catch(() => {
+    throw new ValidationError('Expected a multipart/form-data upload.')
+  })
   checkFileLimits(formData, BACKUP_UPLOAD_LIMIT)
 
   const file = formData.get('file')

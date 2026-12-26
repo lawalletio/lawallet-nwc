@@ -101,7 +101,7 @@ describe('POST /api/admin/backup/analyze — bad uploads', () => {
 
   // BUG: a body that is not multipart makes `request.formData()` throw a
   // TypeError, which surfaces as a 500. It is a client error: 400.
-  it.fails('answers 400 to a body that is not a multipart form', async () => {
+  it('answers 400 to a body that is not a multipart form', async () => {
     const res = await post(JSON.stringify({ file: 'x' }), {
       'content-type': 'application/json'
     })

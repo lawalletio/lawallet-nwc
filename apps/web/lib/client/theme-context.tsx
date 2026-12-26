@@ -98,38 +98,32 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [rounding])
 
   // Hydrate from server settings through the shared API cache so branding,
-  // theme, and page data all reuse the same `/api/settings` request.
+  // theme, and page data all reuse the same `/api/settings` request. Only a
+  // change of the stored value applies it: a local pick stays while it saves.
   useEffect(() => {
     if (typeof settings?.brand_theme === 'string') {
       const preset = THEME_PRESETS.find(p => p.hex === settings.brand_theme)
-      if (preset && preset.hex !== activePreset.hex) {
+      if (preset) {
         setActivePreset(preset)
-        applyPreset(preset)
         try {
           localStorage.setItem(COLOR_STORAGE_KEY, preset.hex)
         } catch {}
       }
     }
+  }, [settings?.brand_theme])
 
+  useEffect(() => {
     if (
       typeof settings?.brand_rounding === 'string' &&
       (ROUNDING_OPTIONS as readonly string[]).includes(settings.brand_rounding)
     ) {
       const next = settings.brand_rounding as RoundingOption
-      if (next !== rounding) {
-        setRoundingState(next)
-        applyRounding(next)
-        try {
-          localStorage.setItem(ROUNDING_STORAGE_KEY, next)
-        } catch {}
-      }
+      setRoundingState(next)
+      try {
+        localStorage.setItem(ROUNDING_STORAGE_KEY, next)
+      } catch {}
     }
-  }, [
-    activePreset.hex,
-    rounding,
-    settings?.brand_rounding,
-    settings?.brand_theme
-  ])
+  }, [settings?.brand_rounding])
 
   const setTheme = useCallback((preset: ThemePreset) => {
     setActivePreset(preset)

@@ -196,8 +196,7 @@ describe('POST /nwc/request', () => {
     expect(metrics.nwcRequests).toBe(0)
   })
 
-  // The connection is cut before the answer is written.
-  it.fails('answers 413 to a body over the limit', async () => {
+  it('answers 413 to a body over the limit', async () => {
     const call = await start()
 
     const response = await call('/nwc/request', 'x'.repeat(200_000))

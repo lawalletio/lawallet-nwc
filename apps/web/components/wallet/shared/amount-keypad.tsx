@@ -13,10 +13,8 @@ interface AmountKeypadProps {
   integerOnly?: boolean
   /** Maximum number of integer digits. Defaults to 12 (≈ 1T sats). */
   maxDigits?: number
-  /** Fixed minor-unit digits, e.g. 2 for fiat cents. */
+  /** Fixed minor-unit digits: 2 for fiat cents, 8 for bitcoin. */
   fixedDecimalDigits?: number
-  /** Maximum number of digits after the decimal point. Defaults to unlimited. */
-  maxDecimalDigits?: number
   /** Called when the user presses Enter on a physical keyboard. */
   onSubmit?: () => void
   /**
@@ -71,7 +69,6 @@ export function AmountKeypad({
   integerOnly = true,
   maxDigits = 12,
   fixedDecimalDigits,
-  maxDecimalDigits,
   onSubmit,
   noteRef,
   disabled,
@@ -98,24 +95,8 @@ export function AmountKeypad({
       onChange(key === '00' ? '0' : key)
       return
     }
-    const digits = key
-
-    // Cap by integer digits on the left of the decimal, or decimal precision
-    // when the formatted value already contains a fractional part.
-    const intPart = value.split('.')[0] ?? ''
-    if (value.includes('.') && typeof maxDecimalDigits === 'number') {
-      const decimalPart = value.split('.')[1] ?? ''
-      const remaining = maxDecimalDigits - decimalPart.length
-      if (remaining <= 0) return
-      onChange(value + digits.slice(0, remaining))
-      return
-    }
-
-    if (!value.includes('.') && intPart.length >= maxDigits) return
-    const remaining = value.includes('.')
-      ? digits.length
-      : maxDigits - intPart.length
-    onChange(value + digits.slice(0, remaining))
+    if (value.length >= maxDigits) return
+    onChange(value + key.slice(0, maxDigits - value.length))
   }
 
   function pressFixedDecimal(key: Key, decimalDigits: number) {

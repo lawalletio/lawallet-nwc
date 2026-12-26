@@ -3,7 +3,6 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse } from 'msw'
 import { captureRequests } from '@/tests/helpers/api-docs'
-import { settle } from '@/tests/helpers/client-hooks'
 import { ApiDocsClient } from '@/app/api-docs/api-docs-client'
 
 // The page against the REAL Scalar renderer, which happy-dom can run. It is
@@ -103,24 +102,17 @@ describe('ApiDocsClient with the real Scalar renderer', () => {
     ).toEqual({ username: '' })
   }, 30_000)
 
-  // Correct: the sidebar entry of an operation carries its role chip. Scalar
-  // 1.80 renders that entry as a link, the page looks for a button.
-  it.fails(
-    'shows the required role next to the operation in Scalar’s sidebar',
-    async () => {
-      captureRequests(() => HttpResponse.json(SPEC))
-      render(<ApiDocsClient />)
-      const entry = await screen
-        .findByRole('link', { name: /Create address/ }, SLOW)
-        .catch(() => null)
-      // A sidebar that never rendered is a broken test, not this bug.
-      if (!entry) return
-      await settle(200)
+  it('shows the required role next to the operation in Scalar’s sidebar', async () => {
+    captureRequests(() => HttpResponse.json(SPEC))
+    render(<ApiDocsClient />)
+    const entry = await screen.findByRole(
+      'link',
+      { name: /Create address/ },
+      SLOW
+    )
 
-      expect(within(entry).getByTitle('Requires ADMIN role')).toHaveTextContent(
-        'ADMIN'
-      )
-    },
-    30_000
-  )
+    expect(
+      await within(entry).findByTitle('Requires ADMIN role', {}, SLOW)
+    ).toHaveTextContent('ADMIN')
+  }, 30_000)
 })

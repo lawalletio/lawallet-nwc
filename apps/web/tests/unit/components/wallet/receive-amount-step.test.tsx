@@ -164,16 +164,18 @@ describe('ReceiveAmountStep', () => {
 
     await user.click(screen.getByRole('button', { name: 'BTC' }))
     await user.click(screen.getByLabelText('Enter 1'))
+    await user.click(screen.getByLabelText('Enter 00'))
 
     expect(screen.getByRole('button', { name: 'BTC', pressed: true }))
-    expect(screen.getByLabelText('Enter 00')).toBeInTheDocument()
-    expect(document.querySelector('.lw-balance')?.textContent).toBe('1')
+    expect(document.querySelector('.lw-balance')?.textContent).toBe(
+      '0.00000100'
+    )
 
     await user.click(screen.getByRole('button', { name: 'Continue' }))
 
     expect(makeInvoiceMock).toHaveBeenCalledWith(
       'nostr+walletconnect://test',
-      100_000_000,
+      100,
       ''
     )
     expect(pushMock).toHaveBeenCalledWith('/wallet/receive/invoice')
@@ -212,14 +214,17 @@ describe('ReceiveAmountStep', () => {
 
     await user.click(screen.getByRole('button', { name: 'BTC' }))
     await user.click(screen.getByLabelText('Enter 1'))
-    expect(document.querySelector('.lw-balance')?.textContent).toBe('1')
+    await user.click(screen.getByLabelText('Enter 00'))
+    expect(document.querySelector('.lw-balance')?.textContent).toBe(
+      '0.00000100'
+    )
 
     act(() => {
       currenciesActions.remove('BTC')
     })
 
     expect(screen.queryByRole('group', { name: 'Display currency' })).toBeNull()
-    expect(screen.getByText('100,000,000')).toBeInTheDocument()
+    expect(screen.getByText('100')).toBeInTheDocument()
   })
 
   it('does not mint stale sats while a fiat switch is waiting on rates', async () => {

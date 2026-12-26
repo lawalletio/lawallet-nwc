@@ -101,7 +101,9 @@ export function VerifyProtocolsDialog({
   const { apiClient } = useAuth()
   const apiClientRef = useRef(apiClient)
   apiClientRef.current = apiClient
-  const cancelledRef = useRef(false)
+  // The scan on screen. Each opening gets its own, so stopping or replacing
+  // one never revives another.
+  const scanRef = useRef({ cancelled: false })
   const onCompleteRef = useRef(onComplete)
   onCompleteRef.current = onComplete
 
@@ -125,12 +127,10 @@ export function VerifyProtocolsDialog({
   const summary = phase === 'done' ? summarizeProtocolScan(results) : null
 
   useEffect(() => {
-    if (!open) {
-      cancelledRef.current = true
-      return
-    }
+    if (!open) return
 
-    cancelledRef.current = false
+    const scan = { cancelled: false }
+    scanRef.current = scan
     setPhase('loading')
     setQueue([])
     setCurrent(null)
@@ -138,13 +138,20 @@ export function VerifyProtocolsDialog({
     setResults([])
     setStartError(null)
 
+    // A scan that was replaced leaves the screen to the new one.
+    const showDone = () => {
+      if (scanRef.current !== scan) return
+      setCurrent(null)
+      setPhase('done')
+    }
+
     async function run() {
       try {
         const addresses = await apiClientRef.current.get<AddressData[]>(
           '/api/lightning-addresses'
         )
-        if (cancelledRef.current) {
-          setPhase('done')
+        if (scan.cancelled) {
+          showDone()
           return
         }
 
@@ -159,7 +166,7 @@ export function VerifyProtocolsDialog({
         const collected: VerifyAddressProtocolsResult[] = []
 
         for (const username of usernames) {
-          if (cancelledRef.current) break
+          if (scan.cancelled) break
           setCurrent(username)
           setCurrentProtocols(EMPTY_PROTOCOLS)
 
@@ -177,16 +184,15 @@ export function VerifyProtocolsDialog({
             )
           }
 
-          if (cancelledRef.current) break
+          if (scan.cancelled) break
           setCurrentProtocols(result.protocols.protocols)
           collected.push(result)
           setResults([...collected])
         }
 
-        setCurrent(null)
-        setPhase('done')
+        showDone()
         onCompleteRef.current?.()
-        if (cancelledRef.current) {
+        if (scan.cancelled) {
           toast.message('Protocol verification stopped')
           return
         }
@@ -199,8 +205,8 @@ export function VerifyProtocolsDialog({
               : `Verified ${collected.length} addresses`
         )
       } catch (err) {
-        if (cancelledRef.current) {
-          setPhase('done')
+        if (scan.cancelled) {
+          showDone()
           return
         }
         const message =
@@ -214,13 +220,13 @@ export function VerifyProtocolsDialog({
     void run()
 
     return () => {
-      cancelledRef.current = true
+      scan.cancelled = true
     }
   }, [open])
 
   function handleOpenChange(next: boolean) {
     if (!next && running) {
-      cancelledRef.current = true
+      scanRef.current.cancelled = true
     }
     onOpenChange(next)
   }
@@ -410,7 +416,7 @@ export function VerifyProtocolsDialog({
               type="button"
               variant="secondary"
               onClick={() => {
-                cancelledRef.current = true
+                scanRef.current.cancelled = true
               }}
             >
               <Square className="fill-current" aria-hidden />

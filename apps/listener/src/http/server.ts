@@ -492,8 +492,9 @@ function readBody(
     req.on('data', (chunk: Buffer) => {
       size += chunk.length
       if (size > maxBytes) {
+        // Keep reading and drop the rest: cutting the connection here would
+        // take the 413 answer with it.
         reject(new Error('body_too_large'))
-        req.destroy()
         return
       }
       chunks.push(chunk)

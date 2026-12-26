@@ -1790,8 +1790,9 @@ async function finalizeReceipt(
       { remoteWalletForwardReceiptId: id, workerId },
       'remote_wallet_forwarding.finalize_skipped_leased'
     )
+    return false
   }
-  if (complete && updated.count > 0) {
+  if (complete) {
     const deliveryIds = await enqueueForwardedReceiptNotifications(id)
     if (deliveryIds.length > 0) {
       try {
