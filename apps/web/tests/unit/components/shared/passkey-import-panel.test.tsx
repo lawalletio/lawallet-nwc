@@ -232,6 +232,27 @@ describe('PasskeyImportPanel', () => {
     expect(readRememberedSource()?.pubkey).toBe(PUB_B)
   })
 
+  it('links the key of a typed domain without remembering it: sign-in would refuse it', async () => {
+    vi.mocked(readImportSource).mockResolvedValue({
+      ...imported([vault()[1]]),
+      source: { label: 'typed.example', rpId: 'typed.example' }
+    })
+    render(<PasskeyImportPanel sources={[SOURCE]} mode="link" token="jwt" />)
+    await userEvent.type(
+      screen.getByPlaceholderText('Search apps or enter a domain'),
+      'typed.example'
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await confirmAndChoose(/Keep using this passkey/)
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        'Done. This key now opens your account.'
+      )
+    )
+    expect(linkKeptKey).toHaveBeenCalledWith(KEY_B, 'jwt')
+    expect(readRememberedSource()).toBeNull()
+  })
+
   it('a LaWallet copy replaces the remembered entry for the same passkey', async () => {
     rememberSource({
       rpId: SOURCE.rpId,

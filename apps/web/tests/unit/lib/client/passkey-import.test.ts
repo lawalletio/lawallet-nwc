@@ -1005,3 +1005,15 @@ it('remembers only the Nosskey metadata and rechecks the configured source', asy
     ])
   ).rejects.toThrow()
 })
+
+it('does not quote a file that is not a backup in the error', async () => {
+  const nsec = `nsec1${'q'.repeat(58)}`
+  const error = await readImportSource(
+    { label: 'Nosskey', rpId: 'nosskey.app', format: 'nosskey' },
+    nsec
+  ).catch(err => err as Error & { cause?: unknown })
+  expect(error).toMatchObject({ kind: 'stored-key-invalid' })
+  expect(
+    `${(error as Error).message} ${String((error as { cause?: unknown }).cause)}`
+  ).not.toContain('nsec1')
+})
