@@ -648,8 +648,9 @@ calls wait at most 30 seconds for the wallet.
   through LNURL-pay. **No funds move**; it prepares an invoice that
   `wallet_pay_invoice` can pay. It fetches over HTTPS only, refuses private
   network addresses, sends `comment` only when the recipient accepts comments,
-  and the invoice can be up to 10 sats below the requested amount when the
-  recipient rounds.
+  and the invoice can be slightly below the requested amount when the recipient
+  rounds: up to a tenth of it and never more than 10 sats (dropping only the
+  sub-sat part is always fine).
 
 ### Promoted operations
 

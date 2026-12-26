@@ -14,6 +14,7 @@ vi.mock('@/lib/logger', async () =>
 )
 
 import {
+  countOutstandingProxyPayments,
   getActiveProxyConfig,
   getProxySettlementConfig,
   isProxyEnabled
@@ -117,5 +118,23 @@ describe('proxy service config', () => {
     await expect(getProxySettlementConfig()).rejects.toBeInstanceOf(
       ProxyVaultDecryptError
     )
+  })
+
+  it('counts an intent that becomes a payment while counting', async () => {
+    let paid = false
+    vi.mocked(prismaMock.proxyInvoiceIntent.count).mockImplementation(
+      (async () => {
+        const intents = paid ? 0 : 1
+        paid = true
+        return intents
+      }) as never
+    )
+    vi.mocked(prismaMock.proxyPayment.count).mockImplementation((async () => {
+      const payments = paid ? 1 : 0
+      paid = true
+      return payments
+    }) as never)
+
+    expect(await countOutstandingProxyPayments(prismaMock)).toBeGreaterThan(0)
   })
 })

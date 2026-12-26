@@ -229,7 +229,7 @@ export async function requestDestinationInvoice(input: {
     )
   ) {
     throw new Error(
-      'Destination invoice amount exceeds the proxy amount or is more than 10 sats lower'
+      `Destination invoice is for ${invoice.amountMsats} msats, but ${input.amountMsats} msats were requested`
     )
   }
   const paymentHash = extractPaymentHash(json.pr)
