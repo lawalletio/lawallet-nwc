@@ -4,7 +4,10 @@ import { eventBus } from '@/lib/events/event-bus'
 import { logger } from '@/lib/logger'
 import { MCP_CALL_HEADER } from '@/lib/mcp/types'
 import { prisma } from '@/lib/prisma'
-import { readWalletBalance } from '@/lib/wallet/last-balance'
+import {
+  holdsProtectedBalance,
+  readWalletBalance
+} from '@/lib/wallet/last-balance'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
 import {
   clearPrimaryWalletLinkToWallet,
@@ -184,6 +187,20 @@ export async function assertNoOpenPayments(
   )
 }
 
+/** The sats a wallet says it holds, or null when it gives no usable answer. */
+async function readHeldSats(wallet: RemoteWallet): Promise<number | null> {
+  const reading = await withTimeout(
+    readWalletBalance(wallet),
+    BALANCE_WAIT_MS,
+    'The wallet did not answer in time'
+  ).catch(err => {
+    logger.warn({ err, walletId: wallet.id }, 'wallet.remove_balance_unknown')
+    return null
+  })
+  // An answer that is not an amount of sats says nothing about what it holds.
+  return Number.isSafeInteger(reading) && reading! >= 0 ? reading : null
+}
+
 /**
  * Refuses to remove a wallet that holds sats, or that does not answer, until
  * the caller confirms exactly what was read. Leaves everything as it was.
@@ -195,17 +212,7 @@ export async function assertBalanceConfirmed(
   wallet: RemoteWallet,
   request: Request
 ): Promise<void> {
-  const reading = await withTimeout(
-    readWalletBalance(wallet),
-    BALANCE_WAIT_MS,
-    'The wallet did not answer in time'
-  ).catch(err => {
-    logger.warn({ err, walletId: wallet.id }, 'wallet.remove_balance_unknown')
-    return null
-  })
-  // An answer that is not an amount of sats says nothing about what it holds.
-  const balanceSats =
-    Number.isSafeInteger(reading) && reading! >= 0 ? reading : null
+  const balanceSats = await readHeldSats(wallet)
   if (balanceSats === 0) return
   const confirmed = request.headers.get(CONFIRM_BALANCE_HEADER)
   if (confirmed === String(balanceSats ?? 'unknown')) return
@@ -215,6 +222,56 @@ export async function assertBalanceConfirmed(
       ? 'This wallet did not answer, so it may still hold sats. Try again later, or remove it in the web app if you accept losing access to them.'
       : `This wallet still holds ${balanceSats.toLocaleString('en-US')} sats. Move them out first, or remove it in the web app if you accept losing access to them.`,
     { reason: 'BALANCE_NOT_CONFIRMED', balanceSats }
+  )
+}
+
+/**
+ * Refuses to delete an account while one of its wallets holds sats, or does not
+ * answer, until the caller confirms exactly what was read: deleting it drops
+ * the only connection many of these wallets have.
+ *
+ * Wallets the owner already removed (REVOKED) are not asked about again, so
+ * removing one is always a way forward for a client that cannot confirm. An
+ * archived wallet is expected to be silent: it only counts when it answers, or
+ * when what we last knew says it holds sats.
+ *
+ * @throws {ConflictError} `details.wallets` is what to confirm, in order: the
+ *   sats of each one, or null when it did not answer.
+ */
+export async function assertAccountBalanceConfirmed(
+  userId: string,
+  request: Request
+): Promise<void> {
+  const wallets = await prisma.remoteWallet.findMany({
+    where: { userId, status: { not: 'REVOKED' } },
+    orderBy: { id: 'asc' }
+  })
+  const read = await Promise.all(
+    wallets.map(async wallet => {
+      const balanceSats = await readHeldSats(wallet)
+      const empty =
+        balanceSats === 0 ||
+        (balanceSats === null &&
+          wallet.status === 'DEAD' &&
+          !(await holdsProtectedBalance(wallet)))
+      return empty ? [] : [{ id: wallet.id, name: wallet.name, balanceSats }]
+    })
+  )
+  const held = read.flat()
+  if (held.length === 0) return
+  const expected = held.map(w => w.balanceSats ?? 'unknown').join(',')
+  if (request.headers.get(CONFIRM_BALANCE_HEADER) === expected) return
+
+  const list = held
+    .map(({ name, balanceSats }) =>
+      balanceSats === null
+        ? `"${name}" did not answer and may still hold sats`
+        : `"${name}" still holds ${balanceSats.toLocaleString('en-US')} sats`
+    )
+    .join('; ')
+  throw new ConflictError(
+    `Deleting your account would lose access to your wallets: ${list}. Move the sats out first, or remove those wallets in the web app if you accept losing them.`,
+    { reason: 'BALANCE_NOT_CONFIRMED', wallets: held }
   )
 }
 

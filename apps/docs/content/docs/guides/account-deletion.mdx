@@ -32,11 +32,50 @@ Content-Type: application/json
 | `401`  | Missing or invalid authentication.                                |
 | `403`  | The caller is the instance root or the last admin.                |
 | `404`  | No account exists for this pubkey (for example, already deleted). |
+| `409`  | A wallet still holds sats or did not answer. See below.           |
 | `429`  | Rate limited.                                                     |
 
 Errors use the standard `{ success: false, error: { message, code } }`
 envelope. Older instances that predate this endpoint answer `404` or `405`.
 Treat that as "this instance doesn't support deletion yet".
+
+## When a wallet still holds sats
+
+Deleting the account also deletes its wallet connections, and for many wallets
+that connection is the only way to reach the money. The server therefore asks
+every wallet for its balance first, and answers `409` when one holds sats or
+does not answer within a few seconds:
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "CONFLICT",
+    "message": "Deleting your account would lose access to your wallets: …",
+    "details": {
+      "reason": "BALANCE_NOT_CONFIRMED",
+      "wallets": [
+        { "id": "…", "name": "Savings", "balanceSats": 1234 },
+        { "id": "…", "name": "Old node", "balanceSats": null }
+      ]
+    }
+  }
+}
+```
+
+`balanceSats` is `null` when the wallet did not answer. Nothing has been deleted
+at this point. Show the list and let the user choose:
+
+- **Move the sats out**, then call the endpoint again.
+- **Accept losing access.** Repeat the call with an `x-confirm-balance` header
+  that lists each `balanceSats` in the same order, separated by commas, with
+  `unknown` for `null`: `x-confirm-balance: 1234,unknown`. If a balance changed
+  in the meantime the server answers `409` again with the new amounts.
+
+A client that does not send the header can show `message`, which tells the user
+to empty the wallets or remove them in the web app. Wallets the user already
+removed are not checked. Archived wallets that do not answer are only listed
+when the last known balance says they may hold sats.
 
 ## What gets deleted
 
