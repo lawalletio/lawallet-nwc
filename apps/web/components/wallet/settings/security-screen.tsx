@@ -32,9 +32,14 @@ import { useAuth } from '@/components/admin/auth-context'
 import { PasskeysSection } from '@/components/wallet/settings/passkeys-section'
 import { CardRecoverySection } from '@/components/wallet/settings/card-recovery-section'
 import { ConnectedApps } from '@/components/oauth/connected-apps'
-import { hexToNsec } from '@/lib/nostr'
+import { getPublicKeyFromPrivate, hexToNsec } from '@/lib/nostr'
+import {
+  authenticateWithPasskey,
+  translatePasskeyError
+} from '@/lib/client/passkey-api'
 import { toNpub, truncateNpub } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
+import { errorText } from '@/lib/client/i18n/errors'
 import type { PasskeyImportSource } from '@/lib/passkey-import-sources'
 import { cn } from '@/lib/utils'
 import { copyText } from '@/components/ui/copy-text'
@@ -84,8 +89,24 @@ export function SecurityScreen({
     router.replace('/wallet/landing')
   }
 
-  // nsec and passkey sessions keep the (PRF-derived) secret in localStorage;
-  // read it at click time so we never hold it in state before the user asks.
+  // A temporary passkey session keeps no secret, so the passkey is asked again
+  // and must open the key this session signs with.
+  async function unlockPasskeySecret() {
+    if (!signer) return toast.error(s.noSecret)
+    try {
+      const { secretHex } = await authenticateWithPasskey()
+      if (getPublicKeyFromPrivate(secretHex) !== (await signer.getPublicKey()))
+        return toast.error(s.otherPasskey)
+      setRevealedSecret(hexToNsec(secretHex))
+    } catch (err) {
+      const error = translatePasskeyError(err)
+      if (error.kind !== 'cancelled')
+        toast.error(errorText(t, error, error.message))
+    }
+  }
+
+  // Other sessions keep the secret in localStorage; read it at click time so
+  // we never hold it in state before the user asks.
   function handleRevealSecret() {
     let stored: string | null = null
     try {
@@ -94,7 +115,8 @@ export function SecurityScreen({
       // Storage blocked — same as nothing stored.
     }
     if (!stored) {
-      toast.error(s.noSecret)
+      if (loginMethod === 'passkey') void unlockPasskeySecret()
+      else toast.error(s.noSecret)
       return
     }
     setRevealedSecret(

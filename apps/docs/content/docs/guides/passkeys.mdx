@@ -56,7 +56,8 @@ tablet" in the browser prompt and scan the QR with the device that has it.
 Before the session starts, the app shows the public key it recovered and asks
 the member to confirm it. This sign-in is temporary: the key and the session
 token stay in memory, so reloading the page, signing out or the 24-hour token
-expiry ends it, and the member unlocks the passkey again. A session opened with
+expiry ends it, and the member unlocks the passkey again. **Reveal secret key**
+asks for the passkey too, because the session keeps no copy. A session opened with
 **Create with a passkey** in the wallet is kept on the device, as before.
 
 ### Add, rename or delete a passkey
@@ -93,8 +94,8 @@ not know are refused.
 
 ## Passkeys from other apps
 
-A pilot, off by default. A member can sign in with a Nostr key that another
-app's passkey protects. List the apps in
+A pilot. A member can sign in with a Nostr key that another app's passkey
+protects. List the apps in
 [`PASSKEY_IMPORT_SOURCES`](/docs/deploy/environment#passkeys-from-other-apps-optional):
 
 ```bash
@@ -116,6 +117,9 @@ account of a vault before one is chosen.
 4. In **Settings**, **Security**, a signed-in member can link the key to the
    account, or save a copy in a new LaWallet passkey. The copy needs a confirmed
    `largeBlob` write before it is registered.
+
+Without a list, the sign-in screens still accept a typed domain; the import in
+**Security** is hidden.
 
 The server never receives PRF results or private keys. The relay records use
 kind 31778 (31777 for older ones), which is provisional. If one recovery copy

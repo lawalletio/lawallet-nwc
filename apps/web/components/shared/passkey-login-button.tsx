@@ -68,7 +68,10 @@ interface PasskeyLoginButtonProps {
    * to point at the "I already have a passkey" button on the same screen.
    */
   duplicateMessage?: string
-  /** Configured import sources, for the relays of a remembered one. */
+  /**
+   * Configured import sources. A surface that omits them (admin, activation)
+   * cannot resolve a remembered source, so it signs in with a local passkey.
+   */
   importSources?: PasskeyImportSource[]
 }
 
@@ -181,7 +184,9 @@ export function PasskeyLoginButton({
     clearPicker()
     setBusy(true)
     const remembered =
-      mode === 'authenticate' && !useAnother ? readRememberedSource() : null
+      mode === 'authenticate' && importSources && !useAnother
+        ? readRememberedSource()
+        : null
     try {
       if (remembered) {
         const result = await signInWithRememberedSource(
