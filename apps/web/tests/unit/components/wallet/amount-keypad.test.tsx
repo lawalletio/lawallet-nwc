@@ -77,6 +77,16 @@ describe('AmountKeypad', () => {
     expect(screen.getByTestId('value').textContent).toBe('100')
   })
 
+  it('takes twelve digits and no more', async () => {
+    const user = userEvent.setup()
+    render(<Harness integerOnly={false} initial="12345678901" />)
+    // Only the first zero fits.
+    await user.click(screen.getByLabelText('Enter 00'))
+    expect(screen.getByTestId('value').textContent).toBe('123456789010')
+    await user.click(screen.getByLabelText('Enter 5'))
+    expect(screen.getByTestId('value').textContent).toBe('123456789010')
+  })
+
   it('enters fixed-decimal amounts in minor units', async () => {
     const user = userEvent.setup()
     render(<Harness integerOnly={false} fixedDecimalDigits={2} />)

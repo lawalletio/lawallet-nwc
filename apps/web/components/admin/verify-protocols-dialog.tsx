@@ -166,7 +166,6 @@ export function VerifyProtocolsDialog({
         const collected: VerifyAddressProtocolsResult[] = []
 
         for (const username of usernames) {
-          if (scan.cancelled) break
           setCurrent(username)
           setCurrentProtocols(EMPTY_PROTOCOLS)
 
