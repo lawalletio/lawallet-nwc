@@ -14,6 +14,7 @@ import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { JsonParseError, validateBody } from '@/lib/validation/middleware'
 import { accountDeleteRequestSchema } from '@/lib/validation/schemas'
 import { deleteAccount } from '@/lib/account/delete'
+import { assertAccountBalanceConfirmed } from '@/lib/remote-wallets/remove'
 import { eventBus } from '@/lib/events/event-bus'
 
 export const runtime = 'nodejs'
@@ -97,8 +98,11 @@ export const GET = withErrorHandling(async (request: Request) => {
  * `deleteAccount`): lightning addresses are released, cards unpaired. The
  * optional body `{ confirm: "DELETE" }` is an explicit confirmation; any
  * other `confirm` value is a 400. 403 for the instance root or the last
- * admin. Required for App Store guideline 5.1.1(v) — the native wallets
- * call this from Settings, then wipe the local key.
+ * admin. 409 while a wallet holds sats or does not answer, until
+ * `x-confirm-balance` repeats what each one in `details.wallets` holds,
+ * separated by commas, with `unknown` for null. Required for App Store
+ * guideline 5.1.1(v) — the native wallets call this from Settings, then wipe
+ * the local key.
  */
 export const DELETE = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
@@ -118,6 +122,7 @@ export const DELETE = withErrorHandling(async (request: Request) => {
   const account = await resolveAccountByPubkey(auth.pubkey)
   if (!account) throw new NotFoundError('Account not found')
 
+  await assertAccountBalanceConfirmed(account.id, request)
   await deleteAccount(account.id)
 
   const now = Date.now()

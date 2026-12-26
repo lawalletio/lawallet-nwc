@@ -66,10 +66,18 @@ registry.registerPath({
     'deleted. Invoices, activity logs and card bonus records are kept with ' +
     'the user reference cleared. The body is optional; send ' +
     '`{ "confirm": "DELETE" }` to confirm explicitly. Refused for the ' +
-    'instance root and for the last admin. Not reversible.',
+    'instance root and for the last admin, and with 409 while a wallet that ' +
+    'was not removed holds sats or does not answer. Not reversible.',
   operationId: 'account.delete',
   security: protectedSecurity,
   request: {
+    headers: z.object({
+      'x-confirm-balance': z.string().optional().openapi({
+        description:
+          'Confirms deleting the account although its wallets still hold sats or do not answer. Repeat the `balanceSats` of every entry in `details.wallets` from the 409, in order and separated by commas, with `unknown` for null.',
+        example: '1234,unknown'
+      })
+    }),
     body: {
       required: false,
       content: {
@@ -84,6 +92,9 @@ registry.registerPath({
       'The caller is the instance root or the last admin, so the account cannot be deleted.'
     ),
     404: errorResponse('No account exists for the authenticated pubkey.'),
+    409: errorResponse(
+      'A wallet still holds sats or did not answer. `details.reason` is `BALANCE_NOT_CONFIRMED` and `details.wallets` lists each one as `{ id, name, balanceSats }`, with null when it did not answer.'
+    ),
     429: responses.rateLimited
   }
 })

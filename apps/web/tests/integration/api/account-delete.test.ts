@@ -45,7 +45,17 @@ vi.mock('@/lib/silent-payments', () => ({
   unpublishBip353: vi.fn(async () => {})
 }))
 
+const getBalance = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/wallet/drivers', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  driverForWallet: (wallet: { id: string }) => ({
+    driver: { getBalance: () => getBalance(wallet.id) },
+    config: {}
+  })
+}))
+
 import { DELETE } from '@/app/api/account/route'
+import { createRemoteWalletFixture } from '@/tests/helpers/fixtures'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { logActivity } from '@/lib/activity-log'
@@ -92,10 +102,17 @@ function authedAs(role: 'USER' | 'ADMIN' = 'USER') {
     vi.mocked(model.deleteMany).mockResolvedValue({ count: 1 } as any)
   }
   vi.mocked(prismaMock.lightningAddress.findMany).mockResolvedValue([])
+  vi.mocked(prismaMock.remoteWallet.findMany).mockResolvedValue([])
 }
 
-const del = (body?: unknown) =>
-  DELETE(createNextRequest('/api/account', { method: 'DELETE', body }))
+const del = (body?: unknown, confirmBalance?: string) =>
+  DELETE(
+    createNextRequest('/api/account', {
+      method: 'DELETE',
+      body,
+      headers: confirmBalance ? { 'x-confirm-balance': confirmBalance } : {}
+    })
+  )
 
 beforeEach(() => {
   resetPrismaMock()
@@ -268,5 +285,96 @@ describe('DELETE /api/account', () => {
 
     expect(response.status).toBe(403)
     expect(prismaMock.user.delete).not.toHaveBeenCalled()
+  })
+})
+
+describe('DELETE /api/account with sats still in a wallet', () => {
+  type Held = number | null
+  /** One wallet per entry, `w0`, `w1`…: what it answers, null for silence. */
+  function withWallets(...wallets: (Held | [Held, object])[]) {
+    authedAs()
+    const rows = wallets.map(w => (Array.isArray(w) ? w : ([w, {}] as const)))
+    vi.mocked(prismaMock.remoteWallet.findMany).mockResolvedValue(
+      rows.map(([, over], i) =>
+        createRemoteWalletFixture({
+          id: `w${i}`,
+          name: `Wallet ${i}`,
+          userId: USER_ID,
+          ...over
+        })
+      ) as never
+    )
+    vi.mocked(prismaMock.invoice.aggregate).mockResolvedValue({
+      _sum: { amountSats: null }
+    } as never)
+    getBalance.mockReset().mockImplementation(async (id: string) => {
+      const balanceSats = rows[Number(id.slice(1))][0]
+      if (balanceSats === null) throw new Error('silent')
+      return { balanceSats }
+    })
+  }
+
+  async function expectRefused(res: Response, wallets: object[]) {
+    expect(res.status).toBe(409)
+    const { error } = await res.json()
+    expect(error.details).toEqual({ reason: 'BALANCE_NOT_CONFIRMED', wallets })
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    return error.message as string
+  }
+
+  it('deletes when every wallet answers that it is empty', async () => {
+    withWallets(0, 0)
+    expect((await del()).status).toBe(200)
+  })
+
+  it('is refused naming each wallet and what it holds', async () => {
+    withWallets(1234, 0, null)
+    const message = await expectRefused(await del({ confirm: 'DELETE' }), [
+      { id: 'w0', name: 'Wallet 0', balanceSats: 1234 },
+      { id: 'w2', name: 'Wallet 2', balanceSats: null }
+    ])
+    expect(message).toContain('"Wallet 0" still holds 1,234 sats')
+    expect(message).toContain('"Wallet 2" did not answer')
+  })
+
+  it('deletes once exactly what was read is confirmed', async () => {
+    withWallets(1234, 0, null)
+    expect((await del(undefined, '1234,unknown')).status).toBe(200)
+    expect(prismaMock.user.delete).toHaveBeenCalled()
+  })
+
+  it.each(['1234', 'unknown', '1235,unknown', 'unknown,1234', 'true'])(
+    'does not take %s for that confirmation',
+    async confirmed => {
+      withWallets(1234, null)
+      expect((await del(undefined, confirmed)).status).toBe(409)
+      expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    }
+  )
+
+  it('leaves out the wallets the owner already removed', async () => {
+    withWallets()
+    await del()
+    expect(prismaMock.remoteWallet.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: USER_ID, status: { not: 'REVOKED' } }
+      })
+    )
+  })
+
+  it('does not wait on a silent archived wallet that held nothing', async () => {
+    withWallets([null, { status: 'DEAD', lastBalanceSats: 0 }])
+    expect((await del()).status).toBe(200)
+  })
+
+  it('asks about an archived wallet last seen with sats, or that answers', async () => {
+    withWallets(
+      [null, { status: 'DEAD', lastBalanceSats: 900 }],
+      [3, { status: 'DEAD', lastBalanceSats: 0 }]
+    )
+    await expectRefused(await del(), [
+      { id: 'w0', name: 'Wallet 0', balanceSats: null },
+      { id: 'w1', name: 'Wallet 1', balanceSats: 3 }
+    ])
   })
 })
