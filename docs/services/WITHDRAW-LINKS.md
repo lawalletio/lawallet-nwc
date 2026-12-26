@@ -286,7 +286,11 @@ answer: `pending` cancels an earlier `failed`.
 - Amount: 1 to `CARD_MAX_WITHDRAWABLE_MSATS / 1000` sats.
 - Lifetime: 5 minutes to 365 days.
 - Note: at most 140 characters.
-- Rate limits: `withdrawLink` (preview and LNURL, 60 per minute) and
-  `withdrawLinkClaim` (claim and callback, 10 per minute), per IP.
+- Rate limits, per minute: `withdrawLink` (preview and LNURL) allows 600 per
+  IP. Claims and callbacks allow 60 per IP (`withdrawLinkClaim`) and 10 per IP
+  and link (`withdrawLinkClaimPerLink`). The IP budgets are wide because one
+  address can be many people: a venue's NAT, or every outside visitor of an
+  Umbrel node, whose gateway replaces `X-Forwarded-For` with the address of the
+  tunnel or proxy in front of it. An open claim page reads 20 times a minute.
 - MCP: `withdrawLinks.list` and `withdrawLinks.reclaim` only. Anything that
   mints, reveals or redeems a link is excluded.
