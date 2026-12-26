@@ -240,6 +240,43 @@ describe('applyBackup merge — what a clash does to the live row', () => {
     ])
   })
 
+  it('repoints each card to the copy of its own address when one account brings two copies', async () => {
+    const db = backupDb({
+      users: [row.user('u1'), row.user('u2')],
+      cardDesigns: [row.cardDesign('d1')],
+      lightningAddresses: [
+        row.lightningAddress('alice', 'u2'),
+        row.lightningAddress('bob', 'u2')
+      ]
+    })
+
+    const result = await applyBackup(
+      parsedBackup(['core'], {
+        lightningAddresses: [
+          row.lightningAddress('alice', 'u1'),
+          row.lightningAddress('bob', 'u1')
+        ],
+        cards: [
+          row.card('c-alice', 'd1', { userId: 'u1', username: 'alice' }),
+          row.card('c-bob', 'd1', { userId: 'u1', username: 'bob' })
+        ]
+      }),
+      options(
+        {},
+        {
+          'lightningAddresses:alice': 'rename',
+          'lightningAddresses:bob': 'rename'
+        }
+      )
+    )
+
+    expect(byKey(db.rows.cards, 'id')).toMatchObject({
+      'c-alice': { username: 'alice-1' },
+      'c-bob': { username: 'bob-1' }
+    })
+    expect(result.tables.lightningAddresses).toMatchObject({ renamed: 2 })
+  })
+
   it('does not make a renamed address primary when its owner already has one here', async () => {
     const db = backupDb({
       users: [row.user('u1'), row.user('u2')],
@@ -1374,6 +1411,25 @@ describe('applyBackup — a write fails in the middle', () => {
     )
 
     expect(db.rows.lightningAddresses[0].remoteWalletId).not.toBe('wallet-gone')
+  })
+
+  it('overwrite keeps the live address, and says why, when the owner in the backup exists nowhere', async () => {
+    const live = row.lightningAddress('bob', 'u1')
+    const db = backupDb({ users: [row.user('u1')], lightningAddresses: [live] })
+
+    const result = await applyBackup(
+      parsedBackup(['core'], {
+        lightningAddresses: [row.lightningAddress('bob', 'ghost')]
+      }),
+      options({}, { 'lightningAddresses:bob': 'overwrite' })
+    )
+
+    expect(db.rows.lightningAddresses).toEqual([live])
+    expect(result.tables.lightningAddresses).toMatchObject({
+      skipped: 1,
+      overwritten: 0,
+      notes: [{ id: 'lightningAddresses:bob', reason: 'fk-target-missing' }]
+    })
   })
 })
 

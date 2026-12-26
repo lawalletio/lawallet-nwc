@@ -236,7 +236,11 @@ async function reconcilePartialUniques(
   return { skip: false }
 }
 
-/** Finds a free value for a renamed unique field by suffixing `-1`, `-2`, … */
+/**
+ * Finds a free value for a renamed unique field by suffixing `-1`, `-2`, …
+ * `taken` carries the names the archive itself brings: one of a later row is
+ * not in the database yet, and that row would then clash with the copy.
+ */
 async function uniqueValue(
   db: WriteClient,
   desc: TableDescriptor,
@@ -766,7 +770,7 @@ async function runMerge(
           desc.renameChangesPk &&
           desc.renameField
         ) {
-          await renamePkRow(db, desc, row, state, result, table)
+          await renamePkRow(db, desc, row, rows, state, result, table)
         } else {
           result.tables[table]!.skipped++
           markLive(state, desc, row)
@@ -787,7 +791,12 @@ async function runMerge(
             desc.renameField,
             base,
             { userId: row.userId },
-            new Set()
+            // Names are unique per account: another account's do not count.
+            new Set(
+              rows
+                .filter(r => r.userId === row.userId)
+                .map(r => String(r[desc.renameField!]))
+            )
           )
           row[desc.renameField] = next
           const outcome = await insertNewRow(
@@ -935,6 +944,7 @@ async function renamePkRow(
   db: WriteClient,
   desc: TableDescriptor,
   row: Row,
+  rows: Row[],
   state: MergeState,
   result: BackupImportResult,
   table: BackupTableName
@@ -947,7 +957,10 @@ async function renamePkRow(
     field,
     base,
     {},
-    new Set(state.renames.map(r => r.next))
+    new Set([
+      ...state.renames.map(r => r.next),
+      ...rows.map(r => String(r[field]))
+    ])
   )
   state.renames.push({ old: base, userId: row.userId, next })
   const renamed: Row = { ...row, [field]: next }

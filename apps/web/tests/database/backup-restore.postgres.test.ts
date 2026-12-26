@@ -315,4 +315,134 @@ describe.skipIf(!runDatabaseTests)('backup restore against PostgreSQL', () => {
     expect((await stored()).invoices).toHaveLength(2)
     expect(await prisma.proxyPayment.count({ where: { invoiceId } })).toBe(1)
   })
+
+  describe('importing as a copy when a later row already has the first free name', () => {
+    const ownerId = `bk-owner-${s}`
+    const otherId = `bk-other-${s}`
+    const name = `cp${s}`
+    const copyDesignId = `bk-copy-design-${s}`
+
+    /** Rows of the archive like this file's own, with other values. */
+    const like = (
+      table: 'lightningAddresses' | 'remoteWallets' | 'cards',
+      rows: Record<string, unknown>[]
+    ) => rows.map(row => ({ ...(mine().tables[table]![0] as object), ...row }))
+    const merge = (tables: ParsedBackup['tables'], copy: string) =>
+      applyBackup(
+        { manifest: { ...archive.manifest, categories: ['core'] }, tables },
+        backupImportRequestSchema.parse({
+          mode: 'merge',
+          perConflict: [{ id: copy, strategy: 'rename' }]
+        })
+      )
+
+    beforeAll(async () => {
+      if (!runDatabaseTests) return
+      await prisma.user.createMany({
+        data: [
+          { id: ownerId, pubkey: `7${s}`.padEnd(64, '0') },
+          { id: otherId, pubkey: `8${s}`.padEnd(64, '0') }
+        ]
+      })
+      await prisma.cardDesign.create({
+        data: { id: copyDesignId, imageUrl: '/c.png', description: 'd' }
+      })
+    })
+    afterAll(async () => {
+      if (!runDatabaseTests) return
+      await prisma.card.deleteMany({ where: { designId: copyDesignId } })
+      await prisma.cardDesign.deleteMany({ where: { id: copyDesignId } })
+      await prisma.user.deleteMany({
+        where: { id: { in: [ownerId, otherId] } }
+      })
+    })
+
+    it('gives the copied address another name, and each card the address it had', async () => {
+      await prisma.lightningAddress.create({
+        data: { username: name, userId: otherId }
+      })
+      const address = { userId: ownerId, remoteWalletId: null }
+      const card = { userId: ownerId, designId: copyDesignId }
+
+      const result = await merge(
+        {
+          lightningAddresses: like('lightningAddresses', [
+            { ...address, username: name, isPrimary: true },
+            { ...address, username: `${name}-1`, isPrimary: false }
+          ]),
+          cards: like('cards', [
+            { ...card, id: `bk-card-copied-${s}`, username: name },
+            { ...card, id: `bk-card-own-${s}`, username: `${name}-1` }
+          ])
+        },
+        `lightningAddresses:${name}`
+      )
+
+      expect(result.errors).toEqual([])
+      expect(
+        await prisma.lightningAddress.findMany({
+          where: { username: { startsWith: name } },
+          select: { username: true, userId: true, isPrimary: true },
+          orderBy: { username: 'asc' }
+        })
+      ).toEqual([
+        { username: name, userId: otherId, isPrimary: false },
+        { username: `${name}-1`, userId: ownerId, isPrimary: false },
+        // The primary address of the archive is the one that was copied.
+        { username: `${name}-2`, userId: ownerId, isPrimary: true }
+      ])
+      expect(
+        await prisma.card.findMany({
+          where: { designId: copyDesignId },
+          select: { id: true, username: true },
+          orderBy: { id: 'asc' }
+        })
+      ).toEqual([
+        { id: `bk-card-copied-${s}`, username: `${name}-2` },
+        { id: `bk-card-own-${s}`, username: `${name}-1` }
+      ])
+    })
+
+    it('gives the copied wallet a name its account does not use, whatever other accounts call theirs', async () => {
+      const live = `bk-copy-live-${s}`
+      const [copied, own, others] = ['a', 'b', 'c'].map(
+        id => `bk-copy-${id}-${s}`
+      )
+      await prisma.remoteWallet.create({
+        data: {
+          id: live,
+          userId: ownerId,
+          name: 'main',
+          type: 'LND',
+          config: { macaroon: 'm' }
+        }
+      })
+      const wallet = { userId: ownerId, isDefault: false }
+
+      const result = await merge(
+        {
+          remoteWallets: like('remoteWallets', [
+            { ...wallet, id: copied, name: 'main' },
+            { ...wallet, id: own, name: 'main-1' },
+            { ...wallet, id: others, userId: otherId, name: 'main-2' }
+          ])
+        },
+        `remoteWallets:${copied}`
+      )
+
+      expect(result.errors).toEqual([])
+      const wallets = await prisma.remoteWallet.findMany({
+        where: { userId: { in: [ownerId, otherId] } },
+        select: { id: true, name: true }
+      })
+      expect(
+        Object.fromEntries(wallets.map(({ id, name }) => [id, name]))
+      ).toEqual({
+        [live]: 'main',
+        [own]: 'main-1',
+        [copied]: 'main-2',
+        [others]: 'main-2'
+      })
+    })
+  })
 })
