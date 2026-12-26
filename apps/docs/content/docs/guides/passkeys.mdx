@@ -53,6 +53,13 @@ passkey prompt at sign-in.
 A member with no passkey on the current device can pick "use a phone or
 tablet" in the browser prompt and scan the QR with the device that has it.
 
+Before the session starts, the app shows the public key it recovered and asks
+the member to confirm it. This sign-in is temporary: the key and the session
+token stay in memory, so reloading the page, signing out or the 24-hour token
+expiry ends it, and the member unlocks the passkey again. **Reveal secret key**
+asks for the passkey too, because the session keeps no copy. A session opened with
+**Create with a passkey** in the wallet is kept on the device, as before.
+
 ### Add, rename or delete a passkey
 
 - **Wallet:** **Settings**, **Security**, **Passkeys**
@@ -67,6 +74,58 @@ Nostr identity. See [Multi-pubkey accounts](/docs/guides/multi-pubkey-accounts).
 Deleting a passkey removes only the server's record of it. The identity it
 derives stays linked to the account until the member unlinks it, and the
 passkey on the device can still derive the key.
+
+## Passkey handles
+
+Every passkey carries a user handle that says how its key is obtained. A new
+LaWallet passkey gets a tagged handle; one created before has a UUID and keeps
+the same key.
+
+| User handle                                                  | Meaning                               | Key                                                                          |
+| ------------------------------------------------------------ | ------------------------------------- | ---------------------------------------------------------------------------- |
+| UUID, or none returned                                       | LaWallet passkey from before the tags | Derived: PRF salt label `lawallet-nsec-prf-v1`, HKDF info `lawallet-nsec-v1` |
+| `4E 50 4B 01`, `01`, `02`, then 16 random bytes (22 in all)  | LaWallet passkey                      | Derived, same as above                                                       |
+| `4E 50 4B 01`, `01`, `01`, then 16 random bytes (22 in all)  | Common `nostr-passkey` parameter set  | Derived: `nostr-passkey:derive:v1`, `nostr-passkey:nsec:v1`                  |
+| `4E 50 4B 01`, `02`, then the 32-byte public key (37 in all) | LaWallet copy of an imported key      | Decrypted from the record in the passkey's `largeBlob`                       |
+
+A client must read the handle before it derives anything. Deriving a key from a
+passkey that stores one gives a different, empty account. An untagged handle of
+exactly 32 bytes is a public key (an older stored passkey), and one of 33 bytes
+starting with `03` holds a key. LaWallet refuses both at sign-in, and any tagged
+handle not listed here.
+
+## Passkeys from other apps
+
+A pilot. A member can sign in with a Nostr key that another app's passkey
+protects. List the apps in
+[`PASSKEY_IMPORT_SOURCES`](/docs/deploy/environment#passkeys-from-other-apps-optional):
+
+```bash
+PASSKEY_IMPORT_SOURCES='[{"label":"Other app","rpId":"passkeys.example.com"}]'
+```
+
+Each entry is `{ label, rpId, relays? }`. The source's `/.well-known/webauthn`
+must authorize this instance's origin. This is a trust decision: once a member
+unlocks a source passkey, this app receives its decrypted keys, including every
+account of a vault before one is chosen.
+
+1. The member picks a configured source, or types a domain. A typed domain uses
+   the default relays and cannot be remembered.
+2. The app compares the recovery records in the passkey and on the relays, and
+   shows the account to confirm. A vault with several accounts asks which one.
+3. **Use this time** opens a temporary session. An unchecked option remembers
+   the account on the device: the domain, the credential id and the public key,
+   never the secret. A source that is no longer configured stops working.
+4. In **Settings**, **Security**, a signed-in member can link the key to the
+   account, or save a copy in a new LaWallet passkey. The copy needs a confirmed
+   `largeBlob` write before it is registered.
+
+Without a list, the sign-in screens still accept a typed domain; the import in
+**Security** is hidden.
+
+The server never receives PRF results or private keys. The relay records use
+kind 31778 (31777 for older ones), which is provisional. If one recovery copy
+cannot be opened and another can, the app says so before the member confirms.
 
 ## Changing the domain
 
