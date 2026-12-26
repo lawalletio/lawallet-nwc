@@ -1,7 +1,7 @@
-import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { validateQuery } from '@/lib/validation/middleware'
 import { withdrawLinkCallbackQuerySchema } from '@/lib/validation/schemas'
 import { claimWithdrawLink, findLinkByToken } from '@/lib/withdraw-links/claim'
+import { limitClaimAttempts } from '@/lib/withdraw-links/claim-limit'
 import { ClaimRejection } from '@/lib/withdraw-links/invoice'
 import { ludError, ludOk } from '@/lib/withdraw-links/lud'
 import { withErrorHandling } from '@/types/server/error-handler'
@@ -15,7 +15,10 @@ export const dynamic = 'force-dynamic'
  * Retrying with the same invoice is idempotent and never pays twice.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  await rateLimit(request, RateLimitPresets.withdrawLinkClaim)
+  await limitClaimAttempts(
+    request,
+    new URL(request.url).searchParams.get('k1') ?? ''
+  )
   try {
     const { k1, pr } = validateQuery(
       request.url,
