@@ -70,7 +70,7 @@ import { clearApiCache } from '@/lib/client/hooks/use-api'
 import { Role } from '@/lib/auth/permissions'
 
 const ME = '/api/users/me'
-const COUNTS = '/api/lightning-addresses/counts'
+const COUNTS = '/api/users/counts'
 
 function me(overrides: Record<string, unknown> = {}) {
   return {
@@ -181,6 +181,7 @@ describe('/admin', () => {
   describe('a member with an address', () => {
     it('sees their address with a link to configure it, and no instance statistics', async () => {
       signInAs(Role.USER)
+      const counts = respond('get', COUNTS, { total: 42 })
       await showHome()
 
       expect(
@@ -192,6 +193,7 @@ describe('/admin', () => {
         screen.queryByRole('button', { name: 'Claim your address' })
       ).toBeNull()
       expect(screen.queryByRole('group', { name: 'Total users' })).toBeNull()
+      expect(counts).toHaveLength(0)
     })
 
     it.each([
@@ -222,9 +224,11 @@ describe('/admin', () => {
     })
   })
 
-  describe('a role that may read addresses', () => {
+  describe('a role that may read users', () => {
     it('sees the instance figures, linked to the users list, instead of the claim prompt', async () => {
       signInAs(Role.OPERATOR)
+      // An owner can have several addresses, so the two totals differ.
+      respond('get', '/api/lightning-addresses/counts', { total: 57 })
       await showHome({ lightningAddress: null, primaryUsername: null })
 
       const users = within(

@@ -66,8 +66,8 @@ export function useUsersPage(params: {
 }
 
 /** GET /api/users/counts — totals across all users. */
-export function useUserCounts() {
-  return useApi<UserCounts>('/api/users/counts')
+export function useUserCounts(enabled = true) {
+  return useApi<UserCounts>(enabled ? '/api/users/counts' : null)
 }
 
 /** GET /api/users/[userId] — full detail for a single user. */
