@@ -128,6 +128,7 @@ describe('GET /api/settings', () => {
       listener_url_source: 'none',
       listener_secret_source: 'none',
       listener_url_effective: '',
+      public_url: '',
       listener_secret_configured: 'false',
       // Computed email keys (presence flags only, never secret values)
       smtp_password_configured: 'false',
@@ -342,6 +343,41 @@ describe('POST /api/settings', () => {
       update: { value: 'https://example.com' },
       create: { name: 'endpoint', value: 'https://example.com' }
     })
+  })
+
+  // The stored endpoint outranks PUBLIC_URL, so writing the default would move
+  // sign-in and emailed links to a host the operator did not choose.
+  it('does not default the endpoint when PUBLIC_URL says where the instance runs', async () => {
+    vi.stubEnv('PUBLIC_URL', 'https://app.example.com')
+    try {
+      vi.mocked(validateNip98).mockResolvedValue({
+        pubkey: mockPubkey
+      } as never)
+      vi.mocked(getSettings).mockResolvedValue({ root: mockPubkey })
+      vi.mocked(prismaMock.settings.upsert).mockResolvedValue({} as any)
+
+      // The first-run wizard: a domain, and the endpoint left blank.
+      const req = createNextRequest('/api/settings', {
+        method: 'POST',
+        body: { domain: 'example.com', endpoint: '' }
+      })
+      await assertResponse(await POST(req), 200)
+
+      expect(prismaMock.settings.upsert).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: { name: 'endpoint', value: 'https://example.com' }
+        })
+      )
+
+      // The domain wizard suggests this one instead of the domain.
+      const settings: any = await assertResponse(
+        await GET(createNextRequest('/api/settings')),
+        200
+      )
+      expect(settings.public_url).toBe('https://app.example.com')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('refills the endpoint when it is cleared', async () => {
@@ -629,6 +665,22 @@ describe('NWC listener settings', () => {
     )
     expect(body.listener_enabled).toBeUndefined()
     expect(body.listener_url_effective).toBeUndefined()
+  })
+
+  it('GET (public) says whether only admins may create addresses, and nothing else about registration', async () => {
+    vi.mocked(validateNip98).mockRejectedValue(new Error('no auth'))
+    vi.mocked(getSettings).mockResolvedValue({
+      root: mockPubkey,
+      registration_user_enabled: 'false',
+      registration_ln_address: 'treasury@example.com'
+    })
+
+    const body: any = await assertResponse(
+      await GET(createNextRequest('/api/settings')),
+      200
+    )
+    expect(body.registration_user_enabled).toBe('false')
+    expect(body.registration_ln_address).toBeUndefined()
   })
 
   it('GET (public) reads the hot snapshot; settings readers read fresh', async () => {

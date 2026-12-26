@@ -21,6 +21,15 @@ import { reportError } from '../sentry'
 const MAX_BODY_BYTES = 64 * 1024
 const DEFAULT_HEALTH_DB_TIMEOUT_MS = 750
 const DEFAULT_STATUS_DB_TIMEOUT_MS = 2_000
+/**
+ * How long the database may go unanswered before the service reports itself
+ * unhealthy. One slow probe (a busy pool, a failover) must not flip the check:
+ * an orchestrator that stops routing on the first miss would take the payment
+ * API down over a blip.
+ */
+const DB_STALE_AFTER_MS = 45_000
+/** Full reconciles the service may miss in a row before it reports unhealthy. */
+const RECONCILE_STALE_INTERVALS = 3
 
 const STATUS_BY_CODE: Record<NwcProxyErrorCode, number> = {
   validation_error: 400,
@@ -43,6 +52,17 @@ export interface HttpServerDeps {
   nwcPayments?: Pick<NwcPaymentService, 'submit' | 'status'>
   healthDbTimeoutMs?: number
   statusDbTimeoutMs?: number
+  /**
+   * When the pool was last reconciled against the database. Omitted, the
+   * health endpoints only judge the database.
+   */
+  lastReconcileAt?: () => Date
+  /**
+   * The last answer Postgres gave outside the health probe (the LISTEN
+   * heartbeat, a reconcile read). Any answer proves the database is reachable,
+   * so it counts toward the same staleness clock as the probe.
+   */
+  dbAnsweredAt?: () => Date
 }
 
 export function createHttpServer(deps: HttpServerDeps): http.Server {
@@ -61,6 +81,51 @@ export function createHttpServer(deps: HttpServerDeps): http.Server {
         return true
       }
     })
+
+  // The server is created after the database answered the boot queries.
+  let dbOkAt = Date.now()
+
+  /**
+   * What an orchestrator needs to know: can this process still do its job?
+   * Being alive is not enough — a listener cut off from Postgres can neither
+   * journal a payment nor learn about a new wallet, and one whose reconcile
+   * loop has stopped serves a wallet set that no longer matches the database.
+   */
+  async function health(): Promise<{
+    healthy: boolean
+    db: boolean
+    reconcileAgeSeconds: number | null
+  }> {
+    const db = await withDeadline(
+      pgPool.query('SELECT 1').then(
+        () => {
+          // Stamped when the answer arrives, not when the probe is read: an
+          // answer that misses the probe's deadline is still an answer, and
+          // dropping it would turn a slow database into a dead one.
+          dbOkAt = Date.now()
+          return true
+        },
+        () => false
+      ),
+      deps.healthDbTimeoutMs ?? DEFAULT_HEALTH_DB_TIMEOUT_MS,
+      false
+    )
+    const now = Date.now()
+    const dbAnsweredAt = Math.max(dbOkAt, deps.dbAnsweredAt?.().getTime() ?? 0)
+    const reconcileAgeMs = deps.lastReconcileAt
+      ? now - deps.lastReconcileAt().getTime()
+      : null
+    return {
+      healthy:
+        now - dbAnsweredAt < DB_STALE_AFTER_MS &&
+        (reconcileAgeMs === null ||
+          reconcileAgeMs <
+            RECONCILE_STALE_INTERVALS * env.RECONCILE_INTERVAL_MS),
+      db,
+      reconcileAgeSeconds:
+        reconcileAgeMs === null ? null : Math.floor(reconcileAgeMs / 1000)
+    }
+  }
 
   return http.createServer((req, res) => {
     void route(req, res).catch(err => {
@@ -81,16 +146,12 @@ export function createHttpServer(deps: HttpServerDeps): http.Server {
     const path = (req.url ?? '/').split('?')[0]
 
     if (req.method === 'GET' && path === '/health') {
-      const db = await withDeadline(
-        pgPool.query('SELECT 1').then(
-          () => true,
-          () => false
-        ),
-        deps.healthDbTimeoutMs ?? DEFAULT_HEALTH_DB_TIMEOUT_MS,
-        false
-      )
-      // db flag is informational — the process being alive is the check
-      sendJson(res, 200, { status: 'ok', db })
+      const { healthy, db, reconcileAgeSeconds } = await health()
+      sendJson(res, healthy ? 200 : 503, {
+        status: healthy ? 'ok' : 'unhealthy',
+        db,
+        reconcileAgeSeconds
+      })
       return
     }
 
@@ -98,8 +159,12 @@ export function createHttpServer(deps: HttpServerDeps): http.Server {
       // The server is created only after DB/schema bootstrap + initial wallet
       // reconciliation. Individual wallets may still be negotiating; expose
       // that distinction without making one bad wallet fail service readiness.
-      sendJson(res, 200, {
-        status: 'ready',
+      // The service itself is not ready while it is unhealthy: web reads a
+      // non-2xx here as "pay direct", which is right when the payment journal
+      // cannot be written.
+      const { healthy } = await health()
+      sendJson(res, healthy ? 200 : 503, {
+        status: healthy ? 'ready' : 'not_ready',
         capabilities: ['nwc_payments_v1'],
         wallets: nwcPool.readinessSummary()
       })
@@ -167,6 +232,7 @@ export function createHttpServer(deps: HttpServerDeps): http.Server {
           webhooksDelivered: metrics.webhooksDelivered,
           webhooksFailed: metrics.webhooksFailed,
           webhooksPending: metrics.webhooksPending,
+          webhooksShed: metrics.webhooksShed,
           nwcRequests: metrics.nwcRequests,
           nwcRequestErrors: metrics.nwcRequestErrors,
           nwcPayments: metrics.nwcPayments,

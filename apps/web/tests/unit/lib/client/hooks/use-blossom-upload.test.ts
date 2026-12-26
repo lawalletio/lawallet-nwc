@@ -257,26 +257,22 @@ describe('useBlossomUpload — against the servers', () => {
     expect(result.current.progress).toBe(100)
   })
 
-  // Wrong in the source: the descriptor's sha256 is not compared with the file's.
-  it.fails(
-    'refuses a descriptor whose hash is not the uploaded file’s',
-    async () => {
-      configure([ONE])
-      serve({
-        [ONE]: () =>
-          HttpResponse.json({
-            url: `${ONE}/${'f'.repeat(64)}.png`,
-            sha256: 'f'.repeat(64),
-            size: BYTES.length,
-            type: 'image/png',
-            uploaded: 1
-          })
-      })
-      const { result } = renderHook(() => useBlossomUpload())
+  it('refuses a descriptor whose hash is not the uploaded file’s', async () => {
+    configure([ONE])
+    serve({
+      [ONE]: () =>
+        HttpResponse.json({
+          url: `${ONE}/${'f'.repeat(64)}.png`,
+          sha256: 'f'.repeat(64),
+          size: BYTES.length,
+          type: 'image/png',
+          uploaded: 1
+        })
+    })
+    const { result } = renderHook(() => useBlossomUpload())
 
-      expect(await run(result, pngFile())).toBeInstanceOf(Error)
-    }
-  )
+    expect(await run(result, pngFile())).toBeInstanceOf(Error)
+  })
 })
 
 describe('useBlossomUpload — which servers', () => {
@@ -332,6 +328,27 @@ describe('useBlossomUpload — signing', () => {
 
     expect(ctx.auth.requestSigner).toHaveBeenCalledOnce()
     expect(decodeAuth(puts[0].auth).pubkey).toBe(pubkey)
+  })
+
+  it('is uploading from the start, while the user unlocks a signer', async () => {
+    let dismiss = (_: Error) => {}
+    ctx.auth.signer = null
+    ctx.auth.requestSigner = vi.fn(
+      () => new Promise((_, reject) => (dismiss = reject))
+    )
+    const { result } = renderHook(() => useBlossomUpload())
+
+    let outcome!: Promise<unknown>
+    act(() => {
+      outcome = result.current.upload(pngFile()).catch((e: unknown) => e)
+    })
+    expect(result.current.uploading).toBe(true)
+
+    await act(async () => {
+      dismiss(new Error('Signer unlock cancelled'))
+      await outcome
+    })
+    expect(result.current.uploading).toBe(false)
   })
 
   it('uploads nothing when the user dismisses the unlock dialog', async () => {
@@ -586,19 +603,15 @@ describe('useBlossomUpload — requests held open', () => {
     })
   })
 
-  // Wrong in the source: the cancelled upload's cleanup resets the new one's state.
-  it.fails(
-    'keeps a replacement upload marked as uploading and cancellable',
-    async () => {
-      configure([ONE])
-      const { result } = renderHook(() => useBlossomUpload())
-      const { pending: first } = await start(result, 1)
-      await start(result, 2)
-      await settle(first)
+  it('keeps a replacement upload marked as uploading and cancellable', async () => {
+    configure([ONE])
+    const { result } = renderHook(() => useBlossomUpload())
+    const { pending: first } = await start(result, 1)
+    await start(result, 2)
+    await settle(first)
 
-      expect(result.current.uploading).toBe(true)
-      act(() => result.current.reset())
-      expect(FakeXhr.sent[1].aborted).toBe(true)
-    }
-  )
+    expect(result.current.uploading).toBe(true)
+    act(() => result.current.reset())
+    expect(FakeXhr.sent[1].aborted).toBe(true)
+  })
 })

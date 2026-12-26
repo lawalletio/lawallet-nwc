@@ -4,6 +4,7 @@ import {
   advanceCursor,
   anchorWalletActivity,
   bootstrapStore,
+  clearWebhookBackoff,
   loadArchiveReportedWalletIds,
   loadListenerLastAliveAt,
   loadWalletLiveness,
@@ -116,7 +117,27 @@ describe('undeliveredEvents', () => {
     expect(sql).toContain('webhook_next_attempt_at IS NULL')
     // No attempt cap — a payment webhook retries until it lands.
     expect(sql).not.toContain('webhook_attempts <')
-    expect(params).toEqual([120000, 50])
+    expect(params).toEqual([120000, 50, false])
+  })
+
+  it('can ignore the retry gate, for the sweep probe', async () => {
+    const { pool, query } = poolWith({ rows: [] })
+    await undeliveredEvents(pool, {
+      olderThanMs: 120000,
+      limit: 1,
+      ignoreBackoff: true
+    })
+    expect(query.mock.calls[0][1]).toEqual([120000, 1, true])
+  })
+})
+
+describe('clearWebhookBackoff', () => {
+  it('makes every backed-off undelivered event due, and no delivered one', async () => {
+    const { pool, query } = poolWith({ rows: [], rowCount: 7 })
+    await expect(clearWebhookBackoff(pool)).resolves.toBe(7)
+    const [sql] = query.mock.calls[0]
+    expect(sql).toContain('SET webhook_next_attempt_at = NULL')
+    expect(sql).toContain("webhook_status <> 'delivered'")
   })
 })
 

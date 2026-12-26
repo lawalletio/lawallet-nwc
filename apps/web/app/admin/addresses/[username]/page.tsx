@@ -30,7 +30,6 @@ import { LightningAddressHero } from '@/components/admin/lightning-address-hero'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -86,7 +85,7 @@ import {
   type WalletRemoteWalletSummary
 } from '@/lib/client/hooks/use-wallet-addresses'
 import { isLightningAddress } from '@/lib/ln-address'
-import { ApiClientError } from '@/lib/client/api-client'
+import { isNotFound } from '@/lib/client/api-client'
 import { truncateNpub } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
 import { trackEvent } from '@/lib/analytics/gtag'
@@ -364,17 +363,18 @@ export default function AdminAddressEditPage({ params }: PageProps) {
     Record<AliasProbeCheckKey, AliasProbeUiCheck>
   >(() => createPendingAliasProbeChecks())
 
-  // Sync local form state once the address loads. Re-running on `data` covers
-  // SSE-driven refetches: we only reset when the loaded record actually
-  // changed identity (different updatedAt) so in-flight edits aren't clobbered
-  // by background refreshes triggered by our own PUT.
-  const updatedAt = data?.address.updatedAt
+  // The form follows what is stored, and starts over only when one of its own
+  // three values changes there. Every refetch brings a new `data`, and saving
+  // anything else on this page moves `updatedAt`: neither may drop an edit.
+  const storedMode = data?.address.mode
+  const storedRedirect = data?.address.redirect ?? ''
+  const storedWalletId = data?.address.remoteWalletId ?? ''
   useEffect(() => {
-    if (!data) return
-    setMode(data.address.mode)
-    setRedirect(data.address.redirect ?? '')
-    setRemoteWalletId(data.address.remoteWalletId ?? '')
-  }, [data, updatedAt])
+    if (!storedMode) return
+    setMode(storedMode)
+    setRedirect(storedRedirect)
+    setRemoteWalletId(storedWalletId)
+  }, [username, storedMode, storedRedirect, storedWalletId])
 
   useEffect(() => {
     if (!data) return
@@ -490,11 +490,15 @@ export default function AdminAddressEditPage({ params }: PageProps) {
     (!aliasProbeResult.checks.lud21.ok || !aliasProbeResult.checks.nip57.ok)
 
   async function persistCurrentAddress() {
-    await updateAddress(username, {
+    const saved = {
       mode,
       redirect: isRedirectMode ? redirect.trim().toLowerCase() : null,
       remoteWalletId: mode === 'CUSTOM_NWC' ? remoteWalletId : null
-    })
+    }
+    await updateAddress(username, saved)
+    // What was sent is not always what was typed, and may equal what was stored.
+    setRedirect(saved.redirect ?? '')
+    setRemoteWalletId(saved.remoteWalletId ?? '')
     // Wait for the refetch to land too — this is what prevents the
     // Save button from briefly un-disabling between "mutation done"
     // and "form reset to clean".
@@ -659,29 +663,28 @@ export default function AdminAddressEditPage({ params }: PageProps) {
         // as "Address not found", which hid the real cause — so only call it
         // "not found" on an actual 404; everything else offers a retry.
         (() => {
-          const isNotFound =
-            !error || (error instanceof ApiClientError && error.status === 404)
+          const missing = !error || isNotFound(error)
           return (
             <div className="flex flex-col items-center gap-4 px-4 py-16 text-center">
               <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
-                {isNotFound ? (
+                {missing ? (
                   <SearchX className="size-5" aria-hidden />
                 ) : (
                   <AlertTriangle className="size-5" aria-hidden />
                 )}
               </span>
               <p className="text-sm text-muted-foreground">
-                {isNotFound
+                {missing
                   ? 'Address not found.'
                   : 'Couldn’t load this address. Please try again.'}
               </p>
               <Button
                 variant="secondary"
                 onClick={() =>
-                  isNotFound ? router.push('/admin/addresses') : refetch()
+                  missing ? router.push('/admin/addresses') : refetch()
                 }
               >
-                {isNotFound ? 'Back to addresses' : 'Retry'}
+                {missing ? 'Back to addresses' : 'Retry'}
               </Button>
             </div>
           )
@@ -694,7 +697,6 @@ export default function AdminAddressEditPage({ params }: PageProps) {
           // accounts) without duplicating the logic here. Null for IDLE / ALIAS / PROXY_ALIAS / unconfigured — the widgets
           // below render an empty state in those cases.
           const persistedMode = data.address.mode
-          const defaultWallet = data.wallets.find(w => w.isDefault) ?? null
           // `isOwner` is only `false` when an admin is viewing someone else's
           // address (older responses omit the field → treat as owned). In that
           // mode the page is read-only and the wallet secret is withheld.

@@ -1,28 +1,32 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   readActivationBonus,
   rememberActivationBonus,
   rememberGrantedActivationBonus,
   resetActivationBonusForTests,
-  takeActivationBonus
+  dismissActivationBonus
 } from '@/lib/client/activation-bonus-notice'
+import { blockStorage } from '@/tests/helpers/blocked-storage'
 
 beforeEach(() => {
   sessionStorage.clear()
   resetActivationBonusForTests()
 })
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe('activation bonus notice', () => {
-  it('stores a granted amount and lets the home screen consume it once', () => {
+  it('stores a granted amount and drops it once dismissed', () => {
     expect(
       rememberGrantedActivationBonus({
         sats: { granted: true, amountSats: 2100 }
       })
     ).toBe(2100)
     expect(readActivationBonus()).toBe(2100)
-    expect(takeActivationBonus()).toBe(2100)
+    dismissActivationBonus()
     expect(readActivationBonus()).toBeNull()
-    expect(takeActivationBonus()).toBeNull()
   })
 
   it('stores nothing when the bonus is disabled or the payment did not land', () => {
@@ -48,15 +52,10 @@ describe('activation bonus notice', () => {
   })
 
   it('keeps the amount in memory when sessionStorage is blocked', () => {
-    const setItem = Storage.prototype.setItem
-    Storage.prototype.setItem = () => {
-      throw new Error('blocked')
-    }
-    try {
-      rememberActivationBonus(1000)
-      expect(readActivationBonus()).toBe(1000)
-    } finally {
-      Storage.prototype.setItem = setItem
-    }
+    blockStorage('sessionStorage', ['getItem', 'setItem'])
+
+    rememberActivationBonus(1000)
+
+    expect(readActivationBonus()).toBe(1000)
   })
 })

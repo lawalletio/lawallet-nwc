@@ -47,6 +47,7 @@ vi.mock('@/lib/silent-payments', () => ({
 }))
 
 import { POST } from '@/app/api/invoices/[id]/claim/route'
+import { eventBus } from '@/lib/events/event-bus'
 import { unpublishBip353 } from '@/lib/silent-payments'
 import { logger } from '@/lib/logger'
 import { getSettings } from '@/lib/settings'
@@ -144,7 +145,7 @@ describe('POST /api/invoices/[id]/claim', () => {
     expect(res.status).toBe(409)
   })
 
-  it('rejects expired invoice', async () => {
+  it('rejects an expired invoice without proof of payment', async () => {
     vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
       ...baseInvoice,
       expiresAt: new Date(Date.now() - 60_000)
@@ -152,7 +153,7 @@ describe('POST /api/invoices/[id]/claim', () => {
 
     const req = createNextRequest('/api/invoices/inv-1/claim', {
       method: 'POST',
-      body: { preimage: PREIMAGE }
+      body: { preimage: 'b'.repeat(64) }
     })
     const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
 
@@ -167,7 +168,7 @@ describe('POST /api/invoices/[id]/claim', () => {
 
     const req = createNextRequest('/api/invoices/inv-1/claim', {
       method: 'POST',
-      body: { preimage: PREIMAGE }
+      body: { preimage: 'b'.repeat(64) }
     })
     await POST(req, createParamsPromise({ id: 'inv-1' }))
 
@@ -182,6 +183,97 @@ describe('POST /api/invoices/[id]/claim', () => {
         data: { status: 'EXPIRED' }
       })
     )
+  })
+
+  it.each(['PENDING', 'EXPIRED'])(
+    'accepts a valid preimage after the invoice expired (%s)',
+    async status => {
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+        ...baseInvoice,
+        status,
+        expiresAt: new Date(Date.now() - 60_000)
+      } as any)
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
+      vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 1 })
+
+      const req = createNextRequest('/api/invoices/inv-1/claim', {
+        method: 'POST',
+        body: { preimage: PREIMAGE }
+      })
+      const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+      expect(res.status).toBe(200)
+      expect(prismaMock.lightningAddress.create).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('keeps the expiry of an invoice that does not buy an address', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+      ...baseInvoice,
+      purpose: 'LUD16_PAYMENT',
+      expiresAt: new Date(Date.now() - 60_000)
+    } as any)
+
+    const req = createNextRequest('/api/invoices/inv-1/claim', {
+      method: 'POST',
+      body: { preimage: PREIMAGE }
+    })
+    const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+    expect(res.status).toBe(400)
+  })
+
+  it('marks an invoice that buys no address as paid, once', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+      ...baseInvoice,
+      purpose: 'LUD16_PAYMENT'
+    } as any)
+    const claim = () =>
+      POST(
+        createNextRequest('/api/invoices/inv-1/claim', {
+          method: 'POST',
+          body: { preimage: PREIMAGE }
+        }),
+        createParamsPromise({ id: 'inv-1' })
+      )
+
+    expect((await claim()).status).toBe(200)
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'inv-1', status: 'PENDING' },
+      data: { status: 'PAID', preimage: PREIMAGE, paidAt: expect.any(Date) }
+    })
+    expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
+    expect(
+      vi.mocked(eventBus.emit).mock.calls.map(([event]) => event.type)
+    ).toEqual(['invoices:updated'])
+
+    // A second request finds the row no longer pending.
+    vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({
+      count: 0
+    } as any)
+    expect((await claim()).status).toBe(409)
+  })
+
+  it('answers 409 when the username is taken while the address is being created', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(
+      baseInvoice as any
+    )
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
+    vi.mocked(prismaMock.lightningAddress.findFirst).mockResolvedValue(null)
+    vi.mocked(prismaMock.lightningAddress.create).mockRejectedValue(
+      Object.assign(new Error('Unique constraint'), { code: 'P2002' })
+    )
+
+    const res = await POST(
+      createNextRequest('/api/invoices/inv-1/claim', {
+        method: 'POST',
+        body: { preimage: PREIMAGE }
+      }),
+      createParamsPromise({ id: 'inv-1' })
+    )
+
+    expect(res.status).toBe(409)
+    expect(JSON.stringify(await res.json())).toMatch(/Username was taken/)
   })
 
   it('rejects preimage that does not hash to paymentHash', async () => {
@@ -224,7 +316,7 @@ describe('POST /api/invoices/[id]/claim', () => {
     // updateMany — only a still-PENDING row may transition.
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'inv-1', status: 'PENDING' },
+        where: { id: 'inv-1', status: { in: ['PENDING', 'EXPIRED'] } },
         data: expect.objectContaining({
           status: 'PAID',
           preimage: PREIMAGE
@@ -266,9 +358,9 @@ describe('POST /api/invoices/[id]/claim', () => {
   })
 
   it('returns 409 when a concurrent claim wins the PENDING → PAID race', async () => {
-    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(
-      baseInvoice as any
-    )
+    vi.mocked(prismaMock.invoice.findUnique)
+      .mockResolvedValueOnce(baseInvoice as any)
+      .mockResolvedValue({ metadata: { username: 'winner' } } as any)
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
     vi.mocked(prismaMock.lightningAddress.findFirst).mockResolvedValue(null)
     // The row was still PENDING when read, but a parallel request flipped it
@@ -284,6 +376,10 @@ describe('POST /api/invoices/[id]/claim', () => {
     const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
 
     expect(res.status).toBe(409)
+    // It names the address the payment did buy.
+    expect(await res.json()).toMatchObject({
+      error: { details: { username: 'winner' } }
+    })
     // The losing claim must not create the address either (same transaction).
     expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
   })
@@ -305,6 +401,57 @@ describe('POST /api/invoices/[id]/claim', () => {
 
     expect(res.status).toBe(409)
     // Invoice still marked paid (preimage valid), but address not created
+    expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
+  })
+
+  it('creates the address with another username when the owner sends one', async () => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue(
+      baseInvoice as any
+    )
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
+    vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 1 })
+
+    const req = createNextRequest('/api/invoices/inv-1/claim', {
+      method: 'POST',
+      body: { preimage: PREIMAGE, username: 'hal' }
+    })
+    const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+    expect(res.status).toBe(200)
+    expect(prismaMock.lightningAddress.findUnique).toHaveBeenCalledWith({
+      where: { username: 'hal' }
+    })
+    expect(prismaMock.lightningAddress.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ username: 'hal' })
+    })
+    // The invoice says what it paid for.
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'inv-1', status: { in: ['PENDING', 'EXPIRED'] } },
+      data: expect.objectContaining({ metadata: { username: 'hal' } })
+    })
+  })
+
+  it.each([
+    ['a username that is not valid', { username: 'No Way' }, {}, 400],
+    ['a wrong preimage', { username: 'hal', preimage: 'bb' }, {}, 400],
+    ['an invoice of someone else', { username: 'hal' }, { userId: 'x' }, 403],
+    ['a claimed invoice', { username: 'hal' }, { status: 'PAID' }, 409]
+  ])('refuses another username with %s', async (_, body, over, status) => {
+    vi.mocked(prismaMock.invoice.findUnique).mockResolvedValue({
+      ...baseInvoice,
+      ...over
+    } as any)
+
+    const req = createNextRequest('/api/invoices/inv-1/claim', {
+      method: 'POST',
+      body: { preimage: PREIMAGE, ...body }
+    })
+    const res = await POST(req, createParamsPromise({ id: 'inv-1' }))
+
+    expect(res.status).toBe(status)
+    if (status === 409) {
+      expect((await res.json()).error.details).toEqual({ username: 'alice' })
+    }
     expect(prismaMock.lightningAddress.create).not.toHaveBeenCalled()
   })
 

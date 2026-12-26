@@ -8,7 +8,7 @@ type FetchFn = (
 ) => Promise<Response>
 
 /**
- * Wrap `fetch` so NIP-98 routes get a freshly signed `Authorization: Nostr …`
+ * Wrap `fetch` so NIP-98 routes of `serverUrl` get a freshly signed `Authorization: Nostr …`
  * header and the original body is re-issued intact.
  *
  * Scalar's browser "Try it out" calls `fetch(new Request(url, { body }))`.
@@ -19,12 +19,13 @@ type FetchFn = (
 export function createAutoSignFetch(
   originalFetch: FetchFn,
   nip98Routes: Set<string>,
-  signer: NostrSigner
+  signer: NostrSigner,
+  serverUrl: string
 ): FetchFn {
   return async (input, init) => {
     try {
       const req = await normalizeRequest(input, init)
-      if (req && shouldAutoSign(req, nip98Routes)) {
+      if (req && shouldAutoSign(req, nip98Routes, serverUrl)) {
         const signed = await createNip98Token(
           req.url,
           { method: req.method, body: req.bodyForHash },

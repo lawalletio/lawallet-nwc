@@ -243,6 +243,21 @@
       "CardListQuery": {
         "type": "object",
         "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
           "paired": {
             "type": "string",
             "enum": [
@@ -256,6 +271,31 @@
               "true",
               "false"
             ]
+          },
+          "designId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "ListPageQuery": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "q": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           }
         }
       },
@@ -1322,6 +1362,12 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-f0-9]+$"
+          },
+          "username": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "pattern": "^[a-z0-9]+$"
           }
         },
         "required": [
@@ -1362,6 +1408,18 @@
         "required": [
           "userId",
           "permissions"
+        ]
+      },
+      "QrJwtRevokeRequest": {
+        "type": "object",
+        "properties": {
+          "jti": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "jti"
         ]
       },
       "PasskeyRegistrationOptionsRequest": {
@@ -3200,7 +3258,7 @@
           "Auth"
         ],
         "summary": "Mint a scoped device token (QR login)",
-        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a stateless JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. No session record, no revocation — validation is signature + exp + apiUrl only. Lifetimes have a 1-minute floor but no maximum, so prefer short expirations. Granted permissions must be a subset of the caller's RBAC.",
+        "description": "ADMIN mints for any target user; OPERATOR only for their own account (`userId` must be theirs, else 403). Device tokens cannot call this. Mints a JWT scoped to a target user + permission subset, shown as a QR for the card apps (card-installer, card-manager) to scan. The token carries an `apiUrl` claim binding it to this instance: the auth layer rejects it on any other platform URL, and the scanning app reads the API base from the claim. Lifetimes run from 1 minute to 30 days. Granted permissions must be a subset of the caller's RBAC, and on every request the token keeps only the scopes its issuer still holds. The returned `jti` revokes the token through `/api/auth/qr-jwt/revoke`; it is written to the activity log before the token is returned, and the mint fails if that write does. Tokens minted before `jti` existed are refused and must be issued again.",
         "operationId": "auth.qrJwt.generate",
         "security": [
           {
@@ -3229,6 +3287,10 @@
                   "properties": {
                     "jwt": {
                       "type": "string"
+                    },
+                    "jti": {
+                      "type": "string",
+                      "description": "Token id; pass it to the revoke endpoint."
                     },
                     "expiresIn": {
                       "anyOf": [
@@ -3279,6 +3341,7 @@
                   },
                   "required": [
                     "jwt",
+                    "jti",
                     "expiresIn",
                     "scopes",
                     "apiUrl",
@@ -3340,6 +3403,131 @@
           },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/qr-jwt/revoke": {
+      "post": {
+        "x-required-role": "ADMIN",
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Revoke a device token",
+        "description": "Revokes a device token by the `jti` its mint returned (also in the mint's activity-log entry). The token is refused from its next REST request on; an event stream (`/api/events`) already open with it lasts until it reconnects, about 290 seconds at most. The id is matched in lowercase. Idempotent: issued tokens are not recorded, so an unknown `jti` answers the same as a known one.",
+        "operationId": "auth.qrJwt.revoke",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QrJwtRevokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device token revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revoked": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "jti": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revoked",
+                    "jti"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The account role could not be read, or the instance is in maintenance; the credential is still valid, retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5421,6 +5609,7 @@
         ],
         "summary": "List cards.",
         "operationId": "cards.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last row still exists or still matches the filters. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same permission check and filters apply whatever it holds. Cards are never reordered, so a walk neither repeats nor skips a card that exists and matches throughout it; a card created during it is not shown. `q` searches the card id, the owner pubkey and the owner’s primary lightning address, case-insensitively and literally (`%` and `_` are not wildcards). `paired`, `used` and `designId` filter either shape.",
         "security": [
           {
             "BearerJWT": []
@@ -5430,6 +5619,36 @@
           }
         ],
         "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string",
@@ -5453,17 +5672,26 @@
             "required": false,
             "name": "used",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "required": false,
+            "name": "designId",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Paginated list of cards.",
+            "description": "Cards: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -5471,21 +5699,80 @@
                           "id": {
                             "type": "string"
                           },
-                          "designId": {
+                          "design": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "imageUrl": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "imageUrl",
+                              "description",
+                              "createdAt"
+                            ]
+                          },
+                          "ntag424": {
+                            "type": "object",
+                            "properties": {
+                              "cid": {
+                                "type": "string"
+                              },
+                              "ctr": {
+                                "type": "integer"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "cid",
+                              "ctr",
+                              "createdAt"
+                            ],
+                            "description": "Chip UID and tap counter; never the keys."
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "lastUsedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "pubkey": {
+                            "type": "string",
+                            "description": "Owner pubkey; absent on an unpaired card."
+                          },
+                          "username": {
+                            "type": "string",
+                            "description": "Owner’s primary lightning address, when they have one."
+                          },
+                          "otc": {
+                            "type": "string",
+                            "description": "Activation code. Present only for callers with `cards:write`."
+                          },
+                          "remoteWalletId": {
                             "type": [
                               "string",
                               "null"
-                            ]
-                          },
-                          "paired": {
-                            "type": "boolean"
-                          },
-                          "used": {
-                            "type": "boolean"
-                          },
-                          "blocked": {
-                            "type": "boolean",
-                            "description": "True once the card’s reset (wipe) keys were exported — decommissioned and pending delete; can no longer be re-used."
+                            ],
+                            "description": "Wallet the card spends from; null when unbound."
                           },
                           "kind": {
                             "type": "string",
@@ -5502,23 +5789,163 @@
                             ],
                             "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                           },
-                          "createdAt": {
-                            "type": "string",
-                            "format": "date-time"
+                          "blocked": {
+                            "type": "boolean",
+                            "description": "True once the card’s reset (wipe) keys were exported — decommissioned and pending delete; can no longer be re-used."
+                          },
+                          "disabled": {
+                            "type": "boolean",
+                            "description": "True while the owner has paused tap-to-pay."
                           }
                         },
                         "required": [
                           "id",
-                          "paired",
-                          "used",
-                          "createdAt"
+                          "design",
+                          "createdAt",
+                          "remoteWalletId",
+                          "kind",
+                          "masterCardId",
+                          "blocked",
+                          "disabled"
                         ],
-                        "description": "Card resource as returned by /api/cards endpoints."
+                        "description": "Card as listed by GET /api/cards."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "design": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "imageUrl": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "createdAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "imageUrl",
+                                  "description",
+                                  "createdAt"
+                                ]
+                              },
+                              "ntag424": {
+                                "type": "object",
+                                "properties": {
+                                  "cid": {
+                                    "type": "string"
+                                  },
+                                  "ctr": {
+                                    "type": "integer"
+                                  },
+                                  "createdAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  }
+                                },
+                                "required": [
+                                  "cid",
+                                  "ctr",
+                                  "createdAt"
+                                ],
+                                "description": "Chip UID and tap counter; never the keys."
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "lastUsedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "pubkey": {
+                                "type": "string",
+                                "description": "Owner pubkey; absent on an unpaired card."
+                              },
+                              "username": {
+                                "type": "string",
+                                "description": "Owner’s primary lightning address, when they have one."
+                              },
+                              "otc": {
+                                "type": "string",
+                                "description": "Activation code. Present only for callers with `cards:write`."
+                              },
+                              "remoteWalletId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Wallet the card spends from; null when unbound."
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "SIMPLE",
+                                  "MASTER"
+                                ],
+                                "description": "MASTER designates the holder’s account-recovery card. At most one per holder."
+                              },
+                              "masterCardId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                              },
+                              "blocked": {
+                                "type": "boolean",
+                                "description": "True once the card’s reset (wipe) keys were exported — decommissioned and pending delete; can no longer be re-used."
+                              },
+                              "disabled": {
+                                "type": "boolean",
+                                "description": "True while the owner has paused tap-to-pay."
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "design",
+                              "createdAt",
+                              "remoteWalletId",
+                              "kind",
+                              "masterCardId",
+                              "blocked",
+                              "disabled"
+                            ],
+                            "description": "Card as listed by GET /api/cards."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
                     }
-                  },
-                  "required": [
-                    "data"
                   ]
                 }
               }
@@ -5632,6 +6059,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -5865,6 +6296,10 @@
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
                     },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -6010,6 +6445,10 @@
                         "null"
                       ],
                       "description": "Id of the holder’s current MASTER card — this card’s own id when it holds the designation, a sibling’s when another does, null when the holder has none or the card is unpaired."
+                    },
+                    "otc": {
+                      "type": "string",
+                      "description": "Activation code. Present only for callers with `cards:write`."
                     },
                     "createdAt": {
                       "type": "string",
@@ -9656,6 +10095,7 @@
         ],
         "summary": "List lightning addresses.",
         "operationId": "lightningAddresses.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (primary addresses first, then the newest), not a row: the next page is right whether or not the last row still exists or still matches `q`. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same permission check and filters apply whatever it holds. An address whose primary flag changes between two requests moves in the order and can itself be missed or shown twice; no other address is affected. `q` searches the username and the owner pubkey, case-insensitively and literally (`%` and `_` are not wildcards). Two pasted forms are also accepted: `name@domain` searches the username by `name`, whatever the domain, and a complete `npub1…` searches the pubkey by the hex it encodes.",
         "security": [
           {
             "BearerJWT": []
@@ -9664,15 +10104,46 @@
             "NIP98": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Addresses.",
+            "description": "Addresses: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -9696,10 +10167,47 @@
                         "additionalProperties": {},
                         "description": "Lightning address record."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "username": {
+                                "type": "string"
+                              },
+                              "pubkey": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "domain": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "username"
+                            ],
+                            "additionalProperties": {},
+                            "description": "Lightning address record."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
                     }
-                  },
-                  "required": [
-                    "data"
                   ]
                 }
               }
@@ -11484,6 +11992,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       }
@@ -13120,6 +13638,7 @@
         ],
         "summary": "List users.",
         "operationId": "users.list",
+        "description": "Without `limit` the whole list is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last row still exists or still matches `q`. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same permission check and filters apply whatever it holds. Users are never reordered, so a walk neither repeats nor skips one; a user created during it is not shown. `q` searches the pubkey and the primary lightning address, case-insensitively and literally (`%` and `_` are not wildcards).",
         "security": [
           {
             "BearerJWT": []
@@ -13128,15 +13647,46 @@
             "NIP98": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Users.",
+            "description": "Users: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
+                  "anyOf": [
+                    {
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -13170,10 +13720,151 @@
                         "additionalProperties": {},
                         "description": "User record."
                       }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "pubkey": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "enum": [
+                                  "ADMIN",
+                                  "OPERATOR",
+                                  "VIEWER",
+                                  "USER"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "pubkey",
+                              "role",
+                              "createdAt"
+                            ],
+                            "additionalProperties": {},
+                            "description": "User record."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/counts": {
+      "get": {
+        "x-required-role": "VIEWER",
+        "tags": [
+          "Users"
+        ],
+        "summary": "Count users.",
+        "operationId": "users.counts",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "admins": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "withAddress": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "withNwc": {
+                      "type": "integer",
+                      "minimum": 0
                     }
                   },
                   "required": [
-                    "data"
+                    "total",
+                    "admins",
+                    "withAddress",
+                    "withNwc"
                   ]
                 }
               }
@@ -21159,6 +21850,7 @@
           "Remote Wallets"
         ],
         "summary": "Update a remote wallet (rename, flip default, change status).",
+        "description": "Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.update",
         "security": [
           {
@@ -21177,6 +21869,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -21367,6 +22081,7 @@
           "Remote Wallets"
         ],
         "summary": "Revoke a remote wallet (soft delete — status flips to REVOKED).",
+        "description": "Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.",
         "operationId": "remoteWallets.delete",
         "security": [
           {
@@ -21385,6 +22100,28 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+              "example": "1234"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.",
+            "name": "x-confirm-balance",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+              "example": "1"
+            },
+            "required": false,
+            "description": "Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).",
+            "name": "x-confirm-unresolved",
+            "in": "header"
           }
         ],
         "responses": {
@@ -21423,6 +22160,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21921,6 +22668,10 @@
                                   "minimum": 0
                                 },
                                 "webhooksPending": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "webhooksShed": {
                                   "type": "integer",
                                   "minimum": 0
                                 },
@@ -23451,6 +24202,7 @@
           "Vouchers"
         ],
         "summary": "List the caller’s vouchers.",
+        "description": "Without `limit` every voucher is returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last voucher still exists or still has the `status` asked for. It only ever positions inside the caller’s own vouchers. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same owner filter applies whatever it holds. Vouchers are never reordered, so a walk neither repeats nor skips one; a voucher deposited during it is not shown. `status` filters either shape.",
         "operationId": "wallet.vouchers.list",
         "security": [
           {
@@ -23461,6 +24213,26 @@
           }
         ],
         "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string",
@@ -23480,153 +24252,317 @@
         ],
         "responses": {
           "200": {
-            "description": "The caller’s vouchers, newest first.",
+            "description": "The caller’s vouchers, newest first: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "nonce": {
-                        "type": "string"
-                      },
-                      "couponId": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "description": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "imageUrl": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "url": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "merchantPubkey": {
-                        "type": "string"
-                      },
-                      "servicePubkey": {
-                        "type": "string"
-                      },
-                      "claimUrl": {
-                        "type": "string"
-                      },
-                      "mintUrl": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "refreshUrl": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "metadata": {
-                        "type": [
-                          "object",
-                          "null"
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "nonce": {
+                            "type": "string"
+                          },
+                          "couponId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "imageUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "merchantPubkey": {
+                            "type": "string"
+                          },
+                          "servicePubkey": {
+                            "type": "string"
+                          },
+                          "claimUrl": {
+                            "type": "string"
+                          },
+                          "mintUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "refreshUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "metadata": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "voucherEvent": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {}
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "MINTED",
+                              "TRANSFER_PENDING",
+                              "TRANSFERRED",
+                              "CLAIMED",
+                              "EXPIRED",
+                              "VOIDED"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "claimedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "statusCheckedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "depositedBy": {
+                            "type": "string"
+                          },
+                          "transferredTo": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "nonce",
+                          "couponId",
+                          "name",
+                          "description",
+                          "imageUrl",
+                          "url",
+                          "merchantPubkey",
+                          "servicePubkey",
+                          "claimUrl",
+                          "mintUrl",
+                          "refreshUrl",
+                          "metadata",
+                          "voucherEvent",
+                          "status",
+                          "expiresAt",
+                          "claimedAt",
+                          "statusCheckedAt",
+                          "depositedBy",
+                          "transferredTo",
+                          "createdAt"
                         ],
-                        "additionalProperties": {}
-                      },
-                      "voucherEvent": {
-                        "type": [
-                          "object",
-                          "null"
-                        ],
-                        "additionalProperties": {}
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": [
-                          "MINTED",
-                          "TRANSFER_PENDING",
-                          "TRANSFERRED",
-                          "CLAIMED",
-                          "EXPIRED",
-                          "VOIDED"
-                        ]
-                      },
-                      "expiresAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "claimedAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "statusCheckedAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "depositedBy": {
-                        "type": "string"
-                      },
-                      "transferredTo": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
+                        "description": "A coupon held on the caller’s behalf."
                       }
                     },
-                    "required": [
-                      "id",
-                      "nonce",
-                      "couponId",
-                      "name",
-                      "description",
-                      "imageUrl",
-                      "url",
-                      "merchantPubkey",
-                      "servicePubkey",
-                      "claimUrl",
-                      "mintUrl",
-                      "refreshUrl",
-                      "metadata",
-                      "voucherEvent",
-                      "status",
-                      "expiresAt",
-                      "claimedAt",
-                      "statusCheckedAt",
-                      "depositedBy",
-                      "transferredTo",
-                      "createdAt"
-                    ],
-                    "description": "A coupon held on the caller’s behalf."
-                  }
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "nonce": {
+                                "type": "string"
+                              },
+                              "couponId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "imageUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "url": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "merchantPubkey": {
+                                "type": "string"
+                              },
+                              "servicePubkey": {
+                                "type": "string"
+                              },
+                              "claimUrl": {
+                                "type": "string"
+                              },
+                              "mintUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "refreshUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "metadata": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": {}
+                              },
+                              "voucherEvent": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": {}
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "MINTED",
+                                  "TRANSFER_PENDING",
+                                  "TRANSFERRED",
+                                  "CLAIMED",
+                                  "EXPIRED",
+                                  "VOIDED"
+                                ]
+                              },
+                              "expiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "claimedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "statusCheckedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "depositedBy": {
+                                "type": "string"
+                              },
+                              "transferredTo": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "nonce",
+                              "couponId",
+                              "name",
+                              "description",
+                              "imageUrl",
+                              "url",
+                              "merchantPubkey",
+                              "servicePubkey",
+                              "claimUrl",
+                              "mintUrl",
+                              "refreshUrl",
+                              "metadata",
+                              "voucherEvent",
+                              "status",
+                              "expiresAt",
+                              "claimedAt",
+                              "statusCheckedAt",
+                              "depositedBy",
+                              "transferredTo",
+                              "createdAt"
+                            ],
+                            "description": "A coupon held on the caller’s behalf."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    }
+                  ]
                 }
               }
             }
@@ -23919,7 +24855,7 @@
           "Vouchers"
         ],
         "summary": "Remove a voucher from the caller’s stash.",
-        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours.",
+        "description": "Local only — the coupon stays valid at the merchant for anyone holding the nonce. Voiding is the merchant’s call, not ours. Refused with 409 while the voucher is being sent.",
         "operationId": "wallet.vouchers.delete",
         "security": [
           {
@@ -23990,6 +24926,16 @@
           },
           "404": {
             "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request conflicts with current resource state.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31867,6 +32813,7 @@
           "Withdraw links"
         ],
         "summary": "List the caller’s withdraw links.",
+        "description": "Without `limit` the newest 500 links are returned as an array. With `limit` the response is one page, `{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the next page; `null` means there is none. The cursor is opaque and holds a position in the order (newest first), not a row: the next page is right whether or not the last link still exists. It only ever positions inside the caller’s own links. A `cursor` without `limit`, or one this list did not issue, is a 400. It is not signed and grants nothing: the same owner filter applies whatever it holds. Links are never reordered, so a walk neither repeats nor skips one; a link created during it is not shown. Up to five pending claims per request are reconciled, taken from the links returned.",
         "operationId": "withdrawLinks.list",
         "security": [
           {
@@ -31876,106 +32823,243 @@
             "NIP98": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The caller’s links.",
+            "description": "The caller’s links, newest first: an array, or one page when `limit` is sent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "walletId": {
-                        "type": "string"
-                      },
-                      "amountSats": {
-                        "type": "integer"
-                      },
-                      "description": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": [
-                          "ACTIVE",
-                          "EXPIRED",
-                          "PENDING",
-                          "PAID",
-                          "REVOKED"
-                        ]
-                      },
-                      "expiresAt": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "createdAt": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "claimedAt": {
-                        "type": [
-                          "string",
-                          "null"
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "walletId": {
+                            "type": "string"
+                          },
+                          "amountSats": {
+                            "type": "integer"
+                          },
+                          "description": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "ACTIVE",
+                              "EXPIRED",
+                              "PENDING",
+                              "PAID",
+                              "REVOKED"
+                            ]
+                          },
+                          "expiresAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "claimedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "paidAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "revokedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "paymentHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "feesPaidSats": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "lastError": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "walletId",
+                          "amountSats",
+                          "description",
+                          "status",
+                          "expiresAt",
+                          "createdAt",
+                          "claimedAt",
+                          "paidAt",
+                          "revokedAt",
+                          "paymentHash",
+                          "feesPaidSats",
+                          "lastError"
                         ],
-                        "format": "date-time"
-                      },
-                      "paidAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "revokedAt": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "paymentHash": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "feesPaidSats": {
-                        "type": [
-                          "integer",
-                          "null"
-                        ]
-                      },
-                      "lastError": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                        "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
                       }
                     },
-                    "required": [
-                      "id",
-                      "walletId",
-                      "amountSats",
-                      "description",
-                      "status",
-                      "expiresAt",
-                      "createdAt",
-                      "claimedAt",
-                      "paidAt",
-                      "revokedAt",
-                      "paymentHash",
-                      "feesPaidSats",
-                      "lastError"
-                    ],
-                    "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
-                  }
+                    {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "walletId": {
+                                "type": "string"
+                              },
+                              "amountSats": {
+                                "type": "integer"
+                              },
+                              "description": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "ACTIVE",
+                                  "EXPIRED",
+                                  "PENDING",
+                                  "PAID",
+                                  "REVOKED"
+                                ]
+                              },
+                              "expiresAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "createdAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "claimedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "paidAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "revokedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "paymentHash": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "feesPaidSats": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "lastError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "walletId",
+                              "amountSats",
+                              "description",
+                              "status",
+                              "expiresAt",
+                              "createdAt",
+                              "claimedAt",
+                              "paidAt",
+                              "revokedAt",
+                              "paymentHash",
+                              "feesPaidSats",
+                              "lastError"
+                            ],
+                            "description": "A withdraw link as its owner sees it. `EXPIRED` is derived from `expiresAt`; `PENDING` means a claim won and its payment is in flight or its outcome is not yet known."
+                          }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ]
+                    }
+                  ]
                 }
               }
             }

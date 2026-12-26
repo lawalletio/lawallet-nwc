@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { resolveApiUrl } from '@/lib/public-url'
+import { publicUrlCacheHeaders, resolveApiUrl } from '@/lib/public-url'
 import {
-  METADATA_CACHE_HEADERS,
+  METADATA_CACHE,
   authorizationServerMetadata
 } from '@/lib/oauth/metadata'
 import {
@@ -21,7 +21,7 @@ export const GET = withErrorHandling(
     NextResponse.json(
       authorizationServerMetadata(await resolveApiUrl(request)),
       {
-        headers: METADATA_CACHE_HEADERS
+        headers: await publicUrlCacheHeaders(METADATA_CACHE)
       }
     )
   ),
