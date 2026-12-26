@@ -6,6 +6,7 @@ import {
   TransactionTimeoutError,
   wrapTransactionError
 } from '@/lib/prisma-transaction'
+import { createImpatientClient } from '@/tests/helpers/impatient-client'
 
 const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
@@ -32,6 +33,7 @@ describe.skipIf(!runDatabaseTests)(
   () => {
     /** The app's own client and pool options, on one connection. */
     let db: PrismaClient
+    let bePatient: () => void
     /** A second connection: it sees only what was committed. */
     let check: PrismaClient
     const abandoned = user()
@@ -39,13 +41,7 @@ describe.skipIf(!runDatabaseTests)(
     const later = user()
 
     beforeAll(async () => {
-      const { createClient, poolConfig } = await import('@/lib/prisma')
-      db = createClient({
-        ...poolConfig(),
-        connectionString: databaseUrl!,
-        max: 1,
-        query_timeout: 1_000
-      })
+      ;({ db, bePatient } = await createImpatientClient(databaseUrl!))
       check = createPrismaClient(databaseUrl!)
     })
 
@@ -88,6 +84,7 @@ describe.skipIf(!runDatabaseTests)(
 
       // A write that reports success is committed, not parked in that
       // transaction until the connection closes.
+      bePatient()
       await db.user.create({ data: next })
       expect(
         await check.user.findUnique({ where: { id: next.id } })
