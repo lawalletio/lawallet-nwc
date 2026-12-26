@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  type RenderOptions
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { settle } from '@/tests/helpers/client-hooks'
 
@@ -84,12 +90,16 @@ function flow() {
 let leave: () => void
 
 /** Renders the step and keys in 21 sats. */
-async function enter21(user: ReturnType<typeof userEvent.setup>) {
+async function enter21(
+  user: ReturnType<typeof userEvent.setup>,
+  options?: RenderOptions
+) {
   const { rerender } = render(
     <>
       <Flow />
       <ReceiveAmountStep />
-    </>
+    </>,
+    options
   )
   leave = () => rerender(<Flow />)
   await user.click(screen.getByRole('button', { name: 'Enter 2' }))
@@ -159,6 +169,12 @@ describe('ReceiveAmountStep · creating the invoice', () => {
     expect(mocks.api.post).not.toHaveBeenCalled()
   })
 
+  it('still opens the invoice when React mounts the step twice', async () => {
+    const user = userEvent.setup()
+    await user.click(await enter21(user, { reactStrictMode: true }))
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1))
+  })
+
   it('submits with Enter from the keyboard', async () => {
     const user = userEvent.setup()
     await enter21(user)
@@ -200,47 +216,82 @@ describe('ReceiveAmountStep · creating the invoice', () => {
     expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
   })
 
-  // amount-step.tsx has no unmount guard: an invoice that arrives after the user
-  // left replaces the current one and opens its page.
-  it.fails(
-    'drops an invoice that arrives after the user left the step',
-    async () => {
-      const user = userEvent.setup()
-      let deliver: (invoice: typeof INVOICE) => void = () => undefined
-      mocks.makeInvoice.mockReturnValue(
-        new Promise(resolve => {
-          deliver = resolve
-        })
-      )
-      await user.click(await enter21(user))
-      await waitFor(() => expect(mocks.makeInvoice).toHaveBeenCalled())
+  it('drops an invoice that arrives after the user left the step', async () => {
+    const user = userEvent.setup()
+    let deliver: (invoice: typeof INVOICE) => void = () => undefined
+    mocks.makeInvoice.mockReturnValue(
+      new Promise(resolve => {
+        deliver = resolve
+      })
+    )
+    await user.click(await enter21(user))
+    await waitFor(() => expect(mocks.makeInvoice).toHaveBeenCalled())
 
-      leave()
-      deliver(INVOICE)
-      await settle()
+    leave()
+    deliver(INVOICE)
+    await settle()
 
-      expect(flow().invoice).toBeNull()
-      expect(mocks.push).not.toHaveBeenCalled()
-    }
-  )
+    expect(flow().invoice).toBeNull()
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
 
-  // Correct: one request, one invoice. The Enter shortcut should be as locked
-  // as the button while the first invoice is still being created.
-  it.fails(
-    'does not create a second invoice when Enter is pressed while the first is being created',
-    async () => {
-      const user = userEvent.setup()
-      mocks.makeInvoice.mockReturnValue(new Promise(() => undefined))
-      await enter21(user)
-      await user.click(screen.getByRole('button', { name: 'Continue' }))
-      await screen.findByRole('button', { name: 'Creating invoice…' })
+  it('makes one invoice for a double Enter', async () => {
+    const user = userEvent.setup()
+    let me: (value: typeof WALLET) => void = () => undefined
+    mocks.api.get.mockReturnValue(new Promise(resolve => (me = resolve)))
+    await enter21(user)
 
-      await user.keyboard('{Enter}')
-      await settle()
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    me(WALLET)
 
-      expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
-    }
-  )
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1))
+    expect(mocks.api.get).toHaveBeenCalledTimes(1)
+    expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for no invoice when the user left before the wallet was known', async () => {
+    const user = userEvent.setup()
+    let me: (value: typeof WALLET) => void = () => undefined
+    mocks.api.get.mockReturnValue(new Promise(resolve => (me = resolve)))
+    await user.click(await enter21(user))
+
+    leave()
+    me(WALLET)
+    await settle()
+
+    expect(mocks.makeInvoice).not.toHaveBeenCalled()
+  })
+
+  it('does not report a failure that arrives after the user left', async () => {
+    const user = userEvent.setup()
+    let fail: (reason: Error) => void = () => undefined
+    mocks.makeInvoice.mockReturnValue(
+      new Promise((_, reject) => (fail = reject))
+    )
+    await user.click(await enter21(user))
+    await waitFor(() => expect(mocks.makeInvoice).toHaveBeenCalled())
+
+    leave()
+    fail(new Error('reply timeout'))
+    await settle()
+
+    expect(mocks.toast.error).not.toHaveBeenCalled()
+    expect(flow().error).toBeNull()
+  })
+
+  it('does not create a second invoice when Enter is pressed while the first is being created', async () => {
+    const user = userEvent.setup()
+    mocks.makeInvoice.mockReturnValue(new Promise(() => undefined))
+    await enter21(user)
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByRole('button', { name: 'Creating invoice…' })
+
+    await user.keyboard('{Enter}')
+    await settle()
+
+    expect(mocks.makeInvoice).toHaveBeenCalledTimes(1)
+  })
 
   it.each([
     ['reply timeout', "Your wallet didn't respond in time. Please try again."],
@@ -322,6 +373,17 @@ describe('ReceiveAmountStep · without a wallet', () => {
       {}
     )
     expect(mocks.makeInvoice).toHaveBeenCalledWith(minted, 21, '')
+  })
+
+  it('does not create a wallet for somebody who has one', async () => {
+    const user = userEvent.setup()
+    mocks.autoCreate = 'true'
+
+    await user.click(await enter21(user))
+
+    await waitFor(() => expect(mocks.makeInvoice).toHaveBeenCalled())
+    expect(mocks.makeInvoice).toHaveBeenCalledWith(NWC, 21, '')
+    expect(mocks.api.post).not.toHaveBeenCalled()
   })
 
   it('says there is no wallet when the one created on demand does not show up', async () => {

@@ -109,6 +109,7 @@ export async function createProxyPayRequest(input: {
     })
   })
   const { driver, config: walletConfig } = driverForWallet({
+    userId: null,
     type: 'NWC',
     config: {
       connectionString: config.connectionString,

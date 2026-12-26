@@ -466,6 +466,19 @@ describe('useNwcBalance payment notifications', () => {
     expect(upsertMany).not.toHaveBeenCalled()
   })
 
+  it('drops a subscription that is only granted once the screen has gone', async () => {
+    const granted = deferred<() => void>()
+    subscribeNotifications.mockReturnValue(granted.promise)
+    const { unmount } = mount({ nwc: WALLET_A })
+    await settle()
+    unmount()
+    expect(unsubscribe).not.toHaveBeenCalled()
+
+    granted.resolve(unsubscribe)
+    await settle()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
   it('keeps the balance working by polling when the wallet has no notifications', async () => {
     subscribeNotifications.mockRejectedValue(new Error('NOT_IMPLEMENTED'))
 

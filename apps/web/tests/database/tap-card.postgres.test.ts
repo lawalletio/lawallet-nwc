@@ -13,6 +13,7 @@ const WALLET = { select: { id: true, type: true, config: true, status: true } }
 /** The nested select the scan + callback used before `loadTapCard`. */
 const NESTED_SELECT = {
   id: true,
+  userId: true,
   blockedAt: true,
   disabledAt: true,
   ntag424Cid: true,

@@ -158,25 +158,27 @@ export function useBlossomUpload() {
 
   const upload = useCallback(
     async (file: File): Promise<BlossomUploadResult> => {
-      // Lazily rehydrate the signer: non-extension login methods (nsec,
-      // bunker) lose their signer on reload. Rather than forcing a full
-      // re-login, the AuthProvider opens a narrow "Unlock signer" dialog
-      // on demand so the user can supply a fresh one and continue.
-      const activeSigner = signer ?? (await requestSigner())
-      if (servers.length === 0) {
-        throw new Error(
-          'No Blossom servers configured. Add one in Infrastructure settings.'
-        )
-      }
-
       // Cancel any prior upload still running.
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
 
+      // From the start, the wait for a signer included: the caller may already
+      // show a local preview, which must not be saved meanwhile.
       setState({ progress: 0, uploading: true, error: null })
 
       try {
+        // Lazily rehydrate the signer: non-extension login methods (nsec,
+        // bunker) lose their signer on reload. Rather than forcing a full
+        // re-login, the AuthProvider opens a narrow "Unlock signer" dialog
+        // on demand so the user can supply a fresh one and continue.
+        const activeSigner = signer ?? (await requestSigner())
+        if (servers.length === 0) {
+          throw new Error(
+            'No Blossom servers configured. Add one in Infrastructure settings.'
+          )
+        }
+
         // Unified adapter: works identically for nsec, NIP-07 extension, and
         // NIP-46 bunker — all three implement the nostrify `NostrSigner`
         // interface. The helper validates the returned event's shape at

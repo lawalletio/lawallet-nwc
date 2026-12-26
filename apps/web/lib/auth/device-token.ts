@@ -1,9 +1,13 @@
 import { createJwtToken } from '@/lib/jwt'
+import { prisma } from '@/lib/prisma'
 import { Permission, Role } from '@/lib/auth/permissions'
 import { ValidationError } from '@/types/server/errors'
 
 /** Lower bound for a device token's lifetime, in seconds (1 minute). */
 export const MIN_DEVICE_TOKEN_SECONDS = 60
+
+/** Upper bound for a device token's lifetime, in seconds (30 days). */
+export const MAX_DEVICE_TOKEN_SECONDS = 30 * 24 * 60 * 60
 
 const UNIT_SECONDS: Record<string, number> = {
   s: 1,
@@ -41,17 +45,19 @@ export function parseDurationSeconds(input: string): number {
  *
  * Bare-number strings are returned as a `number` (seconds) so `jsonwebtoken`
  * doesn't misread them as milliseconds; unit strings (`8h`, `7d`) pass through
- * unchanged. Enforces only a lower bound ({@link MIN_DEVICE_TOKEN_SECONDS}) —
- * there is no maximum lifetime, so operators can mint long-lived tokens for the
- * card apps. These tokens can't be revoked, so prefer the shortest lifetime
- * that fits the use case.
+ * unchanged. The lifetime must sit between {@link MIN_DEVICE_TOKEN_SECONDS}
+ * and {@link MAX_DEVICE_TOKEN_SECONDS}: a device token is a bearer credential
+ * that lives outside the dashboard, so it must not outlast a month.
  *
- * @throws {ValidationError} When the duration is unparseable or below the minimum.
+ * @throws {ValidationError} When the duration is unparseable or out of range.
  */
 export function normalizeDeviceTokenExpiry(input: string): string | number {
   const seconds = parseDurationSeconds(input)
   if (seconds < MIN_DEVICE_TOKEN_SECONDS) {
     throw new ValidationError('Expiration too short', 'Minimum is 1 minute')
+  }
+  if (seconds > MAX_DEVICE_TOKEN_SECONDS) {
+    throw new ValidationError('Expiration too long', 'Maximum is 30 days')
   }
   // Bare number → return seconds as a number; unit string → pass through so
   // `jsonwebtoken` interprets it via `ms()`.
@@ -66,8 +72,12 @@ export interface MintDeviceTokenParams {
   userId: string
   /** Resolved role of the target user (drives role-gated routes). */
   role: Role
-  /** Granted permission scopes — the device's effective permission set. */
+  /** Granted permission scopes — the most the device may ever do. */
   scopes: Permission[]
+  /** Token id (`jti` claim) — what a revocation names. */
+  jti: string
+  /** Hex pubkey of the account that minted the token. */
+  issuer: string
   /** Validated expiry (unit string like `8h`, or numeric seconds). */
   expiresIn: string | number
   /** Platform base URL this token is scoped to, e.g. `https://app.example.com`. */
@@ -77,13 +87,14 @@ export interface MintDeviceTokenParams {
 }
 
 /**
- * Mints a stateless device JWT for the QR-login flow (B.0).
+ * Mints a device JWT for the QR-login flow (B.0).
  *
  * The token carries the target user's identity (`pubkey`) and `role` plus an
- * explicit `scopes` claim that narrows permission-gated routes to exactly the
- * granted set — see `authenticateWithPermission` in `unified-auth.ts`. There is
- * no server-side record: validation is signature + `exp` only, which is why the
- * caller bounds the lifetime via {@link normalizeDeviceTokenExpiry}.
+ * explicit `scopes` claim that narrows permission-gated routes to at most the
+ * granted set — see `resolveJwtAuth` in `unified-auth.ts`, which on every
+ * request drops any scope the `issuer` no longer holds and refuses a token
+ * whose `jti` was revoked. Issued tokens are not recorded; only revocations
+ * are ({@link revokeDeviceToken}).
  *
  * `iss`/`aud` mirror the session JWT so the token authenticates against the
  * same `Bearer` path; `kind: 'device'` marks it as a delegated token for audits.
@@ -94,7 +105,17 @@ export interface MintDeviceTokenParams {
  * that scans the QR also learns the API base by decoding the token.
  */
 export function mintDeviceToken(params: MintDeviceTokenParams): string {
-  const { pubkey, userId, role, scopes, expiresIn, apiUrl, secret } = params
+  const {
+    pubkey,
+    userId,
+    role,
+    scopes,
+    jti,
+    issuer,
+    expiresIn,
+    apiUrl,
+    secret
+  } = params
   return createJwtToken(
     {
       // `userId` mirrors `pubkey` to match the session JWT shape the auth layer
@@ -106,6 +127,8 @@ export function mintDeviceToken(params: MintDeviceTokenParams): string {
       // sees the narrowed set, and into `scopes` which the auth layer enforces.
       permissions: scopes,
       scopes,
+      jti,
+      issuer,
       sub: userId,
       kind: 'device',
       apiUrl
@@ -117,4 +140,37 @@ export function mintDeviceToken(params: MintDeviceTokenParams): string {
       audience: 'lawallet-users'
     }
   )
+}
+
+/** Whether a device token's `jti` has been revoked. */
+export async function isDeviceTokenRevoked(jti: string): Promise<boolean> {
+  const row = await prisma.revokedDeviceToken.findUnique({
+    where: { jti },
+    select: { jti: true }
+  })
+  return Boolean(row)
+}
+
+/**
+ * Revokes a device token by its `jti`. Idempotent. Also drops revocations
+ * older than the maximum token lifetime — those tokens have expired.
+ */
+export async function revokeDeviceToken(
+  jti: string,
+  revokedBy: string
+): Promise<void> {
+  await prisma.$transaction([
+    prisma.revokedDeviceToken.upsert({
+      where: { jti },
+      create: { jti, revokedBy },
+      update: {}
+    }),
+    prisma.revokedDeviceToken.deleteMany({
+      where: {
+        createdAt: {
+          lt: new Date(Date.now() - MAX_DEVICE_TOKEN_SECONDS * 1000)
+        }
+      }
+    })
+  ])
 }

@@ -5,6 +5,7 @@ import type { TransactionClient } from '@/lib/prisma-transaction'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { getListenerConfig } from '@/lib/listener-config'
+import { assertSavableRelays } from '@/lib/wallet/relay-guard'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import { closeServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
 import { validateBody } from '@/lib/validation/middleware'
@@ -149,6 +150,7 @@ async function saveConfig(
   if (nextNwc) {
     try {
       driverForWallet({
+        userId: null,
         type: 'NWC',
         config: { connectionString: nextNwc, mode: 'SEND_RECEIVE' }
       })
@@ -215,6 +217,20 @@ export const PUT = withErrorHandling(async (request: NextRequest) => {
     !isProxyVaultConfigured()
   ) {
     throw new ValidationError('NWC_VAULT_SECRET is not configured')
+  }
+
+  // It looks names up, so not under the lock that holds back new invoices.
+  const submittedNwc = body.nwcUri?.trim()
+  if (submittedNwc) {
+    const stored = await prisma.proxyServiceConfig.findUnique({
+      where: { id: PROXY_CONFIG_ID }
+    })
+    if (
+      !stored ||
+      submittedNwc !== readStoredSecret(stored.nwcCiphertext, stored.id, 'nwc')
+    ) {
+      await assertSavableRelays(submittedNwc)
+    }
   }
 
   const listener = await getListenerConfig()

@@ -129,6 +129,31 @@ describe.skipIf(!runDatabaseTests)(
       expect(card.blockedAt).toBeNull()
     })
 
+    it('releasing a card drops the code its holder could read, and no other', async () => {
+      const { unpairCard } = await import('@/lib/card-activation')
+      const userId = `release-${suffix}`
+      await prisma.user.create({ data: { id: userId, pubkey: userId } })
+      const release = async (holder: string | null) => {
+        await prisma.card.update({
+          where: { id: cardId },
+          data: { userId: holder, otc: 'known-code' }
+        })
+        await prisma.$transaction(tx => unpairCard(tx, cardId, ntag424Cid))
+        return prisma.card.findUniqueOrThrow({
+          where: { id: cardId },
+          select: { userId: true, otc: true }
+        })
+      }
+
+      try {
+        expect(await release(userId)).toEqual({ userId: null, otc: null })
+        // Never held: still the code the card was created with.
+        expect(await release(null)).toEqual({ userId: null, otc: 'known-code' })
+      } finally {
+        await prisma.user.delete({ where: { id: userId } })
+      }
+    })
+
     it('a third request after both completions is 403 (token already consumed)', async () => {
       const res = await GET(writeRequest(), {
         params: Promise.resolve({ id: cardId })

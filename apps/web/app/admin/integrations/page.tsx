@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Search, SearchX, TriangleAlert } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'

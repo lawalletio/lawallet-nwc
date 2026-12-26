@@ -544,7 +544,7 @@ describe('RemoteWalletForwardingPanel · editing the plan', () => {
     const editor = await openEditor(user, 'Edit plan')
 
     expect(editor.getByLabelText('Percentage fee')).toHaveValue(0.5)
-    expect(editor.getByLabelText('Base fee')).toHaveValue(1)
+    expect(editor.getByLabelText('Base fee')).toHaveValue('1')
     expect(editor.getByLabelText('Destination 1')).toHaveValue(
       'alice@example.com'
     )
@@ -683,6 +683,26 @@ describe('RemoteWalletForwardingPanel · editing the plan', () => {
     expect(toast.success).not.toHaveBeenCalled()
     expect(actionQuery.refetch).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('keeps what was typed when a later read of the plan fails', async () => {
+    const { actionQuery } = setup()
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <RemoteWalletForwardingPanel walletId="wallet-1" />
+    )
+    const editor = await openEditor(user, 'Edit plan')
+    const fee = editor.getByLabelText('Base fee')
+    await user.clear(fee)
+    await user.type(fee, '77')
+
+    vi.mocked(useRemoteWalletReceiveAction).mockReturnValue({
+      ...actionQuery,
+      error: new Error('boom')
+    } as never)
+    rerender(<RemoteWalletForwardingPanel walletId="wallet-1" />)
+
+    expect(screen.getByLabelText('Base fee')).toHaveValue('77')
   })
 
   it('discards the edit when cancelled', async () => {

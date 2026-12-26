@@ -1,6 +1,7 @@
 import { Suspense } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { respond, respondError, settle } from '@/tests/helpers/client-hooks'
 import { resetPage, signInAs } from '@/tests/helpers/admin-page'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
@@ -123,21 +124,22 @@ describe('/admin/card-designs/[id]', () => {
       expect(screen.queryByText('Design ID')).toBeNull()
     })
 
-    // A 500 on the designs list is reported as "Design not found". It should
-    // show the failure and a retry.
-    it.fails(
-      'shows an error with a retry when the designs fail to load, not "Design not found"',
-      async () => {
-        respondError('get', DESIGNS, 500, 'database unavailable')
-        respond('get', CARDS, [])
-        await renderPage()
+    it('shows an error with a retry when the designs fail to load, not "Design not found"', async () => {
+      respondError('get', DESIGNS, 500, 'database unavailable')
+      respond('get', CARDS, [])
+      await renderPage()
 
-        expect(
-          await screen.findByText('database unavailable')
-        ).toBeInTheDocument()
-        expect(screen.queryByText('Design not found')).toBeNull()
-      }
-    )
+      expect(
+        await screen.findByText('database unavailable')
+      ).toBeInTheDocument()
+      expect(screen.queryByText('Design not found')).toBeNull()
+
+      respond('get', DESIGNS, [design()])
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByRole('heading', { name: 'Halving edition' })
+      ).toBeInTheDocument()
+    })
 
     it('shows the design with its id and whether it is archived', async () => {
       respond('get', DESIGNS, [
@@ -209,6 +211,27 @@ describe('/admin/card-designs/[id]', () => {
       expect(rowOf('card-fresh').getByText('—')).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'card-elsewhere' })).toBeNull()
       expect(screen.queryByRole('link', { name: 'card-bare' })).toBeNull()
+    })
+
+    it('shows an error with a retry when the cards fail to load, not zero cards', async () => {
+      respond('get', DESIGNS, [design()])
+      respondError('get', CARDS, 500, 'database unavailable')
+      await renderPage()
+
+      expect(
+        await screen.findByText('database unavailable')
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Halving edition' })
+      ).toBeInTheDocument()
+      expect(screen.queryByText('No cards use this design yet.')).toBeNull()
+      expect(screen.queryByRole('group', { name: 'Instances' })).toBeNull()
+
+      respond('get', CARDS, [card('card-a')])
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByRole('link', { name: 'card-a' })
+      ).toBeInTheDocument()
     })
 
     it('says no card uses the design yet when none does', async () => {

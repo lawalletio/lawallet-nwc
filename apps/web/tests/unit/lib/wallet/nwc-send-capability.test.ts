@@ -66,6 +66,7 @@ describe('probeNwcCanSend', () => {
 describe('nwcWalletCanSend', () => {
   it('trusts a stored SEND_RECEIVE without touching the relay', async () => {
     const canSend = await nwcWalletCanSend({
+      userId: 'user-1',
       walletId: 'w1',
       config: { connectionString: CONNECTION, mode: 'SEND_RECEIVE' }
     })
@@ -78,6 +79,7 @@ describe('nwcWalletCanSend', () => {
     getInfo.mockResolvedValue(SENDABLE)
 
     const canSend = await nwcWalletCanSend({
+      userId: 'user-1',
       walletId: 'stale-wallet',
       config: { connectionString: CONNECTION, mode: 'RECEIVE' }
     })
@@ -100,6 +102,7 @@ describe('nwcWalletCanSend', () => {
 
     expect(
       await nwcWalletCanSend({
+        userId: 'user-1',
         walletId: 'stale-wallet',
         config: { connectionString: CONNECTION, mode: 'RECEIVE' }
       })
@@ -110,10 +113,12 @@ describe('nwcWalletCanSend', () => {
     getInfo.mockResolvedValue(RECEIVE_ONLY)
 
     const first = await nwcWalletCanSend({
+      userId: 'user-1',
       walletId: 'receive-only',
       config: { connectionString: CONNECTION, mode: 'RECEIVE' }
     })
     const second = await nwcWalletCanSend({
+      userId: 'user-1',
       walletId: 'receive-only',
       config: { connectionString: CONNECTION, mode: 'RECEIVE' }
     })
@@ -129,6 +134,7 @@ describe('nwcWalletCanSend', () => {
     getInfo.mockRejectedValue(new Error('relay down'))
 
     const canSend = await nwcWalletCanSend({
+      userId: 'user-1',
       walletId: 'unreachable',
       config: { connectionString: CONNECTION, mode: 'RECEIVE' }
     })

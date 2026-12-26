@@ -16,7 +16,12 @@ import {
   getWebDir
 } from './paths.js'
 import { promptConfirm } from './prompt.js'
-import { buildDatabaseUrl } from './shared.js'
+import {
+  buildDatabaseUrl,
+  DEFAULT_POSTGRES_HOST,
+  DEFAULT_POSTGRES_PORT,
+  describeLeftoverDatabase
+} from './shared.js'
 
 async function pathExists(targetPath) {
   try {
@@ -307,7 +312,27 @@ function escapeSqlLiteral(value) {
   return value.replace(/'/g, "''")
 }
 
-async function ensureDatabaseObjects(state) {
+async function databaseExists(databaseName) {
+  const result = await runAdminSql(
+    `SELECT 1 FROM pg_database WHERE datname = '${databaseName}'`
+  )
+
+  return result.trim() === '1'
+}
+
+export async function assertNoNativeDatabase(databaseName, targetDir) {
+  if (await databaseExists(databaseName)) {
+    throw new Error(
+      describeLeftoverDatabase({
+        found: `the PostgreSQL database ${databaseName}`,
+        targetDir,
+        remove: [`dropdb ${databaseName}    # as the PostgreSQL admin user`]
+      })
+    )
+  }
+}
+
+export async function createNativeDatabase(state) {
   const roleName = state.postgres.user
   const password = escapeSqlLiteral(state.postgres.password)
   const databaseName = state.postgres.database
@@ -324,22 +349,18 @@ END
 $$;
   `)
 
-  const exists = await runAdminSql(
-    `SELECT 1 FROM pg_database WHERE datname = '${databaseName}'`
-  )
-
-  if (exists.trim() === '1') {
-    return
-  }
-
   await runAdminSql(`CREATE DATABASE "${databaseName}" OWNER "${roleName}"`)
 }
 
-async function waitForPostgres(state) {
+async function waitForPostgres() {
   const startedAt = Date.now()
 
   while (Date.now() - startedAt < 60_000) {
-    if (await isPostgresReady(state)) {
+    if (
+      await isPostgresReady({
+        postgres: { host: DEFAULT_POSTGRES_HOST, port: DEFAULT_POSTGRES_PORT }
+      })
+    ) {
       return
     }
 
@@ -349,16 +370,11 @@ async function waitForPostgres(state) {
   throw new Error('Timed out waiting for PostgreSQL to become ready.')
 }
 
-export async function ensureNativePostgresReady({
-  state,
-  packageManager,
-  autoApprove
-}) {
+export async function prepareNativePostgres({ packageManager, autoApprove }) {
   await ensurePostgresInstalled({ packageManager, autoApprove })
   await initializePostgresDataDirectory(packageManager)
   await startPostgresService(packageManager)
-  await waitForPostgres(state)
-  await ensureDatabaseObjects(state)
+  await waitForPostgres()
 }
 
 async function ensureWorkspaceReady(repoRoot) {

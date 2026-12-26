@@ -8,6 +8,7 @@ import { PasskeyError } from '@/lib/client/passkey-api'
 import { BoltcardPayError } from '@/lib/client/boltcard-pay'
 import { BoltcardNfcError } from '@/lib/client/hooks/use-boltcard-nfc'
 import { PaymentInputError } from '@/lib/client/nwc/pay'
+import { InvoicePaidError } from '@/lib/client/nwc/errors'
 
 describe('nwcErrorText', () => {
   it('maps the "all relays rejected" publish failure to a relay-offline message', () => {
@@ -35,6 +36,15 @@ describe('nwcErrorText', () => {
   it('passes genuine wallet errors through unchanged', () => {
     expect(nwcErrorText(es, new Error('insufficient balance'))).toBe(
       'insufficient balance'
+    )
+  })
+
+  it('says that an invoice is already paid', () => {
+    expect(nwcErrorText(en, new InvoicePaidError())).toBe(
+      'This invoice is already paid.'
+    )
+    expect(nwcErrorText(es, new InvoicePaidError())).toBe(
+      'Esta factura ya está pagada.'
     )
   })
 

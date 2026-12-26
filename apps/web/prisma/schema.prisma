@@ -1695,7 +1695,24 @@ model WithdrawLinkAttempt {
   linkId      String
   link        WithdrawLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
   attempt     Int
+  /// Proof that this hash was paid, written only when it arrives for a claim
+  /// that is no longer the link's own (released, then settled by the wallet).
+  /// A link with such a row is never offered for claim again.
+  preimage    String?
+  paidAt      DateTime?
+  /// The wallet refused this claim before it sent anything. Proof of the hash
+  /// is then not the link's if a card of the same wallet tried it as well.
+  notSent     Boolean      @default(false)
   createdAt   DateTime     @default(now())
 
   @@index([linkId])
+}
+
+/// A device token (QR login) revoked before it expired, keyed by the token's
+/// `jti` claim. Device tokens live at most 30 days, so an older row is dead
+/// weight: the token it names has expired anyway.
+model RevokedDeviceToken {
+  jti       String   @id
+  revokedBy String
+  createdAt DateTime @default(now())
 }

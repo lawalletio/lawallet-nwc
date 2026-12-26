@@ -379,6 +379,20 @@ async function claimPayment(
       })
       if (prior) return { kind: 'existing', payment: prior }
 
+      // The wallet was read before this transaction. The lock makes this and
+      // its removal wait for each other: either the removal sees the payment
+      // recorded below, or this sees the wallet gone.
+      const active = await tx.$queryRaw<unknown[]>`
+        SELECT "id" FROM "RemoteWallet"
+        WHERE "id" = ${walletId} AND "status" = 'ACTIVE'::"RemoteWalletStatus"
+        FOR SHARE
+      `
+      if (active.length === 0) {
+        throw new McpToolError(
+          'This wallet was removed or disabled a moment ago. Nothing was sent. Call list_wallets and pick an active wallet.'
+        )
+      }
+
       const budget = await readSpendBudget(grant.id, locked.spendLimitSats, tx)
       if (
         invoice.amountSats + feeReserveSats(invoice.amountSats) >
@@ -495,7 +509,7 @@ async function settle(
 function logOutcome(payment: McpPayment, grant: SpendGrant): void {
   const failed = payment.status === 'FAILED'
   const what = failed
-    ? 'rejected by the wallet'
+    ? 'rejected'
     : payment.status === 'SUCCEEDED'
       ? 'sent'
       : 'sent, outcome unknown'
@@ -526,7 +540,7 @@ function logOutcome(payment: McpPayment, grant: SpendGrant): void {
  * Asks the wallet, read-only, what became of an unresolved payment and
  * records a definitive answer. Never dispatches anything.
  */
-async function reconcile(
+export async function reconcile(
   payment: McpPayment,
   grant: SpendGrant
 ): Promise<McpPayment> {
@@ -539,7 +553,7 @@ async function reconcile(
   try {
     const wallet = await prisma.remoteWallet.findUnique({
       where: { id: payment.walletId },
-      select: { id: true, type: true, config: true }
+      select: { id: true, userId: true, type: true, config: true }
     })
     if (wallet?.type !== 'NWC') return payment
     const { config } = driverForWallet(wallet)
@@ -642,7 +656,11 @@ async function payWithinBudget(
   const { driver, config } = walletDriver(wallet)
   if (
     wallet.type === 'NWC' &&
-    !(await nwcWalletCanSend({ walletId: wallet.id, config }))
+    !(await nwcWalletCanSend({
+      walletId: wallet.id,
+      userId: wallet.userId,
+      config
+    }))
   ) {
     throw new McpToolError(
       `Wallet "${wallet.name}" cannot send payments: its connection does not grant pay_invoice, or the wallet could not be reached to confirm it.`

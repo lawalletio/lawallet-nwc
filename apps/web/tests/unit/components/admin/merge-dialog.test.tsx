@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   requestSigner: vi.fn(),
   refetch: vi.fn(),
   updateProfile: vi.fn(),
+  retryLookup: vi.fn(),
   addPasskey: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock('@/lib/client/nostr-profile', () => ({
   useNostrProfile: () => ({
     profile: null,
     loading: false,
+    retryLookup: mocks.retryLookup,
     updateProfile: mocks.updateProfile
   })
 }))
@@ -367,7 +369,11 @@ describe('MergeDialog', () => {
     await waitFor(() =>
       expect(publishProfile).toHaveBeenCalledWith(
         expect.objectContaining({ getPublicKey: expect.any(Function) }),
-        null,
+        expect.objectContaining({
+          pubkey: PK_C,
+          filledWith: null,
+          retryLookup: mocks.retryLookup
+        }),
         { picture: 'https://img/bob.png', displayName: 'Bob' }
       )
     )
