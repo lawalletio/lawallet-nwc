@@ -28,7 +28,6 @@ const BASE_DOMAIN_OPTIONS: readonly DomainOption[] = [
   { domain: 'blink.sv' },
   { domain: 'strike.me' },
   { domain: 'getalby.com' },
-  { domain: 'ln.tips' },
   { domain: 'stacker.news' },
   { domain: 'primal.net' },
   { domain: 'fountain.fm' },
