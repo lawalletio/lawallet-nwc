@@ -1,5 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi
+} from 'vitest'
 import type { Prisma, PrismaClient } from '@/lib/generated/prisma'
 import { createPrismaClient } from '@/lib/create-prisma-client'
 import {
@@ -7,6 +16,7 @@ import {
   wrapTransactionError
 } from '@/lib/prisma-transaction'
 import { signedInvoice } from '@/tests/helpers/bolt11'
+import { createImpatientClient } from '@/tests/helpers/impatient-client'
 
 const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
@@ -46,22 +56,20 @@ describe.skipIf(!runDatabaseTests)(
   () => {
     /** The app's own client and pool options, with a short query timeout. */
     let db: PrismaClient
+    let bePatient: () => void
     /** A second pool: it holds the row lock and sees only what committed. */
     let check: PrismaClient
     let claimWithdrawLink: (typeof import('@/lib/withdraw-links/claim'))['claimWithdrawLink']
     const userId = `withdraw-timeout-user-${randomUUID()}`
 
     beforeAll(async () => {
-      const { createClient, poolConfig } = await import('@/lib/prisma')
-      db = createClient({
-        ...poolConfig(),
-        connectionString: databaseUrl!,
-        max: 1,
-        query_timeout: 1_000
-      })
       check = createPrismaClient(databaseUrl!)
       vi.resetModules()
-      vi.doMock('@/lib/prisma', () => ({ prisma: db }))
+      vi.doMock('@/lib/prisma', () => ({
+        get prisma() {
+          return db
+        }
+      }))
       ;({ claimWithdrawLink } = await import('@/lib/withdraw-links/claim'))
 
       await check.user.create({
@@ -75,9 +83,14 @@ describe.skipIf(!runDatabaseTests)(
     afterAll(async () => {
       await check.withdrawLink.deleteMany({ where: { userId } })
       await check.user.deleteMany({ where: { id: userId } })
-      await Promise.all([db.$disconnect(), check.$disconnect()])
+      await check.$disconnect()
       vi.doUnmock('@/lib/prisma')
     })
+
+    beforeEach(async () => {
+      ;({ db, bePatient } = await createImpatientClient(databaseUrl!))
+    })
+    afterEach(() => db.$disconnect())
 
     it.each([
       [
@@ -151,6 +164,7 @@ describe.skipIf(!runDatabaseTests)(
         expect(payInvoice).not.toHaveBeenCalled()
 
         payInvoice.mockResolvedValue({ preimage: inv.preimage })
+        bePatient()
         await expect(claimWithdrawLink(link, inv.bolt11)).resolves.toBe('PAID')
         expect(payInvoice).toHaveBeenCalledOnce()
       },
