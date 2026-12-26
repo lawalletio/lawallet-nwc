@@ -24,6 +24,7 @@ vi.mock('@/lib/nip98-client', () => ({
 vi.mock('sonner', () => ({ toast }))
 
 import { SetupWizard } from '@/components/admin/setup-wizard'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useAuth, type AuthContextValue } from '@/components/admin/auth-context'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import { truncateNpub } from '@/lib/client/format'
@@ -246,6 +247,34 @@ describe('SetupWizard: when it appears', () => {
 
     expect(progress()).toBeNull()
     expect(rootChecks).toHaveLength(0)
+  })
+})
+
+describe('SetupWizard: over the admin shell', () => {
+  it('stays clickable when the shell has a modal dialog open', async () => {
+    respond('get', ASSIGN, { hasRoot: false, canAssignRoot: true })
+    const auth = sessionOf(Role.USER, { signer: SIGNER })
+    vi.mocked(useAuth).mockReturnValue(auth)
+    vi.mocked(useNostrProfile).mockReturnValue({
+      profile: null,
+      loading: false
+    } as ReturnType<typeof useNostrProfile>)
+    render(
+      <SetupWizard>
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>What’s new</DialogTitle>
+          </DialogContent>
+        </Dialog>
+      </SetupWizard>
+    )
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    // user-event refuses to click through `pointer-events: none`.
+    await userEvent.click(await screen.findByRole('button', { name: 'Switch' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(auth.logout).toHaveBeenCalled()
   })
 })
 

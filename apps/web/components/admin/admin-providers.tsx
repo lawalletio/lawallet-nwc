@@ -13,9 +13,8 @@ import { AdminLayoutShell } from '@/components/admin/admin-layout-shell'
  */
 export function AdminProviders({ children }: { children: React.ReactNode }) {
   return (
-    <>
-      <SetupWizard />
+    <SetupWizard>
       <AdminLayoutShell>{children}</AdminLayoutShell>
-    </>
+    </SetupWizard>
   )
 }
