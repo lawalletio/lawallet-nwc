@@ -9,6 +9,7 @@ const { makeInvoice, fetchDestinationMetadata, requestDestinationInvoice } =
   }))
 
 vi.mock('@/lib/proxy/config', () => ({
+  holdProxyConfig: async () => true,
   getActiveProxyConfig: vi.fn(async () => ({
     row: { id: 'default', feeBps: 50 },
     connectionString:

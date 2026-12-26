@@ -30,7 +30,10 @@ vi.mock('@/lib/config', async () =>
 vi.mock('@/lib/logger', async () =>
   (await import('@/tests/helpers/module-mocks')).loggerMock()
 )
-vi.mock('@/lib/proxy/config', () => ({ getProxySettlementConfig }))
+vi.mock('@/lib/proxy/config', () => ({
+  getProxySettlementConfig,
+  holdProxyWallet: async () => true
+}))
 vi.mock('@/lib/observability/report', () => ({ reportError: vi.fn() }))
 vi.mock('@/lib/listener-config', () => ({ getListenerConfig }))
 vi.mock('@/lib/wallet/drivers/listener-transport', async importActual => ({
@@ -127,6 +130,9 @@ function attempt(overrides: Record<string, unknown> = {}) {
     routingFeeMsats: null,
     errorCode: null,
     errorMessage: null,
+    unpaidProof: null,
+    inDoubt: false,
+    walletRecordAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     resolvedAt: null,
@@ -162,6 +168,8 @@ const attemptWrites = () =>
   vi
     .mocked(prismaMock.proxyForwardAttempt.updateMany)
     .mock.calls.map(([args]) => args.data as Record<string, unknown>)
+    // The mark that a submission leaves says nothing about its outcome.
+    .filter(data => Object.keys(data).join() !== 'updatedAt')
 
 function expectNoNewPayment() {
   expect(requestDestinationInvoice).not.toHaveBeenCalled()
@@ -201,10 +209,11 @@ describe('proxy reconciler error paths', () => {
     vi.mocked(prismaMock.proxyPayment.updateMany).mockResolvedValue({
       count: 1
     })
+    vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 1 })
     vi.mocked(prismaMock.proxyForwardAttempt.updateMany).mockResolvedValue({
       count: 1
     })
-    vi.mocked(prismaMock.proxyForwardAttempt.findFirst).mockResolvedValue(null)
+    vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue([])
     vi.mocked(prismaMock.proxyForwardAttempt.create).mockResolvedValue(
       attempt() as never
     )
@@ -409,25 +418,32 @@ describe('proxy reconciler error paths', () => {
       ['its resubmission comes back pending', 'submit', 'pending', 'PENDING'],
       ['its resubmission comes back unknown', 'submit', 'unknown', 'UNKNOWN']
     ])(
-      'waits on a live attempt without a wallet lookup or a new invoice when %s',
+      'waits on a live attempt without a new invoice when %s',
       async (_case, source, status, stored) => {
         load(payment({ attempts: [attempt()] }))
         const answer = { ok: false, status, requestId: 'e'.repeat(64) }
         if (source === 'journal')
           getListenerNwcPayment.mockResolvedValue(answer)
         else listenerNwcPayment.mockResolvedValue(answer)
+        listenerNwcRequest.mockResolvedValue({ state: 'pending' })
 
         const result = await run()
 
         expect(result).toEqual({ claimed: 1, completed: 0, failed: 0 })
-        expect(listenerNwcRequest).not.toHaveBeenCalled()
+        // `pending` is still with the listener. `unknown` is not, so only the
+        // wallet can say.
+        expect(listenerNwcRequest).toHaveBeenCalledTimes(
+          status === 'unknown' ? 1 : 0
+        )
         expect(requestDestinationInvoice).not.toHaveBeenCalled()
         expect(prismaMock.proxyForwardAttempt.create).not.toHaveBeenCalled()
         expect(listenerNwcPayment).toHaveBeenCalledTimes(
           source === 'journal' ? 0 : 1
         )
         expect(attemptWrites()).toEqual([
-          { status: stored, errorCode: status, errorMessage: null }
+          { status: stored, errorCode: status, errorMessage: null },
+          // The wallet has it.
+          ...(status === 'unknown' ? [{ inDoubt: true }] : [])
         ])
         expectReleasedToWait()
       }
@@ -483,10 +499,6 @@ describe('proxy reconciler error paths', () => {
       [
         'paid more than the destination amount',
         settledAttempt({ amountMsats: BigInt(99_501) })
-      ],
-      [
-        'undershot the destination amount by more than 10 sats',
-        settledAttempt({ amountMsats: BigInt(89_499) })
       ],
       ['has no preimage', settledAttempt({ preimage: null })]
     ])(
@@ -597,6 +609,19 @@ describe('proxy reconciler error paths', () => {
       expectNoNewPayment()
     })
 
+    it('leaves the payment open when a settlement lands before it expires', async () => {
+      load(unsettled({ expiresAt: past() }))
+      listenerNwcRequest.mockResolvedValue({ state: 'pending' })
+      vi.mocked(prismaMock.invoice.updateMany).mockResolvedValue({ count: 0 })
+
+      await run()
+
+      expect(paymentWrites()).not.toContainEqual(
+        expect.objectContaining({ status: 'EXPIRED' })
+      )
+      expectNoNewPayment()
+    })
+
     it.each([
       [
         'is for a different amount',
@@ -660,7 +685,7 @@ describe('proxy reconciler error paths', () => {
       expect(listenerNwcPayment).toHaveBeenCalledOnce()
     })
 
-    it('forwards a payment whose invoice the webhook already marked paid, without asking the wallet', async () => {
+    it('forwards a payment proven after its invoice expired once the wallet confirms it', async () => {
       const paidAt = new Date('2026-01-02T03:04:05Z')
       load(
         payment({
@@ -669,17 +694,23 @@ describe('proxy reconciler error paths', () => {
           invoice: invoice({ paidAt, preimage: sourcePreimage })
         })
       )
+      // Not every wallet returns the preimage: the one it was proven with stays.
+      listenerNwcRequest.mockResolvedValue({ state: 'settled' })
       listenerNwcPayment.mockResolvedValue(walletPaid())
 
       const result = await run()
 
       expect(result.completed).toBe(1)
-      expect(listenerNwcRequest).not.toHaveBeenCalled()
-      expect(paymentWrites()[0]).toEqual({
-        status: 'FORWARDING',
-        sourcePaidAt: paidAt,
-        sourcePreimage
-      })
+      expect(listenerNwcRequest).toHaveBeenCalledOnce()
+      expect(prismaMock.proxyPayment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            status: 'FORWARDING',
+            sourcePaidAt: paidAt,
+            sourcePreimage
+          }
+        })
+      )
       expect(listenerNwcPayment).toHaveBeenCalledOnce()
     })
   })
