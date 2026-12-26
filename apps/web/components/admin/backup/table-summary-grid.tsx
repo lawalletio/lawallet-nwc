@@ -7,11 +7,17 @@ import {
   tableLabel
 } from '@/lib/client/backup-types'
 
-/** Per-table analysis cards with new / conflict / identical / invalid badges. */
+/**
+ * Per-table analysis cards with new / conflict / identical / invalid badges.
+ * `replace` also names the tables the backup covers without holding a row:
+ * replacing empties those too.
+ */
 export function TableSummaryGrid({
-  tables
+  tables,
+  replace = false
 }: {
   tables: BackupAnalyzeResponse['tables']
+  replace?: boolean
 }) {
   const entries = Object.entries(tables) as [
     BackupTableName,
@@ -31,7 +37,7 @@ export function TableSummaryGrid({
 
   return (
     <div className="stagger-in grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {nonEmpty.map(([table, analysis]) => {
+      {(replace ? entries : nonEmpty).map(([table, analysis]) => {
         const counts = analysis!.counts
         return (
           <div key={table} className="lw-card rounded-2xl p-4">
@@ -42,6 +48,9 @@ export function TableSummaryGrid({
               <span className="lw-balance text-xl">{counts.total}</span>
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5 tabular-nums">
+              {counts.total === 0 && (
+                <Badge variant="destructive">Will be emptied</Badge>
+              )}
               {counts.new > 0 && (
                 <Badge variant="success">+{counts.new} new</Badge>
               )}

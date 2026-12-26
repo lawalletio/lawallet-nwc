@@ -41,7 +41,9 @@ export function WizardShell({
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !closeDisabled) onClose()
+      // A dialog or menu open over the wizard has already used this Escape.
+      if (event.key === 'Escape' && !event.defaultPrevented && !closeDisabled)
+        onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

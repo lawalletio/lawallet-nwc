@@ -103,6 +103,19 @@ export function ResultSummary({
     }
   )
 
+  const written =
+    totals.imported + totals.overwritten + totals.renamed + totals.deleted
+  // A restore that rolled back reports no writes. One whose commit was never
+  // confirmed reports the writes it had prepared, together with an error.
+  const outcome =
+    result.hadErrors && written === 0
+      ? 'Nothing was changed. Your data is as it was.'
+      : result.errors.length > 0
+        ? 'Part of this restore could not be confirmed. Check your data before you go on.'
+        : result.mode === 'replace'
+          ? 'Data was replaced from the backup.'
+          : 'The backup was merged into your data.'
+
   const active = entries.filter(
     ([, t]) =>
       t.imported +
@@ -137,9 +150,7 @@ export function ResultSummary({
             : 'Restore complete.'}
         </h2>
         <p className="text-[15px] leading-relaxed text-muted-foreground">
-          {result.mode === 'replace'
-            ? 'Data was replaced from the backup.'
-            : 'The backup was merged into your data.'}
+          {outcome}
         </p>
       </div>
 

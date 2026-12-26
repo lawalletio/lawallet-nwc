@@ -43,4 +43,70 @@ describe('restore result', () => {
 
     expect(screen.queryByText('Not restored')).not.toBeInTheDocument()
   })
+
+  const users = (over: object) => ({
+    users: {
+      imported: 0,
+      skipped: 0,
+      overwritten: 0,
+      renamed: 0,
+      deleted: 0,
+      failed: 0,
+      notes: [],
+      ...over
+    }
+  })
+  const show = (over: Partial<BackupImportResult>) =>
+    render(
+      <ResultSummary
+        onDone={vi.fn()}
+        result={{
+          mode: 'replace',
+          tables: users({ imported: 3, deleted: 9 }),
+          hadErrors: false,
+          errors: [],
+          importedAt: '2026-01-01T00:00:00.000Z',
+          ...over
+        }}
+      />
+    )
+
+  it('says the data was replaced only when it was', () => {
+    show({})
+
+    expect(
+      screen.getByText('Data was replaced from the backup.')
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['replace', 'Data was replaced from the backup.'],
+    ['merge', 'The backup was merged into your data.']
+  ] as const)(
+    'says nothing was changed when a %s rolled back',
+    (mode, success) => {
+      show({
+        mode,
+        tables: users({ failed: 1 }),
+        hadErrors: true,
+        errors: [{ message: 'Database operation failed: timeout' }]
+      })
+
+      expect(
+        screen.getByText('Nothing was changed. Your data is as it was.')
+      ).toBeInTheDocument()
+      expect(screen.queryByText(success)).toBeNull()
+    }
+  )
+
+  it('claims neither outcome when the commit was never confirmed', () => {
+    show({
+      hadErrors: true,
+      errors: [{ message: 'the commit timed out; outcome unknown' }]
+    })
+
+    expect(screen.getByText(/could not be confirmed/)).toBeInTheDocument()
+    expect(screen.queryByText(/Data was replaced/)).toBeNull()
+    expect(screen.queryByText(/Nothing was changed/)).toBeNull()
+  })
 })

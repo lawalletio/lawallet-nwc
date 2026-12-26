@@ -620,6 +620,26 @@ describe('applyBackup replace', () => {
     expect(db.writesOutsideTx()).toBe(0)
   })
 
+  it('refuses an archive without a single record: the live rows stay', async () => {
+    const db = backupDb({
+      users: [row.user('u1')],
+      settings: [row.setting('domain', 'live.test')]
+    })
+
+    await expect(
+      applyBackup(
+        parsedBackup(['core', 'settings'], { users: [], settings: [] }),
+        options({ mode: 'replace' })
+      )
+    ).rejects.toThrow(
+      'Replace refused, nothing was changed: this backup contains no records.'
+    )
+
+    expect(db.writes).toEqual([])
+    expect(db.rows.users).toHaveLength(1)
+    expect(db.rows.settings).toHaveLength(1)
+  })
+
   it('refuses, before deleting anything, an archive with a row whose required parent it does not restore', async () => {
     const db = backupDb({ cardDesigns: [row.cardDesign('old-design')] })
 
@@ -935,7 +955,10 @@ describe('applyBackup replace — what it refuses to destroy', () => {
 
     await expect(
       applyBackup(
-        parsedBackup(['settings'], { settings: [], proxyServiceConfig: [] }),
+        parsedBackup(['settings'], {
+          settings: [row.setting('domain', 'example.com')],
+          proxyServiceConfig: []
+        }),
         options({ mode: 'replace' })
       )
     ).rejects.toThrow('1 LUD-16 proxy payment(s) are not settled yet')

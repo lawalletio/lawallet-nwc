@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import { row } from '@/tests/helpers/backup-db'
 import {
   TransactionTimeoutError,
   TransactionConnectionError,
@@ -55,9 +56,9 @@ function makeParsedBackup(): ParsedBackup {
       exportedAt: '2026-01-01T00:00:00.000Z',
       encrypted: false,
       categories: ['settings'],
-      tables: { settings: { count: 0, sha256: '0'.repeat(64) } }
+      tables: { settings: { count: 1, sha256: '0'.repeat(64) } }
     },
-    tables: { settings: [] }
+    tables: { settings: [row.setting('domain', 'example.com')] }
   } as ParsedBackup
 }
 
