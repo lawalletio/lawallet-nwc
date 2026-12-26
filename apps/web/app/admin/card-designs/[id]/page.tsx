@@ -7,6 +7,7 @@ import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { Ban, CreditCard, ImageOff } from 'lucide-react'
 import { DesignImage } from '@/components/admin/design-image'
 import { EmptyState } from '@/components/admin/empty-state'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { StatCard } from '@/components/admin/stat-card'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -43,10 +44,20 @@ export default function CardDesignDetailPage({
   const canReadCards = isAuthorized(Permission.CARDS_READ)
   const canReadDesigns = isAuthorized(Permission.CARD_DESIGNS_READ)
 
-  const { data: designs, loading: designsLoading } = useDesigns({
+  const {
+    data: designs,
+    loading: designsLoading,
+    error: designsError,
+    refetch: refetchDesigns
+  } = useDesigns({
     enabled: canReadDesigns
   })
-  const { data: cards, loading: cardsLoading } = useCards(undefined, {
+  const {
+    data: cards,
+    loading: cardsLoading,
+    error: cardsError,
+    refetch: refetchCards
+  } = useCards(undefined, {
     enabled: canReadCards
   })
 
@@ -68,6 +79,7 @@ export default function CardDesignDetailPage({
   const usedCount = instances.filter(c => (c.ntag424?.ctr ?? 0) > 0).length
 
   const showNotFound = canReadDesigns && !designsLoading && !design
+  const cardsFailed = !!cardsError && !cards
 
   return (
     <div className="flex flex-col">
@@ -82,6 +94,12 @@ export default function CardDesignDetailPage({
           <EmptyState icon={<Ban className="size-5" />}>
             You don&apos;t have permission to view card designs.
           </EmptyState>
+        ) : designsError && !designs ? (
+          <EndpointError
+            error={designsError}
+            label="Could not load the design"
+            onRetry={() => void refetchDesigns()}
+          />
         ) : showNotFound ? (
           <EmptyState icon={<ImageOff className="size-5" />}>
             Design not found
@@ -136,7 +154,7 @@ export default function CardDesignDetailPage({
             </section>
 
             {/* Instance stats */}
-            {canReadCards && (
+            {canReadCards && !cardsFailed && (
               <div className="grid grid-cols-3 gap-2 sm:gap-4">
                 <StatCard
                   title="Instances"
@@ -172,6 +190,12 @@ export default function CardDesignDetailPage({
                 <EmptyState icon={<Ban className="size-5" />}>
                   You don&apos;t have permission to view card instances.
                 </EmptyState>
+              ) : cardsFailed ? (
+                <EndpointError
+                  error={cardsError}
+                  label="Could not load the cards"
+                  onRetry={() => void refetchCards()}
+                />
               ) : cardsLoading ? (
                 <TableSkeleton rows={4} columns={4} />
               ) : instances.length === 0 ? (

@@ -2,8 +2,9 @@ import { getConfig } from '@/lib/config'
 import { validateNip98Auth } from '@/lib/admin-auth'
 import { validateJwtFromRequest } from '@/lib/jwt'
 import { resolveRole } from '@/lib/auth/resolve-role'
+import { resolveJwtAuth } from '@/lib/auth/unified-auth'
 import { getSettings } from '@/lib/settings'
-import { Role, isValidRole } from '@/lib/auth/permissions'
+import { Role } from '@/lib/auth/permissions'
 import { ServiceUnavailableError } from '@/types/server/errors'
 
 /**
@@ -64,8 +65,9 @@ export async function checkMaintenance(request: Request): Promise<void> {
     // Not a valid NIP-98 request — try JWT next.
   }
 
-  // Admin bypass via JWT (Bearer). Role is read from the JWT claim itself so
-  // we don't need a second DB round-trip for dashboard clients.
+  // Admin bypass via JWT (Bearer), resolved by the same verifier as every
+  // API request: the role comes from the DB, and a device token that is
+  // revoked, unnamed or bound to another instance gets no bypass.
   const authHeader = request.headers.get('authorization')
   if (authHeader?.startsWith('Bearer ')) {
     try {
@@ -79,9 +81,7 @@ export async function checkMaintenance(request: Request): Promise<void> {
             audience: 'lawallet-users'
           }
         )
-        const role = isValidRole(result.payload.role)
-          ? result.payload.role
-          : null
+        const { role } = await resolveJwtAuth(result.payload)
         if (role === Role.ADMIN) {
           return
         }

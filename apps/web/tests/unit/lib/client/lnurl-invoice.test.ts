@@ -9,7 +9,7 @@ vi.mock('@/lib/client/nwc/nwc-client', () => ({
   getNwcClient: async () => ({ payInvoice })
 }))
 
-const { bolt11: INVOICE } = signedInvoice({ sats: 21 })
+const { bolt11: INVOICE, preimage: PREIMAGE } = signedInvoice({ sats: 21 })
 
 const LNURLP_URL = 'https://example.com/.well-known/lnurlp/satoshi'
 const CALLBACK = 'https://example.com/lnurl/cb'
@@ -178,11 +178,11 @@ describe('requestLnurlInvoice', () => {
     stubFetch(async (input: RequestInfo | URL) =>
       jsonResponse(String(input) === LNURLP_URL ? metadata() : { pr: INVOICE })
     )
-    payInvoice.mockResolvedValue({ preimage: 'p', fees_paid: 1000 })
+    payInvoice.mockResolvedValue({ preimage: PREIMAGE, fees_paid: 1000 })
 
     await expect(
       payLnurl('nwc', { lnurlpUrl: LNURLP_URL }, 21)
-    ).resolves.toEqual({ preimage: 'p', feesPaidSats: 1 })
+    ).resolves.toEqual({ preimage: PREIMAGE, feesPaidSats: 1 })
     expect(payInvoice).toHaveBeenCalledWith({
       invoice: INVOICE,
       amount: undefined

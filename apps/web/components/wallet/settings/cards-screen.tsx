@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -155,7 +155,7 @@ export function CardsScreen() {
       <main className="flex flex-1 flex-col gap-7 px-4 pt-4">
         {loading && !cards ? (
           <CardsSkeleton />
-        ) : error ? (
+        ) : error && !cards ? (
           <ErrorState onRetry={refetch} />
         ) : sortedCards.length === 0 ? (
           <EmptyState />

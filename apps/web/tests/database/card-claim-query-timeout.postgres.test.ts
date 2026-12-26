@@ -10,6 +10,7 @@ import type {
   ClaimCardPaymentAttemptInput,
   ClaimCardPaymentAttemptResult
 } from '@/lib/card-payments/attempts'
+import { createImpatientClient } from '@/tests/helpers/impatient-client'
 
 const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
@@ -33,6 +34,7 @@ describe.skipIf(!runDatabaseTests)(
   () => {
     /** The app's own client and pool options, with a short query timeout. */
     let db: PrismaClient
+    let bePatient: () => void
     /** A second pool: it holds the row lock and sees only what committed. */
     let check: PrismaClient
     let claimCardPaymentAttempt: (
@@ -44,13 +46,7 @@ describe.skipIf(!runDatabaseTests)(
     const ntag424Cid = randomUUID().replaceAll('-', '').slice(0, 14)
 
     beforeAll(async () => {
-      const { createClient, poolConfig } = await import('@/lib/prisma')
-      db = createClient({
-        ...poolConfig(),
-        connectionString: databaseUrl!,
-        max: 1,
-        query_timeout: 1_000
-      })
+      ;({ db, bePatient } = await createImpatientClient(databaseUrl!))
       check = createPrismaClient(databaseUrl!)
       vi.resetModules()
       vi.doMock('@/lib/prisma', () => ({ prisma: db }))
@@ -76,6 +72,20 @@ describe.skipIf(!runDatabaseTests)(
         }
       })
       await check.card.create({ data: { id: cardId, designId, ntag424Cid } })
+      await check.user.create({
+        data: {
+          id: `user-${suffix}`,
+          pubkey: (randomUUID() + randomUUID()).replaceAll('-', ''),
+          remoteWallets: {
+            create: {
+              id: `wallet-${suffix}`,
+              name: 'Test',
+              type: 'NWC',
+              config: {}
+            }
+          }
+        }
+      })
     })
 
     afterAll(async () => {
@@ -83,6 +93,7 @@ describe.skipIf(!runDatabaseTests)(
       await check.card.deleteMany({ where: { id: cardId } })
       await check.ntag424.deleteMany({ where: { cid: ntag424Cid } })
       await check.cardDesign.deleteMany({ where: { id: designId } })
+      await check.user.deleteMany({ where: { id: `user-${suffix}` } })
       await Promise.all([db.$disconnect(), check.$disconnect()])
       vi.doUnmock('@/lib/prisma')
     })
@@ -139,6 +150,7 @@ describe.skipIf(!runDatabaseTests)(
         ).ctr
       }).toEqual({ attempts: [], ctr: 0 })
 
+      bePatient()
       await expect(claimCardPaymentAttempt(input)).resolves.toMatchObject({
         outcome: 'CREATED'
       })

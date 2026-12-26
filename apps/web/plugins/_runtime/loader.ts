@@ -55,8 +55,9 @@ export async function enabledPlugins(): Promise<LawalletPlugin[]> {
 }
 
 /**
- * Persist the enabled flag. Runs the plugin's idempotent `migrate()` on
- * enable so first activation can set up its records.
+ * Persist the enabled flag. On enable the plugin's idempotent `migrate()`
+ * runs first, so first activation can set up its records and a plugin whose
+ * setup fails is not turned on.
  */
 export async function setPluginEnabled(
   id: string,
@@ -65,12 +66,12 @@ export async function setPluginEnabled(
   const plugin = getPlugin(id)
   if (!plugin) throw new Error(`Unknown plugin: ${id}`)
 
+  if (enabled && plugin.migrate) await plugin.migrate()
+
   await prisma.settings.upsert({
     where: { name: settingKey(id) },
     update: { value: String(enabled) },
     create: { name: settingKey(id), value: String(enabled) }
   })
   invalidateHotSettingsCache()
-
-  if (enabled && plugin.migrate) await plugin.migrate()
 }

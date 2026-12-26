@@ -229,22 +229,26 @@ Start9, Vercel, Netlify, and Fly.io for the listener.
 
 ### Installer CLI
 
-[`apps/cli`](./apps/cli) is a `lawallet` command that clones this repository
-and brings up the web app, the docs site, the OpenAPI app and PostgreSQL. Run
-it from a checkout:
+[`apps/cli`](./apps/cli) is a `lawallet` command that installs a release of
+LaWallet NWC and manages it afterwards:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lawalletio/lawallet-nwc/main/install.sh | bash
+```
+
+[`install.sh`](./install.sh) takes the CLI from the source archive of the
+release it pins and puts the command under `~/.lawallet/bin`, on your shell
+`PATH`. If the machine has no compatible Node.js, it downloads one and checks it
+against a pinned SHA-256. Then it runs `lawallet install`, which clones the same
+release and brings up the web app and PostgreSQL from the published images.
+Native mode builds from source and adds the docs site and the OpenAPI app. Append
+`-s -- --mode docker --yes` to force Docker mode and skip the prompts.
+
+To run the CLI of your checkout instead of a release:
 
 ```bash
 bash ./scripts/install-lawallet-cli.sh
 ```
-
-The wrapper runs the root [`install.sh`](./install.sh) with the CLI installed
-from `apps/cli`. It puts the command under `~/.lawallet/bin`, adds it to your
-shell `PATH`, and then runs `lawallet install`. Pass `--mode docker --yes` to
-force Docker mode and skip the prompts.
-
-`install.sh` on its own installs the CLI from npm as `@lawallet-nwc/cli`. That
-package is not published yet, so piping `install.sh` from GitHub into `bash`
-fails at the install step. Use the wrapper above until it is.
 
 Once an instance is installed, manage it from `apps/web` with
 `pnpm service <status|start|stop|restart>`.

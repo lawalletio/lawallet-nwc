@@ -3,7 +3,6 @@
 import { useRouter } from 'next/navigation'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { StatCard } from '@/components/admin/stat-card'
-import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAddressCounts } from '@/lib/client/hooks/use-addresses'
 import { useAuth } from '@/components/admin/auth-context'
@@ -21,7 +20,7 @@ import {
 import { useApi } from '@/lib/client/hooks/use-api'
 
 export default function AdminDashboardPage() {
-  const { isAuthorized, role, status } = useAuth()
+  const { isAuthorized, status } = useAuth()
   const router = useRouter()
 
   // Track loading + error too. If `/api/users/me` (our core identity call)
@@ -53,12 +52,13 @@ export default function AdminDashboardPage() {
       <AdminTopbar />
 
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-4 sm:px-6 sm:py-6 lg:p-8">
-        {/* Hard gate: render nothing downstream until `/api/users/me`
-            resolves successfully. Prevents flashing wrong empty states and
-            stat cards full of `null` when the API / DB is unreachable. The
-            error and loading branches live in their own short-circuit so
-            the happy-path markup below can keep assuming `me` is available. */}
-        {meError ? (
+        {/* Hard gate: render nothing downstream until `/api/users/me` has
+            been read once; a later read that fails keeps the page. Prevents
+            flashing wrong empty states and stat cards full of `null` when
+            the API / DB is unreachable. The error and loading branches live
+            in their own short-circuit so the happy-path markup below can
+            keep assuming `me` is available. */}
+        {meError && !me ? (
           <EndpointError
             error={meError}
             label="Couldn't load your account"
@@ -113,12 +113,8 @@ export default function AdminDashboardPage() {
             )}
 
             {!canViewStats ? (
-              // Only promote the "register your address" empty state when we
-              // actually got a response back and it said the user has none.
-              // An endpoint error (DB down, network, 5xx) is handled by the
-              // EndpointError banner above; showing this below it would
-              // contradict the true problem.
-              !meError && !me?.lightningAddress ? (
+              // `me` has been read here, so no address means the user has none.
+              !me?.lightningAddress ? (
                 <ClaimAddressEmptyState
                   onClaim={() => router.push('/admin/addresses/register')}
                 />

@@ -3,6 +3,7 @@ import { createJwtToken } from '@/lib/jwt'
 import { getConfig } from '@/lib/config'
 import { withErrorHandling } from '@/types/server/error-handler'
 import {
+  ApiError,
   AuthenticationError,
   InternalServerError,
   ValidationError
@@ -35,6 +36,9 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
     const result = await validateNip98(request)
     pubkey = result.pubkey
   } catch (error) {
+    // Not a bad credential: the settings are unreadable, or the instance was
+    // never told its address. The client shows this message as it is.
+    if (error instanceof ApiError && error.statusCode === 503) throw error
     logActivity.fireAndForget({
       category: 'USER',
       event: ActivityEvent.USER_AUTH_FAILED,

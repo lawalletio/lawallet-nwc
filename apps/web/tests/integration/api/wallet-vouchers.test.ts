@@ -41,6 +41,7 @@ import { POST as Refresh } from '@/app/api/wallet/vouchers/[id]/refresh/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { requireUserId, resolveAccountByPubkey } from '@/lib/auth/account'
 import { fetchVoucherStatus } from '@/lib/vouchers/status'
+import { eventBus } from '@/lib/events/event-bus'
 
 const pubkey = 'a'.repeat(64)
 
@@ -120,6 +121,105 @@ describe('GET /api/wallet/vouchers', () => {
   })
 })
 
+describe('GET /api/wallet/vouchers paging', () => {
+  const CREATED_AT = new Date('2026-07-21T00:00:00.000Z')
+  const rows = ['v1', 'v2', 'v3'].map(id =>
+    voucherRow({ id, createdAt: CREATED_AT })
+  )
+  const cursorAt = (id: string, list = 'vouchers') =>
+    Buffer.from(JSON.stringify([list, CREATED_AT.toISOString(), id])).toString(
+      'base64url'
+    )
+  const list = (query: string) =>
+    ListGet(createNextRequest(`/api/wallet/vouchers${query}`))
+  const findManyArgs = () =>
+    vi.mocked(prismaMock.voucher.findMany).mock.calls[0][0]
+
+  beforeEach(() => {
+    mockAuth()
+    vi.mocked(prismaMock.voucher.findMany).mockResolvedValue(rows as any)
+  })
+
+  it('without limit keeps the unbounded array', async () => {
+    const body = (await assertResponse(await list(''), 200)) as any[]
+
+    expect(body.map(v => v.id)).toEqual(['v1', 'v2', 'v3'])
+    expect(findManyArgs()).toMatchObject({
+      where: { userId: 'user-1' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
+    })
+    expect(findManyArgs()?.take).toBeUndefined()
+    expect(findManyArgs()).not.toHaveProperty('cursor')
+  })
+
+  it('with limit returns one page and the cursor of the next', async () => {
+    const body = (await assertResponse(
+      await list('?limit=2&status=MINTED'),
+      200
+    )) as any
+
+    expect(body.items.map((v: any) => v.id)).toEqual(['v1', 'v2'])
+    expect(body.nextCursor).toBe(cursorAt('v2'))
+    expect(findManyArgs()).toMatchObject({
+      where: { userId: 'user-1', status: 'MINTED' },
+      take: 3
+    })
+  })
+
+  it('continues after a cursor, inside the caller’s own filtered rows only', async () => {
+    vi.mocked(prismaMock.voucher.findMany).mockResolvedValue([rows[2]] as any)
+
+    const body = (await assertResponse(
+      await list(`?limit=2&status=MINTED&cursor=${cursorAt('v2')}`),
+      200
+    )) as any
+
+    expect(body).toMatchObject({ items: [{ id: 'v3' }], nextCursor: null })
+    // The position is a predicate on the sort key ANDed with the owner and
+    // status filter: the cursor row is never looked up.
+    expect(findManyArgs()).not.toHaveProperty('cursor')
+    expect(findManyArgs()).not.toHaveProperty('skip')
+    expect(findManyArgs()?.where).toEqual({
+      AND: [
+        { userId: 'user-1', status: 'MINTED' },
+        {
+          AND: [
+            { createdAt: { lte: CREATED_AT } },
+            {
+              OR: [
+                { AND: [{ createdAt: { lt: CREATED_AT } }] },
+                { AND: [{ createdAt: CREATED_AT }, { id: { lt: 'v2' } }] }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+  })
+
+  it.each([
+    ['without a limit', `?cursor=${cursorAt('v2')}`],
+    ['that is not one', '?limit=2&cursor=v2'],
+    ['from another list', `?limit=2&cursor=${cursorAt('v2', 'withdraw-links')}`]
+  ])('rejects a cursor %s', async (_, query) => {
+    await assertResponse(await list(query), 400)
+    expect(prismaMock.voucher.findMany).not.toHaveBeenCalled()
+  })
+
+  it('takes a cursor as long as the shared page schema allows', async () => {
+    // A sort key is longer than an id: the cap is 512, not an id's 100.
+    await assertResponse(
+      await list(`?limit=2&cursor=${cursorAt('x'.repeat(200))}`),
+      200
+    )
+  })
+
+  it.each(['0', '101', 'abc'])('rejects limit=%s', async limit => {
+    await assertResponse(await list(`?limit=${limit}`), 400)
+    expect(prismaMock.voucher.findMany).not.toHaveBeenCalled()
+  })
+})
+
 describe('GET /api/wallet/vouchers/[id]', () => {
   it('returns a voucher the caller owns', async () => {
     mockAuth()
@@ -187,7 +287,7 @@ describe('DELETE /api/wallet/vouchers/[id]', () => {
     vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
       voucherRow() as any
     )
-    vi.mocked(prismaMock.voucher.delete).mockResolvedValue({} as any)
+    vi.mocked(prismaMock.voucher.deleteMany).mockResolvedValue({ count: 1 })
 
     const response = await DetailDelete(
       createNextRequest('http://localhost:3000/api/wallet/vouchers/voucher-1', {
@@ -195,10 +295,26 @@ describe('DELETE /api/wallet/vouchers/[id]', () => {
       }),
       ctx()
     )
-    await assertResponse(response, 200)
-    expect(prismaMock.voucher.delete).toHaveBeenCalledWith({
-      where: { id: 'voucher-1' }
+    await expect(assertResponse(response, 200)).resolves.toEqual({
+      deleted: true
     })
+  })
+
+  it('refuses while the voucher is being sent', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.voucher.findFirst).mockResolvedValue(
+      voucherRow({ status: 'TRANSFER_PENDING' }) as any
+    )
+    vi.mocked(prismaMock.voucher.deleteMany).mockResolvedValue({ count: 0 })
+
+    const response = await DetailDelete(
+      createNextRequest('http://localhost:3000/api/wallet/vouchers/voucher-1', {
+        method: 'DELETE'
+      }),
+      ctx()
+    )
+    expect(response.status).toBe(409)
+    expect(eventBus.emit).not.toHaveBeenCalled()
   })
 })
 

@@ -1,7 +1,12 @@
 'use client'
 
 import { useCallback } from 'react'
-import { useApi, useMutation } from '@/lib/client/hooks/use-api'
+import {
+  useApi,
+  useMutation,
+  usePageApi,
+  withQuery
+} from '@/lib/client/hooks/use-api'
 import type {
   WithdrawLinkDetailDto,
   WithdrawLinkOwnerDto
@@ -13,9 +18,14 @@ export type WithdrawLinkDetail = WithdrawLinkDetailDto
 
 const LIST = '/api/withdraw-links'
 
-/** The signed-in user's withdraw links (live via SSE). */
-export function useWithdrawLinks() {
-  return useApi<WithdrawLinkData[]>(LIST)
+/** One page of the signed-in user's withdraw links (live via SSE). */
+export function useWithdrawLinksPage(params: {
+  limit: number
+  cursor: string | null
+}) {
+  return usePageApi<{ items: WithdrawLinkData[]; nextCursor: string | null }>(
+    withQuery(LIST, { limit: params.limit, cursor: params.cursor ?? undefined })
+  )
 }
 
 /** One link with its bearer share URLs. Pass `null` to skip. */

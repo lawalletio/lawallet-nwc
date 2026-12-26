@@ -1,12 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError } from '@/types/server/errors'
-import { resolveApiUrl } from '@/lib/public-url'
+import { publicUrlCacheHeaders, resolveApiUrl } from '@/lib/public-url'
 import { MCP_PATH } from '@/lib/oauth/constants'
-import {
-  METADATA_CACHE_HEADERS,
-  protectedResourceMetadata
-} from '@/lib/oauth/metadata'
+import { METADATA_CACHE, protectedResourceMetadata } from '@/lib/oauth/metadata'
 import {
   PUBLIC_READ_CORS_HEADERS,
   publicReadOptions,
@@ -35,7 +32,7 @@ export const GET = withErrorHandling(
       }
       return NextResponse.json(
         protectedResourceMetadata(await resolveApiUrl(request)),
-        { headers: METADATA_CACHE_HEADERS }
+        { headers: await publicUrlCacheHeaders(METADATA_CACHE) }
       )
     }
   ),

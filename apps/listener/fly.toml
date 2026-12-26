@@ -22,6 +22,10 @@
 
 app = 'lawallet-listener'
 primary_region = 'iad'
+# Fly's default grace is 5s. Shutdown closes every relay subscription and
+# flushes in-flight webhook deliveries first, and gives itself 10s to do it.
+kill_signal = 'SIGTERM'
+kill_timeout = '15s'
 
 [build]
   # Resolved relative to THIS file, not to the build context. Spelling it as
@@ -64,6 +68,9 @@ primary_region = 'iad'
   [[http_service.checks]]
     # Boot blocks on waitForSchema until apps/web has run its migrations, so
     # the first check must not fire before that has had a chance to settle.
+    # /health answers 503 once Postgres has gone unanswered for 45s or the
+    # reconcile loop has stopped; Fly then stops routing to the machine (it
+    # does not restart it).
     grace_period = '45s'
     interval = '15s'
     timeout = '5s'

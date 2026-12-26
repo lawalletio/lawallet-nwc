@@ -4,7 +4,8 @@ import {
   safeTransaction,
   wrapTransactionError,
   TransactionTimeoutError,
-  TransactionConnectionError
+  TransactionConnectionError,
+  type TransactionClient
 } from '@/lib/prisma-transaction'
 import {
   type BackupImportRequest,
@@ -29,6 +30,10 @@ import {
 } from '@/lib/backup/classify'
 import type { ParsedBackup } from '@/lib/backup/archive'
 import { encryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
+import {
+  countOutstandingProxyPayments,
+  lockProxyConfig
+} from '@/lib/proxy/config'
 import { normalizeNostrPrivateKey } from '@/lib/proxy/nostr'
 import { encryptProxySecret } from '@/lib/proxy/vault'
 import { ConflictError, ValidationError } from '@/types/server/errors'
@@ -316,35 +321,8 @@ export async function applyBackup(
       )
   }
 
-  // Sats a payer already sent sit in the wallet the live proxy configuration
-  // names until they are forwarded, and an invoice being issued right now names
-  // that wallet too. The settings route refuses to change it meanwhile; a
-  // restore must not be the way around it.
-  const unsettled =
-    tablesInScope.includes('proxyServiceConfig') ||
-    (resolution.mode === 'replace' && tablesInScope.includes('invoices'))
-      ? // Intents first: an intent turns into a payment, never the reverse, so
-        // one that does between the two reads is counted at least once.
-        (await prisma.proxyInvoiceIntent.count({
-          where: { expiresAt: { gt: new Date() } }
-        })) +
-        (await prisma.proxyPayment.count({
-          where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
-        }))
-      : 0
-
   if (resolution.mode === 'replace') {
-    await assertReplaceIsSafe(tablesInScope, validByTable, result, unsettled)
-  } else if (unsettled > 0 && validByTable.proxyServiceConfig?.length) {
-    const tableResult = result.tables.proxyServiceConfig!
-    for (const row of validByTable.proxyServiceConfig) {
-      tableResult.skipped++
-      tableResult.notes.push({
-        id: `proxyServiceConfig:${String(row.id)}`,
-        reason: 'proxy-payments-unsettled'
-      })
-    }
-    validByTable.proxyServiceConfig = []
+    await assertReplaceIsSafe(tablesInScope, validByTable, result)
   }
 
   const state: MergeState = {
@@ -406,23 +384,56 @@ export async function applyBackup(
 
 // ── Replace mode ─────────────────────────────────────────────────────────────
 
+const REFUSE_REPLACE = 'Replace refused, nothing was changed:'
+
+/** Whether a replace of these tables can take sats in flight out of sight. */
+const touchesProxyPayments = (tables: BackupTableName[]) =>
+  tables.includes('proxyServiceConfig') || tables.includes('invoices')
+
+/**
+ * Sats a payer already sent sit in the wallet the live proxy configuration
+ * names until they are forwarded, and an invoice being issued right now names
+ * that wallet too. The settings route refuses to change it meanwhile; a restore
+ * must not be the way around it. The answer only holds after `lockProxyConfig`,
+ * in its transaction.
+ */
+async function assertNoProxyPaymentsInFlight(
+  client: TransactionClient,
+  tables: BackupTableName[]
+) {
+  if (!touchesProxyPayments(tables)) return
+  const unsettled = tables.includes('invoices')
+    ? // Deleting the invoices deletes their proxy payments, so one the payer
+      // made and the wallet has not confirmed counts too. Intents first: an
+      // intent turns into a payment, never the reverse.
+      (await client.proxyInvoiceIntent.count({
+        where: { expiresAt: { gt: new Date() } }
+      })) +
+      (await client.proxyPayment.count({
+        where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
+      }))
+    : await countOutstandingProxyPayments(client)
+  if (unsettled > 0) {
+    throw new ConflictError(
+      `${REFUSE_REPLACE} ${unsettled} LUD-16 proxy payment(s) are not settled yet. Replacing invoices or the proxy configuration now would lose track of sats already received. Wait until they complete or expire.`
+    )
+  }
+}
+
 /**
  * Everything that can make a replace lose data is checked here, before the
  * first delete, and refuses the whole restore: replace is all or nothing.
  *
  * ponytail: the checks read the live database before the transaction opens, so
- * a row written in between is not seen, nor is a proxy invoice request that has
- * read the configuration and is still waiting for the wallet. Restore with the
- * instance in maintenance mode; count again inside the transaction, under a
- * lock that invoice issuance also takes, once there is one.
+ * a row written in between is not seen. Restore with the instance in
+ * maintenance mode. Only the proxy payments are counted again, under a lock.
  */
 async function assertReplaceIsSafe(
   tables: BackupTableName[],
   validByTable: Partial<Record<BackupTableName, Row[]>>,
-  result: BackupImportResult,
-  unsettledProxyPayments: number
+  result: BackupImportResult
 ) {
-  const refuse = 'Replace refused, nothing was changed:'
+  const refuse = REFUSE_REPLACE
 
   // 1. A row the archive cannot give back must not cost the live row its place.
   const invalid = tables
@@ -470,11 +481,7 @@ async function assertReplaceIsSafe(
   }
 
   // 4. Money in flight.
-  if (unsettledProxyPayments > 0) {
-    throw new ConflictError(
-      `${refuse} ${unsettledProxyPayments} LUD-16 proxy payment(s) are not settled yet. Replacing invoices or the proxy configuration now would lose track of sats already received. Wait until they complete or expire.`
-    )
-  }
+  await assertNoProxyPaymentsInFlight(prisma, tables)
 
   // 5. Invoices this restore leaves alone would lose their owner and wallet.
   if (tables.includes('users') && !tables.includes('invoices')) {
@@ -532,7 +539,12 @@ async function runReplace(
   result: BackupImportResult,
   atomic: boolean
 ) {
-  const apply = async (db: WriteClient) => {
+  const apply = async (tx: TransactionClient) => {
+    if (touchesProxyPayments(tables)) {
+      await lockProxyConfig(tx)
+      await assertNoProxyPaymentsInFlight(tx, tables)
+    }
+    const db = tx as unknown as WriteClient
     // The one column of a primary identity that the user sets and no backup
     // carries: keep it for the accounts that come back.
     const labels = new Map<unknown, unknown>()
@@ -571,7 +583,7 @@ async function runReplace(
       await safeTransaction(
         prisma,
         async tx => {
-          await apply(tx as unknown as WriteClient)
+          await apply(tx)
           staged = true
         },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
@@ -601,12 +613,13 @@ async function runReplace(
       await safeTransaction(
         prisma,
         async tx => {
-          await apply(tx as unknown as WriteClient)
+          await apply(tx)
           staged = true
         },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
       )
     } catch (err) {
+      if (err instanceof ConflictError) throw err
       const wrapped = wrapTransactionError(err)
       if (commitOutcomeUnknown(staged, wrapped)) {
         result.errors.push({ message: COMMIT_OUTCOME_UNKNOWN })
@@ -635,6 +648,26 @@ async function runMerge(
     suggested: BackupResolutionStrategy
   ) => BackupResolutionStrategy
 ) {
+  /**
+   * The live proxy configuration stays while payments depend on it. Runs before
+   * anything else in the transaction that would write it.
+   */
+  const guardProxyConfig = async (tx: TransactionClient) => {
+    const rows = validByTable.proxyServiceConfig ?? []
+    if (rows.length === 0) return
+    await lockProxyConfig(tx)
+    if ((await countOutstandingProxyPayments(tx)) === 0) return
+    const tableResult = result.tables.proxyServiceConfig!
+    for (const row of rows) {
+      tableResult.skipped++
+      tableResult.notes.push({
+        id: `proxyServiceConfig:${String(row.id)}`,
+        reason: 'proxy-payments-unsettled'
+      })
+    }
+    validByTable.proxyServiceConfig = []
+  }
+
   const processTable = async (db: WriteClient, table: BackupTableName) => {
     const desc = TABLE_DESCRIPTORS[table]
     const rows = validByTable[table] ?? []
@@ -790,6 +823,7 @@ async function runMerge(
       await safeTransaction(
         prisma,
         async tx => {
+          await guardProxyConfig(tx)
           for (const table of tables)
             await processTable(tx as unknown as WriteClient, table)
           staged = true
@@ -822,6 +856,7 @@ async function runMerge(
         await safeTransaction(
           prisma,
           async tx => {
+            if (table === 'proxyServiceConfig') await guardProxyConfig(tx)
             await processTable(tx as unknown as WriteClient, table)
             staged = true
           },

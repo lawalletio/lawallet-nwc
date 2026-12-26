@@ -14,6 +14,8 @@ vi.mock('@/lib/nostr/zap-receipts', () => ({
   getZapReceiptSigner: vi.fn(async () => ({ privateKeyHex: KEY_HEX }))
 }))
 
+import { SimplePool } from 'nostr-tools'
+import { PublicOnlyWebSocket } from '@/lib/wallet/relay-guard'
 import { publishZapReceipt } from '@/lib/proxy/nostr'
 import { publishNotificationNostrEvent } from '@/lib/remote-wallet-notifications/nostr'
 
@@ -30,6 +32,21 @@ const zapRequest = finalizeEvent(
   },
   generateSecretKey()
 )
+const zapTo = (relays: string[]) => {
+  const event = finalizeEvent(
+    {
+      kind: 9734,
+      created_at: 1_700_000_000,
+      content: '',
+      tags: [
+        ['p', 'b'.repeat(64)],
+        ['relays', ...relays]
+      ]
+    },
+    generateSecretKey()
+  )
+  return { ...receipt, zapRequest: event }
+}
 const receipt = {
   zapRequest,
   zapRequestJson: JSON.stringify(zapRequest),
@@ -107,5 +124,23 @@ describe('relay publication', () => {
       error: new Error('Nostr relay publication timed out')
     })
     expect(poolMock.close).toHaveBeenCalledWith(RELAYS)
+  })
+
+  it.each([
+    ['a zap receipt', (relays: string[]) => publishZapReceipt(zapTo(relays))],
+    [
+      'a wallet notification',
+      (relays: string[]) =>
+        publishNotificationNostrEvent({ ...notification, relays })
+    ]
+  ])('gives %s sockets that refuse private relays', async (_label, publish) => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    poolMock.publish.mockReturnValue([Promise.resolve('ok')])
+
+    await publish(RELAYS)
+    expect(SimplePool).toHaveBeenLastCalledWith({
+      websocketImplementation: PublicOnlyWebSocket
+    })
+    vi.unstubAllEnvs()
   })
 })

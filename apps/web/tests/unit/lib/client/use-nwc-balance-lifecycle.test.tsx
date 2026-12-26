@@ -241,21 +241,17 @@ describe('useNwcBalance wallet switch', () => {
     expect(result.current).toMatchObject({ sats: 77, fromCache: true })
   })
 
-  // Wrong in the source: `sats` keeps the previous wallet's balance until the new one answers.
-  it.fails(
-    'does not show the previous wallet balance for a wallet with no cached balance',
-    async () => {
-      const { result, rerender } = mount({ nwc: WALLET_A })
-      await settle()
-      expect(result.current.sats).toBe(5000)
-      getBalance.mockRejectedValue(new Error('failed to connect to any relay'))
+  it('does not show the previous wallet balance for a wallet with no cached balance', async () => {
+    const { result, rerender } = mount({ nwc: WALLET_A })
+    await settle()
+    expect(result.current.sats).toBe(5000)
+    getBalance.mockRejectedValue(new Error('failed to connect to any relay'))
 
-      rerender({ nwc: WALLET_B })
-      await settle()
+    rerender({ nwc: WALLET_B })
+    await settle()
 
-      expect(result.current.sats).toBeNull()
-    }
-  )
+    expect(result.current.sats).toBeNull()
+  })
 
   it('closes the previous wallet connection and its notification subscription', async () => {
     const { rerender } = mount({ nwc: WALLET_A })
@@ -468,6 +464,19 @@ describe('useNwcBalance payment notifications', () => {
 
     expect(onTransaction).not.toHaveBeenCalled()
     expect(upsertMany).not.toHaveBeenCalled()
+  })
+
+  it('drops a subscription that is only granted once the screen has gone', async () => {
+    const granted = deferred<() => void>()
+    subscribeNotifications.mockReturnValue(granted.promise)
+    const { unmount } = mount({ nwc: WALLET_A })
+    await settle()
+    unmount()
+    expect(unsubscribe).not.toHaveBeenCalled()
+
+    granted.resolve(unsubscribe)
+    await settle()
+    expect(unsubscribe).toHaveBeenCalledOnce()
   })
 
   it('keeps the balance working by polling when the wallet has no notifications', async () => {
