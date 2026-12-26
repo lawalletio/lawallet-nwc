@@ -195,8 +195,7 @@ describe('LightningAddressInput', () => {
     expect(onEscape).toHaveBeenCalledOnce()
   })
 
-  // The popover takes the key first, so the field believes it was handled.
-  it.fails('closes the list with Escape', async () => {
+  it('closes the list with Escape', async () => {
     const user = userEvent.setup()
     seedContacts(3)
     render(<Harness />)

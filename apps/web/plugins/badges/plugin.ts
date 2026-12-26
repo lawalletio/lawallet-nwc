@@ -5,8 +5,9 @@ import {
   authenticateWithPermission
 } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
+import { prisma } from '@/lib/prisma'
 import { ValidationError, NotFoundError } from '@/types/server/errors'
-import { listRecords, putRecord } from '../_runtime/records'
+import { getRecord, listRecords, putRecord } from '../_runtime/records'
 import type { LawalletPlugin } from '../_runtime/types'
 
 /**
@@ -85,8 +86,19 @@ export const badgesPlugin: LawalletPlugin<z.infer<typeof configSchema>> = {
 
   hooks: {
     'invoice:paid': async payload => {
-      // Auto-award a "first-payment" badge to the paying user.
-      await award(payload.userId, 'first-payment', 'Paid an invoice')
+      // Auto-award a "first-payment" badge to the paying user. Later payments
+      // keep the date of the first one.
+      const { pubkey } = await prisma.user.findUniqueOrThrow({
+        where: { id: payload.userId },
+        select: { pubkey: true }
+      })
+      const held = await getRecord(
+        PLUGIN_ID,
+        KIND_AWARD,
+        `${pubkey}:first-payment`,
+        awardSchema
+      )
+      if (!held) await award(pubkey, 'first-payment', 'Paid an invoice')
     }
   }
 }

@@ -27,7 +27,6 @@ function Amount({ initialSats }: { initialSats?: number }) {
         onChange={amount.onAmountChange}
         integerOnly={amount.integerOnly}
         fixedDecimalDigits={amount.fixedDecimalDigits}
-        maxDecimalDigits={amount.maxDecimalDigits}
       />
     </>
   )
@@ -43,33 +42,22 @@ beforeEach(() => {
 })
 
 describe('an amount in bitcoin', () => {
-  it('takes digits up to one sat and no further', async () => {
+  it('takes each digit as the last one, like cents', async () => {
     render(<Amount initialSats={12_300} />)
-    expect(typed()).toBe('0.000123')
+    expect(typed()).toBe('0.00012300')
 
     await press('4')
-    expect(typed()).toBe('0.0001234')
-    // Only the first zero fits.
+    expect(typed()).toBe('0.00123004')
     await press('00')
-    expect(typed()).toBe('0.00012340')
-    expect(sats()).toBe('12340')
-
-    await press('9')
-    expect(typed()).toBe('0.00012340')
-    expect(sats()).toBe('12340')
+    expect(typed()).toBe('0.12300400')
+    expect(sats()).toBe('12300400')
   })
 
-  // The keypad has no decimal point, so from an empty amount only whole
-  // bitcoins can be typed. It should fill the last digits first, as it does
-  // with cents.
-  it.fails(
-    'can be typed from nothing when it is under one bitcoin',
-    async () => {
-      render(<Amount />)
+  it('can be typed from nothing when it is under one bitcoin', async () => {
+    render(<Amount />)
 
-      await press('5', '0', '0')
+    await press('5', '0', '0')
 
-      expect(sats()).toBe('500')
-    }
-  )
+    expect(sats()).toBe('500')
+  })
 })

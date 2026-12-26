@@ -257,30 +257,24 @@ describe('BrandingTab', () => {
     await waitFor(() => expect(colour('Pink')).toBeEnabled())
   })
 
-  // Correct behaviour: the pick previews at once ("optimistically apply for
-  // instant preview"). Today ThemeProvider re-applies the stored colour until
-  // the save has landed, so the page flips back to the old colour meanwhile.
-  it.fails(
-    'keeps the picked colour applied while its save is in flight when a colour was already stored',
-    async () => {
-      const { patches, release } = serveSettings(
-        { brand_theme: '#ec4899' },
-        { hold: true }
-      )
-      const user = await mount()
-      await waitFor(() => expect(colour('Pink')).toBeChecked())
+  it('keeps the picked colour applied while its save is in flight when a colour was already stored', async () => {
+    const { patches, release } = serveSettings(
+      { brand_theme: '#ec4899' },
+      { hold: true }
+    )
+    const user = await mount()
+    await waitFor(() => expect(colour('Pink')).toBeChecked())
 
-      await user.click(colour('Orange'))
-      await waitFor(() => expect(patches).toHaveLength(1))
+    await user.click(colour('Orange'))
+    await waitFor(() => expect(patches).toHaveLength(1))
 
-      try {
-        expect(colour('Orange')).toBeChecked()
-      } finally {
-        release()
-        await waitFor(() => expect(colour('Orange')).toBeEnabled())
-      }
+    try {
+      expect(colour('Orange')).toBeChecked()
+    } finally {
+      release()
+      await waitFor(() => expect(colour('Orange')).toBeEnabled())
     }
-  )
+  })
 
   it('ends on the picked colour once the save has landed, when a colour was already stored', async () => {
     const { patches } = serveSettings({ brand_theme: '#ec4899' })

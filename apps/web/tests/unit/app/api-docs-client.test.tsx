@@ -463,28 +463,25 @@ describe('ApiDocsClient: what it adds to each operation', () => {
 
   // Correct: two fields that share a schema are both drafted; only a schema
   // that contains itself is cut.
-  it.fails(
-    'drafts every field of a body, including two that share a schema',
-    async () => {
-      const user = userEvent.setup()
-      playServers()
-      await openDocs()
+  it('drafts every field of a body, including two that share a schema', async () => {
+    const user = userEvent.setup()
+    playServers()
+    await openDocs()
 
-      await user.click(
-        within(panel('Update card')).getByRole('button', {
-          name: 'Sign with NIP-07'
-        })
-      )
-
-      const body = within(screen.getByRole('dialog')).getByRole(
-        'textbox'
-      ) as HTMLTextAreaElement
-      expect(JSON.parse(body.value)).toEqual({
-        front: { id: '' },
-        back: { id: '' }
+    await user.click(
+      within(panel('Update card')).getByRole('button', {
+        name: 'Sign with NIP-07'
       })
-    }
-  )
+    )
+
+    const body = within(screen.getByRole('dialog')).getByRole(
+      'textbox'
+    ) as HTMLTextAreaElement
+    expect(JSON.parse(body.value)).toEqual({
+      front: { id: '' },
+      back: { id: '' }
+    })
+  })
 
   it('does not carry a signed authorization over from one operation to the next', async () => {
     const user = userEvent.setup()

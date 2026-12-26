@@ -47,8 +47,8 @@ describe('parseAmountToSats', () => {
 describe('formatInputFromSats', () => {
   it('formats sats, bitcoin, and fiat for the keypad', () => {
     expect(formatInputFromSats(2100, 'SAT', null)).toBe('2100')
-    expect(formatInputFromSats(100_000_000, 'BTC', null)).toBe('1')
-    expect(formatInputFromSats(50_000_000, 'BTC', null)).toBe('0.5')
+    expect(formatInputFromSats(100_000_000, 'BTC', null)).toBe('1.00000000')
+    expect(formatInputFromSats(50_000_000, 'BTC', null)).toBe('0.50000000')
     expect(formatInputFromSats(1000, 'USD', RATES)).toBe('1.00')
   })
 
@@ -66,18 +66,15 @@ describe('keypadOptionsForCurrency', () => {
   it('uses integer sats, 8-decimal bitcoin, and 2-decimal fiat', () => {
     expect(keypadOptionsForCurrency('SAT')).toEqual({
       integerOnly: true,
-      fixedDecimalDigits: undefined,
-      maxDecimalDigits: undefined
+      fixedDecimalDigits: undefined
     })
     expect(keypadOptionsForCurrency('BTC')).toEqual({
       integerOnly: false,
-      fixedDecimalDigits: undefined,
-      maxDecimalDigits: 8
+      fixedDecimalDigits: 8
     })
     expect(keypadOptionsForCurrency('USD')).toEqual({
       integerOnly: false,
-      fixedDecimalDigits: 2,
-      maxDecimalDigits: undefined
+      fixedDecimalDigits: 2
     })
   })
 })

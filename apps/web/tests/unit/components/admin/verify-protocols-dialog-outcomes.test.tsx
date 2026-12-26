@@ -310,20 +310,69 @@ describe('VerifyProtocolsDialog — outcomes', () => {
       expect(asked).toEqual([])
     })
 
-    // The scan left behind goes on as well: both share one "cancelled" flag.
-    it.fails(
-      'verifies each address once when it is opened again before the list arrived',
-      async () => {
-        const { asked, release } = slowList()
-        const { close, open } = renderDialog()
-        await settle(30)
-        close()
-        open()
-        release()
-        await screen.findByText('Done')
-        await settle(60)
-        expect(asked).toEqual(['alice'])
-      }
-    )
+    it('says nothing when the list fails after it was closed', async () => {
+      let release!: () => void
+      const gate = new Promise<void>(resolve => (release = resolve))
+      const answered = vi.fn()
+      server.use(
+        http.get(`*${ADDRESSES}`, async () => {
+          await gate
+          answered()
+          return HttpResponse.json(
+            { error: { message: 'Database is unreachable' } },
+            { status: 503 }
+          )
+        })
+      )
+      const { close } = renderDialog()
+      await settle(30)
+      close()
+      release()
+      await waitFor(() => expect(answered).toHaveBeenCalled())
+      await settle(60)
+
+      expect(toast.error).not.toHaveBeenCalled()
+    })
+
+    it('stops the scan when it is closed with its button', async () => {
+      const { asked, release } = slowScan()
+      const user = userEvent.setup()
+      const { onOpenChange } = renderDialog()
+      await screen.findByText('Now scanning')
+
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+      release()
+      await settle(60)
+
+      expect(asked).toEqual(['alice'])
+    })
+
+    it('leaves the screen to the new scan when it is opened again mid-scan', async () => {
+      const { release } = slowScan()
+      const { close, open } = renderDialog()
+      await screen.findByText('Now scanning')
+      close()
+      open()
+      release()
+
+      expect(await screen.findByText('Done')).toBeInTheDocument()
+      expect(screen.getByText('2 / 2')).toBeInTheDocument()
+      expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+        'Verified 2 addresses'
+      )
+    })
+
+    it('verifies each address once when it is opened again before the list arrived', async () => {
+      const { asked, release } = slowList()
+      const { close, open } = renderDialog()
+      await settle(30)
+      close()
+      open()
+      release()
+      await screen.findByText('Done')
+      await settle(60)
+      expect(asked).toEqual(['alice'])
+    })
   })
 })

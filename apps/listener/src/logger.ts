@@ -57,7 +57,10 @@ export function patchConsole(logger: Logger): void {
     const message = String(args[0])
     const suppressed = take(`${level}:${message}`)
     if (suppressed === null) return
-    sdkLog[level]({ args: args.slice(1), suppressed }, message)
+    const rest = args
+      .slice(1)
+      .map(arg => (arg instanceof Error ? pino.stdSerializers.err(arg) : arg))
+    sdkLog[level]({ args: rest, suppressed }, message)
   }
 
   console.log = (...args: unknown[]) => emit('info', args)

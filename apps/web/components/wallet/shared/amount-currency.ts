@@ -4,27 +4,11 @@ import { convertSats, type BtcRates } from '@/lib/client/use-yadio-ticker'
 export function keypadOptionsForCurrency(code: string): {
   integerOnly: boolean
   fixedDecimalDigits: number | undefined
-  maxDecimalDigits: number | undefined
 } {
   if (code === 'SAT') {
-    return {
-      integerOnly: true,
-      fixedDecimalDigits: undefined,
-      maxDecimalDigits: undefined
-    }
+    return { integerOnly: true, fixedDecimalDigits: undefined }
   }
-  if (code === 'BTC') {
-    return {
-      integerOnly: false,
-      fixedDecimalDigits: undefined,
-      maxDecimalDigits: 8
-    }
-  }
-  return {
-    integerOnly: false,
-    fixedDecimalDigits: 2,
-    maxDecimalDigits: undefined
-  }
+  return { integerOnly: false, fixedDecimalDigits: code === 'BTC' ? 8 : 2 }
 }
 
 export function parseAmountToSats(
@@ -57,7 +41,7 @@ export function formatInputFromSats(
   const converted = convertSats(sats, code, rates)
   if (converted === null) return '0'
 
-  return code === 'BTC' ? trimFixed(converted, 8) : formatFiatInput(converted)
+  return code === 'BTC' ? converted.toFixed(8) : formatFiatInput(converted)
 }
 
 // More than all bitcoin that will ever exist (21M BTC) is not a real amount.
@@ -79,10 +63,4 @@ function ceilPositiveSats(rawSats: number): number | null {
 function formatFiatInput(value: number): string {
   const displayValue = value > 0 && value < 0.01 ? 0.01 : value
   return displayValue.toFixed(2)
-}
-
-function trimFixed(value: number, digits: number): string {
-  const fixed = value.toFixed(digits)
-  const trimmed = fixed.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
-  return trimmed || '0'
 }

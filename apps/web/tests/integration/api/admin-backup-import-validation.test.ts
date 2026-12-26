@@ -118,6 +118,19 @@ describe('POST /api/admin/backup/import — requests it refuses before touching 
     expectNothingRestored()
   })
 
+  it('answers 400 to a body that is not a multipart form', async () => {
+    const res = await POST(
+      new NextRequest('http://localhost:3000/api/admin/backup/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      })
+    )
+
+    expect(res.status).toBe(400)
+    expectNothingRestored()
+  })
+
   it('answers 400 when the resolution is not valid JSON', async () => {
     const res = await post(uploadForm(archive(), { resolution: '{"mode":' }))
 
