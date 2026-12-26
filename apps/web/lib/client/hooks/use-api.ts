@@ -128,6 +128,7 @@ const PERSIST_DELAY_MS = 500
 // Account whose blob is loaded into `apiCache` and gets written back.
 let persistedAuthKey: string | null = null
 let persistTimer: ReturnType<typeof setTimeout> | null = null
+let persistPaused = false
 
 interface PersistedApiCache {
   authKey: string
@@ -140,7 +141,7 @@ function isPersistedPath(path: string) {
 
 /** Loads the account's persisted reads into `apiCache`, once per account. */
 function hydratePersisted(authKey: string) {
-  if (persistedAuthKey === authKey) return
+  if (persistPaused || persistedAuthKey === authKey) return
   if (!authKey.startsWith('authenticated:')) return
   if (typeof window === 'undefined') return
   persistedAuthKey = authKey
@@ -271,6 +272,15 @@ export function clearApiCache() {
   } catch {
     // No storage (SSR, private mode): nothing persisted to remove.
   }
+}
+
+/**
+ * Keeps reads off this device while a temporary session lasts: they include
+ * the wallet's NWC string, and nothing clears them if the page just reloads.
+ */
+export function pauseApiCachePersistence(paused: boolean) {
+  if (paused) clearApiCache()
+  persistPaused = paused
 }
 
 /**
