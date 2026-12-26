@@ -1,5 +1,5 @@
 import { validateNip98 } from '@/lib/nip98'
-import { AuthenticationError } from '@/types/server/errors'
+import { ApiError, AuthenticationError } from '@/types/server/errors'
 
 /**
  * Validates NIP-98 authentication only (without checking root permissions)
@@ -13,6 +13,8 @@ export async function validateNip98Auth(request: Request): Promise<string> {
     const { pubkey } = await validateNip98(request)
     return pubkey
   } catch (error) {
+    // An outage or a missing public address is not a bad credential.
+    if (error instanceof ApiError && error.statusCode === 503) throw error
     throw new AuthenticationError()
   }
 }

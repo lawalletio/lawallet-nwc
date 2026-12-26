@@ -125,9 +125,13 @@ export function SwapsTable({
                   </TableCell>
                   <TableCell>
                     <div className="max-w-[220px]">
-                      <p className="truncate font-medium">
+                      {/* For the keyboard: its click bubbles up to the row. */}
+                      <button
+                        type="button"
+                        className="block max-w-full truncate rounded-md text-left font-medium"
+                      >
                         {swap.holderName ?? 'Recipient'}
-                      </p>
+                      </button>
                       <p className="mt-0.5 truncate font-mono text-xs text-subtle">
                         {swap.destination}
                       </p>

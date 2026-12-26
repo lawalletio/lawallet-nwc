@@ -10,7 +10,8 @@ export function normalizeInvoice(raw: string): string {
 
 /**
  * Isomorphic bolt11 decode (browser + server) for display. Does NOT verify the
- * signature or recover the payee key — the server does that with `bolt11`.
+ * signature or recover the payee key: the server does that with
+ * `recoverInvoiceNodeKey`.
  * Throws on undecodable input.
  */
 export function decodeInvoiceFields(invoice: string) {

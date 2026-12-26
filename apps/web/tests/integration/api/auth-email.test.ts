@@ -129,6 +129,30 @@ describe('POST /api/auth/email/request', () => {
     expect(JSON.stringify(stored)).not.toContain(token)
   })
 
+  it('builds the link from a configured URL only, and mails nothing without one', async () => {
+    const { resolvePublicEndpoint } = await import('@/lib/public-url')
+    db.emailIdentity.findUnique.mockResolvedValue(null)
+    db.emailLoginToken.create.mockResolvedValue({} as never)
+
+    await requestRoute(
+      post('/api/auth/email/request', { email: 'new@example.com' })
+    )
+    expect(resolvePublicEndpoint).toHaveBeenCalledWith(expect.anything(), {
+      configuredOnly: true
+    })
+
+    // Production with neither `endpoint` nor PUBLIC_URL: the resolver refuses.
+    vi.mocked(sendEmail).mockClear()
+    vi.mocked(resolvePublicEndpoint).mockRejectedValueOnce(
+      new ServiceUnavailableError('This instance has no public URL configured.')
+    )
+    const res = await requestRoute(
+      post('/api/auth/email/request', { email: 'new@example.com' })
+    )
+    expect(res.status).toBe(503)
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
   it('sends the login template to a known email with the same response', async () => {
     db.emailIdentity.findUnique.mockResolvedValue({
       user: { id: 'u1' }

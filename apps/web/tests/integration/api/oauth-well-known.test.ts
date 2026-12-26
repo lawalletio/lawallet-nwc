@@ -68,6 +68,19 @@ beforeEach(() => {
 })
 
 describe('GET /.well-known/oauth-authorization-server', () => {
+  it('is not cached when no address is configured', async () => {
+    vi.mocked(getSettings).mockResolvedValue({})
+    for (const res of [
+      await authorizationServer(
+        createNextRequest('/.well-known/oauth-authorization-server') as never
+      ),
+      await prm('/.well-known/oauth-protected-resource')
+    ]) {
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('no-store')
+    }
+  })
+
   it('serves RFC 8414 metadata matching the routes', async () => {
     const res = await authorizationServer(
       createNextRequest('/.well-known/oauth-authorization-server') as never

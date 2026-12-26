@@ -13,6 +13,7 @@ import * as Sentry from '@sentry/node'
 import type { ListenerEnv } from '../src/env'
 import {
   captureException,
+  EMAIL_OR_RUN,
   endSentrySession,
   flushSentry,
   initSentry,
@@ -146,6 +147,26 @@ describe('log scrubbing', () => {
     })!
     expect(JSON.stringify(log)).not.toContain('walletconnect')
     expect(log.attributes?.attempt).toBe(3)
+  })
+})
+
+describe('address scrubbing', () => {
+  it.each([
+    ['pay alice@example.com now', 'pay [redacted] now'],
+    ['<a.b+c@d-e.co.uk>, x', '<[redacted]>, x'],
+    ['user@localhost', 'user@localhost'],
+    ['relay closed (code 1006)', 'relay closed (code 1006)']
+  ])('turns %j into %j', (message, expected) => {
+    initSentry({ SENTRY_DSN: 'https://k@o.ingest.sentry.io/1' } as ListenerEnv)
+    const { beforeSendLog } = vi.mocked(Sentry.init).mock.calls.at(-1)![0]!
+    expect(beforeSendLog!({ level: 'warn', message })!.message).toBe(expected)
+  })
+
+  it('looks at each character run once', () => {
+    // A search that restarts inside a run it already read is quadratic in the
+    // length of the run. One match per run means it resumes after the run.
+    const run = 'a'.repeat(1000)
+    expect(`${run} ${run}@ ${run}`.match(EMAIL_OR_RUN)).toEqual([run, run, run])
   })
 })
 
