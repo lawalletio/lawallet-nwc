@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { PrismaClient } from '@/lib/generated/prisma'
 import { createPrismaClient } from '@/lib/create-prisma-client'
+import { createImpatientClient } from '@/tests/helpers/impatient-client'
 
 const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
@@ -33,6 +34,7 @@ describe.skipIf(!runDatabaseTests)(
   () => {
     /** The app's own client and pool options, with a short query timeout. */
     let db: PrismaClient
+    let bePatient: () => void
     /** A second pool: it holds the row lock and sees only what committed. */
     let check: PrismaClient
     let deliverReservedSatsBonus: (typeof import('@/lib/wallet/card-activation-onboarding'))['deliverReservedSatsBonus']
@@ -44,12 +46,7 @@ describe.skipIf(!runDatabaseTests)(
     const treasuryId = `bonus-timeout-treasury-${suffix}`
 
     beforeAll(async () => {
-      const { createClient, poolConfig } = await import('@/lib/prisma')
-      db = createClient({
-        ...poolConfig(),
-        connectionString: databaseUrl!,
-        query_timeout: 1_000
-      })
+      ;({ db, bePatient } = await createImpatientClient(databaseUrl!))
       check = createPrismaClient(databaseUrl!)
       vi.resetModules()
       vi.doMock('@/lib/prisma', () => ({ prisma: db }))
@@ -137,6 +134,7 @@ describe.skipIf(!runDatabaseTests)(
       expect(await status()).toBe('RESERVED')
       expect(payInvoice).not.toHaveBeenCalled()
 
+      bePatient()
       await expect(deliver()).resolves.toEqual({
         granted: true,
         amountSats: 21
