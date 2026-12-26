@@ -129,6 +129,7 @@ export const settings: typeof En = {
     signerUnavailable: 'Firmante no disponible',
     removeConfirm: '¿Eliminar esta billetera de este dispositivo?',
     noSecret: 'No hay ninguna clave privada guardada en este dispositivo',
+    otherPasskey: 'Esa passkey abre otra cuenta',
     publicKey: 'Clave pública',
     notSignedIn: 'Sin sesión',
     role: 'Rol',
@@ -158,7 +159,7 @@ export const settings: typeof En = {
     secretKey: 'Clave privada',
     revealSecret: 'Mostrar clave privada',
     passkeyKeyHint:
-      'Tu clave se deriva de tu passkey y se guarda solo en este dispositivo. Respáldala para usar esta identidad en otras apps de Nostr.',
+      'Tu clave sale de tu passkey y nunca llega a esta comunidad. Respáldala para usar esta identidad en otras apps de Nostr.',
     emailKeyHint:
       'Tu clave la custodia esta comunidad y se desbloquea con el enlace de tu correo. Respáldala para usar esta identidad en otras apps de Nostr.',
     nsecKeyHint:
