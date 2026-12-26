@@ -81,6 +81,7 @@ This archive may contain SECRETS in plaintext, including:
   • NTAG424 card key material (k0..k4) — Ntag424
   • One-time card programming tokens — Card.writeToken / Card.otc
   • Lightning invoice preimages — Invoice.preimage
+  • The LUD-16 proxy's wallet connection and zap receipt signing key — ProxyServiceConfig
 
 Treat this file like a password vault:
   • Store it encrypted and offline.

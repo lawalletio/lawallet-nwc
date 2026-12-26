@@ -105,9 +105,19 @@ describe('backup classify', () => {
       expect(result.status).toBe('conflicting')
       expect(result.conflict?.kind).toBe('pk')
       expect(result.conflict?.suggestedStrategy).toBe('rename')
-      // rename is only an allowed strategy for tables with a renameField.
+      // The username is the primary key, so a new one makes room for a copy.
       expect(result.conflict?.allowedStrategies).toContain('rename')
       expect(result.conflict?.existingOwnerId).toBe('user-B')
+    })
+
+    it('does not offer "rename" for a wallet whose id is taken: a new name would not free it', () => {
+      const desc = TABLE_DESCRIPTORS.remoteWallets
+      const row = { id: 'w1', userId: 'user-A', name: 'Backup' }
+      const ctx = emptyCtx()
+      ctx.existingByPk.set(pkKey(desc, row), { ...row, name: 'Live' })
+      const result = classifyRow(desc, row, ctx, parentAvailable)
+      expect(result.conflict?.kind).toBe('pk')
+      expect(result.conflict?.allowedStrategies).toEqual(['skip', 'overwrite'])
     })
 
     it('flags a users row whose pubkey collides on a different id as "secondary-unique"', () => {
@@ -129,6 +139,43 @@ describe('backup classify', () => {
       // users has no renameField → only skip is allowed.
       expect(result.conflict?.allowedStrategies).toEqual(['skip'])
     })
+
+    it.each([
+      [
+        'an account whose key is already here, with its wallets and addresses',
+        'users' as const,
+        { id: 'u-new', pubkey: 'k' },
+        { id: 'u-live', pubkey: 'k' },
+        /left out, with its wallets and addresses.*Use replace mode/
+      ],
+      [
+        'the signing key of the backup, when this instance has a proxy row',
+        'proxyServiceConfig' as const,
+        { id: 'default', feeBps: 1 },
+        { id: 'default', feeBps: 2 },
+        /leaves the backup’s signing key out.*Overwrite restores/
+      ]
+    ])(
+      'says that a skip leaves out %s',
+      (_label, table, incoming, live, text) => {
+        const desc = TABLE_DESCRIPTORS[table]
+        const { conflict } = classifyRow(
+          desc,
+          incoming,
+          {
+            existingByPk: new Map(
+              live.id === incoming.id ? [[live.id, live]] : []
+            ),
+            secondaryExisting: new Map([
+              ['Nostr identity', new Map([['k', live]])]
+            ]),
+            partialExisting: new Map()
+          },
+          () => true
+        )
+        expect(conflict!.message).toMatch(text)
+      }
+    )
 
     it('flags a cards row whose required designId is unavailable as "fk-target-missing"', () => {
       const desc = TABLE_DESCRIPTORS.cards
