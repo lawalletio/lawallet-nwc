@@ -532,6 +532,57 @@ describe('NwcPaymentService', () => {
     expect(nwcPool.payInvoiceByWalletId).not.toHaveBeenCalled()
   })
 
+  // A `failed` lookup can be older than a payment that still settles, so it is
+  // final only when the caller asks for the status and nothing is running.
+  describe('a failed lookup of an unknown payment is not final', () => {
+    const unknownRow = () => stored({ state: 'unknown' })
+    const lookupDone = (nwcPool: ReturnType<typeof fakeNwcPool>) =>
+      vi
+        .waitFor(() =>
+          expect(nwcPool.lookupInvoiceByWalletId).toHaveBeenCalledTimes(1)
+        )
+        .then(() => new Promise(resolve => setTimeout(resolve, 0)))
+
+    it('when the payment is submitted again', async () => {
+      const { service, nwcPool } = makeService()
+      vi.mocked(registerNwcRequest).mockResolvedValue({
+        created: false,
+        request: unknownRow()
+      })
+      nwcPool.lookupInvoiceByWalletId.mockResolvedValue({ state: 'failed' })
+
+      await expect(service.submit(input)).resolves.toMatchObject({
+        status: 'unknown'
+      })
+      await lookupDone(nwcPool)
+
+      expect(completeNwcRequest).not.toHaveBeenCalled()
+      expect(nwcPool.payInvoiceByWalletId).not.toHaveBeenCalled()
+    })
+
+    it('when the payment is still running here', async () => {
+      const payment = deferred<unknown>()
+      const { service, nwcPool } = makeService()
+      vi.mocked(registerNwcRequest).mockResolvedValue({
+        created: true,
+        request: stored()
+      })
+      vi.mocked(getNwcRequest).mockResolvedValue(unknownRow())
+      nwcPool.payInvoiceByWalletId.mockReturnValue(payment.promise)
+      nwcPool.lookupInvoiceByWalletId.mockResolvedValue({ state: 'failed' })
+      const operation = service.submit(input)
+
+      await expect(service.status(input.requestId)).resolves.toMatchObject({
+        status: 'unknown'
+      })
+      await lookupDone(nwcPool)
+      expect(completeNwcRequest).not.toHaveBeenCalled()
+
+      payment.resolve({ preimage })
+      await expect(operation).resolves.toMatchObject({ status: 'succeeded' })
+    })
+  })
+
   it('refuses a request id that does not belong to the payment', async () => {
     const { service } = makeService()
 

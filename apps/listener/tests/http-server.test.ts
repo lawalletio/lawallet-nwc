@@ -6,6 +6,7 @@ import { listenerStatusResponseSchema } from '@lawallet-nwc/shared'
 import type { ListenerEnv } from '../src/env'
 import { createHttpServer, type HttpServerDeps } from '../src/http/server'
 import { metrics as baseMetrics, type Metrics } from '../src/metrics'
+import { computeNwcPaymentRequestId } from '../src/nwc/payments'
 import { NwcPoolError, type NwcPool } from '../src/nwc/pool'
 import { reportError } from '../src/sentry'
 
@@ -267,8 +268,10 @@ describe('/v1/nwc/payments', () => {
 
     await call('/v1/nwc/payments', {
       ...payment,
+      requestId: computeNwcPaymentRequestId('wallet-1', 'c'.repeat(64)),
       paymentHash: 'c'.repeat(64),
-      invoice: 'x'.repeat(200_000)
+      // Valid but for its size: the schema ignores an unknown field.
+      pad: 'x'.repeat(200_000)
     }).catch(() => null)
 
     expect(submit).not.toHaveBeenCalled()
@@ -332,56 +335,92 @@ describe('/v1/nwc/payments', () => {
     }
   )
 
-  it('loads a wallet the pool has not seen yet before giving up on it', async () => {
-    // No `nwcPayments`: the server builds the durable service itself. The
-    // wallet lookup answers "no such wallet", so nothing may be dispatched.
+  // No `nwcPayments`: the server builds the durable service itself.
+  describe('for a wallet the pool has not seen yet', () => {
     const invoice =
       'lnbc20u1p3y0x3hpp5743k2g0fsqqxj7n8qzuhns5gmkk4djeejk3wkp64ppevgekvc0jsdqcve5kzar2v9nr5gpqd4hkuetesp5ez2g297jduwc20t6lmqlsg3man0vf2jfd8ar9fh8fhn2g8yttfkqxqy9gcqcqzys9qrsgqrzjqtx3k77yrrav9hye7zar2rtqlfkytl094dsp0ms5majzth6gt7ca6uhdkxl983uywgqqqqlgqqqvx5qqjqrzjqd98kxkpyw0l9tyy8r8q57k7zpy9zjmh6sez752wj6gcumqnj3yxzhdsmg6qq56utgqqqqqqqqqqqeqqjq7jd56882gtxhrjm03c93aacyfy306m4fq0tskf83c0nmet8zc2lxyyg3saz8x6vwcp26xnrlagf9semau3qm2glysp7sv95693fphvsp54l567'
     const paymentHash =
       'f5636521e98000697a6700b979c288ddad56cb3995a2eb07550872c466ccc3e5'
-    const { computeNwcPaymentRequestId } = await import('../src/nwc/payments')
     const id = computeNwcPaymentRequestId('wallet-new', paymentHash)
-    const row = {
-      request_id: id,
-      wallet_id: 'wallet-new',
-      invoice,
-      payment_hash: paymentHash,
-      state: 'pending',
-      created_at: new Date(),
-      updated_at: new Date()
+    const connectionString = `nostr+walletconnect://${'a'.repeat(64)}?relay=wss://relay.test&secret=${'b'.repeat(64)}`
+
+    /** Pays with `wallet-new`, which the database holds or not. */
+    async function pay(walletRows: unknown[]) {
+      query.mockImplementation(async (sql: string) =>
+        sql.includes('"RemoteWallet"')
+          ? { rows: walletRows, rowCount: walletRows.length }
+          : {
+              rows: [
+                {
+                  request_id: id,
+                  wallet_id: 'wallet-new',
+                  invoice,
+                  payment_hash: paymentHash,
+                  state: 'pending',
+                  created_at: new Date(),
+                  updated_at: new Date()
+                }
+              ],
+              rowCount: 1
+            }
+      )
+      let pooled = false
+      const reconcileOne = vi.fn(async () => {
+        pooled = true
+      })
+      const payInvoiceByWalletId = vi
+        .fn()
+        .mockRejectedValue(new NwcPoolError('wallet_error', 'no balance'))
+      const call = await start({
+        nwcPayments: undefined,
+        nwcPool: {
+          ...nwcPool,
+          isReady: () => false,
+          hasWallet: () => pooled,
+          waitUntilReady: async () => pooled,
+          reconcileOne,
+          payInvoiceByWalletId
+        } as unknown as NwcPool
+      })
+      const response = await call('/v1/nwc/payments', {
+        requestId: id,
+        walletId: 'wallet-new',
+        invoice,
+        paymentHash
+      })
+      return { response, reconcileOne, payInvoiceByWalletId }
     }
-    query.mockImplementation(async (sql: string) =>
-      sql.includes('"RemoteWallet"') || sql.includes('"ProxyServiceConfig"')
-        ? { rows: [], rowCount: 0 }
-        : { rows: [row], rowCount: 1 }
-    )
-    const payInvoiceByWalletId = vi.fn()
-    const call = await start({
-      nwcPayments: undefined,
-      nwcPool: {
-        ...nwcPool,
-        isReady: () => false,
-        hasWallet: () => false,
-        payInvoiceByWalletId
-      } as unknown as NwcPool
+
+    it('connects the wallet and pays', async () => {
+      const { response, reconcileOne, payInvoiceByWalletId } = await pay([
+        { id: 'wallet-new', name: 'New', userId: 'u1', connectionString }
+      ])
+
+      expect(reconcileOne.mock.calls).toEqual([
+        [
+          'wallet-new',
+          { id: 'wallet-new', name: 'New', userId: 'u1', connectionString }
+        ]
+      ])
+      expect(payInvoiceByWalletId.mock.calls).toEqual([['wallet-new', invoice]])
+      // The wallet's own answer, so the payment did reach it.
+      expect(response.status).toBe(422)
     })
 
-    const response = await call('/v1/nwc/payments', {
-      requestId: id,
-      walletId: 'wallet-new',
-      invoice,
-      paymentHash
-    })
+    it('sends nothing when the database has no such wallet', async () => {
+      const { response, reconcileOne, payInvoiceByWalletId } = await pay([])
 
-    expect(response.status).toBe(503)
-    await expect(response.json()).resolves.toMatchObject({
-      status: 'not_started',
-      error: { code: 'wallet_not_found' }
+      expect(response.status).toBe(503)
+      await expect(response.json()).resolves.toMatchObject({
+        status: 'not_started',
+        error: { code: 'wallet_not_found' }
+      })
+      expect(
+        query.mock.calls.filter(([sql]) => sql.includes('"RemoteWallet"'))
+      ).toEqual([[expect.any(String), ['wallet-new']]])
+      expect(reconcileOne).not.toHaveBeenCalled()
+      expect(payInvoiceByWalletId).not.toHaveBeenCalled()
     })
-    expect(
-      query.mock.calls.filter(([sql]) => sql.includes('"RemoteWallet"'))
-    ).toEqual([[expect.any(String), ['wallet-new']]])
-    expect(payInvoiceByWalletId).not.toHaveBeenCalled()
   })
 })
 

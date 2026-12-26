@@ -153,6 +153,10 @@ describe('loadActiveNwcWallets', () => {
         connectionString: NWC_URI
       }
     ])
+    // An archived wallet must not be connected.
+    expect(query.mock.calls[0][0]).toContain(
+      "type = 'NWC' AND status = 'ACTIVE'"
+    )
   })
 })
 
@@ -281,7 +285,10 @@ describe('loadActiveWalletById', () => {
       loadActiveWalletById(pool, 'w1', logMock(), vaultEnv)
     ).resolves.toMatchObject({ id: 'w1', connectionString: NWC_URI })
     expect(query).toHaveBeenCalledTimes(1)
-    expect(query.mock.calls[0][1]).toEqual(['w1'])
+    expect(query.mock.calls[0]).toEqual([
+      expect.stringContaining("type = 'NWC' AND status = 'ACTIVE'"),
+      ['w1']
+    ])
   })
 
   it('looks for the proxy wallet when no remote wallet has the id', async () => {

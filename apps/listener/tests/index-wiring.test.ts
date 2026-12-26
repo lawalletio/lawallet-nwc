@@ -93,6 +93,9 @@ describe('listener boot wiring', () => {
 
   beforeAll(async () => {
     vi.useFakeTimers()
+    // The other boot in this file may have run first.
+    vi.resetModules()
+    vi.clearAllMocks()
     await import('../src/index')
     // The last thing boot does before it starts its timers.
     await vi.waitFor(() => expect(requestProxyReconcile).toHaveBeenCalled())

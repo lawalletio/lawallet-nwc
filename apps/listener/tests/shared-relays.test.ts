@@ -313,12 +313,12 @@ describe('SharedRelayHub / ClientRelayPool', () => {
   })
 
   it.each([
-    ['relay.test', 'wss://relay.test'],
-    ['https://relay.test', 'wss://relay.test'],
+    ['relay.test', 'wss://relay.test/'],
+    ['https://relay.test', 'wss://relay.test/'],
     ['http://relay.test:80/v1//', 'ws://relay.test/v1'],
     ['wss://relay.test:443/?b=2&a=1#top', 'wss://relay.test/?a=1&b=2']
-  ])('reads %s and its other spellings as one relay', (raw, expected) => {
-    expect(normalizeURL(raw)).toBe(normalizeURL(expected))
+  ])('reads %s as %s', (raw, expected) => {
+    expect(normalizeURL(raw)).toBe(expected)
   })
 
   it('only adopts SDK-shaped pools', () => {

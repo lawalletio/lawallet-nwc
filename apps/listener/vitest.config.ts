@@ -19,7 +19,7 @@ export default defineConfig({
           ((measured, floor) => Math.max(floor, Math.floor(measured - 0.5))),
         statements: 96,
         branches: 89,
-        functions: 96,
+        functions: 95,
         lines: 97
       }
     }

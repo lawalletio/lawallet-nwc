@@ -235,6 +235,26 @@ describe('payInvoiceByWalletId', () => {
     expect(pool.hasForegroundPayment('w1')).toBe(false)
   })
 
+  // The invoice may be paid already, so none of these may read as "not sent":
+  // the caller would pay it a second time.
+  it.each([
+    ['a timeout', new Nip47TimeoutError('reply timeout', 'X'), 'timeout'],
+    ['an unreadable reply', new Nip47Error('bad reply', 'X'), 'relay_error'],
+    ['a refused relay', new Error('Failed to connect: 429'), 'relay_error'],
+    ['a closed socket', 'relay connection closed', 'relay_error']
+  ])('leaves the outcome open after %s', async (_name, failure, code) => {
+    await connected()
+    sdk.call.mockImplementation(async () => {
+      sdk.clients[0].up = false
+      throw failure
+    })
+
+    await expect(
+      pool.payInvoiceByWalletId('w1', 'lnbc1')
+    ).rejects.toMatchObject({ name: 'NwcPoolError', code })
+    expect(sdk.call).toHaveBeenCalledTimes(1)
+  })
+
   // Both codes mean "not sent": the caller may pay another way.
   it('sends nothing for an unknown or disconnected wallet', async () => {
     await connected()
