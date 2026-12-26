@@ -369,18 +369,36 @@ export const RateLimitPresets = {
     maxRequestsAuth: 500
   } as RateLimitOptions,
 
-  /** Withdraw-link previews and LNURL metadata (60 req/min per IP) */
+  /**
+   * Withdraw-link previews and LNURL metadata (600 req/min per IP). An open
+   * claim page polls 20 times a minute, and one address can be a whole venue
+   * or, behind Umbrel's gateway, every visitor: this is about 30 open pages.
+   * It only bounds load. Tokens are 256 random bits, so no rate makes guessing
+   * one feasible.
+   */
   withdrawLink: {
     bucket: 'withdrawLink',
-    maxRequests: 60,
-    maxRequestsAuth: 120
+    maxRequests: 600,
+    maxRequestsAuth: 600
   } as RateLimitOptions,
 
-  /** Withdraw-link claims and LUD-03 callbacks (10 req/min per IP) */
+  /**
+   * Withdraw-link claims and LUD-03 callbacks, all links together (60 req/min
+   * per IP). A claim can make this server request an invoice from a Lightning
+   * Address, hence the same budget as `lnurlProbe`. Use `limitClaimAttempts`,
+   * which adds the per-link budget below.
+   */
   withdrawLinkClaim: {
     bucket: 'withdrawLinkClaim',
+    maxRequests: 60,
+    maxRequestsAuth: 60
+  } as RateLimitOptions,
+
+  /** Claim attempts on one withdraw link (10 req/min per IP and link) */
+  withdrawLinkClaimPerLink: {
+    bucket: 'withdrawLinkClaimPerLink',
     maxRequests: 10,
-    maxRequestsAuth: 20
+    maxRequestsAuth: 10
   } as RateLimitOptions,
 
   /** LUD16 lookups (high volume, 120 req/min) */

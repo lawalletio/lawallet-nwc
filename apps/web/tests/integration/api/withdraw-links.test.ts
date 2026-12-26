@@ -35,6 +35,7 @@ vi.mock('@/lib/middleware/request-limits', () => ({
 }))
 vi.mock('@/lib/middleware/rate-limit', () => ({
   rateLimit: vi.fn(),
+  getClientIp: () => '203.0.113.1',
   RateLimitPresets: { withdrawLink: {}, withdrawLinkClaim: {}, default: {} }
 }))
 vi.mock('@/lib/public-url', () => ({

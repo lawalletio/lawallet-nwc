@@ -8,6 +8,7 @@ import {
   claimWithdrawLink,
   findLinkByToken
 } from '@/lib/withdraw-links/claim'
+import { limitClaimAttempts } from '@/lib/withdraw-links/claim-limit'
 import {
   invoiceFromAddress,
   invoiceFromOwnWallet
@@ -50,8 +51,8 @@ export const GET = withErrorHandling(async (request: Request, ctx: Ctx) => {
  * its way and the landing should keep polling.
  */
 export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
-  await rateLimit(request, RateLimitPresets.withdrawLinkClaim)
   const { token } = await ctx.params
+  await limitClaimAttempts(request, token)
   const body = await validateBody(request, claimWithdrawLinkSchema)
   const link = await findLinkByToken(token)
   if (!link) throw notFound()
