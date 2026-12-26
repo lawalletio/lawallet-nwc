@@ -101,7 +101,7 @@ const STILL_RESOLVING = {
 }
 const REJECTED = {
   status: 'ERROR',
-  reason: 'Payment was rejected by the wallet'
+  reason: 'Payment was rejected'
 }
 
 const walletConfig = {
@@ -111,6 +111,7 @@ const walletConfig = {
 
 const card: CardPaymentActionCard = {
   id: 'card-1',
+  userId: 'user-1',
   ntag424Cid: 'ntag-cid-1',
   remoteWallet: {
     id: 'wallet-1',

@@ -315,6 +315,19 @@ archival (issue #279, LAWALLET-LISTENER-1/2).
   Wallets in `connecting` / `negotiating` are never archived — a queued startup
   warm-up looks exactly like that.
 
+A wallet this service does not connect to (`src/nwc/private-relay.ts`: more than
+five relays, or every one of them on a private network or without an answer) is
+never reported on this path. Its silence is ours, so the sweep skips it and
+restarts its idle clock; once a relay can be used it has a fresh window. One
+relay that cannot be used is not enough: the others are used. After a refusal
+the wallet is reported only once its relays resolve and a connection has failed
+since, so an outage that ends just before a sweep archives nothing.
+
+So a wallet whose relay domain is gone for good stays in the list. Its owner
+sees it as unreachable, with `reason: 'relay_unresolved'` on the balance
+endpoint, and the operator gets one `NWC listener error` activity entry per
+listener start.
+
 ### Report → archive → reconcile
 
 The listener POSTs a `wallet_dead` webhook (`{ walletId, unresponsiveSeconds,
@@ -633,6 +646,7 @@ Upgrading into a release that adds one never means editing a deployment —
 | `RELAY_COOLDOWN_MAX_MS`         | Per-relay-host cooldown ceiling                                                                | `300000`                             |
 | `RELAY_MAX_SUBS_PER_SOCKET`     | REQs per shared relay socket before another socket to that relay is opened                     | `100`                                |
 | `CONNECT_STAGGER_MS`            | Minimum gap between wallet connect starts (0 disables)                                         | `200`                                |
+| `NWC_ALLOW_PRIVATE_RELAYS`      | Connect to relays on a private network (loopback, RFC 1918, link-local); web reads it too      | `false`                              |
 | `WEBHOOK_MAX_ATTEMPTS`          | Inline delivery attempts                                                                       | `5`                                  |
 | `EVENT_RETENTION_DAYS`          | Dedup/feed retention (values below 2 are raised to 2)                                          | `30`                                 |
 | `CATCHUP_ENABLED`               | Missed-event recovery on/off                                                                   | `true`                               |

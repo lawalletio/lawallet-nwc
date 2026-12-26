@@ -63,6 +63,7 @@ type StoredWallet = Required<Pick<RemoteWalletRef, 'id'>> & RemoteWalletRef
 
 export interface CardPaymentActionCard {
   id: string
+  userId: string | null
   ntag424Cid: string | null
   remoteWallet: StoredWallet | null
   user: {
@@ -132,6 +133,7 @@ export default async function pay(
   try {
     resolved = driverForWallet({
       id: route.walletId ?? undefined,
+      userId: card.userId,
       type: route.type,
       config: route.config
     })
@@ -153,6 +155,7 @@ export default async function pay(
     route.type === 'NWC' &&
     !(await nwcWalletCanSend({
       walletId: route.walletId,
+      userId: card.userId,
       config: resolved.config
     }))
   ) {
@@ -232,7 +235,7 @@ export default async function pay(
       result => handleSuccess(claim.attempt, result, route.type),
       error => handleDispatchError(claim.attempt, error, route.type)
     )
-  const balance = probeCardBalanceMsats(route)
+  const balance = probeCardBalanceMsats({ ...route, userId: card.userId })
   const shared = card.user?.cardBalanceShared ?? false
 
   const first = await Promise.race([
@@ -346,8 +349,7 @@ async function resumeAttempt(
   attempt: CardPaymentAttempt
 ): Promise<NextResponse> {
   if (attempt.status === 'SUCCEEDED') return ludSuccess()
-  if (attempt.status === 'REJECTED')
-    return ludError('Payment was rejected by the wallet')
+  if (attempt.status === 'REJECTED') return ludError('Payment was rejected')
 
   if (
     attempt.transport === 'LISTENER' &&
@@ -442,7 +444,7 @@ async function resumeAttempt(
       )
       if (transitioned) recordFailure(attempt, 'NWC', result.error?.message)
       return transitioned
-        ? ludError('Payment was rejected by the wallet')
+        ? ludError('Payment was rejected')
         : responseFromCurrentAttempt(attempt.id)
     }
     // Any other wallet error proves nothing, and the listener has no more to
@@ -538,7 +540,7 @@ async function settleFromLookup(
 ): Promise<NextResponse> {
   const wallet = await prisma.remoteWallet.findUnique({
     where: { id: attempt.walletId },
-    select: { id: true, type: true, config: true }
+    select: { id: true, userId: true, type: true, config: true }
   })
   if (!wallet || wallet.type !== 'NWC') {
     return neverSent
@@ -562,7 +564,7 @@ async function settleFromLookup(
       if (transitioned)
         recordFailure(attempt, wallet.type, 'Wallet lookup rejected payment')
       return transitioned
-        ? ludError('Payment was rejected by the wallet')
+        ? ludError('Payment was rejected')
         : responseFromCurrentAttempt(attempt.id)
     }
     if (result && result !== 'recorded') {
@@ -658,7 +660,7 @@ async function handleDispatchError(
       )
     }
     return transitioned
-      ? ludError('Payment was rejected by the wallet')
+      ? ludError('Payment was rejected')
       : responseFromCurrentAttempt(attempt.id)
   }
 
@@ -710,7 +712,7 @@ async function responseFromCurrentAttempt(
   })
   if (current?.status === 'SUCCEEDED') return ludSuccess()
   if (current?.status === 'REJECTED') {
-    return ludError('Payment was rejected by the wallet')
+    return ludError('Payment was rejected')
   }
   return ludError('Payment outcome is still being resolved', true)
 }

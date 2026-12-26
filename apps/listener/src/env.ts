@@ -209,6 +209,10 @@ const envFields = z.object({
     'Days of processed events kept for dedup + the dashboard feed (minimum 2)'
   ),
 
+  NWC_ALLOW_PRIVATE_RELAYS: boolEnv(false).describe(
+    'Connect to NWC relays on a private network (loopback, RFC 1918, link-local). Off by default'
+  ),
+
   CATCHUP_ENABLED: boolEnv(true).describe(
     'Recover events missed while offline (list_transactions + relay replay)'
   ),

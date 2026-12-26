@@ -134,6 +134,7 @@ const NOW_SECONDS = 2_000_000_000
 
 const card: CardPaymentActionCard = {
   id: 'card-1',
+  userId: 'user-1',
   ntag424Cid: 'ntag-cid-1',
   remoteWallet: {
     id: 'wallet-1',
@@ -525,7 +526,7 @@ describe('card payment callback action', () => {
       const response = await pay(request(), card, 7)
 
       expect(await responseBody(response)).toMatchObject({
-        reason: 'Payment was rejected by the wallet'
+        reason: 'Payment was rejected'
       })
       expect(mocks.reject).toHaveBeenCalledWith(
         existing.id,
@@ -565,7 +566,7 @@ describe('card payment callback action', () => {
       const response = await pay(request(), card, 7)
 
       expect(await responseBody(response)).toMatchObject({
-        reason: 'Payment was rejected by the wallet'
+        reason: 'Payment was rejected'
       })
       expect(mocks.reject).toHaveBeenCalledWith(
         existing.id,
@@ -640,7 +641,7 @@ describe('card payment callback action', () => {
         const response = await pay(request(), card, 7)
 
         expect(await responseBody(response)).toMatchObject({
-          reason: 'Payment was rejected by the wallet'
+          reason: 'Payment was rejected'
         })
         expect(mocks.reject).toHaveBeenCalledWith(
           answered.id,
@@ -839,7 +840,7 @@ describe('card payment callback action', () => {
     const response = await pay(request(), card, 7)
 
     expect(await responseBody(response)).toMatchObject({
-      reason: 'Payment was rejected by the wallet'
+      reason: 'Payment was rejected'
     })
     expect(mocks.reject).toHaveBeenCalledWith(
       'attempt-1',
@@ -897,7 +898,7 @@ describe('card payment callback action', () => {
     expect(mocks.getInFlight).toHaveBeenCalledWith(existing.requestId)
     expect(mocks.findWallet).toHaveBeenCalledWith({
       where: { id: existing.walletId },
-      select: { id: true, type: true, config: true }
+      select: { id: true, userId: true, type: true, config: true }
     })
     expect(mocks.reconcileDirect).toHaveBeenCalledWith(
       (card.remoteWallet!.config as { connectionString: string })
@@ -1080,6 +1081,14 @@ describe('card payment callback action', () => {
     })
   })
 
+  it("counts the wallet's relay lookups for the card's user", async () => {
+    mocks.claim.mockResolvedValue({ outcome: 'STALE_COUNTER' })
+    await pay(request(), card, 7)
+    expect(mocks.driverForWallet).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'wallet-1', userId: 'user-1' })
+    )
+  })
+
   it('rejects a receive-only wallet before consuming the tap', async () => {
     mocks.canSend.mockResolvedValueOnce(false)
     mocks.driverForWallet.mockReturnValueOnce({
@@ -1239,7 +1248,7 @@ describe('card payment callback action', () => {
 
       expect(await responseBody(response)).toMatchObject({
         status: 'ERROR',
-        reason: 'Payment was rejected by the wallet'
+        reason: 'Payment was rejected'
       })
       expect(mocks.reject).toHaveBeenCalledWith(
         created.id,
@@ -1354,7 +1363,7 @@ describe('card payment callback action', () => {
 
         expect(await responseBody(response)).toEqual({
           status: 'ERROR',
-          reason: 'Payment was rejected by the wallet',
+          reason: 'Payment was rejected',
           ...(balanceMsats === null ? {} : { balance: balanceMsats })
         })
         expect(mocks.after).not.toHaveBeenCalled()

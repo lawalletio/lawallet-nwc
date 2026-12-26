@@ -13,7 +13,8 @@ import type {
 } from '@lawallet-nwc/shared'
 import type { DesiredWallet } from '../db'
 import { diffWallets, type CurrentWallet } from './reconcile'
-import { SharedRelayHub } from './shared-relays'
+import { RelayRefusedError } from './private-relay'
+import { SharedRelayHub, type RelaySocket } from './shared-relays'
 
 const SUBSCRIBED_TYPES: Nip47NotificationType[] = [
   'payment_received',
@@ -69,6 +70,8 @@ interface WalletConnection {
   parked: boolean
   retryTimer: NodeJS.Timeout | null
   retryAttempt: number
+  /** The last connect attempt passed the relay check and failed all the same. */
+  connectFailed: boolean
   errorNotified: boolean
   /** Relay-connectivity snapshot the reconnect watcher diffs against. */
   wasConnected: boolean
@@ -119,6 +122,16 @@ export interface NwcPoolDeps {
   connectStaggerMs?: number
   /** REQs per shared relay socket before spilling to another (env RELAY_MAX_SUBS_PER_SOCKET). */
   relayMaxSubsPerSocket?: number
+  /**
+   * Keeps wallets off relays on a private network; omitted when env
+   * NWC_ALLOW_PRIVATE_RELAYS is set. `check` runs before every connect and
+   * throws to refuse the wallet, `webSocket` is what every relay socket is
+   * opened with, reconnects included.
+   */
+  relayGuard?: {
+    check: (wallet: DesiredWallet) => Promise<void>
+    webSocket: RelaySocket
+  }
   onNotification: (
     wallet: DesiredWallet,
     notification: Nip47Notification
@@ -227,7 +240,10 @@ export class NwcPool {
     this.cooldownBaseMs = deps.relayCooldownBaseMs ?? 5000
     this.cooldownMaxMs = deps.relayCooldownMaxMs ?? 300000
     this.connectStaggerMs = deps.connectStaggerMs ?? 0
-    this.relayHub = new SharedRelayHub(deps.relayMaxSubsPerSocket ?? 100)
+    this.relayHub = new SharedRelayHub(
+      deps.relayMaxSubsPerSocket ?? 100,
+      deps.relayGuard?.webSocket
+    )
     // State accuracy matters to the payment fast path even when missed-event
     // catch-up is disabled, so the relay watcher always runs. onReconnected
     // remains optional.
@@ -248,7 +264,7 @@ export class NwcPool {
       }
       const connected = isConnectedSafe(conn.client)
       if (!connected && this.isHostCooling(conn)) {
-        this.suspendForCooldown(conn)
+        this.suspend(conn, 'relay host cooling down')
         continue
       }
       if (!connected) {
@@ -268,6 +284,33 @@ export class NwcPool {
   noteCatchup(walletId: string, at: Date): void {
     const conn = this.connections.get(walletId)
     if (conn) conn.lastCatchupAt = at
+  }
+
+  /**
+   * Whether a silent wallet could have been heard:
+   *
+   *  - `refused`: this service does not connect to its relays right now. It
+   *    refuses them, or none of their names resolves;
+   *  - `untried`: its relays can be used, but no connection has failed since. A
+   *    client that waits out its own reconnect delay is redialled now;
+   *  - `failed`: its relays can be used, and the last connection failed.
+   */
+  async relayVerdict(
+    wallet: DesiredWallet
+  ): Promise<'refused' | 'untried' | 'failed'> {
+    try {
+      await this.deps.relayGuard?.check(wallet)
+    } catch (err) {
+      if (err instanceof RelayRefusedError) return 'refused'
+    }
+    const conn = this.connections.get(wallet.id)
+    if (!conn) return 'untried'
+    // A host cools down because connecting to it failed.
+    if (conn.connectFailed || this.isHostCooling(conn)) return 'failed'
+    if (conn.state === 'disconnected') {
+      this.suspend(conn, 'redialled after a long silence')
+    }
+    return 'untried'
   }
 
   /** Bump the liveness clock — called by the prober on a successful probe. */
@@ -481,6 +524,7 @@ export class NwcPool {
       parked: false,
       retryTimer: null,
       retryAttempt: 0,
+      connectFailed: false,
       errorNotified: false,
       wasConnected: false,
       generation: 0,
@@ -625,7 +669,7 @@ export class NwcPool {
         !isConnectedSafe(other.client) &&
         this.isHostCooling(other)
       ) {
-        this.suspendForCooldown(other)
+        this.suspend(other, 'relay host cooling down')
       }
     }
   }
@@ -651,12 +695,12 @@ export class NwcPool {
    * (1s → 5min, per wallet), which is exactly the storm the cooldown exists
    * to stop. Drop the client and let the gated connect queue bring it back.
    */
-  private suspendForCooldown(conn: WalletConnection): void {
+  private suspend(conn: WalletConnection, reason: string): void {
     this.teardownClient(conn)
     conn.state = 'error'
     conn.wasConnected = false
     conn.lastErrorAt = new Date()
-    conn.lastError = 'relay host cooling down'
+    conn.lastError = reason
     this.enqueueConnect(conn, false)
   }
 
@@ -707,6 +751,8 @@ export class NwcPool {
     let client: NWCClient | null = null
 
     try {
+      await this.deps.relayGuard?.check(conn.wallet)
+      if (conn.generation !== generation) return
       client = new NWCClient({
         nostrWalletConnectUrl: conn.wallet.connectionString
       })
@@ -770,6 +816,7 @@ export class NwcPool {
       this.clearHostCooldowns(connectedHosts(client))
       conn.state = 'ready'
       conn.retryAttempt = 0
+      conn.connectFailed = false
       conn.errorNotified = false
       conn.everReady = true
       conn.parked = false
@@ -800,6 +847,7 @@ export class NwcPool {
       if (conn.generation !== generation) return
       const error = err instanceof Error ? err : new Error(String(err))
       conn.state = 'error'
+      conn.connectFailed = !(error instanceof RelayRefusedError)
       conn.lastErrorAt = new Date()
       conn.lastError = error.message
       // Read before teardown: a relay that took the handshake isn't throttling.

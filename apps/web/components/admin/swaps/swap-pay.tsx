@@ -22,6 +22,7 @@ import {
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import {
   useRemoteWalletBalance,
+  unreachableLabel,
   useRemoteWallets
 } from '@/lib/client/hooks/use-remote-wallets'
 import { payInvoice } from '@/lib/client/nwc'
@@ -332,9 +333,7 @@ function WalletBalance({ id }: { id: string }) {
     <span className="ml-auto hidden pl-4 text-xs font-normal tabular-nums text-muted-foreground in-[[role=option]]:inline">
       {data == null
         ? '…'
-        : data.reachable === false
-          ? 'Unreachable'
-          : formatSats(data.balanceSats)}
+        : (unreachableLabel(data) ?? formatSats(data.balanceSats))}
     </span>
   )
 }
