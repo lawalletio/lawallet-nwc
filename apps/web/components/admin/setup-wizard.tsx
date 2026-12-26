@@ -169,7 +169,12 @@ function WizardFrame({
   )
 }
 
-export function SetupWizard() {
+/**
+ * First-run setup. It replaces `children` (the admin shell) instead of covering
+ * them: a dialog the shell opens by itself (release notes, the nip05 claim)
+ * would be hidden behind the wizard and, being modal, block its every click.
+ */
+export function SetupWizard({ children }: { children?: React.ReactNode }) {
   const { status, signer, pubkey, role, refreshSession, logout, apiClient } =
     useAuth()
   const { profile, loading: profileLoading } = useNostrProfile(pubkey)
@@ -364,8 +369,7 @@ export function SetupWizard() {
     }
   }
 
-  // Don't render anything if idle or hidden
-  if (step === 'idle' || step === 'hidden') return null
+  if (step === 'idle' || step === 'hidden') return <>{children}</>
 
   // First-login confirmation: show the user's Nostr identity and ask them
   // to confirm they want to become root, with a Switch button to log out
