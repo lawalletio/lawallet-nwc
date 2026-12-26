@@ -6,6 +6,10 @@ vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }))
 
+vi.mock('@/lib/wallet/last-balance', () => ({
+  recordWalletBalance: vi.fn()
+}))
+
 vi.mock('@/lib/wallet/drivers', () => ({
   driverForWallet
 }))
@@ -15,6 +19,7 @@ import { probeCardBalanceMsats } from '@/lib/card-payments/balance-probe'
 const route = {
   kind: 'wallet' as const,
   walletId: 'wallet-1',
+  userId: 'user-1',
   type: 'NWC' as const,
   config: { mode: 'SEND_RECEIVE' as const }
 }
@@ -44,7 +49,7 @@ describe('probeCardBalanceMsats', () => {
       probeCardBalanceMsats({ ...route, walletId: null })
     ).resolves.toBe(8_000)
     expect(driverForWallet).toHaveBeenCalledWith(
-      expect.objectContaining({ id: undefined })
+      expect.objectContaining({ id: undefined, userId: 'user-1' })
     )
   })
 
@@ -74,7 +79,7 @@ describe('probeCardBalanceMsats', () => {
     await expect(probeCardBalanceMsats(route)).resolves.toBeNull()
   })
 
-  it('gives up at the budget (600 ms by default, or the caller\'s)', async () => {
+  it("gives up at the budget (600 ms by default, or the caller's)", async () => {
     vi.useFakeTimers()
     driverForWallet.mockReturnValue({
       driver: { getBalance: () => new Promise(() => {}) },

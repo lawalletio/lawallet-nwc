@@ -4,7 +4,10 @@ import { describe, it, expect } from 'vitest'
 import {
   scrubPii,
   scrubEvent,
-  redactPathBearerTokens
+  scrubLog,
+  redactPathBearerTokens,
+  BEARER_TOKEN_PATH_PATTERNS,
+  EMAIL_OR_RUN
 } from '@/lib/observability/pii'
 
 const HEX_A = 'a'.repeat(64)
@@ -18,6 +21,11 @@ describe('scrubPii', () => {
     expect(out).not.toContain('walletconnect')
     expect(out).not.toContain('secret')
     expect(out).not.toContain(HEX_B)
+  })
+
+  it('redacts a card reset token, prefix included', () => {
+    const out = scrubPii(`GET /api/cards/c1/wipe?token=wipe_${HEX_A} failed`)
+    expect(out).toBe('GET /api/cards/c1/wipe?token=[redacted] failed')
   })
 
   it('redacts nsec keys', () => {
@@ -51,6 +59,29 @@ describe('scrubPii', () => {
   it('redacts email-shaped addresses', () => {
     const out = scrubPii('LUD-16 lookup for alice@example.com failed')
     expect(out).toBe('LUD-16 lookup for [redacted] failed')
+  })
+
+  it('redacts every address, next to each other or to other text', () => {
+    for (const [text, expected] of [
+      ['a@b.com', '[redacted]'],
+      ['<a.b+c@d-e.co.uk>, x', '<[redacted]>, x'],
+      ['a@b.com,c@d.com;e@f.org', '[redacted],[redacted];[redacted]'],
+      ['a@b.com_c@d.com', '[redacted][redacted]'],
+      ['a@b@c.com', 'a@[redacted]'],
+      ['next@16.5.0', 'next@16.5.0'],
+      ['user@localhost', 'user@localhost']
+    ]) {
+      expect(scrubPii(text)).toBe(expected)
+    }
+  })
+
+  it('looks at each character run once when searching for addresses', () => {
+    // A search that restarts inside a run it already read is quadratic in the
+    // length of the run. One match per run means it resumes after the run.
+    const run = 'a'.repeat(1000)
+    expect(run.match(EMAIL_OR_RUN)).toEqual([run])
+    expect(`${run} ${run}@ ${run}`.match(EMAIL_OR_RUN)).toEqual([run, run, run])
+    expect(scrubPii(`${run} ${run}@ ${run}`)).toBe(`${run} ${run}@ ${run}`)
   })
 
   it('does not mangle route paths containing lnurlp', () => {
@@ -315,6 +346,78 @@ describe('scrubEvent', () => {
     ).toEqual({ 'http.status_code': 500 })
   })
 
+  it('scrubs nested objects and arrays in every record', () => {
+    const token = 'c'.repeat(32)
+    const nested = () => ({
+      arguments: [
+        `opening https://w.example/w/${token}`,
+        { url: `/w/${token}`, tries: 2, ok: true, none: null },
+        [`nsec1${'q'.repeat(58)}`]
+      ]
+    })
+    const clean = {
+      arguments: [
+        'opening https://w.example/w/[token]',
+        { url: '/w/[token]', tries: 2, ok: true, none: null },
+        ['[redacted]']
+      ]
+    }
+    const out = scrubEvent({
+      breadcrumbs: [{ data: nested() }],
+      spans: [{ data: nested() }],
+      extra: nested(),
+      contexts: { state: nested(), trace: { data: nested() } }
+    })
+    expect(out).toEqual({
+      breadcrumbs: [{ data: clean }],
+      spans: [{ data: clean }],
+      extra: clean,
+      contexts: { state: clean, trace: { data: clean } }
+    })
+  })
+
+  it('keeps text that only starts like a URL as it was written', () => {
+    const text = 'TypeError: cannot read "x"\n    at run (app.js:1:2)'
+    const out = scrubEvent({ breadcrumbs: [{ data: { arguments: [text] } }] })
+    expect(out.breadcrumbs![0]!.data).toEqual({ arguments: [text] })
+  })
+
+  it('scrubs page URLs in stack frames and leaves script paths alone', () => {
+    const token = 'c'.repeat(32)
+    const frame = (path?: string) => ({ filename: path, abs_path: path })
+    const scripts = [
+      'app:///_next/static/chunks/app/wallet/(app)/[id]/page-0a1b2c.js',
+      'https://w.example/_next/static/chunks/next@16.5.0-canary.js',
+      '/var/task/apps/web/.next/server/chunks/[root-of-the-server]__a1.js',
+      'node:internal/process/task_queues'
+    ]
+    const out = scrubEvent({
+      exception: {
+        values: [
+          {
+            stacktrace: {
+              frames: [
+                frame(`https://w.example/w/${token}?k1=${token}`),
+                // The Next.js SDK swaps the page's origin for `app://`.
+                frame(`app:///wallet/activate/${token}`),
+                frame(`https://w.example/w/${token}#/_next/`),
+                frame(),
+                ...scripts.map(frame)
+              ]
+            }
+          },
+          { value: 'no stack' }
+        ]
+      }
+    })
+    const frames = out.exception!.values![0]!.stacktrace!.frames!
+    expect(JSON.stringify(out)).not.toContain(token)
+    expect(frames[0]!.filename).toMatch(/^https:\/\/w\.example\/w\/\[token\]/)
+    expect(frames[0]!.abs_path).toBe(frames[0]!.filename)
+    expect(frames[1]).toEqual(frame('app:///wallet/activate/[id]'))
+    expect(frames.slice(3)).toEqual([frame(), ...scripts.map(frame)])
+  })
+
   it('scrubs query strings, span descriptions, and unparseable request URLs', () => {
     const nsec = `nsec1${'q'.repeat(58)}`
     const out = scrubEvent({
@@ -329,6 +432,119 @@ describe('scrubEvent', () => {
     expect(out.request!.query_string).toBe('secret=[redacted]')
     expect(out.spans![0]!.description).toBe('pay [redacted]')
     expect(out.spans![1]!.description).toBe('idle')
+  })
+})
+
+describe('scrubLog', () => {
+  it('scrubs the message, string attributes and serialized objects', () => {
+    const log = scrubLog({
+      message: `pay failed ${NWC_URI}`,
+      attributes: {
+        url: '/api/cards/otc/abc123/activate',
+        pubkey: HEX_A,
+        err: { message: `boom npub1${'q'.repeat(58)}` },
+        status: 500
+      }
+    })
+    expect(log.message).toBe('pay failed [redacted]')
+    expect(log.attributes).toEqual({
+      url: '/api/cards/otc/[otc]/activate',
+      pubkey: '[redacted]',
+      err: '{"message":"boom [redacted]"}',
+      status: 500
+    })
+  })
+
+  it('leaves parameterized messages and attribute-less logs alone', () => {
+    const message = Object.assign(new String('x'), {
+      __sentry_template_string__: 'x'
+    })
+    expect(scrubLog({ message })).toEqual({ message })
+  })
+})
+
+describe('link tokens inside free text', () => {
+  const TOKEN = 'AbC_dEf-0123456789abcdefghijklmnopqrstuvwxy'
+  // One raw path per entry of BEARER_TOKEN_PATH_PATTERNS, in its order.
+  const ROUTES: [raw: string, redacted: string][] = [
+    [`/api/cards/otc/${TOKEN}/activate`, '/api/cards/otc/[otc]/activate'],
+    [
+      `/api/remote-connections/${TOKEN}/cards`,
+      '/api/remote-connections/[externalDeviceKey]/cards'
+    ],
+    [
+      `/api/activation-tokens/${TOKEN}/claim`,
+      '/api/activation-tokens/[id]/claim'
+    ],
+    [`/wallet/activate/${TOKEN}`, '/wallet/activate/[id]'],
+    [`/w/${TOKEN}`, '/w/[token]'],
+    [`/api/withdraw-links/claim/${TOKEN}`, '/api/withdraw-links/claim/[token]'],
+    [`/api/withdraw-links/lnurl/${TOKEN}`, '/api/withdraw-links/lnurl/[token]']
+  ]
+
+  it('has a case for every bearer route', () => {
+    expect(ROUTES).toHaveLength(BEARER_TOKEN_PATH_PATTERNS.length)
+    BEARER_TOKEN_PATH_PATTERNS.forEach(({ match }, i) => {
+      expect(ROUTES[i]![0]).toMatch(match)
+    })
+  })
+
+  it.each(ROUTES)('redacts %s in a span description', (raw, redacted) => {
+    const describeSpan = (description: string) =>
+      scrubEvent({ spans: [{ description }] }).spans![0]!.description
+
+    expect(describeSpan(raw)).toBe(redacted)
+    expect(describeSpan(`GET ${raw}`)).toBe(`GET ${redacted}`)
+    expect(describeSpan(`POST https://w.example:8443${raw}?a=1`)).toBe(
+      `POST https://w.example:8443${redacted}?a=1`
+    )
+    expect(describeSpan(`fetch("${raw}") failed, see ${raw}`)).toBe(
+      `fetch("${redacted}") failed, see ${redacted}`
+    )
+  })
+
+  it('redacts the k1 of a withdraw callback, relative and absolute', () => {
+    const path = '/api/withdraw-links/lnurl/cb'
+    for (const origin of ['', 'https://w.example']) {
+      expect(scrubPii(`GET ${origin}${path}?k1=${TOKEN}&pr=x`)).toBe(
+        `GET ${origin}${path}?k1=[redacted]&pr=x`
+      )
+      expect(scrubPii(`GET ${origin}${path}?pr=x&k1=${TOKEN}`)).toBe(
+        `GET ${origin}${path}?pr=x&k1=[redacted]`
+      )
+    }
+  })
+
+  it('keeps identifiers that grant nothing on their own', () => {
+    for (const text of [
+      `GET /api/cards/${'a'.repeat(32)}`,
+      `GET https://w.example/api/cards/${'a'.repeat(32)}/scan?x=1`,
+      'GET /api/withdraw-links/abc123/reclaim',
+      'GET /api/withdraw-links/lnurl/cb?pr=x'
+    ]) {
+      expect(scrubPii(text)).toBe(text)
+    }
+  })
+
+  it.each(ROUTES)('leaves %s nowhere in an event or a log', raw => {
+    const text = `GET https://w.example${raw}?k1=${TOKEN}`
+    const event = scrubEvent({
+      message: text,
+      transaction: text,
+      exception: { values: [{ value: text }] },
+      breadcrumbs: [{ message: text, data: { url: text, to: raw } }],
+      request: { url: `https://w.example${raw}`, query_string: `k1=${TOKEN}` },
+      spans: [{ description: text, data: { 'http.target': raw } }],
+      tags: { path: text },
+      contexts: { trace: { data: { 'url.full': text } } }
+    })
+    expect(JSON.stringify(event)).not.toContain(TOKEN)
+
+    const log = scrubLog({
+      message: text,
+      attributes: { url: text, err: { message: text } }
+    })
+    expect(JSON.stringify(log)).not.toContain(TOKEN)
   })
 })
 
@@ -347,6 +563,7 @@ describe('Sentry instrumentation wiring', () => {
     expect(server).toMatch(
       /beforeSendTransaction:\s*event\s*=>\s*scrubEvent\(event\)/
     )
+    expect(server).toMatch(/beforeSendLog:\s*log\s*=>\s*scrubLog\(log\)/)
     // Client drops third-party noise first, then scrubs everything else.
     expect(client).toMatch(
       /beforeSend:\s*event\s*=>\s*\(?isThirdPartyNoise\(event\)\s*\?\s*null\s*:\s*scrubEvent\(event\)\)?/

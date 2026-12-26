@@ -120,6 +120,7 @@ export const GET = withErrorHandling(
       (route.type !== 'NWC' ||
         (await nwcWalletCanSend({
           walletId: route.walletId,
+          userId: card.userId,
           config: route.config
         })))
 
@@ -182,5 +183,5 @@ export const GET = withErrorHandling(
       headers: { 'Access-Control-Allow-Origin': '*' }
     })
   },
-  { headers: { 'Access-Control-Allow-Origin': '*' } }
+  { headers: { 'Access-Control-Allow-Origin': '*' }, lnurl: true }
 )

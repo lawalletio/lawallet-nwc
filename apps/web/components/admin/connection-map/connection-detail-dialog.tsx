@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import type { WalletAddress } from '@/lib/client/hooks/use-wallet-addresses'
 import type { RemoteWalletData } from '@/lib/client/hooks/use-remote-wallets'
@@ -8,7 +7,6 @@ import type { CardData } from '@/lib/client/hooks/use-cards'
 import { AddressDetailBody } from './address-detail-dialog'
 import { WalletDetailBody } from './wallet-detail-dialog'
 import { CardDetailBody } from './card-detail-dialog'
-import { getPrimaryWallet } from './primary-wallet'
 
 /**
  * Which entity's detail body the shared dialog is showing. `null` =
@@ -49,8 +47,8 @@ interface Props {
  * On a miss we render nothing inside the still-open Dialog;
  * `onOpenChange(false)` closes it on the next ESC / outside-click.
  *
- * `key={selected.kind}` retriggers `animate-in fade-in-0` on each kind
- * change for a soft cross-fade between bodies inside the shared frame.
+ * `key={selected.kind}` retriggers `animate-fade` on each kind change
+ * for a soft cross-fade between bodies inside the shared frame.
  */
 export function ConnectionDetailDialog({
   selected,
@@ -63,15 +61,11 @@ export function ConnectionDetailDialog({
   const close = () => onSelect(null)
   const openWallet = (id: string) => onSelect({ kind: 'wallet', id })
   const openAddress = (username: string) => onSelect({ kind: 'la', username })
-  const primaryWallet = getPrimaryWallet(wallets, addresses)
 
   return (
     <Dialog open={selected !== null} onOpenChange={o => !o && close()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
-        <div
-          key={selected?.kind ?? 'none'}
-          className="grid gap-4 animate-in fade-in-0 duration-200"
-        >
+      <DialogContent>
+        <div key={selected?.kind ?? 'none'} className="grid animate-fade gap-5">
           {selected?.kind === 'la' &&
             (() => {
               const addr = addresses?.find(
@@ -82,7 +76,6 @@ export function ConnectionDetailDialog({
                   address={addr}
                   domain={domain}
                   wallets={wallets ?? []}
-                  primaryWallet={primaryWallet}
                   onOpenWallet={openWallet}
                 />
               ) : null

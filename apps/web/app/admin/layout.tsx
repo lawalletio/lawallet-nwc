@@ -3,8 +3,8 @@ import type { Metadata } from 'next'
 import { AdminProviders } from '@/components/admin/admin-providers'
 
 export const metadata: Metadata = {
-  title: 'Admin Dashboard - LaWallet',
-  description: 'Manage your BoltCard + NWC system'
+  title: 'Admin · LaWallet',
+  description: 'Run your community: addresses, cards, wallets and settings.'
 }
 
 export default function AdminLayout({

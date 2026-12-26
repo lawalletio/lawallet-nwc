@@ -2,29 +2,33 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import {
   AlertTriangle,
-  CircleCheck,
+  Ban,
+  Check,
   Globe,
   LogIn,
-  ShieldAlert
+  RefreshCw
 } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { BrandLogotype } from '@/components/ui/brand-logotype'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { CheckboxCard } from '@/components/ui/checkbox-card'
-import { Fieldset, FieldsetLegend } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
-import { LoginModal } from '@/components/admin/login-modal'
 import { Role } from '@/lib/auth/permissions'
 import { npubInitials, truncateNpub } from '@/lib/client/format'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
+import { useBrandLogotypes } from '@/lib/client/hooks/use-brand'
+import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
+import {
+  WalletAccessPicker,
+  defaultWalletSelection,
+  walletSelectionValid,
+  type WalletSelection
+} from '@/components/oauth/wallet-access-picker'
 import {
   checkAuthorizeRequest,
   submitAuthorizeDecision,
@@ -37,29 +41,54 @@ import {
   type OAuthScope
 } from '@/lib/oauth/constants'
 import { cn } from '@/lib/utils'
+import { ScopeOptions } from '@/components/oauth/scope-options'
+import {
+  SpendLimitField,
+  parseSpendLimit,
+  spendLimitValid
+} from '@/components/oauth/spend-limit-field'
 
-const SCOPE_COPY: Record<OAuthScope, { label: string; detail: string }> = {
-  read: {
-    label: 'View balances, addresses, cards and activity',
-    detail: "Read-only: it can't change anything."
-  },
-  write: {
-    label: 'Create and change addresses, invoices and wallet settings',
-    detail:
-      'Includes choosing which of your own wallets receives payments. It cannot send funds.'
-  },
-  spend: {
-    label: 'Send payments from your wallets',
-    detail: 'Moves your funds, up to a daily limit you set.'
-  }
-}
+// Only shown when the visitor is signed out and chooses to sign in.
+const LoginModal = dynamic(
+  () => import('@/components/admin/login-modal').then(m => m.LoginModal),
+  { ssr: false }
+)
 
 const SWITCH_ACCOUNT_CONFIRM =
   'Sign out to use a different account? If you signed in with a secret key, make sure you have a copy: it is removed from this browser.'
 
 const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
 
-const HEADING = 'text-center text-xl font-semibold text-foreground'
+const HEADING =
+  'text-balance text-center text-[26px] font-extrabold leading-[1.1] tracking-tight text-foreground'
+
+/**
+ * Sites of the MCP hosts we know, matched on the name a local or native-app
+ * client registers (Claude Code redirects to localhost, Claude Desktop to
+ * claude://). Only picks an icon: the name is still a claim, and the redirect
+ * host shown below stays what the user should judge by.
+ */
+const KNOWN_CLIENT_SITES: [RegExp, string][] = [
+  [/claude/i, 'claude.ai'],
+  [/chatgpt|openai|codex/i, 'chatgpt.com'],
+  [/cursor/i, 'cursor.com']
+]
+
+/**
+ * The connecting app's icon. A web redirect names the site the code goes to,
+ * so that site's own favicon is honest; anything else falls back to a known
+ * host by name, else null (the initial is shown instead).
+ */
+export function clientIconSrc(details: AuthorizeRequestDetails): string | null {
+  const host = details.redirectHost
+  if (details.redirectUri.startsWith('https://') && !LOOPBACK_HOST.test(host)) {
+    return `https://${host}/favicon.ico`
+  }
+  const site = KNOWN_CLIENT_SITES.find(([name]) =>
+    name.test(details.client.name)
+  )?.[1]
+  return site ? `https://${site}/favicon.ico` : null
+}
 
 // assign() runs a javascript: URL on this origin, where the session lives.
 // The server only returns registered redirect URIs whose scheme it vetted;
@@ -87,6 +116,12 @@ export function ConsentScreen() {
   const { status, logout } = useAuth()
   const [check, setCheck] = useState<AuthorizeRequestCheck | null>(null)
   const [loginOpen, setLoginOpen] = useState(false)
+  // Mount on first open and keep it mounted so closes still animate out.
+  const [loginMounted, setLoginMounted] = useState(false)
+  const openLogin = () => {
+    setLoginMounted(true)
+    setLoginOpen(true)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -101,7 +136,7 @@ export function ConsentScreen() {
   function switchAccount() {
     if (!window.confirm(SWITCH_ACCOUNT_CONFIRM)) return
     logout()
-    setLoginOpen(true)
+    openLogin()
   }
 
   let content: ReactNode = <Loading />
@@ -110,9 +145,7 @@ export function ConsentScreen() {
       <InvalidRequest error={check.error} description={check.description} />
     )
   } else if (check?.ok && status === 'unauthenticated') {
-    content = (
-      <SignedOut details={check.details} onSignIn={() => setLoginOpen(true)} />
-    )
+    content = <SignedOut details={check.details} onSignIn={openLogin} />
   } else if (check?.ok && status === 'authenticated') {
     content = (
       <ConsentForm
@@ -124,12 +157,17 @@ export function ConsentScreen() {
   }
 
   return (
-    <ConsentCard>
+    <ConsentCard
+      wide={check?.ok === true && status === 'authenticated'}
+      details={check?.ok ? check.details : undefined}
+    >
       {content}
-      <LoginModal
-        open={loginOpen && status === 'unauthenticated'}
-        onOpenChange={setLoginOpen}
-      />
+      {loginMounted && (
+        <LoginModal
+          open={loginOpen && status === 'unauthenticated'}
+          onOpenChange={setLoginOpen}
+        />
+      )}
     </ConsentCard>
   )
 }
@@ -143,23 +181,95 @@ export function ConsentFallback() {
   )
 }
 
-function ConsentCard({ children }: { children: ReactNode }) {
+function ConsentCard({
+  children,
+  wide = false,
+  details
+}: {
+  children: ReactNode
+  /** The consent form spreads to two columns where the screen allows. */
+  wide?: boolean
+  /** A valid request: the header shows this instance and the app side by side. */
+  details?: AuthorizeRequestDetails
+}) {
   return (
-    <main className="flex flex-1 flex-col px-4 py-8">
+    // Night with one soft light from above: the page is about LaWallet
+    // itself, so it takes the community's tone.
+    <main className="lw-backdrop-soft flex flex-1 flex-col px-4 py-8">
       {/* my-auto centres the card without clipping it on short screens */}
-      <Card className="mx-auto my-auto flex w-full max-w-md flex-col gap-5 bg-card p-6">
-        <div className="flex justify-center">
-          <BrandLogotype width={128} height={28} className="h-7" />
-        </div>
+      <Card
+        className={cn(
+          'animate-pop mx-auto my-auto flex w-full max-w-md flex-col gap-6 p-6 sm:p-7',
+          wide && 'lg:max-w-4xl lg:p-9'
+        )}
+      >
+        {details ? (
+          <ConnectionHeader details={details} />
+        ) : (
+          <div className="flex justify-center">
+            <BrandLogotype width={128} height={28} className="h-7" />
+          </div>
+        )}
         {children}
       </Card>
     </main>
   )
 }
 
+const ICON_TILE =
+  'flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/8 inset-ring inset-ring-white/14'
+
+/** This instance's mark and the connecting app's icon, linked by dots. */
+function ConnectionHeader({ details }: { details: AuthorizeRequestDetails }) {
+  const { isotypo, loading } = useBrandLogotypes()
+  return (
+    <div className="flex items-center justify-center gap-3" aria-hidden>
+      <span className={ICON_TILE}>
+        {!loading && (
+          // eslint-disable-next-line @next/next/no-img-element -- community logo is an external URL
+          <img src={isotypo} alt="" className="size-9 object-contain" />
+        )}
+      </span>
+      <span className="flex gap-1">
+        {[0, 1, 2].map(i => (
+          <span key={i} className="size-1.5 rounded-full bg-white/30" />
+        ))}
+      </span>
+      <ClientIcon details={details} />
+    </div>
+  )
+}
+
+function ClientIcon({ details }: { details: AuthorizeRequestDetails }) {
+  const src = clientIconSrc(details)
+  const [failed, setFailed] = useState(false)
+  const initial = Array.from(details.client.name)[0]?.toUpperCase() ?? '?'
+  return (
+    <span className={ICON_TILE}>
+      {src && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element -- third-party favicon
+        <img
+          src={src}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="size-9 object-contain"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span className="text-xl font-semibold text-muted-foreground">
+          {initial}
+        </span>
+      )}
+    </span>
+  )
+}
+
 function Loading() {
   return (
-    <div role="status" className="flex flex-col items-center gap-3 py-8">
+    <div
+      role="status"
+      className="flex flex-col items-center gap-3 py-8 text-tone-light"
+    >
       <Spinner size={24} />
       <p className="text-sm text-muted-foreground">Checking the request…</p>
     </div>
@@ -175,18 +285,18 @@ function InvalidRequest({
 }) {
   return (
     <>
-      <h1 className={HEADING}>Can&apos;t connect this app</h1>
+      <h1 className={HEADING}>Can&apos;t connect this app.</h1>
       <Alert variant="destructive">
         <AlertTriangle className="size-4" />
         <AlertTitle>This request is not valid</AlertTitle>
         <AlertDescription>
           <p className="wrap-break-word">{description}</p>
           {error && (
-            <p className="mt-1 font-mono text-xs opacity-80">{error}</p>
+            <p className="mt-1.5 font-mono text-xs text-subtle">{error}</p>
           )}
         </AlertDescription>
       </Alert>
-      <p className="text-center text-sm text-muted-foreground">
+      <p className="text-pretty text-center text-sm leading-snug text-muted-foreground">
         Nothing was authorized. Close this page and start the connection again
         from the app.
       </p>
@@ -205,11 +315,11 @@ function SignedOut({
     <>
       <h1 className={HEADING}>Connect an app</h1>
       <AppIdentity details={details} />
-      <p className="text-sm text-muted-foreground">
+      <p className="text-pretty text-[15px] leading-snug text-muted-foreground">
         Sign in to see what this app is asking for. Nothing is shared until you
         approve.
       </p>
-      <Button type="button" className="w-full" onClick={onSignIn}>
+      <Button type="button" size="lg" className="w-full" onClick={onSignIn}>
         <LogIn />
         Sign in to continue
       </Button>
@@ -224,16 +334,17 @@ function SignedOut({
 function AppIdentity({ details }: { details: AuthorizeRequestDetails }) {
   const host = details.redirectHost || details.redirectUri
   return (
-    <div className="flex items-start gap-3 rounded-lg border bg-background p-3">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-        <Globe className="size-5" />
+    <div className="lw-inset flex items-start gap-3 rounded-2xl p-4">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/8 text-tone-light">
+        <Globe aria-hidden className="size-5" />
       </span>
-      <div className="min-w-0 space-y-1">
-        <p className="text-xs text-muted-foreground">Request from</p>
-        <p className="break-all text-base font-semibold text-foreground">
+      <div className="min-w-0 space-y-2">
+        <p className="lw-label text-[11px]">Request from</p>
+        {/* Mono: an address is data, and this is the line to judge by. */}
+        <p className="break-all font-mono text-[17px] font-medium leading-tight text-foreground">
           {host}
         </p>
-        <p className="wrap-break-word text-xs text-muted-foreground">
+        <p className="wrap-break-word text-[13px] leading-snug text-muted-foreground">
           {LOOPBACK_HOST.test(host) && 'Runs on this computer. '}
           Calls itself{' '}
           {/* bdi: a client-chosen name must not reorder the text around it */}
@@ -260,23 +371,22 @@ function AccountRow({
   const name = profile?.displayName || profile?.name
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border bg-background p-3">
+    // Stacked on a phone so the name keeps the row's width.
+    <div className="lw-inset flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex min-w-0 items-center gap-3">
-        <Avatar className="size-9">
+        <Avatar className="size-10">
           {profile?.picture && <AvatarImage src={profile.picture} alt="" />}
           <AvatarFallback className="text-xs">
             {npubInitials(pubkey)}
           </AvatarFallback>
         </Avatar>
         <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">Signed in as</p>
-          <p className="truncate text-sm font-medium text-foreground">
+          <p className="text-[13px] text-muted-foreground">Signed in as</p>
+          <p className="truncate text-[15px] font-semibold text-foreground">
             {name || npub}
           </p>
           {name && (
-            <p className="truncate font-mono text-xs text-muted-foreground">
-              {npub}
-            </p>
+            <p className="truncate font-mono text-xs text-subtle">{npub}</p>
           )}
         </div>
       </div>
@@ -284,7 +394,7 @@ function AccountRow({
         type="button"
         variant="outline"
         size="sm"
-        className="shrink-0"
+        className="relative ml-[52px] shrink-0 self-start after:absolute after:-inset-[5px] sm:ml-0 sm:self-auto"
         onClick={onSwitch}
         disabled={disabled}
       >
@@ -314,6 +424,16 @@ function ConsentForm({
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<'approved' | 'denied' | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const walletList = useRemoteWallets()
+  const wallets = walletList.data ?? []
+  const walletsReady = walletList.data !== null && walletList.data !== undefined
+  // Undefined until the user touches the picker: the default follows the
+  // wallet list once it loads (the primary wallet only).
+  const [walletChoice, setWalletChoice] = useState<WalletSelection | undefined>(
+    undefined
+  )
+  const walletSelection =
+    walletChoice === undefined ? defaultWalletSelection(wallets) : walletChoice
 
   // After signing in the login dialog's opener is gone, so focus would fall
   // back to <body>; land it on the question instead.
@@ -331,9 +451,13 @@ function ConsentForm({
     scope => selected.includes(scope) || (scope === 'read' && readLocked)
   )
   const spend = chosen.includes('spend')
-  const limit = /^\d+$/.test(limitText) ? Number(limitText) : NaN
-  const limitValid = limit >= 1 && limit <= details.maxSpendLimitSats
-  const canApprove = chosen.length > 0 && (!spend || limitValid)
+  const limit = parseSpendLimit(limitText)
+  const limitValid = spendLimitValid(limitText, details.maxSpendLimitSats)
+  const canApprove =
+    chosen.length > 0 &&
+    // Wallets are chosen only for sending payments.
+    (!spend ||
+      (limitValid && walletsReady && walletSelectionValid(walletSelection)))
   const busy = pending !== null
 
   function toggle(scope: OAuthScope, checked: boolean) {
@@ -353,7 +477,10 @@ function ConsentForm({
           ? {
               approve,
               scopes: chosen,
-              ...(spend ? { spendLimitSats: limit } : {})
+              ...(spend ? { spendLimitSats: limit } : {}),
+              // Without spend the connection reads and invoices on every
+              // wallet; the picker only narrows where payments can come from.
+              walletIds: spend ? walletSelection : null
             }
           : { approve, scopes: [] }
       )
@@ -378,13 +505,28 @@ function ConsentForm({
     return (
       <div
         role="status"
-        className="flex flex-col items-center gap-3 py-6 text-center"
+        className="flex flex-col items-center py-6 text-center"
       >
-        <CircleCheck className="size-8 text-muted-foreground" />
-        <p className="text-base font-medium text-foreground">
+        {/* The outcome as a mark and a word: green with a check when access
+            was given, quiet glass when it was refused. */}
+        <span
+          className={cn(
+            'animate-pop grid size-16 place-items-center rounded-full inset-ring',
+            done === 'approved'
+              ? 'bg-success/14 text-success inset-ring-success/40'
+              : 'bg-white/8 text-muted-foreground inset-ring-white/14'
+          )}
+        >
+          {done === 'approved' ? (
+            <Check aria-hidden strokeWidth={2.5} className="size-7" />
+          ) : (
+            <Ban aria-hidden className="size-7" />
+          )}
+        </span>
+        <p className="mt-5 text-[22px] font-extrabold leading-tight tracking-tight text-foreground">
           {done === 'approved' ? 'Access approved' : 'Request denied'}
         </p>
-        <p className="text-sm text-muted-foreground">
+        <p className="mt-2 max-w-xs text-pretty text-[15px] leading-snug text-muted-foreground">
           Returning you to the app. If nothing happens, you can close this page.
         </p>
       </div>
@@ -400,89 +542,72 @@ function ConsentForm({
       >
         Allow access to your account?
       </h1>
-      <AppIdentity details={details} />
-      <AccountRow onSwitch={onSwitchAccount} disabled={busy} />
 
-      <Fieldset className="gap-2">
-        <FieldsetLegend className="mb-2 text-sm">
-          It will be able to
-        </FieldsetLegend>
-        {visible.map(scope => {
-          const locked = scope === 'read' && readLocked
-          return (
-            <CheckboxCard
-              key={scope}
-              checked={chosen.includes(scope)}
-              onCheckedChange={checked => toggle(scope, checked)}
-              disabled={busy || locked}
-              title={
-                <span className="flex flex-wrap items-center gap-2">
-                  {SCOPE_COPY[scope].label}
-                  {scope === 'spend' && (
-                    <Badge
-                      variant="outline"
-                      className="gap-1 border-destructive/50 text-destructive"
-                    >
-                      <ShieldAlert className="size-3" />
-                      Sensitive
-                    </Badge>
-                  )}
-                </span>
-              }
-              description={
-                locked
-                  ? 'Included with the options below.'
-                  : SCOPE_COPY[scope].detail
-              }
-              className={cn(
-                scope === 'spend' &&
-                  spend &&
-                  'border-destructive/60 bg-destructive/5'
-              )}
-            />
-          )
-        })}
-      </Fieldset>
-
-      {spend && (
-        <div className="flex flex-col gap-2 rounded-lg border border-destructive/40 p-3">
-          <Label htmlFor="spend-limit">Daily limit (sats)</Label>
-          <Input
-            id="spend-limit"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={details.maxSpendLimitSats}
-            step={1}
-            required
-            value={limitText}
-            onChange={e => setLimitText(e.target.value)}
-            disabled={busy}
-            aria-invalid={!limitValid}
-            aria-describedby="spend-limit-hint"
-          />
-          <p
-            id="spend-limit-hint"
-            aria-live="polite"
-            className={cn(
-              'text-xs',
-              limitValid ? 'text-muted-foreground' : 'text-destructive'
-            )}
-          >
-            {limitValid
-              ? `This app can send up to ${limit.toLocaleString()} sats every 24 hours without asking you again.`
-              : `Enter a whole number of sats from 1 to ${details.maxSpendLimitSats.toLocaleString()}.`}
+      {/* One column on phones and tablets; side by side where there is room:
+          who is asking and as whom | what it may do and with which wallets. */}
+      <div className="grid gap-6 lg:grid-cols-2 lg:gap-9">
+        <div className="flex min-w-0 flex-col gap-3">
+          <AppIdentity details={details} />
+          <AccountRow onSwitch={onSwitchAccount} disabled={busy} />
+          <p className="text-pretty px-1 pt-1 text-[13px] leading-snug text-muted-foreground">
+            The app will act on this LaWallet instance as you
+            {role && role !== Role.USER
+              ? `, with your ${role.toLowerCase()} permissions`
+              : ''}
+            . You can revoke access at any time under Connected apps.
           </p>
         </div>
-      )}
 
-      <p className="text-xs text-muted-foreground">
-        The app will act on this LaWallet instance as you
-        {role && role !== Role.USER
-          ? `, with your ${role.toLowerCase()} permissions`
-          : ''}
-        . You can revoke access at any time under Connected apps.
-      </p>
+        <div className="flex min-w-0 flex-col gap-6">
+          <ScopeOptions
+            legend="It will be able to"
+            scopes={visible}
+            chosen={chosen}
+            readLocked={readLocked}
+            disabled={busy}
+            onToggle={toggle}
+          />
+
+          {spend && (
+            <SpendLimitField
+              id="spend-limit"
+              value={limitText}
+              onChange={setLimitText}
+              max={details.maxSpendLimitSats}
+              disabled={busy}
+            />
+          )}
+
+          {!spend ? null : walletList.error ? (
+            <Alert variant="destructive">
+              <AlertTriangle className="size-4" />
+              <AlertTitle>Couldn&apos;t load your wallets</AlertTitle>
+              <AlertDescription className="flex flex-col items-start gap-2">
+                <span className="wrap-break-word">
+                  {walletList.error.message}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void walletList.refetch()}
+                >
+                  <RefreshCw />
+                  Retry
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <WalletAccessPicker
+              wallets={wallets}
+              loading={!walletsReady}
+              value={walletSelection}
+              onChange={setWalletChoice}
+              disabled={busy}
+            />
+          )}
+        </div>
+      </div>
 
       {error && (
         <Alert variant="destructive">
@@ -494,16 +619,19 @@ function ConsentForm({
         </Alert>
       )}
 
-      <div className="flex flex-col gap-2">
+      {/* One primary (Approve) beside a glass Deny, the same weight of
+          target so refusing is never the harder tap. */}
+      <div className="flex flex-col gap-3 lg:ml-auto lg:w-1/2 lg:pl-[18px]">
         {chosen.length === 0 && (
-          <p className="text-center text-xs text-muted-foreground">
+          <p className="text-center text-[13px] text-muted-foreground">
             Select at least one option to approve.
           </p>
         )}
         <div className="grid grid-cols-2 gap-3">
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
+            size="lg"
             onClick={() => void decide(false)}
             disabled={busy}
           >
@@ -512,6 +640,7 @@ function ConsentForm({
           </Button>
           <Button
             type="button"
+            size="lg"
             onClick={() => void decide(true)}
             disabled={busy || !canApprove}
           >

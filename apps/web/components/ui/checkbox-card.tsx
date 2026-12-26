@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=511-817
 'use client'
 
 import * as React from 'react'
@@ -17,6 +16,7 @@ export interface CheckboxCardProps extends Omit<
   disabled?: boolean
 }
 
+// A choice as a panel: glass until chosen, then tinted in the page's tone.
 const CheckboxCard = React.forwardRef<HTMLLabelElement, CheckboxCardProps>(
   (
     {
@@ -34,9 +34,13 @@ const CheckboxCard = React.forwardRef<HTMLLabelElement, CheckboxCardProps>(
       <label
         ref={ref}
         className={cn(
-          'flex gap-3 items-start p-3 rounded-lg border cursor-pointer transition-colors',
-          checked ? 'bg-accent border-primary' : 'bg-background border-border',
-          disabled && 'opacity-50 cursor-not-allowed',
+          'flex cursor-pointer select-none items-start gap-3 rounded-xl p-4 transition-[scale,background-color]',
+          checked
+            ? 'lw-tint'
+            : 'bg-white/5 inset-ring inset-ring-white/8 hover:bg-white/8',
+          disabled
+            ? 'cursor-not-allowed opacity-40'
+            : 'active:scale-[0.985] active:duration-80',
           className
         )}
         {...props}
@@ -46,10 +50,14 @@ const CheckboxCard = React.forwardRef<HTMLLabelElement, CheckboxCardProps>(
           onCheckedChange={onCheckedChange}
           disabled={disabled}
         />
-        <div className="flex flex-col gap-1">
-          <span className="text-sm text-foreground">{title}</span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-[15px] font-semibold leading-snug text-foreground">
+            {title}
+          </span>
           {description && (
-            <span className="text-sm text-muted-foreground">{description}</span>
+            <span className="text-[13px] leading-snug text-muted-foreground">
+              {description}
+            </span>
           )}
         </div>
       </label>

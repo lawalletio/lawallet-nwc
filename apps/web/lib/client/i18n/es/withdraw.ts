@@ -12,12 +12,18 @@ export const withdraw: typeof En = {
   noWalletBody:
     'Conecta una billetera que pueda recibir pagos para reclamar este voucher.',
   manageWallets: 'Administrar billeteras',
+  unknown: {
+    title: 'Todavía no sabemos si se completó.',
+    body: 'El servicio del voucher no respondió. Si tomó tu reclamo, los sats llegarán solos. Volver a verificar usa el mismo reclamo, no uno nuevo.',
+    retry: 'Verificar de nuevo',
+    leave: 'Volver a la billetera'
+  },
   celebration: {
     mute: 'Silenciar sonido del premio',
     unmute: 'Activar sonido del premio',
-    eyebrowClaimed: '¡Tesoro reclamado!',
+    eyebrowClaimed: 'Tesoro reclamado',
     eyebrowClaiming: 'Reclamo Lightning',
-    won: '¡Ganaste!',
+    won: 'Ganaste.',
     onItsWay: 'Tu premio va en camino',
     opening: 'Abriendo el tesoro',
     pendingBody:
@@ -25,7 +31,7 @@ export const withdraw: typeof En = {
     calling: amount => `Bajando ${amount} sats a puro rayo.`,
     srLanded: amount => `${amount} sats llegaron a tu billetera.`,
     srOnTheWay: amount => `${amount} sats van en camino.`,
-    collect: '¡A cobrar!',
+    collect: 'Cobrar',
     replay: 'Repetir',
     listening: 'Esperando el pago',
     balance: 'Saldo',

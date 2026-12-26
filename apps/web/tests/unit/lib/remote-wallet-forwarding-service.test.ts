@@ -45,6 +45,9 @@ function action(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   resetPrismaMock()
+  vi.mocked(prismaMock.remoteWalletForwardAttempt.findMany).mockResolvedValue(
+    []
+  )
   vi.mocked(prismaMock.remoteWalletReceiveAction.findUnique).mockResolvedValue(
     action() as never
   )
@@ -241,21 +244,48 @@ describe('putReceiveAction', () => {
     })
   })
 
-  it('rejects revision while any payment outcome is pending or unknown', async () => {
-    vi.mocked(
-      prismaMock.remoteWalletReceiveAction.findUnique
-    ).mockResolvedValue({
-      id: 'action-1',
-      enabled: false
-    } as never)
-    vi.mocked(prismaMock.remoteWalletForwardAttempt.count).mockResolvedValue(1)
+  // While the reconciler holds the action it may be asking the wallet about a
+  // rejected payment, so a ruling already stored is not enough then.
+  const ruledOut = { status: 'REJECTED', unpaidProof: 'CONFIRMED_FAILED' }
+  it.each([
+    ['pending', { status: 'PENDING' }, false, true],
+    ['unknown', { status: 'UNKNOWN' }, false, true],
+    ['settled and not credited', { status: 'SUCCEEDED' }, false, true],
+    ['rejected without proof', { status: 'REJECTED' }, false, true],
+    ['in doubt again', { ...ruledOut, inDoubt: true }, false, true],
+    ['ruled out', ruledOut, false, false],
+    ['ruled out, with a pass running', ruledOut, true, true]
+  ])(
+    'decides on a revision while an attempt on an open leg is %s',
+    async (_label, attempt, reconciling, refused) => {
+      vi.mocked(
+        prismaMock.remoteWalletReceiveAction.findUnique
+      ).mockResolvedValue({
+        id: 'action-1',
+        enabled: false,
+        leaseExpiresAt: reconciling ? new Date(Date.now() + 60_000) : null
+      } as never)
+      vi.mocked(
+        prismaMock.remoteWalletForwardAttempt.findMany
+      ).mockResolvedValue([
+        {
+          unpaidProof: null,
+          inDoubt: false,
+          coveredLegIds: ['leg-1'],
+          ...attempt
+        }
+      ] as never)
+      vi.mocked(prismaMock.remoteWalletForwardLeg.findMany).mockResolvedValue([
+        { id: 'leg-1', createdAt: new Date() }
+      ] as never)
 
-    await expect(
-      putReceiveAction('wallet-1', 'user-1', input)
-    ).rejects.toMatchObject({
-      statusCode: 409
-    })
-  })
+      const error = await putReceiveAction('wallet-1', 'user-1', input).then(
+        () => null,
+        (reason: { statusCode?: number }) => reason
+      )
+      expect(error?.statusCode === 409).toBe(refused)
+    }
+  )
 
   it('rejects destination allocations that are not exactly 100 percent', async () => {
     await expect(
@@ -345,7 +375,7 @@ describe('putReceiveAction', () => {
         expect.objectContaining({
           receiptId: 'receipt-1',
           destination: 'alice@example.com',
-          requestedAmountMsats: BigInt(3_500)
+          requestedAmountMsats: BigInt(8_500)
         })
       ]
     })
@@ -446,7 +476,7 @@ describe('putReceiveAction', () => {
     expect(prismaMock.remoteWalletForwardLeg.createMany).not.toHaveBeenCalled()
   })
 
-  it('rejects a revision whose new target is below completed plus residual legs', async () => {
+  it('rejects a revision whose new target is below its completed legs', async () => {
     mockPutWithOpenReceipts([
       {
         id: 'receipt-1',
@@ -457,8 +487,8 @@ describe('putReceiveAction', () => {
             position: 0,
             residual: false,
             status: 'SUCCEEDED',
-            requestedAmountMsats: BigInt(90_000),
-            forwardedAmountMsats: BigInt(90_000),
+            requestedAmountMsats: BigInt(99_000),
+            forwardedAmountMsats: BigInt(99_000),
             routingReserveMsats: BigInt(0)
           },
           {
@@ -520,7 +550,7 @@ describe('putReceiveAction', () => {
     })
   })
 
-  it('keeps the receipt PARTIAL when remaining is zero but residual is still held', async () => {
+  it('marks the receipt COMPLETED when only an unused reserve is left', async () => {
     mockPutWithOpenReceipts([
       {
         id: 'receipt-1',
@@ -531,8 +561,8 @@ describe('putReceiveAction', () => {
             position: 0,
             residual: false,
             status: 'SUCCEEDED',
-            requestedAmountMsats: BigInt(90_000),
-            forwardedAmountMsats: BigInt(90_000),
+            requestedAmountMsats: BigInt(98_500),
+            forwardedAmountMsats: BigInt(98_500),
             routingReserveMsats: BigInt(0)
           },
           {
@@ -540,7 +570,7 @@ describe('putReceiveAction', () => {
             position: 1,
             residual: true,
             status: 'READY',
-            requestedAmountMsats: BigInt(8_500),
+            requestedAmountMsats: BigInt(20_000),
             forwardedAmountMsats: null,
             routingReserveMsats: BigInt(0)
           }
@@ -554,8 +584,8 @@ describe('putReceiveAction', () => {
     expect(prismaMock.remoteWalletForwardReceipt.update).toHaveBeenCalledWith({
       where: { id: 'receipt-1' },
       data: expect.objectContaining({
-        status: 'PARTIAL',
-        completedAt: null,
+        status: 'COMPLETED',
+        completedAt: expect.any(Date),
         targetAmountMsats: BigInt(98_500)
       })
     })

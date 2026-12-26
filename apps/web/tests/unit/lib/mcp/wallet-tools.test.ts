@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
-import b11 from 'bolt11'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpPayment, RemoteWallet } from '@/lib/generated/prisma'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 
 const mocks = vi.hoisted(() => ({
   driverForWallet: vi.fn(),
@@ -10,7 +10,13 @@ const mocks = vi.hoisted(() => ({
   canSend: vi.fn(),
   fetchMetadata: vi.fn(),
   requestInvoice: vi.fn(),
-  activity: vi.fn()
+  activity: vi.fn(),
+  after: vi.fn()
+}))
+
+vi.mock('next/server', async importOriginal => ({
+  ...(await importOriginal<typeof import('next/server')>()),
+  after: mocks.after
 }))
 
 vi.mock('@/lib/config', () => ({
@@ -75,7 +81,12 @@ const driver = {
 
 function makeCaller({
   scopes = ['read', 'write', 'spend'],
-  grant = { id: GRANT_ID, clientName: 'Claude', spendLimitSats: 1000 },
+  grant = {
+    id: GRANT_ID,
+    clientName: 'Claude',
+    spendLimitSats: 1000,
+    walletIds: null
+  },
   userId = USER_ID
 }: {
   scopes?: OAuthScope[]
@@ -100,12 +111,15 @@ function walletRow(overrides: Partial<RemoteWallet> = {}): RemoteWallet {
     type: 'NWC',
     config: { connectionString: 'lwrw1:ciphertext', mode: 'SEND_RECEIVE' },
     nwcConfigEncryptedAt: null,
+    custody: 'BOTH',
     status: 'ACTIVE',
     isDefault: true,
     createdAt: new Date(),
     updatedAt: new Date(),
     diedAt: null,
     diedReason: null,
+    lastBalanceSats: null,
+    lastBalanceAt: null,
     ...overrides
   }
 }
@@ -130,45 +144,8 @@ function paymentRow(overrides: Partial<McpPayment> = {}): McpPayment {
 }
 
 /** A real signed BOLT11 invoice; `sats: null` makes a zero-amount one. */
-function invoice({
-  sats = 100,
-  msats,
-  expirySeconds = 3600,
-  ageSeconds = 0
-}: {
-  sats?: number | null
-  msats?: string
-  expirySeconds?: number
-  ageSeconds?: number
-} = {}) {
-  const preimage = crypto.randomBytes(32)
-  const paymentHash = crypto.createHash('sha256').update(preimage).digest('hex')
-  const amount =
-    msats !== undefined
-      ? { millisatoshis: msats }
-      : sats === null
-        ? {}
-        : { satoshis: sats }
-  const encoded = b11.encode({
-    ...amount,
-    timestamp: Math.floor(Date.now() / 1000) - ageSeconds,
-    tags: [
-      { tagName: 'payment_hash', data: paymentHash },
-      {
-        tagName: 'payment_secret',
-        data: crypto.randomBytes(32).toString('hex')
-      },
-      { tagName: 'description', data: 'mcp test' },
-      { tagName: 'expire_time', data: expirySeconds }
-    ]
-  })
-  const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
-  return {
-    bolt11: paymentRequest as string,
-    paymentHash,
-    preimage: preimage.toString('hex')
-  }
-}
+const invoice = (options: Parameters<typeof signedInvoice>[0] = {}) =>
+  signedInvoice({ sats: 100, description: 'mcp test', ...options })
 
 function tool(name: string) {
   const found = walletTools.find(candidate => candidate.name === name)
@@ -384,6 +361,69 @@ describe('wallet resolution', () => {
     expect(prismaMock.lightningAddress.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: USER_ID, isPrimary: true } })
     )
+  })
+
+  describe('on a connection limited to some wallets', () => {
+    const limited = (walletIds: string[]) =>
+      makeCaller({
+        grant: {
+          id: GRANT_ID,
+          clientName: 'Claude',
+          spendLimitSats: 1000,
+          walletIds
+        }
+      })
+
+    it('reports a wallet it was not given exactly like a missing one', async () => {
+      const error = await toolError(
+        call('wallet_get_balance', { walletId: WALLET_ID }, limited(['other']))
+      )
+      expect(error.message).toBe(
+        `Wallet ${WALLET_ID} not found. Call list_wallets to see the wallets this connection can use.`
+      )
+      expect(prismaMock.remoteWallet.findUnique).not.toHaveBeenCalled()
+      expect(mocks.driverForWallet).not.toHaveBeenCalled()
+    })
+
+    it('uses a wallet it was given', async () => {
+      driver.getBalance.mockResolvedValue({ balanceSats: 3 })
+      await expect(
+        call(
+          'wallet_get_balance',
+          { walletId: WALLET_ID },
+          limited([WALLET_ID])
+        )
+      ).resolves.toMatchObject({ walletId: WALLET_ID, balanceSats: 3 })
+    })
+
+    it('falls back from a primary wallet it was not given to the first one it was', async () => {
+      driver.getBalance.mockResolvedValue({ balanceSats: 8 })
+      vi.mocked(prismaMock.remoteWallet.findFirst).mockResolvedValue(
+        walletRow({ id: 'wallet-2', name: 'Side' }) as never
+      )
+
+      await expect(
+        call('wallet_get_balance', {}, limited(['wallet-2']))
+      ).resolves.toEqual({
+        walletId: 'wallet-2',
+        walletName: 'Side',
+        balanceSats: 8
+      })
+      expect(prismaMock.remoteWallet.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: { in: ['wallet-2'] }, userId: USER_ID, status: 'ACTIVE' }
+        })
+      )
+    })
+
+    it('asks for list_wallets when none of its wallets is usable', async () => {
+      vi.mocked(prismaMock.remoteWallet.findFirst).mockResolvedValue(null)
+      const error = await toolError(
+        call('wallet_get_balance', {}, limited(['wallet-2']))
+      )
+      expect(error.message).toMatch(/list_wallets/)
+      expect(mocks.driverForWallet).not.toHaveBeenCalled()
+    })
   })
 
   it('asks for list_wallets when the account has no primary wallet', async () => {
@@ -735,7 +775,12 @@ describe('wallet_pay_invoice preconditions', () => {
     [
       'a grant without a spend limit',
       makeCaller({
-        grant: { id: GRANT_ID, clientName: 'Claude', spendLimitSats: null }
+        grant: {
+          id: GRANT_ID,
+          clientName: 'Claude',
+          spendLimitSats: null,
+          walletIds: null
+        }
       }),
       /no daily spend limit/
     ],
@@ -813,6 +858,7 @@ describe('wallet_pay_invoice preconditions', () => {
     expect(error.message).toMatch(/cannot send payments/)
     expect(mocks.canSend).toHaveBeenCalledWith({
       walletId: WALLET_ID,
+      userId: USER_ID,
       config: CONFIG
     })
     expect(prismaMock.mcpPayment.create).not.toHaveBeenCalled()
@@ -821,6 +867,20 @@ describe('wallet_pay_invoice preconditions', () => {
 })
 
 describe('wallet_pay_invoice', () => {
+  it('claims nothing when the wallet stopped being active meanwhile', async () => {
+    ledger()
+    vi.mocked(prismaMock.$queryRaw)
+      .mockResolvedValueOnce([{ id: GRANT_ID }] as never)
+      .mockResolvedValueOnce([])
+
+    await expect(
+      call('wallet_pay_invoice', { bolt11: invoice({ sats: 100 }).bolt11 })
+    ).rejects.toThrow(/removed or disabled a moment ago. Nothing was sent/)
+
+    expect(prismaMock.mcpPayment.create).not.toHaveBeenCalled()
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
   it('claims, pays once and records the verified result', async () => {
     ledger({ spent: 200, fees: 2 })
     const inv = invoice({ sats: 100 })
@@ -1365,7 +1425,7 @@ describe('wallet_pay_invoice', () => {
         expect.objectContaining({
           event: 'nwc.mcp_payment_failed',
           level: 'WARN',
-          message: 'MCP payment of 100 sats rejected by the wallet'
+          message: 'MCP payment of 100 sats rejected'
         })
       )
       expect(driver.payInvoice).toHaveBeenCalledTimes(1)
@@ -1473,8 +1533,11 @@ describe('wallet_pay_invoice', () => {
       const pending = call('wallet_pay_invoice', { bolt11: inv.bolt11 })
       await vi.advanceTimersByTimeAsync(44_999)
       expect(updates()).toEqual([])
+      expect(mocks.after).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
       const result = await pending
+      // The late answer is handed to after() so serverless waits for it.
+      expect(mocks.after).toHaveBeenCalledOnce()
 
       expect(result).toMatchObject({ status: 'UNKNOWN' })
       expect(result.message).toMatch(/Do NOT retry/)
@@ -1486,12 +1549,27 @@ describe('wallet_pay_invoice', () => {
       ])
 
       finish({ preimage: inv.preimage, feesPaidSats: 3 })
-      await vi.waitFor(() => expect(updates()).toHaveLength(2))
+      await mocks.after.mock.calls[0][0]
+      expect(updates()).toHaveLength(2)
       expect(updates()[1]).toMatchObject({
         where: { status: { in: ['PENDING', 'UNKNOWN'] } },
         data: { status: 'SUCCEEDED', preimage: inv.preimage, feesPaidSats: 3 }
       })
       expect(driver.payInvoice).toHaveBeenCalledTimes(1)
+    })
+
+    it('still answers UNKNOWN on timeout outside a request scope', async () => {
+      vi.useFakeTimers()
+      ledger()
+      mocks.after.mockImplementation(() => {
+        throw new Error('`after` was called outside a request scope')
+      })
+      driver.payInvoice.mockReturnValue(new Promise(() => {}))
+
+      const pending = call('wallet_pay_invoice', { bolt11: invoice().bolt11 })
+      await vi.advanceTimersByTimeAsync(45_000)
+
+      expect(await pending).toMatchObject({ status: 'UNKNOWN' })
     })
 
     it('reports the ledger state when another resolver got there first', async () => {
@@ -1644,6 +1722,10 @@ describe('wallet_list_payments', () => {
       take: 5
     })
     expect(mocks.reconcile).toHaveBeenCalledWith(CONNECTION, stale.paymentHash)
+    expect(prismaMock.remoteWallet.findUnique).toHaveBeenCalledWith({
+      where: { id: WALLET_ID },
+      select: { id: true, userId: true, type: true, config: true }
+    })
     expect(updates()[0]).toMatchObject({
       where: { id: 'pay-stale' },
       data: { status: 'FAILED', error: 'LOOKUP_FAILED' }
@@ -1726,7 +1808,12 @@ describe('wallet_list_payments', () => {
       {},
       makeCaller({
         scopes: ['read'],
-        grant: { id: GRANT_ID, clientName: 'Claude', spendLimitSats: null }
+        grant: {
+          id: GRANT_ID,
+          clientName: 'Claude',
+          spendLimitSats: null,
+          walletIds: null
+        }
       })
     )
 

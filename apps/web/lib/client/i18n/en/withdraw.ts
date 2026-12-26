@@ -10,12 +10,18 @@ export const withdraw = {
   noWalletBody:
     'Connect a wallet that can receive payments to claim this voucher.',
   manageWallets: 'Manage wallets',
+  unknown: {
+    title: 'We don’t know if it went through yet.',
+    body: 'The voucher service didn’t answer. If it took your claim, the sats will arrive on their own. Checking again uses the same claim, not a new one.',
+    retry: 'Check again',
+    leave: 'Back to wallet'
+  },
   celebration: {
     mute: 'Mute claim sound',
     unmute: 'Unmute claim sound',
     eyebrowClaimed: 'Treasure claimed',
     eyebrowClaiming: 'Lightning claim',
-    won: 'You won!',
+    won: 'You won.',
     onItsWay: 'Prize on its way',
     opening: 'Opening the treasure',
     pendingBody:

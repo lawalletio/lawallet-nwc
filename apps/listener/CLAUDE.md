@@ -68,7 +68,9 @@ handshake per call. Full contract + ops doc: `docs/services/NWC-LISTENER.md`.
 
 ## Module map (src/)
 
-- `index.ts` — startup order, notification handler, timers, shutdown
+- `index.ts` — startup order, timers, shutdown
+- `notification.ts` — the dedup → webhook pipeline shared by the live stream
+  and catch-up; never writes the catch-up cursor
 - `env.ts` — Zod env (memoized); loads `.env.local` best-effort
 - `logger.ts` — pino root + `patchConsole` (SDK logs via console.\*)
 - `metrics.ts` — in-memory /status counters
@@ -77,6 +79,9 @@ handshake per call. Full contract + ops doc: `docs/services/NWC-LISTENER.md`.
 - `nwc/reconcile.ts` — pure `diffWallets` (add/remove/rotate)
 - `nwc/pool.ts` — NWCClient lifecycle, backoff, `request()` method map,
   onSubscribed/onReconnected hooks + 30s connectivity watcher
+- `nwc/shared-relays.ts` — one relay WebSocket per relay URL for all
+  clients (replaces each `NWCClient.pool`); per-client close never kills a
+  shared socket; per-socket REQ cap spills to a second socket
 - `nwc/catchup.ts` — downtime recovery: pure `planCatchupWindow` +
   `CatchupRunner` (list_transactions pagination primary, relay `since`-replay
   best-effort), anchored on `listener.wallet_cursors`

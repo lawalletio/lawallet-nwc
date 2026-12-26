@@ -36,7 +36,13 @@ vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
 
+vi.mock('@/lib/silent-payments', () => ({
+  unpublishBip353: vi.fn(async () => {})
+}))
+
 import { PUT } from '@/app/api/users/[userId]/lightning-address/route'
+import { unpublishBip353 } from '@/lib/silent-payments'
+import { logger } from '@/lib/logger'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { getSettings } from '@/lib/settings'
 
@@ -87,7 +93,10 @@ describe('PUT /api/users/[userId]/lightning-address', () => {
   })
 
   it('replaces existing lightning address', async () => {
-    const oldAddress = createLightningAddressFixture({ username: 'oldalice' })
+    const oldAddress = {
+      ...createLightningAddressFixture({ username: 'oldalice' }),
+      silentPaymentAddress: 'sp1qexample'
+    }
     const user = createUserFixture({
       pubkey: mockPubkey,
       lightningAddresses: [oldAddress]
@@ -98,6 +107,8 @@ describe('PUT /api/users/[userId]/lightning-address', () => {
     vi.mocked(getSettings).mockResolvedValue({ domain: 'test.com' })
     vi.mocked(prismaMock.lightningAddress.create).mockResolvedValue({} as any)
     vi.mocked(prismaMock.lightningAddress.delete).mockResolvedValue({} as any)
+    // Best effort: a DNS provider that is down must not fail the update.
+    vi.mocked(unpublishBip353).mockRejectedValueOnce(new Error('dns down'))
 
     const req = createNextRequest(`/api/users/${user.id}/lightning-address`, {
       method: 'PUT',
@@ -111,6 +122,14 @@ describe('PUT /api/users/[userId]/lightning-address', () => {
       replaced: 'oldalice@test.com'
     })
     expect(prismaMock.lightningAddress.delete).toHaveBeenCalled()
+    // The replaced address's BIP-353 record goes with it.
+    expect(unpublishBip353).toHaveBeenCalledWith('oldalice')
+    await vi.waitFor(() =>
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'oldalice' }),
+        'BIP-353 record cleanup failed'
+      )
+    )
   })
 
   it('returns existing when username unchanged', async () => {

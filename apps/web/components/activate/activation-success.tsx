@@ -1,26 +1,17 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card3D } from '@/components/activate/card-3d'
+import { Confetti, SuccessBadge } from '@/components/shared/success-burst'
 import { useT } from '@/lib/client/i18n'
 
-// The lead confetti colour follows the community's theme (--primary, set from
-// settings); the rest stay as festive accents.
-const CONFETTI_COLORS = [
-  'hsl(var(--primary))',
-  '#F5A623',
-  '#E53935',
-  '#A78BFA',
-  '#ffffff'
-]
-
 /**
- * Celebration screen shown after a successful claim: confetti rain, an
- * expanding success ring + drawn checkmark, the activated card, and a CTA into
- * the wallet. Pure CSS animation — pieces are seeded deterministically per
- * index so there's no hydration mismatch.
+ * Celebration screen shown after a successful claim: confetti rain, a success
+ * mark that pops and draws its check, the activated card, and a CTA into the
+ * wallet. A card going live is a payment-like moment, so it earns the long
+ * animation; everything plays once. Pure CSS — pieces are seeded
+ * deterministically per index so there's no hydration mismatch.
  */
 export function ActivationSuccess({
   imageUrl,
@@ -39,82 +30,16 @@ export function ActivationSuccess({
   const router = useRouter()
   const t = useT().activate
 
-  const confetti = useMemo(
-    () =>
-      Array.from({ length: 36 }, (_, i) => {
-        // Deterministic pseudo-random from the index — no Math.random so SSR and
-        // client agree.
-        const r = (n: number) => ((Math.sin(i * 9301 + n * 49297) + 1) / 2) % 1
-        return {
-          left: `${Math.round(r(1) * 100)}%`,
-          delay: `${(r(2) * 1.2).toFixed(2)}s`,
-          duration: `${(2.2 + r(3) * 1.8).toFixed(2)}s`,
-          dx: `${Math.round((r(4) - 0.5) * 220)}px`,
-          rot: `${Math.round(360 + r(5) * 900)}deg`,
-          size: 6 + Math.round(r(6) * 7),
-          color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-          round: r(7) > 0.5
-        }
-      }),
-    []
-  )
-
   return (
-    <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden text-center">
-      {/* confetti layer */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {confetti.map((c, i) => (
-          <span
-            key={i}
-            className="absolute top-0 block"
-            style={{
-              left: c.left,
-              width: c.size,
-              height: c.size,
-              background: c.color,
-              borderRadius: c.round ? '9999px' : '2px',
-              animation: `confetti-fall ${c.duration} linear ${c.delay} forwards`,
-              ['--dx' as string]: c.dx,
-              ['--rot' as string]: c.rot
-            }}
-          />
-        ))}
-      </div>
+    <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-10 text-center">
+      <Confetti />
+      <SuccessBadge />
 
-      {/* success badge with expanding rings — themed via the settings-driven
-          --primary / --theme-* tokens (same accent the theme Button uses). */}
-      <div className="animate-success-pop relative mb-8 grid size-24 place-items-center">
-        <span className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary" />
-        <span
-          className="animate-ring-expand absolute inset-0 rounded-full border-2 border-primary"
-          style={{ animationDelay: '0.6s' }}
-        />
-        <span
-          className="grid size-20 place-items-center rounded-full border border-(--theme-300) bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground"
-          style={{ boxShadow: '0 0 36px hsl(var(--primary) / 0.55)' }}
-        >
-          <svg viewBox="0 0 52 52" className="size-10" fill="none">
-            <path
-              d="M14 27 L23 36 L39 18"
-              stroke="currentColor"
-              strokeWidth="4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              style={{
-                strokeDasharray: 48,
-                strokeDashoffset: 48,
-                animation: 'draw-check 0.5s ease-out 0.35s forwards'
-              }}
-            />
-          </svg>
-        </span>
-      </div>
-
-      <h1 className="animate-fade-in text-2xl font-semibold text-foreground">
+      <h1 className="lw-headline animate-rise text-balance [animation-delay:80ms]">
         {t.success.title}
       </h1>
       {(!claimAddress || (bonusSats != null && bonusSats > 0)) && (
-        <p className="animate-fade-in mt-2 max-w-xs text-sm text-muted-foreground">
+        <p className="animate-rise mt-3 max-w-xs text-pretty text-base text-muted-foreground [animation-delay:160ms]">
           {!claimAddress &&
             (title ? (
               <>
@@ -125,7 +50,7 @@ export function ActivationSuccess({
               t.success.linked
             ))}
           {bonusSats != null && bonusSats > 0 && (
-            <span className="mt-2 block font-medium text-foreground">
+            <span className="mt-2 block font-semibold tabular-nums text-foreground">
               {t.success.bonus(bonusSats.toLocaleString('en-US'))}
             </span>
           )}
@@ -133,11 +58,12 @@ export function ActivationSuccess({
       )}
 
       <div className="my-8 scale-90">
-        <Card3D imageUrl={imageUrl} title={title} glow={false} />
+        <Card3D imageUrl={imageUrl} title={title} float={false} />
       </div>
 
       <Button
-        className="h-12 w-full max-w-xs"
+        size="lg"
+        className="animate-rise w-full max-w-xs [animation-delay:240ms]"
         onClick={() => router.push(nextPath)}
       >
         {claimAddress ? t.success.claimAddress : t.openWallet}

@@ -1,8 +1,9 @@
 'use client'
 
-import React from 'react'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
+import { cn } from '@/lib/utils'
 
 /**
  * Visual banner for "the server / database failed us" states.
@@ -44,16 +45,16 @@ export function EndpointError({
   if (!error) return null
 
   return (
-    <div
-      role="alert"
-      className={`flex items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4 ${className}`}
+    <Alert
+      variant="destructive"
+      className={cn('flex animate-fade items-start gap-3 p-3.5', className)}
     >
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive/10">
-        <AlertTriangle className="size-5 text-destructive" />
+      <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-danger/15">
+        <AlertTriangle className="size-4 text-danger" />
       </div>
-      <div className="flex-1 min-w-0 space-y-1">
-        <h3 className="text-sm font-semibold text-destructive">{label}</h3>
-        <p className="wrap-break-word text-xs text-muted-foreground">
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <h3 className="text-sm font-semibold">{label}</h3>
+        <p className="wrap-break-word text-[13px] text-muted-foreground">
           {error.message || 'Unknown error'}
         </p>
       </div>
@@ -62,12 +63,12 @@ export function EndpointError({
           variant="outline"
           size="sm"
           onClick={onRetry}
-          className="shrink-0 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          className="shrink-0"
         >
-          <RefreshCw className="mr-1 size-3.5" />
+          <RefreshCw />
           Retry
         </Button>
       )}
-    </div>
+    </Alert>
   )
 }

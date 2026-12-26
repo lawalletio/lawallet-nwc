@@ -1,14 +1,20 @@
 'use client'
 
-import React from 'react'
-import { ChevronLeft, Wallet } from 'lucide-react'
+import { CircleAlert, RefreshCw, TriangleAlert, Wallet } from 'lucide-react'
 import { useParams, useRouter } from 'next/navigation'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { RemoteWalletForwardingPanel } from '@/components/wallet/remote-wallet-forwarding-panel'
 import { RemoteWalletReceiveProtocols } from '@/components/wallet/remote-wallet-receive-protocols'
 import { RemoteWalletNotificationsPanel } from '@/components/wallet/remote-wallet-notifications-panel'
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
+import {
+  IconDisc,
+  SettingsEmpty,
+  SettingsHeader
+} from '@/components/wallet/settings/settings-ui'
+import { isNotFound } from '@/lib/client/api-client'
 import { useT } from '@/lib/client/i18n'
 import { useNwcTransactions } from '@/lib/client/hooks/use-nwc-transactions'
 import {
@@ -34,41 +40,51 @@ export default function WalletRemoteWalletDetailPage() {
   )
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
-      <header className="sticky top-0 z-20 grid h-14 grid-cols-3 items-center bg-background/80 px-3 backdrop-blur-xl">
-        <button
-          type="button"
-          onClick={() => router.push('/wallet/settings/remote-wallets')}
-          className="flex h-9 w-fit items-center gap-1.5 rounded-full bg-card px-3 text-sm font-medium transition-colors hover:bg-accent"
-        >
-          <ChevronLeft className="size-4" />
-          {t.common.back}
-        </button>
-        <h1 className="truncate text-center text-base font-semibold">
-          {t.remoteWallets.detail.title}
-        </h1>
-        <span aria-hidden />
-      </header>
-      <main className="flex flex-1 flex-col gap-5 px-4 pt-5">
+    <div className="flex flex-1 flex-col pb-36">
+      <SettingsHeader
+        title={t.remoteWallets.detail.title}
+        onBack={() => router.push('/wallet/settings/remote-wallets')}
+      />
+      <main className="flex flex-1 flex-col gap-5 px-4 pt-4">
         {wallet.loading && !wallet.data ? (
           <div className="flex flex-1 items-center justify-center">
             <Spinner />
           </div>
-        ) : wallet.error || !wallet.data ? (
-          <div className="rounded-2xl border border-destructive/40 bg-destructive/5 p-5 text-sm text-destructive">
+        ) : wallet.error && !wallet.data && !isNotFound(wallet.error) ? (
+          <SettingsEmpty
+            icon={<TriangleAlert />}
+            tone="danger"
+            title={t.remoteWallets.detail.loadFailed}
+            body={t.remoteWallets.list.tryAgain}
+            className="animate-fade"
+          >
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void wallet.refetch()}
+            >
+              <RefreshCw />
+              {t.common.retry}
+            </Button>
+          </SettingsEmpty>
+        ) : !wallet.data || isNotFound(wallet.error) ? (
+          <div className="lw-card flex items-center gap-3 rounded-2xl p-4 text-sm text-muted-foreground">
+            <IconDisc tone="danger">
+              <CircleAlert />
+            </IconDisc>
             {t.remoteWallets.detail.notFound}
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-3 px-1">
-              <span className="flex size-11 items-center justify-center rounded-2xl bg-card ring-1 ring-border/60">
-                <Wallet className="size-5 text-amber-500" />
-              </span>
+            <div className="flex animate-fade items-center gap-3 px-1">
+              <IconDisc className="size-11">
+                <Wallet />
+              </IconDisc>
               <div className="min-w-0 flex-1">
-                <h2 className="truncate text-xl font-semibold">
+                <h2 className="truncate text-xl font-semibold tracking-tight">
                   {wallet.data.name}
                 </h2>
-                <div className="mt-1 flex gap-2">
+                <div className="mt-1.5 flex gap-2">
                   <Badge variant="outline">{wallet.data.type}</Badge>
                   <Badge variant="secondary">{wallet.data.status}</Badge>
                 </div>

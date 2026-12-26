@@ -17,7 +17,10 @@ const walletAddressSchema = z
     mode: z.enum(['IDLE', 'ALIAS', 'CUSTOM_NWC']),
     redirect: z.string().nullable().optional(),
     remoteWalletId: z.string().nullable().optional(),
-    isPrimary: z.boolean().optional()
+    isPrimary: z.boolean().optional(),
+    silentPaymentAddress: z.string().nullable().optional(),
+    bolt12Offer: z.string().nullable().optional(),
+    usdtPolygonAddress: z.string().nullable().optional()
   })
   .passthrough()
   .openapi({ description: 'Per-user wallet lightning address record.' })
@@ -198,7 +201,8 @@ registry.registerPath({
     ...commonErrorResponses,
     404: responses.notFound,
     409: responses.conflict,
-    413: responses.payloadTooLarge
+    413: responses.payloadTooLarge,
+    503: responses.serviceUnavailable
   }
 })
 
@@ -331,6 +335,145 @@ registry.registerPath({
     ),
     ...commonErrorResponses,
     404: responses.notFound
+  }
+})
+
+const silentPaymentResultSchema = z.object({
+  username: z.string(),
+  silentPaymentAddress: z.string().nullable()
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'put',
+  path: '/api/wallet/addresses/{username}/silent-payment',
+  tags: [TAG],
+  summary:
+    'Set the address’s BIP-352 silent payment address and publish its BIP-353 DNS record.',
+  operationId: 'wallet.addresses.silentPayment.set',
+  security: protectedSecurity,
+  request: {
+    params: schemas.WalletAddressUsernameParam,
+    body: {
+      content: {
+        'application/json': { schema: schemas.WalletSilentPaymentRequest }
+      }
+    }
+  },
+  responses: {
+    200: inlineJsonResponse('Published.', silentPaymentResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    409: responses.conflict
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'delete',
+  path: '/api/wallet/addresses/{username}/silent-payment',
+  tags: [TAG],
+  summary: 'Remove the address’s silent payment address and its DNS record.',
+  operationId: 'wallet.addresses.silentPayment.remove',
+  security: protectedSecurity,
+  request: { params: schemas.WalletAddressUsernameParam },
+  responses: {
+    200: inlineJsonResponse('Removed.', silentPaymentResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    409: responses.conflict
+  }
+})
+
+const usdtPolygonResultSchema = z.object({
+  username: z.string(),
+  usdtPolygonAddress: z.string().nullable()
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'put',
+  path: '/api/wallet/addresses/{username}/usdt-polygon',
+  tags: [TAG],
+  summary:
+    'Set the Polygon address that receives USDT paid to this lightning address (UMA settlement).',
+  operationId: 'wallet.addresses.usdtPolygon.set',
+  security: protectedSecurity,
+  request: {
+    params: schemas.WalletAddressUsernameParam,
+    body: {
+      content: {
+        'application/json': { schema: schemas.WalletUsdtPolygonRequest }
+      }
+    }
+  },
+  responses: {
+    200: inlineJsonResponse('Saved.', usdtPolygonResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'delete',
+  path: '/api/wallet/addresses/{username}/usdt-polygon',
+  tags: [TAG],
+  summary: 'Stop receiving USDT on this lightning address.',
+  operationId: 'wallet.addresses.usdtPolygon.remove',
+  security: protectedSecurity,
+  request: { params: schemas.WalletAddressUsernameParam },
+  responses: {
+    200: inlineJsonResponse('Removed.', usdtPolygonResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound
+  }
+})
+
+const bolt12OfferResultSchema = z.object({
+  username: z.string(),
+  bolt12Offer: z.string().nullable()
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'put',
+  path: '/api/wallet/addresses/{username}/bolt12-offer',
+  tags: [TAG],
+  summary:
+    'Set the address’s BOLT12 offer and publish it in its BIP-353 DNS record.',
+  operationId: 'wallet.addresses.bolt12Offer.set',
+  security: protectedSecurity,
+  request: {
+    params: schemas.WalletAddressUsernameParam,
+    body: {
+      content: {
+        'application/json': { schema: schemas.WalletBolt12OfferRequest }
+      }
+    }
+  },
+  responses: {
+    200: inlineJsonResponse('Published.', bolt12OfferResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    409: responses.conflict
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'delete',
+  path: '/api/wallet/addresses/{username}/bolt12-offer',
+  tags: [TAG],
+  summary: 'Remove the address’s BOLT12 offer from its DNS record.',
+  operationId: 'wallet.addresses.bolt12Offer.remove',
+  security: protectedSecurity,
+  request: { params: schemas.WalletAddressUsernameParam },
+  responses: {
+    200: inlineJsonResponse('Removed.', bolt12OfferResultSchema),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    409: responses.conflict
   }
 })
 

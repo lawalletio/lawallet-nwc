@@ -50,7 +50,8 @@ registry.registerPath({
       z.object({ pr: z.string() }).passthrough()
     ),
     ...publicErrorResponses,
-    404: responses.notFound
+    404: responses.notFound,
+    429: responses.rateLimited
   }
 })
 

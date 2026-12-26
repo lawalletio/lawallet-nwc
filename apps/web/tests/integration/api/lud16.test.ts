@@ -1,3 +1,4 @@
+import { Resolver } from 'node:dns/promises'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
@@ -8,9 +9,18 @@ const { createProxyPayRequestMock } = vi.hoisted(() => ({
   createProxyPayRequestMock: vi.fn()
 }))
 
+const noteRelayOwnerMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/wallet/relay-guard', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@/lib/wallet/relay-guard')>()
+  noteRelayOwnerMock.mockImplementation(actual.noteRelayOwner)
+  return { ...actual, noteRelayOwner: noteRelayOwnerMock }
+})
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },
+    jwt: { secret: 'test-lud16-jwt-secret-0123456789abcdef' },
     nwcVault: {
       secret: 'test-lud16-nwc-vault-secret-0123456789abcdef',
       enabled: true
@@ -25,6 +35,14 @@ vi.mock('@/lib/logger', () => ({
 
 vi.mock('@/lib/middleware/maintenance', () => ({
   checkMaintenance: vi.fn()
+}))
+
+vi.mock('@/lib/middleware/rate-limit', () => ({
+  rateLimit: vi.fn(),
+  RateLimitPresets: {
+    lud16: { bucket: 'lud16' },
+    lud16Callback: { bucket: 'lud16Callback' }
+  }
 }))
 
 vi.mock('@/lib/settings', () => ({
@@ -50,6 +68,7 @@ const { fetchDestinationPayRequest, fetchDestinationMetadata } = vi.hoisted(
   })
 )
 vi.mock('@/lib/proxy/lnurl', () => ({
+  isPrivateNetworkAddress: () => false,
   fetchDestinationPayRequest,
   fetchDestinationMetadata
 }))
@@ -108,17 +127,46 @@ vi.mock('@/lib/wallet/lncurl-wallet', async importActual => ({
   reviveDeadCourtesyWallet: vi.fn()
 }))
 
+// The replace-on-failure guard dials get_balance and sums received invoices.
+// Default: the wallet is silent and empty, so replacement proceeds.
+vi.mock('@/lib/wallet/last-balance', () => ({
+  readWalletBalance: vi.fn(),
+  holdsProtectedBalance: vi.fn(),
+  recordWalletBalance: vi.fn()
+}))
+
 // The cb route now mints through the driver registry → NWC driver →
 // `getServerNwcClient` → `@getalby/sdk` NWCClient.makeInvoice. Mock the
 // NWCClient so we never touch a relay; the response shape mirrors NIP-47
 // `make_invoice` (msats, expiry in unix seconds).
-const makeInvoiceMock = vi.fn().mockResolvedValue({
-  invoice: 'lnbc100n1test',
-  payment_hash: 'a'.repeat(64),
-  amount: 100_000,
-  description: '',
-  expires_at: 1_700_000_600
-})
+// The callback decodes the returned bolt11 and requires it to be exactly the
+// invoice it asked for, so the fake wallet remembers what it was asked and the
+// decoder mock below reports that amount / description hash back.
+const minted = vi.hoisted(() => ({
+  amountMsats: 100_000,
+  descriptionHash: undefined as string | undefined
+}))
+const makeInvoiceMock = vi
+  .fn()
+  .mockImplementation(
+    async (args: { amount: number; description_hash?: string }) => {
+      minted.amountMsats = args.amount
+      minted.descriptionHash = args.description_hash
+      return {
+        invoice: 'lnbc100n1test',
+        payment_hash: 'a'.repeat(64),
+        amount: args.amount,
+        description: '',
+        expires_at: 1_700_000_600
+      }
+    }
+  )
+
+// The invoices here are placeholders, so the signature check is stubbed; a
+// test makes it throw to stand for an invoice that does not decode.
+vi.mock('@/lib/invoice-signature', () => ({
+  recoverInvoiceNodeKey: vi.fn(() => '02' + '11'.repeat(32))
+}))
 const nwcCtorMock = vi.fn()
 
 vi.mock('@getalby/sdk', () => {
@@ -133,13 +181,17 @@ vi.mock('@getalby/sdk', () => {
 })
 
 vi.mock('light-bolt11-decoder', () => ({
-  decode: vi.fn().mockReturnValue({
+  decode: vi.fn(() => ({
     sections: [
+      { name: 'amount', value: String(minted.amountMsats) },
       { name: 'timestamp', value: 1_700_000_000 },
       { name: 'expiry', value: 600 },
-      { name: 'payment_hash', value: 'a'.repeat(64) }
+      { name: 'payment_hash', value: 'a'.repeat(64) },
+      ...(minted.descriptionHash
+        ? [{ name: 'description_hash', value: minted.descriptionHash }]
+        : [])
     ]
-  })
+  }))
 }))
 
 import {
@@ -161,6 +213,14 @@ import {
 import { DEV_ADMIN_USER_ID } from '@/lib/dev-identity'
 import { resetAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 import { logger } from '@/lib/logger'
+import { rateLimit } from '@/lib/middleware/rate-limit'
+import { selfCallHeaders } from '@/lib/proxy/self-call'
+import { TooManyRequestsError } from '@/types/server/errors'
+import { MAX_INVOICE_AMOUNT_MSATS } from '@/lib/lud16-limits'
+import {
+  holdsProtectedBalance,
+  readWalletBalance
+} from '@/lib/wallet/last-balance'
 
 function nwcUri(walletKey: string, secret: string, relay: string): string {
   return `nostr+walletconnect://${walletKey.repeat(64)}?relay=${encodeURIComponent(`wss://${relay}`)}&secret=${secret.repeat(64)}`
@@ -195,7 +255,24 @@ function mockPrimaryAddressWallet(
 
 beforeEach(() => {
   resetPrismaMock()
+  // No payments received: the archive balance guard sees an empty wallet.
+  vi.mocked(prismaMock.invoice.aggregate).mockResolvedValue({
+    _sum: { amountSats: null }
+  } as never)
   vi.clearAllMocks()
+  vi.mocked(readWalletBalance).mockRejectedValue(new Error('wallet silent'))
+  vi.mocked(holdsProtectedBalance).mockResolvedValue(false)
+  vi.mocked(prismaMock.remoteWallet.findUnique).mockImplementation((async ({
+    where
+  }: {
+    where: { id: string }
+  }) => ({
+    id: where.id,
+    type: 'NWC',
+    config: {},
+    lastBalanceSats: null,
+    lastBalanceAt: null
+  })) as never)
   resolveWalletRouteHarness.restoreActual()
   // Sane default so every route that reads settings gets an object, not
   // `undefined`. The LUD-16 routes now consult the `lncurl_*` flags before
@@ -290,6 +367,26 @@ describe('GET /api/lud16/[username]', () => {
     )
     // The primary wallet was read on every lookup and never used.
     expect(prismaMock.lightningAddress.findFirst).not.toHaveBeenCalled()
+  })
+
+  it('is not cached when the callback host came from the request', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      nwcConnection: null,
+      remoteWallet: DEFAULT_WALLET,
+      user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({})
+
+    const res = await Lud16Get(
+      createNextRequest('/api/lud16/alice'),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    await assertResponse(res, 200)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
   })
 
   it('reads the zap signer once across repeated lookups', async () => {
@@ -653,6 +750,53 @@ describe('GET /api/lud16/[username]', () => {
     ])
   })
 
+  // Communities proxy `/.well-known/lnurlp/*` from their own domain, so all of
+  // a domain's payers share the proxy's address.
+  it('does not rate limit lookups per IP', async () => {
+    vi.mocked(rateLimit).mockClear()
+
+    await Lud16Get(
+      createNextRequest('/api/lud16/alice'),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(rateLimit).not.toHaveBeenCalled()
+  })
+
+  it('never advertises a proxy maximum the invoice table cannot hold', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'PROXY_ALIAS',
+      redirect: 'bob@remote.example',
+      remoteWallet: null,
+      user: { id: 'user-1', pubkey: null }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      listener_enabled: 'true',
+      listener_url: 'http://listener.test',
+      listener_auth_secret: 's'.repeat(32)
+    })
+    getActiveProxyConfigMock.mockResolvedValue({
+      row: { feeBps: 100, receiptPubkey: null },
+      receiptPrivateKey: null
+    })
+    fetchDestinationMetadata.mockResolvedValue({
+      minSendable: 1000,
+      maxSendable: 5_000_000_000_000,
+      metadata: '[]'
+    })
+
+    const res = await Lud16Get(
+      createNextRequest('/api/lud16/alice'),
+      createParamsPromise({ username: 'alice' })
+    )
+    const body: any = await assertResponse(res, 200)
+
+    expect(body.maxSendable).toBe(MAX_INVOICE_AMOUNT_MSATS)
+  })
+
   it('omits zap fields and comments from a proxy payRequest without a receipt signer', async () => {
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
       username: 'alice',
@@ -714,6 +858,57 @@ describe('GET /api/lud16/[username]', () => {
     expect(body.allowsNostr).toBe(true)
     expect(body.nostrPubkey).toBe(receiptPubkey)
     expect(body.allowVouchers).toBe(true)
+  })
+
+  it('offers USDT on Polygon and serves its address the way Tether Wallet asks', async () => {
+    const USDT = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: DEFAULT_WALLET,
+      usdtPolygonAddress: USDT,
+      user: { id: 'user-1', pubkey: null, allowVouchers: false }
+    } as any)
+    const get = (q = '') =>
+      Lud16Get(
+        createNextRequest(`/api/lud16/alice${q}`),
+        createParamsPromise({ username: 'alice' })
+      )
+
+    const body: any = await assertResponse(await get(), 200)
+    expect(body.settlementOptions).toEqual([
+      { settlementLayer: 'polygon', assets: [{ identifier: 'USDT' }] }
+    ])
+
+    const res = await get(
+      '?amount=1&settlementLayer=polygon&settlementAsset=USDT'
+    )
+    expect(await assertResponse(res, 200)).toEqual({ pr: USDT, routes: [] })
+    expect(res.headers.get('Cache-Control')).toBeNull()
+
+    expect(
+      (await get('?amount=1&settlementLayer=tron&settlementAsset=USDT')).status
+    ).toBe(404)
+  })
+
+  it('advertises no settlement options without a USDT address', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: DEFAULT_WALLET,
+      usdtPolygonAddress: null,
+      user: { id: 'user-1', pubkey: null, allowVouchers: false }
+    } as any)
+    const body: any = await assertResponse(
+      await Lud16Get(
+        createNextRequest('/api/lud16/alice'),
+        createParamsPromise({ username: 'alice' })
+      ),
+      200
+    )
+    expect(body.settlementOptions).toBeUndefined()
   })
 
   describe('ALIAS self-cycle detection (followLocalAliases)', () => {
@@ -871,7 +1066,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       remoteWallet: DEFAULT_WALLET,
       user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
     } as any)
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -969,6 +1164,170 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(createProxyPayRequestMock).not.toHaveBeenCalled()
   })
 
+  it('rate limits callbacks on their own bucket', async () => {
+    vi.mocked(rateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Rate limit exceeded', { retryAfter: 30 })
+    )
+
+    const req = createNextRequest('/api/lud16/alice/cb', {
+      searchParams: { amount: '10000' }
+    })
+    const res = await Lud16CbGet(
+      req,
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(res.status).toBe(429)
+    expect(rateLimit).toHaveBeenCalledWith(req, { bucket: 'lud16Callback' })
+    expect(prismaMock.lightningAddress.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('keeps this instance’s own signed callbacks off the public limit', async () => {
+    vi.mocked(rateLimit).mockClear()
+    const options = { searchParams: { amount: '10000' } }
+    const req = createNextRequest('/api/lud16/alice/cb', options)
+
+    await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        ...options,
+        headers: selfCallHeaders(new URL(req.url))
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(rateLimit).not.toHaveBeenCalled()
+  })
+
+  it('rate limits a callback whose proof was signed for another amount', async () => {
+    vi.mocked(rateLimit).mockClear()
+    const signedFor = createNextRequest('/api/lud16/alice/cb', {
+      searchParams: { amount: '10000' }
+    })
+
+    await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '999000' },
+        headers: selfCallHeaders(new URL(signedFor.url))
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    expect(rateLimit).toHaveBeenCalledOnce()
+  })
+
+  // 9007199254740000 msats is the production request that reached the wallet
+  // and then overflowed `Invoice.amountSats` (int4) with a 500.
+  it.each(['999', '1000000001', '9007199254740000'])(
+    'rejects amount %s outside the advertised range before touching a wallet',
+    async amount => {
+      mockPrimaryAddressWallet(null)
+      // An unroutable address with LNCurl auto-recreate on: the callback
+      // would provision a wallet here if the amount were checked any later.
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+        username: 'pelo',
+        mode: 'CUSTOM_NWC',
+        redirect: null,
+        remoteWallet: null,
+        nwcConnection: null,
+        user: { id: 'user-1', remoteWallets: [] }
+      } as any)
+      vi.mocked(getSettings).mockResolvedValue({
+        domain: 'test.com',
+        endpoint: 'https://app.test.com',
+        lncurl_enabled: 'true',
+        lncurl_auto_recreate: 'true'
+      })
+
+      const res = await Lud16CbGet(
+        createNextRequest('/api/lud16/pelo/cb', { searchParams: { amount } }),
+        createParamsPromise({ username: 'pelo' })
+      )
+      const body: any = await res.json()
+
+      expect(res.status).toBe(400)
+      expect(body.error.message).toBe('Amount is outside the allowed range')
+      expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+      expect(reviveDeadCourtesyWallet).not.toHaveBeenCalled()
+      expect(makeInvoiceMock).not.toHaveBeenCalled()
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['0', 'abc', '1e6', '-1000'])(
+    'rejects malformed amount %s before touching a wallet',
+    async amount => {
+      mockPrimaryAddressWallet(null)
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+        username: 'pelo',
+        mode: 'CUSTOM_NWC',
+        redirect: null,
+        remoteWallet: null,
+        nwcConnection: null,
+        user: { id: 'user-1', remoteWallets: [] }
+      } as any)
+
+      const res = await Lud16CbGet(
+        createNextRequest('/api/lud16/pelo/cb', { searchParams: { amount } }),
+        createParamsPromise({ username: 'pelo' })
+      )
+      const body: any = await res.json()
+
+      expect(res.status).toBe(400)
+      expect(body.error.message).toBe('Invalid payment amount')
+      expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+      expect(makeInvoiceMock).not.toHaveBeenCalled()
+    }
+  )
+
+  it('accepts both ends of the advertised range', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      nwcConnection: null,
+      remoteWallet: DEFAULT_WALLET,
+      user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
+      id: 'invoice-1',
+      paymentHash: 'a'.repeat(64)
+    } as any)
+
+    for (const amount of ['1000', '1000000000']) {
+      const res = await Lud16CbGet(
+        createNextRequest('/api/lud16/alice/cb', { searchParams: { amount } }),
+        createParamsPromise({ username: 'alice' })
+      )
+      expect(res.status).toBe(200)
+    }
+  })
+
+  it('rejects a proxy callback above what an invoice row can hold', async () => {
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'proxy',
+      mode: 'PROXY_ALIAS',
+      redirect: 'bob@destination.example',
+      remoteWallet: null,
+      user: {
+        id: DEV_ADMIN_USER_ID,
+        pubkey: DEV_ADMIN_USER_ID,
+        nostrIdentities: [{ pubkey: DEV_ADMIN_USER_ID }]
+      }
+    } as any)
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/proxy/cb', {
+        searchParams: { amount: String(MAX_INVOICE_AMOUNT_MSATS + 1) }
+      }),
+      createParamsPromise({ username: 'proxy' })
+    )
+    const body: any = await res.json()
+
+    expect(res.status).toBe(400)
+    expect(body.error.message).toBe('Amount is outside the allowed range')
+    expect(createProxyPayRequestMock).not.toHaveBeenCalled()
+  })
+
   it('persists invoice to DB with LUD16_PAYMENT purpose', async () => {
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
       username: 'alice',
@@ -978,7 +1337,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       remoteWallet: DEFAULT_WALLET,
       user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
     } as any)
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -988,11 +1347,10 @@ describe('GET /api/lud16/[username]/cb', () => {
     })
     await Lud16CbGet(req, createParamsPromise({ username: 'alice' }))
 
-    expect(prismaMock.invoice.upsert).toHaveBeenCalledTimes(1)
-    expect(prismaMock.invoice.upsert).toHaveBeenCalledWith(
+    expect(prismaMock.invoice.create).toHaveBeenCalledTimes(1)
+    expect(prismaMock.invoice.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { paymentHash: 'a'.repeat(64) },
-        create: expect.objectContaining({
+        data: expect.objectContaining({
           bolt11: 'lnbc100n1test',
           paymentHash: 'a'.repeat(64),
           amountSats: 10,
@@ -1003,6 +1361,199 @@ describe('GET /api/lud16/[username]/cb', () => {
         })
       })
     )
+  })
+
+  describe('wallet-returned invoice is never trusted', () => {
+    const ALICE = {
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      nwcConnection: null,
+      remoteWallet: DEFAULT_WALLET,
+      user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
+    }
+    const uniqueViolation = Object.assign(new Error('Unique constraint'), {
+      code: 'P2002'
+    })
+
+    async function callAlice() {
+      const req = createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '10000' }
+      })
+      return Lud16CbGet(req, createParamsPromise({ username: 'alice' }))
+    }
+
+    it('503s when the bolt11 amount differs from the requested amount', async () => {
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      const mint = makeInvoiceMock.getMockImplementation()!
+      makeInvoiceMock.mockImplementationOnce(async args => {
+        const made = await mint(args)
+        minted.amountMsats = 999_000
+        return made
+      })
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(503)
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    })
+
+    it('503s when the wallet returns a bolt11 that does not decode', async () => {
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      const { recoverInvoiceNodeKey } = await import('@/lib/invoice-signature')
+      vi.mocked(recoverInvoiceNodeKey).mockImplementationOnce(() => {
+        throw new Error('Invalid checksum')
+      })
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(503)
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    })
+
+    it('503s when a duplicate hash vanishes before it can be checked', async () => {
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      vi.mocked(prismaMock.invoice.create).mockRejectedValueOnce(
+        uniqueViolation
+      )
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValueOnce(null)
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(503)
+      expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('503s when the matching invoice changed state before the refresh', async () => {
+      // The conditional refresh re-checks owner, wallet and PENDING; a row
+      // that was settled (or repointed) in between updates nothing.
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      vi.mocked(prismaMock.invoice.create).mockRejectedValueOnce(
+        uniqueViolation
+      )
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValueOnce({
+        id: 'invoice-1',
+        paymentHash: 'a'.repeat(64),
+        purpose: 'LUD16_PAYMENT',
+        status: 'PENDING',
+        userId: 'user-1',
+        remoteWalletId: DEFAULT_WALLET.id
+      } as any)
+      vi.mocked(prismaMock.invoice.updateMany).mockResolvedValueOnce({
+        count: 0
+      } as any)
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(503)
+    })
+
+    it('rethrows a non-unique database error instead of swallowing it', async () => {
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      vi.mocked(prismaMock.invoice.create).mockRejectedValueOnce(
+        new Error('connection reset')
+      )
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(500)
+      expect(prismaMock.invoice.findUnique).not.toHaveBeenCalled()
+    })
+
+    it('503s when the wallet-reported hash disagrees with the bolt11', async () => {
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      makeInvoiceMock.mockImplementationOnce(async (args: any) => {
+        minted.amountMsats = args.amount
+        return {
+          invoice: 'lnbc100n1test',
+          payment_hash: 'b'.repeat(64),
+          amount: args.amount,
+          expires_at: 1_700_000_600
+        }
+      })
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(503)
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    })
+
+    it("refuses a payment hash already recorded for another user's invoice", async () => {
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      vi.mocked(prismaMock.invoice.create).mockRejectedValueOnce(
+        uniqueViolation
+      )
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValueOnce({
+        id: 'victim-invoice',
+        paymentHash: 'a'.repeat(64),
+        purpose: 'LUD16_PAYMENT',
+        status: 'PENDING',
+        userId: 'victim',
+        remoteWalletId: 'victim-wallet'
+      } as any)
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(503)
+      // The victim's row — owner, wallet, bolt11 — is left untouched.
+      expect(prismaMock.invoice.update).not.toHaveBeenCalled()
+      expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled()
+      expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    })
+
+    it('refreshes a re-issued invoice from the same owner and wallet', async () => {
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        ALICE as any
+      )
+      const existing = {
+        id: 'invoice-1',
+        paymentHash: 'a'.repeat(64),
+        purpose: 'LUD16_PAYMENT',
+        status: 'PENDING',
+        userId: 'user-1',
+        remoteWalletId: DEFAULT_WALLET.id
+      }
+      vi.mocked(prismaMock.invoice.create).mockRejectedValueOnce(
+        uniqueViolation
+      )
+      vi.mocked(prismaMock.invoice.findUnique).mockResolvedValueOnce(
+        existing as any
+      )
+      vi.mocked(prismaMock.invoice.updateMany).mockResolvedValueOnce({
+        count: 1
+      } as any)
+      vi.mocked(prismaMock.invoice.findUniqueOrThrow).mockResolvedValueOnce(
+        existing as any
+      )
+
+      const res = await callAlice()
+
+      expect(res.status).toBe(200)
+      expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 'invoice-1',
+            status: 'PENDING',
+            userId: 'user-1',
+            remoteWalletId: DEFAULT_WALLET.id
+          }
+        })
+      )
+    })
   })
 
   it('returns 404 for nonexistent username', async () => {
@@ -1017,7 +1568,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     expect(res.status).toBe(404)
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   it('rejects missing amount parameter', async () => {
@@ -1050,7 +1601,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     expect(res.status).toBe(404)
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   // ─── LUD-12 (comment) ─────────────────────────────────────────────────
@@ -1064,7 +1615,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       remoteWallet: DEFAULT_WALLET,
       user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
     } as any)
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1082,9 +1633,9 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     // Metadata persisted with comment
-    expect(prismaMock.invoice.upsert).toHaveBeenCalledWith(
+    expect(prismaMock.invoice.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        create: expect.objectContaining({
+        data: expect.objectContaining({
           description: 'Payment to @alice: Thanks for the coffee!',
           metadata: { username: 'alice', comment: 'Thanks for the coffee!' }
         })
@@ -1111,7 +1662,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     expect(res.status).toBe(400)
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   it('omits comment from description when not provided', async () => {
@@ -1123,7 +1674,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       remoteWallet: DEFAULT_WALLET,
       user: { id: 'user-1', remoteWallets: [DEFAULT_WALLET] }
     } as any)
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1136,9 +1687,9 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(makeInvoiceMock).toHaveBeenCalledWith(
       expect.objectContaining({ description: 'Payment to @alice' })
     )
-    expect(prismaMock.invoice.upsert).toHaveBeenCalledWith(
+    expect(prismaMock.invoice.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        create: expect.objectContaining({
+        data: expect.objectContaining({
           metadata: { username: 'alice' }
         })
       })
@@ -1178,6 +1729,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       mode: 'CUSTOM_NWC',
       redirect: null,
       remoteWallet: {
+        id: 'wallet-bound',
         type: 'NWC',
         config: { connectionString: BOUND_NWC_URI, mode: 'SEND_RECEIVE' },
         status: 'ACTIVE'
@@ -1192,7 +1744,7 @@ describe('GET /api/lud16/[username]/cb', () => {
         nwcConnections: []
       }
     } as any)
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1242,7 +1794,7 @@ describe('GET /api/lud16/[username]/cb', () => {
         nwcConnections: []
       }
     } as any)
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1283,7 +1835,12 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(res.status).toBe(503)
     const body = (await res.json()) as { error: { message: string } }
     expect(body.error.message).toBe('Wallet is currently unavailable')
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    // The wallet's relay lookups count for the address's user.
+    expect(noteRelayOwnerMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ userId: 'user-1' })
+    )
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   it('returns 503 when the bound wallet vault config cannot be decrypted', async () => {
@@ -1318,7 +1875,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       'LUD16 wallet route resolution failed'
     )
     expect(makeInvoiceMock).not.toHaveBeenCalled()
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   it('does not map non-driver route errors to a 503', async () => {
@@ -1367,7 +1924,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     expect(res.status).toBe(404)
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   // ─── LNCurl self-heal ─────────────────────────────────────────────────
@@ -1387,6 +1944,100 @@ describe('GET /api/lud16/[username]/cb', () => {
     status: 'ACTIVE' as const
   }
 
+  it('does not replace an LNCurl wallet whose relays this server refuses', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    // Refused by the count, before any lookup.
+    const refused = {
+      ...LNCURL_DEFAULT_WALLET,
+      config: {
+        ...LNCURL_DEFAULT_WALLET.config,
+        connectionString: `${DEAD_LNCURL_NWC_URI}${Array.from(
+          { length: 6 },
+          (_, i) => `&relay=wss%3A%2F%2Fr${i}.relay.test`
+        ).join('')}`
+      }
+    }
+    mockPrimaryAddressWallet(refused as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: refused,
+      nwcConnection: null,
+      user: { id: 'user-1', remoteWallets: [refused] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      lncurl_auto_recreate: 'true',
+      lncurl_server_url: 'https://my.lncurl.example'
+    })
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '10000' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+    vi.unstubAllEnvs()
+
+    expect(res.status).toBe(503)
+    expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+    expect(makeInvoiceMock).not.toHaveBeenCalled()
+  })
+
+  it('replaces an LNCurl wallet whose relay name no longer resolves', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    vi.spyOn(Resolver.prototype, 'resolve4').mockImplementation((async (
+      host: string
+    ) => {
+      if (host.startsWith('dead-')) throw new Error('ENOTFOUND')
+      return ['93.184.216.34']
+    }) as never)
+    vi.spyOn(Resolver.prototype, 'resolve6').mockRejectedValue(new Error('x'))
+    mockPrimaryAddressWallet(LNCURL_DEFAULT_WALLET as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: LNCURL_DEFAULT_WALLET,
+      nwcConnection: null,
+      user: { id: 'user-1', remoteWallets: [LNCURL_DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      lncurl_auto_recreate: 'true',
+      lncurl_server_url: 'https://my.lncurl.example'
+    })
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
+      id: 'invoice-1',
+      paymentHash: 'a'.repeat(64)
+    } as any)
+    vi.mocked(createLncurlRemoteWallet).mockResolvedValue({
+      id: 'wallet-fresh',
+      type: 'NWC',
+      config: {
+        connectionString: FRESH_LNCURL_NWC_URI,
+        mode: 'SEND_RECEIVE',
+        provider: 'lncurl'
+      },
+      status: 'ACTIVE'
+    } as any)
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '10000' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+
+    expect(res.status).toBe(200)
+    expect(createLncurlRemoteWallet).toHaveBeenCalledOnce()
+  })
+
   it('self-heals an LNCurl wallet: re-provisions, retries, returns 200 with bolt11', async () => {
     mockPrimaryAddressWallet(LNCURL_DEFAULT_WALLET as any)
     vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
@@ -1403,7 +2054,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       lncurl_auto_recreate: 'true',
       lncurl_server_url: 'https://my.lncurl.example'
     })
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1445,6 +2096,102 @@ describe('GET /api/lud16/[username]/cb', () => {
     expect(makeInvoiceMock).toHaveBeenCalledTimes(2)
   })
 
+  it('does not replace an LNCurl wallet that still answers get_balance → 503', async () => {
+    vi.mocked(readWalletBalance).mockResolvedValue(0)
+
+    mockPrimaryAddressWallet(LNCURL_DEFAULT_WALLET as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: LNCURL_DEFAULT_WALLET,
+      nwcConnection: null,
+      user: { id: 'user-1', remoteWallets: [LNCURL_DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      lncurl_auto_recreate: 'true',
+      lncurl_server_url: 'https://my.lncurl.example'
+    })
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
+      id: 'invoice-1',
+      paymentHash: 'a'.repeat(64)
+    } as any)
+
+    // The replacement wallet the route mints through on retry.
+    vi.mocked(createLncurlRemoteWallet).mockResolvedValue({
+      id: 'wallet-fresh',
+      type: 'NWC',
+      config: {
+        connectionString: FRESH_LNCURL_NWC_URI,
+        mode: 'SEND_RECEIVE',
+        provider: 'lncurl'
+      },
+      status: 'ACTIVE'
+    } as any)
+
+    // First mint (dead wallet) fails, retry (fresh wallet) succeeds.
+    makeInvoiceMock.mockRejectedValueOnce(new Error('relay timeout'))
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '10000' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+    await assertResponse(res, 503)
+    expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+  })
+
+  it('does not replace an LNCurl wallet that may hold funds → 503', async () => {
+    vi.mocked(holdsProtectedBalance).mockResolvedValue(true)
+
+    mockPrimaryAddressWallet(LNCURL_DEFAULT_WALLET as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue({
+      username: 'alice',
+      mode: 'CUSTOM_NWC',
+      redirect: null,
+      remoteWallet: LNCURL_DEFAULT_WALLET,
+      nwcConnection: null,
+      user: { id: 'user-1', remoteWallets: [LNCURL_DEFAULT_WALLET] }
+    } as any)
+    vi.mocked(getSettings).mockResolvedValue({
+      domain: 'test.com',
+      endpoint: 'https://app.test.com',
+      lncurl_auto_recreate: 'true',
+      lncurl_server_url: 'https://my.lncurl.example'
+    })
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
+      id: 'invoice-1',
+      paymentHash: 'a'.repeat(64)
+    } as any)
+
+    // The replacement wallet the route mints through on retry.
+    vi.mocked(createLncurlRemoteWallet).mockResolvedValue({
+      id: 'wallet-fresh',
+      type: 'NWC',
+      config: {
+        connectionString: FRESH_LNCURL_NWC_URI,
+        mode: 'SEND_RECEIVE',
+        provider: 'lncurl'
+      },
+      status: 'ACTIVE'
+    } as any)
+
+    // First mint (dead wallet) fails, retry (fresh wallet) succeeds.
+    makeInvoiceMock.mockRejectedValueOnce(new Error('relay timeout'))
+
+    const res = await Lud16CbGet(
+      createNextRequest('/api/lud16/alice/cb', {
+        searchParams: { amount: '10000' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+    await assertResponse(res, 503)
+    expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
+  })
+
   it('provisions a fresh LNCurl wallet on the invoice request for an address that never had one → 200', async () => {
     mockPrimaryAddressWallet(null)
     // pelo's case: DEFAULT_NWC, zero wallets. With LNCurl + auto-recreate on,
@@ -1464,7 +2211,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       lncurl_auto_recreate: 'true',
       lncurl_server_url: 'https://my.lncurl.example'
     })
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1491,7 +2238,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       expect.objectContaining({ userId: 'user-1', revokePrevious: false })
     )
     expect(makeInvoiceMock).toHaveBeenCalledTimes(1)
-    expect(prismaMock.invoice.upsert).toHaveBeenCalled()
+    expect(prismaMock.invoice.create).toHaveBeenCalled()
   })
 
   it('reads the primary wallet only when an unbound LNCurl mint fails', async () => {
@@ -1509,7 +2256,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       lncurl_enabled: 'true',
       lncurl_auto_recreate: 'true'
     })
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1557,7 +2304,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       lncurl_enabled: 'true',
       lncurl_auto_recreate: 'true'
     })
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1619,7 +2366,7 @@ describe('GET /api/lud16/[username]/cb', () => {
 
     expect(res.status).toBe(503)
     expect(createLncurlRemoteWallet).not.toHaveBeenCalled()
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   it('does NOT self-heal a non-LNCurl wallet → 503 (unchanged behaviour)', async () => {
@@ -1680,7 +2427,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     expect(res.status).toBe(503)
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   it('replaces an archived courtesy wallet before minting the payer invoice', async () => {
@@ -1725,7 +2472,7 @@ describe('GET /api/lud16/[username]/cb', () => {
       },
       status: 'ACTIVE'
     } as any)
-    vi.mocked(prismaMock.invoice.upsert).mockResolvedValue({
+    vi.mocked(prismaMock.invoice.create).mockResolvedValue({
       id: 'invoice-1',
       paymentHash: 'a'.repeat(64)
     } as any)
@@ -1766,7 +2513,7 @@ describe('GET /api/lud16/[username]/cb', () => {
     )
 
     expect(res.status).toBe(503)
-    expect(prismaMock.invoice.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
   it('returns 404 when an IDLE primary cannot be replaced', async () => {

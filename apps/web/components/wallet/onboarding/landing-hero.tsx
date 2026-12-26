@@ -1,55 +1,53 @@
 'use client'
 
-import Image from 'next/image'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
+import {
+  AuthIntro,
+  AuthScreen
+} from '@/components/wallet/onboarding/auth-screen'
 import { useSettings } from '@/lib/client/hooks/use-settings'
-import { useBrandLogotypes } from '@/lib/client/hooks/use-brand'
 import { useT } from '@/lib/client/i18n'
 
 /**
- * Unauthenticated landing for `/wallet`. Mirrors the Figma frame
- * `3052:4308` — community isotype, community name, short description, and
- * two stacked CTAs (Create account / Login).
+ * Unauthenticated landing for `/wallet`: the community's logo, the brand's
+ * line as a centred hero, and two stacked actions (Create account / Log in).
  */
 export function LandingHero() {
-  const { isotypo } = useBrandLogotypes()
   const t = useT().onboarding.landing
   const { data: settings } = useSettings()
   const communityName = settings?.community_name?.trim() || 'LaWallet'
 
   return (
-    <div className="flex flex-1 flex-col pb-6 pt-6">
-      <div className="flex flex-1 flex-col items-center justify-center gap-8">
-        <div className="relative size-40 overflow-hidden rounded-3xl border border-border bg-card shadow-2xl">
-          <Image
-            src={isotypo}
-            alt={communityName}
-            fill
-            className="object-contain p-6"
-            priority
-            unoptimized
-          />
-        </div>
+    <AuthScreen
+      className="relative isolate"
+      actions={
+        <>
+          <Button asChild size="lg" className="w-full">
+            <Link href="/wallet/signup">{t.createAccount}</Link>
+          </Button>
+          <Button asChild variant="secondary" size="lg" className="w-full">
+            <Link href="/wallet/login">{t.login}</Link>
+          </Button>
+        </>
+      }
+    >
+      {/* The hero's watermark: a giant @ in the page tone, fading out. */}
+      <span
+        aria-hidden
+        className="animate-fade pointer-events-none absolute left-1/2 top-[14%] -z-10 -translate-x-1/2 -rotate-10 select-none text-[26rem] font-extrabold leading-none text-primary/12 [mask-image:linear-gradient(160deg,black_15%,transparent_75%)]"
+      >
+        @
+      </span>
 
-        <div className="space-y-3 text-center">
-          <h1 className="text-2xl font-semibold text-foreground">
-            {communityName}
-          </h1>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {t.tagline}
-          </p>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        <Button asChild variant="theme" className="h-12 w-full">
-          <Link href="/wallet/signup">{t.createAccount}</Link>
-        </Button>
-        <Button asChild variant="secondary" className="h-12 w-full">
-          <Link href="/wallet/login">{t.login}</Link>
-        </Button>
-      </div>
-    </div>
+      <AuthIntro
+        centered
+        display
+        className="flex-1 justify-center"
+        eyebrow={communityName}
+        title={t.headline}
+        lead={t.tagline}
+      />
+    </AuthScreen>
   )
 }

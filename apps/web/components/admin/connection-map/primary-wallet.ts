@@ -16,16 +16,6 @@ export function getPrimaryWalletId(
     : null
 }
 
-export function getPrimaryWallet(
-  wallets: RemoteWalletData[] | null | undefined,
-  addresses: WalletAddress[] | null | undefined
-): RemoteWalletData | null {
-  const primaryWalletId = getPrimaryWalletId(addresses)
-  return primaryWalletId
-    ? (wallets?.find(wallet => wallet.id === primaryWalletId) ?? null)
-    : null
-}
-
 export function withDerivedPrimaryWalletFlags(
   wallets: RemoteWalletData[] | null | undefined,
   addresses: WalletAddress[] | null | undefined
@@ -39,10 +29,7 @@ export function withDerivedPrimaryWalletFlags(
 
 export function routesThroughPrimaryWallet(
   address: WalletAddress,
-  walletId: string,
-  addresses: WalletAddress[] | null | undefined
+  walletId: string
 ): boolean {
-  return (
-    address.mode === 'CUSTOM_NWC' && address.remoteWalletId === walletId
-  )
+  return address.mode === 'CUSTOM_NWC' && address.remoteWalletId === walletId
 }

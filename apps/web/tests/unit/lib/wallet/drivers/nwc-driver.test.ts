@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -24,7 +25,15 @@ vi.mock('@getalby/sdk', () => {
     lookupInvoice = lookupInvoiceMock
     close = closeMock
   }
-  return { NWCClient: FakeNWCClient }
+  class Nip47WalletError extends Error {
+    constructor(
+      message: string,
+      readonly code: string
+    ) {
+      super(message)
+    }
+  }
+  return { NWCClient: FakeNWCClient, Nip47WalletError }
 })
 
 /**
@@ -59,8 +68,17 @@ vi.mock('@/lib/wallet/drivers/listener-transport', () => {
 })
 
 // Import AFTER the mock so the driver's cache module picks up the stub.
-import { DriverRemoteError } from '@/lib/wallet/drivers/errors'
-import { nwcDriver } from '@/lib/wallet/drivers/nwc-driver'
+import { Nip47WalletError } from '@getalby/sdk'
+import {
+  DriverRemoteError,
+  PaymentOutcomeUnknownError,
+  PaymentRejectedError
+} from '@/lib/wallet/drivers/errors'
+import {
+  lookupDirectNwcPayment,
+  nwcDriver,
+  reconcileDirectNwcPayment
+} from '@/lib/wallet/drivers/nwc-driver'
 import {
   closeAllServerNwcClients,
   closeServerNwcClient,
@@ -308,6 +326,29 @@ describe('nwcDriver', () => {
       await expect(
         nwcDriver.payInvoice(CONFIG, { bolt11: BOLT11 })
       ).rejects.toBeInstanceOf(DriverRemoteError)
+    })
+
+    it('classifies a wallet rejection by class, whatever the class is named', async () => {
+      // A production bundle minifies class names, so the SDK's error class is
+      // never literally called `Nip47WalletError` there.
+      class Minified extends Nip47WalletError {}
+      payInvoiceMock.mockRejectedValueOnce(
+        new Minified('Insufficient balance', 'INSUFFICIENT_BALANCE')
+      )
+      const error = await nwcDriver
+        .payInvoice(CONFIG, { bolt11: BOLT11 })
+        .catch(err => err)
+      expect(error).toBeInstanceOf(PaymentRejectedError)
+      expect(error.code).toBe('INSUFFICIENT_BALANCE')
+    })
+
+    it('keeps the outcome unknown for an error that only shares the class name', async () => {
+      const Impostor = class Nip47WalletError extends Error {}
+      payInvoiceMock.mockRejectedValueOnce(new Impostor('relay closed'))
+      const error = await nwcDriver
+        .payInvoice(CONFIG, { bolt11: BOLT11 })
+        .catch(err => err)
+      expect(error).toBeInstanceOf(PaymentOutcomeUnknownError)
     })
   })
 
@@ -570,6 +611,27 @@ describe('nwcDriver', () => {
       expect(nwcCtor).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['makeInvoice', () => nwcDriver.makeInvoice(CONFIG, { amountSats: 21 })],
+      [
+        'lookupInvoice',
+        () => nwcDriver.lookupInvoice!(CONFIG, { paymentHash: 'a'.repeat(64) })
+      ]
+    ])(
+      'does not retry %s over direct NWC when the wallet timed out on the listener',
+      async (_name, call) => {
+        bridge.enabled = true
+        const { ListenerUnavailableError } =
+          await import('@/lib/wallet/drivers/listener-transport')
+        bridge.request.mockRejectedValueOnce(
+          new ListenerUnavailableError('timeout', { code: 'timeout' })
+        )
+
+        await expect(call()).rejects.toBeInstanceOf(DriverRemoteError)
+        expect(nwcCtor).not.toHaveBeenCalled()
+      }
+    )
+
     it('falls back to direct NWC for getBalance when the listener is unreachable', async () => {
       bridge.enabled = true
       const { ListenerUnavailableError } =
@@ -655,6 +717,105 @@ describe('nwcDriver', () => {
       })
       // Must not propagate — best-effort teardown.
       expect(() => closeAllServerNwcClients()).not.toThrow()
+    })
+  })
+
+  describe('lookupDirectNwcPayment', () => {
+    it.each([
+      [{ state: 'pending' }, 'recorded'],
+      [{ state: 'expired' }, 'recorded'],
+      [{ state: 'settled' }, 'recorded'],
+      [{ state: 'settled', preimage: 'b2'.repeat(32) }, 'recorded'],
+      [{ state: 'failed' }, 'rejected'],
+      [{ state: 'pending', type: 'incoming' }, null]
+    ])('reads %o as %s', async (tx, expected) => {
+      lookupInvoiceMock.mockResolvedValue(tx)
+      const hash = 'c3'.repeat(32)
+      expect(await lookupDirectNwcPayment(CONFIG.connectionString, hash)).toBe(
+        expected
+      )
+      // Its older sibling has no word for "there is a record".
+      expect(
+        await reconcileDirectNwcPayment(CONFIG.connectionString, hash)
+      ).toBe(expected === 'recorded' ? null : expected)
+    })
+
+    it('reads an error as no answer', async () => {
+      lookupInvoiceMock.mockRejectedValueOnce(new Error('NOT_FOUND'))
+      expect(
+        await lookupDirectNwcPayment(CONFIG.connectionString, 'c3'.repeat(32))
+      ).toBeNull()
+    })
+  })
+
+  describe('lookupPayment (withdraw-link reconcile)', () => {
+    const PREIMAGE = 'a1'.repeat(32)
+    const HASH = createHash('sha256')
+      .update(Buffer.from(PREIMAGE, 'hex'))
+      .digest('hex')
+
+    it('reports a settled payment only with a preimage that proves the hash', async () => {
+      lookupInvoiceMock.mockResolvedValueOnce({
+        state: 'settled',
+        preimage: PREIMAGE,
+        fees_paid: 3_000
+      })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({
+        state: 'settled',
+        preimage: PREIMAGE,
+        feesPaidSats: 3
+      })
+
+      lookupInvoiceMock.mockResolvedValueOnce({
+        state: 'settled',
+        preimage: 'b2'.repeat(32)
+      })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'pending' })
+    })
+
+    it('reports the state the wallet gives, and unknown when it gives none', async () => {
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'failed' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'failed' })
+
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'pending' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'pending' })
+
+      // An incoming row is the invoice this wallet issued, not our payment.
+      for (const state of ['failed', 'settled']) {
+        lookupInvoiceMock.mockResolvedValueOnce({
+          type: 'incoming',
+          state,
+          preimage: PREIMAGE
+        })
+        await expect(
+          nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+        ).resolves.toEqual({ state: 'unknown' })
+      }
+
+      // Expired describes the invoice, not the payment.
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'expired' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'expired' })
+
+      lookupInvoiceMock.mockResolvedValueOnce({ state: 'something new' })
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'unknown' })
+
+      // A relay error is never read as a failure: it could still settle.
+      lookupInvoiceMock.mockRejectedValueOnce(new Error('relay down'))
+      await expect(
+        nwcDriver.lookupPayment!(CONFIG, { paymentHash: HASH })
+      ).resolves.toEqual({ state: 'unknown' })
     })
   })
 })

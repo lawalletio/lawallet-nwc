@@ -15,7 +15,7 @@ describe('RouteError', () => {
 
   it('renders the message and a home link', () => {
     render(<RouteError error={error} retry={vi.fn()} homeHref="/wallet" />)
-    expect(screen.getByText('Something went wrong')).toBeInTheDocument()
+    expect(screen.getByText('Something went wrong.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Go home' })).toHaveAttribute(
       'href',
       '/wallet'

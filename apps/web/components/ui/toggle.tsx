@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-6177
 'use client'
 
 import * as React from 'react'
@@ -7,19 +6,20 @@ import { cva, type VariantProps } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
 
+// The kit's toggle: quiet text until pressed, then the page's tone at 24%
+// with a 50% rim. `outline` is the standalone toggle, with its own rim.
 const toggleVariants = cva(
-  'inline-flex items-center justify-center rounded-md text-sm font-medium ring-offset-background transition-colors hover:bg-muted hover:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-accent data-[state=on]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 gap-2',
+  'inline-flex items-center justify-center gap-2 rounded-md text-[13px] font-semibold text-muted-foreground transition-[scale,background-color,color] hover:bg-white/7 hover:text-foreground active:scale-[0.93] active:duration-80 disabled:pointer-events-none disabled:opacity-40 data-[state=on]:bg-primary/24 data-[state=on]:text-foreground data-[state=on]:inset-ring data-[state=on]:inset-ring-primary/50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
         default: 'bg-transparent',
-        outline:
-          'border border-input bg-transparent hover:bg-accent hover:text-accent-foreground'
+        outline: 'inset-ring inset-ring-white/10'
       },
       size: {
-        default: 'h-10 px-3 min-w-10',
-        sm: 'h-9 px-2.5 min-w-9',
-        lg: 'h-11 px-5 min-w-11'
+        default: 'h-10 min-w-10 px-3.5',
+        sm: 'h-[34px] min-w-[34px] px-3',
+        lg: 'h-11 min-w-11 px-5'
       }
     },
     defaultVariants: {

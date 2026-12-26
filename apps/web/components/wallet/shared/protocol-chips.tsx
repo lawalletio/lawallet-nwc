@@ -18,11 +18,18 @@ export type { ProtocolKey }
  * A protocol that could not be determined is drawn as neither on nor off — an
  * unprobed alias is not the same as one that answered "no".
  */
+const CHIP =
+  'block rounded-pill border px-2 py-1 font-mono text-[10px] font-medium leading-none'
+const ON = 'border-success/40 bg-success/14 text-success'
+
 export function ProtocolChips({
   protocols,
+  bip353,
   className
 }: {
   protocols: Partial<Record<ProtocolKey, boolean | null>>
+  /** Shown only when the address publishes BIP-353 DNS instructions. */
+  bip353?: boolean
   className?: string
 }) {
   return (
@@ -34,12 +41,11 @@ export function ProtocolChips({
           <ProtocolInfoTrigger key={key} protocolKey={key} state={state}>
             <span
               className={cn(
-                'block rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none',
-                state === true &&
-                  'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+                CHIP,
+                state === true && ON,
                 state === false &&
-                  'border-border bg-muted text-muted-foreground line-through decoration-muted-foreground/50',
-                unknown && 'border-dashed border-border text-muted-foreground'
+                  'border-white/12 bg-white/5 text-subtle line-through decoration-white/40',
+                unknown && 'border-dashed border-white/25 text-muted-foreground'
               )}
             >
               {PROTOCOL_REFERENCE[key].label}
@@ -47,6 +53,13 @@ export function ProtocolChips({
           </ProtocolInfoTrigger>
         )
       })}
+      {bip353 && (
+        <ProtocolInfoTrigger protocolKey="bip353" state>
+          <span className={cn(CHIP, ON)}>
+            {PROTOCOL_REFERENCE.bip353.label}
+          </span>
+        </ProtocolInfoTrigger>
+      )}
     </div>
   )
 }

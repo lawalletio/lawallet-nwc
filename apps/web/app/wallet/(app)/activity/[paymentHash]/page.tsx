@@ -14,7 +14,7 @@ export default async function ActivityDetailPage({
   const from = Array.isArray(query.from) ? query.from[0] : query.from
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-clip">
       <ActivityDetailScreen paymentHash={paymentHash} from={from} />
     </div>
   )

@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { NextResponse } from 'next/server'
 import { Role, Permission } from '@/lib/auth/permissions'
-import { AuthenticationError, AuthorizationError } from '@/types/server/errors'
+import {
+  ApiError,
+  AuthenticationError,
+  AuthorizationError
+} from '@/types/server/errors'
 
 // Mock dependencies
 vi.mock('@/lib/nip98', () => ({
@@ -18,41 +21,44 @@ vi.mock('@/lib/config', () => ({
   }))
 }))
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
+// Account resolution (lib/auth/account) is one raw lookup: the linked
+// identity first, `User.pubkey` as the fallback. It is answered from these two
+// stubs, and the tests mock only the User fallback.
+vi.mock('@/lib/prisma', async () => {
+  const { accountLookupFrom } = await import('@/tests/helpers/account-lookup')
+  const prisma = {
     user: {
       findUnique: vi.fn()
     },
-    // Account resolution (lib/auth/account) checks NostrIdentity first and
-    // falls back to User.pubkey — the tests mock only the User fallback.
     nostrIdentity: {
+      findUnique: vi.fn()
+    },
+    revokedDeviceToken: {
       findUnique: vi.fn()
     }
   }
-}))
+  return {
+    prisma: { ...prisma, $queryRaw: vi.fn(accountLookupFrom(prisma)) }
+  }
+})
 
 vi.mock('@/lib/settings', () => ({
   getSettings: vi.fn()
 }))
 
-vi.mock('@/lib/public-url', () => ({
-  resolveApiUrl: vi.fn(async () => 'https://app.example.com')
-}))
-
 import {
   authenticate,
   authenticateWithRole,
-  authenticateWithPermission,
-  withAuth
+  authenticateWithPermission
 } from '@/lib/auth/unified-auth'
 import { validateNip98 } from '@/lib/nip98'
 import { validateJwtFromRequest } from '@/lib/jwt'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/prisma'
 import { getSettings } from '@/lib/settings'
-import { resolveApiUrl } from '@/lib/public-url'
 
 const PUBKEY = 'a'.repeat(64)
+const ISSUER = 'b'.repeat(64)
 
 let consoleErrorSpy: ReturnType<typeof vi.spyOn>
 
@@ -122,6 +128,38 @@ describe('authenticate', () => {
       await expect(authenticate(mockNostrRequest())).rejects.toThrow(
         AuthenticationError
       )
+    })
+
+    it('answers 503, not 401, when the role lookup fails after a valid signature', async () => {
+      vi.mocked(validateNip98).mockResolvedValue({
+        pubkey: PUBKEY,
+        event: {} as any
+      })
+      vi.mocked(prisma.nostrIdentity.findUnique).mockRejectedValue(
+        new Error('db down')
+      )
+
+      const error = await authenticate(mockNostrRequest()).catch(e => e)
+      expect(error).not.toBeInstanceOf(AuthenticationError)
+      expect(error).toMatchObject({
+        statusCode: 503,
+        code: 'SERVICE_UNAVAILABLE'
+      })
+      vi.mocked(prisma.nostrIdentity.findUnique).mockReset()
+    })
+
+    it('keeps a 503 raised inside the NIP-98 validator', async () => {
+      const { ApiError } = await import('@/types/server/errors')
+      vi.mocked(validateNip98).mockRejectedValue(
+        new ApiError('Could not read instance settings', {
+          statusCode: 503,
+          code: 'SERVICE_UNAVAILABLE'
+        })
+      )
+
+      await expect(authenticate(mockNostrRequest())).rejects.toMatchObject({
+        statusCode: 503
+      })
     })
   })
 
@@ -328,108 +366,90 @@ describe('authenticateWithPermission', () => {
   })
 })
 
-describe('withAuth', () => {
-  it('calls handler with auth result', async () => {
-    vi.mocked(validateNip98).mockResolvedValue({
-      pubkey: PUBKEY,
-      event: {} as any
-    })
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({
-      role: 'ADMIN'
-    } as any)
-    vi.mocked(getSettings).mockResolvedValue({})
-
-    const handler = vi.fn().mockResolvedValue(NextResponse.json({ ok: true }))
-    const wrapped = withAuth(handler)
-    const response = await wrapped(mockNostrRequest())
-
-    expect(handler).toHaveBeenCalled()
-    const [, auth] = handler.mock.calls[0]
-    expect(auth.pubkey).toBe(PUBKEY)
-    expect(auth.role).toBe(Role.ADMIN)
-    expect(response.status).toBe(200)
-  })
-
-  it('enforces requiredRole option', async () => {
-    vi.mocked(validateNip98).mockResolvedValue({
-      pubkey: PUBKEY,
-      event: {} as any
-    })
-    vi.mocked(prisma.user.findUnique).mockResolvedValue({ role: 'USER' } as any)
-    vi.mocked(getSettings).mockResolvedValue({ root: 'different' })
-
-    const handler = vi.fn()
-    const wrapped = withAuth(handler, { requiredRole: Role.ADMIN })
-
-    await expect(wrapped(mockNostrRequest())).rejects.toThrow(
-      AuthorizationError
-    )
-    expect(handler).not.toHaveBeenCalled()
-  })
-
-  it('enforces requireNip98 option (rejects Bearer)', async () => {
-    // Even though JWT would be valid, requireNip98 forces NIP-98 path
-    // which will fail because the Bearer request doesn't have a Nostr header
-    vi.mocked(validateNip98).mockRejectedValue(
-      new Error('not a Nostr auth header')
-    )
-
-    const handler = vi.fn()
-    const wrapped = withAuth(handler, { requireNip98: true })
-
-    // Bearer request should fail when NIP-98 is required
-    await expect(wrapped(mockBearerRequest())).rejects.toThrow(
-      AuthenticationError
-    )
-    expect(handler).not.toHaveBeenCalled()
-  })
-})
-
 describe('device-token scopes (B.0)', () => {
-  function mockDeviceToken(role: string, scopes: unknown) {
+  // `issuerRole` set → minted by another account (ISSUER) holding that role
+  // today; unset → self-minted, so the issuer is the owner.
+  function mockDeviceToken(
+    role: string,
+    scopes: unknown,
+    dbRole = role,
+    issuerRole?: string,
+    claims: Record<string, unknown> = {}
+  ) {
     vi.mocked(getConfig).mockReturnValue({
       jwt: { enabled: true, secret: 'a'.repeat(32) }
     } as any)
-    // The device-token branch now reads `endpoint` to fail closed when it's
+    // The device-token branch reads `endpoint` to fail closed when it's
     // unset (see the apiUrl guard). Pin a configured endpoint matching the
-    // mocked `resolveApiUrl` so the scopes-focused tests stay decoupled from
-    // the binding check.
+    // token's apiUrl so the scopes-focused tests stay decoupled from the
+    // binding check.
     vi.mocked(getSettings).mockResolvedValue({
       endpoint: 'https://app.example.com'
     })
+    // The owner's role today, which caps the token's minted role, and the
+    // issuer's, which caps its scopes.
+    vi.mocked(prisma.nostrIdentity.findUnique).mockResolvedValue(null)
+    vi.mocked(prisma.user.findUnique).mockImplementation((({ where }: any) =>
+      Promise.resolve(
+        where.pubkey === ISSUER
+          ? { id: 'issuer-1', pubkey: ISSUER, role: issuerRole }
+          : { id: 'user-1', pubkey: PUBKEY, role: dbRole }
+      )) as any)
+    vi.mocked(prisma.revokedDeviceToken.findUnique).mockResolvedValue(null)
     vi.mocked(validateJwtFromRequest).mockResolvedValue({
       payload: {
         pubkey: PUBKEY,
         role,
         scopes,
-        // kind: 'device' + matching apiUrl mark this as a device token —
-        // without them the payload is a session JWT and the role gets
-        // re-resolved from the DB instead of read from the claim.
+        // kind: 'device' + matching apiUrl mark this as a device token.
         kind: 'device',
         apiUrl: 'https://app.example.com',
+        jti: 'jti-1',
+        issuer: issuerRole ? ISSUER : PUBKEY,
         iat: 1000,
-        exp: 2000
+        exp: 2000,
+        ...claims
       },
       header: { alg: 'HS256' }
     } as any)
   }
 
-  it('keeps the minted role without a DB role lookup', async () => {
-    mockDeviceToken('OPERATOR', undefined)
+  const allowDevice = { allowDeviceToken: true }
 
-    const result = await authenticate(mockBearerRequest())
-    expect(result.role).toBe(Role.OPERATOR)
-    expect(prisma.nostrIdentity.findUnique).not.toHaveBeenCalled()
-    expect(prisma.user.findUnique).not.toHaveBeenCalled()
-    // Device tokens now read `endpoint` for the instance binding (the guard
-    // before the apiUrl comparison), but still skip the DB role lookup.
-    expect(getSettings).toHaveBeenCalled()
+  it('is refused by plain authenticate() — owner routes never accept it', async () => {
+    mockDeviceToken('ADMIN', ['cards:read'])
+
+    await expect(authenticate(mockBearerRequest())).rejects.toThrow(
+      AuthorizationError
+    )
+  })
+
+  it('is refused by authenticateWithRole even when the role would pass', async () => {
+    // A role gate says nothing about which permissions were delegated: an
+    // ADMIN's cards-only token must not reach admin-role routes (backups).
+    mockDeviceToken('ADMIN', ['cards:read'])
+
+    await expect(
+      authenticateWithRole(mockBearerRequest(), Role.ADMIN)
+    ).rejects.toThrow(AuthorizationError)
+  })
+
+  it('caps the minted role at the owner role in the DB', async () => {
+    mockDeviceToken('ADMIN', ['cards:read'], 'OPERATOR')
+    const demoted = await authenticate(mockBearerRequest(), allowDevice)
+    expect(demoted.role).toBe(Role.OPERATOR)
+    expect(demoted.deviceToken).toBe(true)
+
+    // …and never raises it: a later promotion doesn't widen the token.
+    mockDeviceToken('OPERATOR', ['cards:read'], 'ADMIN')
+    const promoted = await authenticate(mockBearerRequest(), allowDevice)
+    expect(promoted.role).toBe(Role.OPERATOR)
   })
 
   it('surfaces a valid scopes array on the AuthResult', async () => {
     mockDeviceToken('OPERATOR', ['cards:read', 'cards:write'])
 
-    const result = await authenticate(mockBearerRequest())
+    const result = await authenticate(mockBearerRequest(), allowDevice)
     expect(result.scopes).toEqual([
       Permission.CARDS_READ,
       Permission.CARDS_WRITE
@@ -450,33 +470,195 @@ describe('device-token scopes (B.0)', () => {
     ).rejects.toThrow(AuthorizationError)
   })
 
-  it('grants a delegated scope beyond the base role (override, not intersection)', async () => {
-    // A USER-role identity normally holds zero permissions, but the admin
-    // explicitly delegated cards:write — the scope claim wins.
-    mockDeviceToken('USER', ['cards:write'])
+  it('grants a delegated scope beyond the owner role while the issuer holds it', async () => {
+    // A USER-role identity normally holds zero permissions, but an admin
+    // explicitly delegated cards:write — the scope stands on the issuer.
+    mockDeviceToken('USER', ['cards:write'], 'USER', 'ADMIN')
 
     await expect(
       authenticateWithPermission(mockBearerRequest(), Permission.CARDS_WRITE)
     ).resolves.toMatchObject({ pubkey: PUBKEY })
   })
 
-  it('ignores a malformed scopes claim and falls back to the role map', async () => {
-    // Not an array → ignored; ADMIN role still grants everything.
+  it('drops the scopes its issuer no longer holds', async () => {
+    // Minted by an admin who is an OPERATOR today: settings:write is gone,
+    // cards:write (an operator permission) stays.
+    mockDeviceToken(
+      'USER',
+      ['cards:write', 'settings:write'],
+      'USER',
+      'OPERATOR'
+    )
+    const demoted = await authenticate(mockBearerRequest(), allowDevice)
+    expect(demoted.scopes).toEqual([Permission.CARDS_WRITE])
+
+    // The issuer lost every privilege: nothing is left to delegate.
+    mockDeviceToken('USER', ['cards:write'], 'USER', 'USER')
+    await expect(
+      authenticateWithPermission(mockBearerRequest(), Permission.CARDS_WRITE)
+    ).rejects.toThrow(AuthorizationError)
+
+    // Self-minted: the issuer is the owner, so the owner's demotion counts.
+    mockDeviceToken('OPERATOR', ['cards:write'], 'USER')
+    const self = await authenticate(mockBearerRequest(), allowDevice)
+    expect(self.scopes).toEqual([])
+  })
+
+  // The account rows behind the token: `null` = the row is gone, an Error =
+  // the lookup fails.
+  function mockAccounts(rows: { owner: unknown; issuer: unknown }) {
+    vi.mocked(prisma.user.findUnique).mockImplementation((({ where }: any) => {
+      const row = where.pubkey === ISSUER ? rows.issuer : rows.owner
+      return row instanceof Error ? Promise.reject(row) : Promise.resolve(row)
+    }) as any)
+  }
+  const owner = (role: string) => ({ id: 'user-1', pubkey: PUBKEY, role })
+  const issuer = (role: string) => ({ id: 'issuer-1', pubkey: ISSUER, role })
+
+  it('keeps no scope once its issuer account is deleted', async () => {
+    // The owner still holds cards:write through their own role, but the
+    // token stands on whoever minted it, and that account is gone.
+    mockDeviceToken('OPERATOR', ['cards:write'], 'OPERATOR', 'ADMIN')
+    mockAccounts({ owner: owner('OPERATOR'), issuer: null })
+
+    const result = await authenticate(mockBearerRequest(), allowDevice)
+    expect(result.scopes).toEqual([])
+    await expect(
+      authenticateWithPermission(mockBearerRequest(), Permission.CARDS_WRITE)
+    ).rejects.toThrow(AuthorizationError)
+  })
+
+  it('answers 503, not 401, when the issuer cannot be read', async () => {
+    mockDeviceToken('USER', ['cards:write'], 'USER', 'ADMIN')
+    mockAccounts({ owner: owner('USER'), issuer: new Error('db down') })
+
+    await expect(
+      authenticate(mockBearerRequest(), allowDevice)
+    ).rejects.toMatchObject({ statusCode: 503 })
+  })
+
+  it('answers 503, not 500, when the instance endpoint cannot be read', async () => {
+    mockDeviceToken('ADMIN', ['cards:read'])
+    vi.mocked(getSettings).mockRejectedValue(new Error('db down'))
+
+    await expect(
+      authenticate(mockBearerRequest(), allowDevice)
+    ).rejects.toMatchObject({ statusCode: 503 })
+  })
+
+  it('refuses a token whose own account was deleted', async () => {
+    // Its scopes stand on the issuer, who is still an admin: without this
+    // refusal the token would keep working for a user who no longer exists.
+    mockDeviceToken('USER', ['cards:write'], 'USER', 'ADMIN')
+    mockAccounts({ owner: null, issuer: issuer('ADMIN') })
+
+    const refused = authenticateWithPermission(
+      mockBearerRequest(),
+      Permission.CARDS_WRITE
+    )
+    await expect(refused).rejects.toThrow(AuthenticationError)
+    await expect(refused).rejects.toMatchObject({
+      message: 'Invalid or expired JWT',
+      details: { details: 'Device token account no longer exists' }
+    })
+  })
+
+  it('keeps the delegated scopes when its own account is demoted', async () => {
+    // Minted by an admin for an operator who is a plain user today. The
+    // scopes are the admin's delegation, so they stay (revoke the token to
+    // end them); only the role follows the demotion.
+    mockDeviceToken('OPERATOR', ['cards:write'], 'USER', 'ADMIN')
+
+    const result = await authenticateWithPermission(
+      mockBearerRequest(),
+      Permission.CARDS_WRITE
+    )
+    expect(result.role).toBe(Role.USER)
+    expect(result.scopes).toEqual([Permission.CARDS_WRITE])
+  })
+
+  it('refuses a revoked token', async () => {
+    mockDeviceToken('ADMIN', ['cards:read'])
+    vi.mocked(prisma.revokedDeviceToken.findUnique).mockResolvedValue({
+      jti: 'jti-1'
+    } as any)
+
+    await expect(
+      authenticate(mockBearerRequest(), allowDevice)
+    ).rejects.toThrow(AuthenticationError)
+    expect(prisma.revokedDeviceToken.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { jti: 'jti-1' } })
+    )
+  })
+
+  it.each([{ jti: undefined }, { issuer: undefined }, { jti: '' }])(
+    'refuses a token minted without %o',
+    async claims => {
+      mockDeviceToken('ADMIN', ['cards:read'], 'ADMIN', undefined, claims)
+
+      await expect(
+        authenticate(mockBearerRequest(), allowDevice)
+      ).rejects.toThrow(AuthenticationError)
+      expect(prisma.revokedDeviceToken.findUnique).not.toHaveBeenCalled()
+    }
+  )
+
+  it('answers 503, not 401, when the revocation cannot be read', async () => {
+    mockDeviceToken('ADMIN', ['cards:read'])
+    vi.mocked(prisma.revokedDeviceToken.findUnique).mockRejectedValue(
+      new Error('db down')
+    )
+
+    await expect(
+      authenticate(mockBearerRequest(), allowDevice)
+    ).rejects.toMatchObject({ statusCode: 503 })
+    await expect(
+      authenticate(mockBearerRequest(), allowDevice)
+    ).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('treats a malformed scopes claim as no permissions, never the role map', async () => {
+    // Not an array → nothing is delegated, even though the role is ADMIN.
     mockDeviceToken('ADMIN', 'cards:read')
 
-    const result = await authenticate(mockBearerRequest())
-    expect(result.scopes).toBeUndefined()
+    const result = await authenticate(mockBearerRequest(), allowDevice)
+    expect(result.scopes).toEqual([])
     await expect(
       authenticateWithPermission(mockBearerRequest(), Permission.SETTINGS_WRITE)
-    ).resolves.toMatchObject({ pubkey: PUBKEY })
+    ).rejects.toThrow(AuthorizationError)
   })
 
   it('drops unknown scope strings so a bad claim cannot widen access', async () => {
     mockDeviceToken('ADMIN', ['cards:read', 'not:a:permission'])
 
-    const result = await authenticate(mockBearerRequest())
+    const result = await authenticate(mockBearerRequest(), allowDevice)
     expect(result.scopes).toEqual([Permission.CARDS_READ])
   })
+})
+
+describe('single-purpose JWTs are not API credentials', () => {
+  it.each(['merge-ticket', 'link-challenge', 'something-else'])(
+    'rejects a token of kind %s',
+    async kind => {
+      vi.mocked(getConfig).mockReturnValue({
+        jwt: { enabled: true, secret: 'a'.repeat(32) }
+      } as any)
+      vi.mocked(validateJwtFromRequest).mockResolvedValue({
+        payload: {
+          userId: 'attacker-account',
+          pubkey: PUBKEY,
+          kind,
+          iat: 1000,
+          exp: 2000
+        },
+        header: { alg: 'HS256' }
+      } as any)
+
+      await expect(authenticate(mockBearerRequest())).rejects.toThrow(
+        AuthenticationError
+      )
+    }
+  )
 })
 
 describe('device-token apiUrl enforcement (B.0)', () => {
@@ -496,6 +678,8 @@ describe('device-token apiUrl enforcement (B.0)', () => {
         role: 'OPERATOR',
         kind: 'device',
         apiUrl,
+        jti: 'jti-1',
+        issuer: PUBKEY,
         iat: 1000,
         exp: 2000
       },
@@ -506,7 +690,9 @@ describe('device-token apiUrl enforcement (B.0)', () => {
   it('authenticates when apiUrl matches the serving instance', async () => {
     mockDeviceTokenWithApiUrl('https://app.example.com')
 
-    const result = await authenticate(mockBearerRequest())
+    const result = await authenticate(mockBearerRequest(), {
+      allowDeviceToken: true
+    })
     expect(result.pubkey).toBe(PUBKEY)
     expect(result.method).toBe('jwt')
   })
@@ -514,7 +700,9 @@ describe('device-token apiUrl enforcement (B.0)', () => {
   it('matches despite trailing slash and case differences', async () => {
     mockDeviceTokenWithApiUrl('https://app.example.com/')
 
-    await expect(authenticate(mockBearerRequest())).resolves.toMatchObject({
+    await expect(
+      authenticate(mockBearerRequest(), { allowDeviceToken: true })
+    ).resolves.toMatchObject({
       pubkey: PUBKEY
     })
   })
@@ -536,9 +724,8 @@ describe('device-token apiUrl enforcement (B.0)', () => {
   })
 
   it('fails closed when endpoint is unset, ignoring the client Host', async () => {
-    // Regression guard for the Host-header spoofing bypass: with `endpoint`
-    // unset, resolveApiUrl() would return the client Host, making the
-    // apiUrl comparison vacuous. The guard now rejects before consulting it.
+    // The Host-header spoofing bypass itself is covered with real requests in
+    // `apiurl-binding.test.ts`.
     vi.mocked(getConfig).mockReturnValue({
       jwt: { enabled: true, secret: 'a'.repeat(32) }
     } as any)
@@ -549,6 +736,8 @@ describe('device-token apiUrl enforcement (B.0)', () => {
         role: 'ADMIN',
         kind: 'device',
         apiUrl: 'https://app.example.com',
+        jti: 'jti-1',
+        issuer: PUBKEY,
         scopes: [Permission.SETTINGS_WRITE],
         iat: 1000,
         exp: 2000
@@ -559,9 +748,6 @@ describe('device-token apiUrl enforcement (B.0)', () => {
     await expect(authenticate(mockBearerRequest())).rejects.toThrow(
       AuthenticationError
     )
-    // Crucially, resolveApiUrl is never reached, so the spoofed Host never
-    // feeds the comparison.
-    expect(resolveApiUrl).not.toHaveBeenCalled()
   })
 
   it('does not enforce apiUrl on a session JWT (no kind claim)', async () => {
@@ -577,6 +763,5 @@ describe('device-token apiUrl enforcement (B.0)', () => {
     const result = await authenticate(mockBearerRequest())
     expect(result.pubkey).toBe(PUBKEY)
     expect(result.role).toBe(Role.USER)
-    expect(resolveApiUrl).not.toHaveBeenCalled()
   })
 })

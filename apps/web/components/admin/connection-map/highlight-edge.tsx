@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -22,6 +21,14 @@ interface HighlightEdgeData {
  * hovered. Lives in this component (not in the edge object) so the
  * `edges` array passed to `<ReactFlow>` can stay stable — only this
  * component re-renders on hover changes, no full graph reconciliation.
+ *
+ * Three looks, all from the brand tokens (see connection-map.css):
+ *   - resting : a quiet wire, white at 14% (`--xy-edge-stroke`).
+ *   - lit     : part of the hovered chain. The wire takes the light step of
+ *               the page tone and a thin second path carries light along it,
+ *               source to target (`stroke-dashoffset`, the only loop on the
+ *               canvas, and only while something is hovered).
+ *   - dimmed  : something else is hovered. Opacity only.
  *
  * When the cursor is DIRECTLY over this edge (tracked via
  * `activeEdgeId` in HoverContext), a small tooltip renders at the edge
@@ -46,6 +53,7 @@ export function HighlightEdge({
 }: EdgeProps) {
   const { highlight, activeEdgeId, walletDestinationFocus } = useHover()
   const active = !highlight || highlight.edges.has(id)
+  const lit = !!highlight && active
   const showTooltip = activeEdgeId === id
   const hideUnrelatedDestinationEdge =
     walletDestinationFocus && !active && target.startsWith('destination:')
@@ -66,39 +74,36 @@ export function HighlightEdge({
       <BaseEdge
         id={id}
         path={path}
+        className="connection-map-edge"
         style={{
           ...style,
-          opacity: hideUnrelatedDestinationEdge ? 0 : active ? 1 : 0.15,
-          // Slightly thicker when an active highlight is in play, so the
-          // currently-relevant binding pops without the resting state
-          // changing thickness.
-          strokeWidth:
-            active && highlight
-              ? 2.5
-              : ((style?.strokeWidth as number | undefined) ?? 1.5),
-          transition: 'opacity 120ms ease, stroke-width 120ms ease'
+          opacity: hideUnrelatedDestinationEdge ? 0 : active ? 1 : 0.3,
+          ...(lit && { stroke: 'var(--lw-tone-light)', strokeWidth: 2.5 })
         }}
         markerEnd={markerEnd}
       />
+      {lit && <path d={path} className="connection-map-flow" />}
       {showTooltip && d.tooltipTitle && (
         <EdgeLabelRenderer>
           <div
             // `nodrag nopan` keeps a pointer over the label from
-            // panning the canvas. Positioned at the bezier midpoint
-            // (labelX/Y are canvas coords; the transform re-centres on
-            // the point). `pointer-events-none` so the label never
+            // panning the canvas. Positioned just above the bezier
+            // midpoint (labelX/Y are canvas coords), so the lit wire
+            // stays visible under it. `pointer-events-none` so the label never
             // steals the hover from the edge beneath it (which would
-            // flicker the tooltip on/off).
-            className="nodrag nopan pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-popover px-2 py-1 text-center shadow-md animate-in fade-in-0 zoom-in-95 duration-100"
+            // flicker the tooltip on/off). The kit's tooltip: Paper with
+            // Night text, no rim, no shadow; opacity-only entrance so it
+            // never fights the positioning transform.
+            className="nodrag nopan pointer-events-none absolute z-10 animate-fade rounded-[calc(9px*var(--lw-round))] bg-lw-paper px-2.5 py-1.5 text-center text-lw-night"
             style={{
-              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`
+              transform: `translate(-50%, calc(-100% - 12px)) translate(${labelX}px, ${labelY}px)`
             }}
           >
-            <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-foreground">
+            <div className="lw-label text-[10px] text-lw-night">
               {d.tooltipTitle}
             </div>
             {d.tooltipHint && (
-              <div className="text-[10px] leading-tight text-muted-foreground">
+              <div className="mt-1 text-[11.5px] font-medium leading-tight text-lw-night/70">
                 {d.tooltipHint}
               </div>
             )}

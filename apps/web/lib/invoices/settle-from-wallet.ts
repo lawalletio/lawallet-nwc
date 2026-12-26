@@ -14,6 +14,7 @@ import { logger } from '@/lib/logger'
 import { publishInvoiceZapReceipt } from '@/lib/nostr/zap-receipts'
 import { prisma } from '@/lib/prisma'
 import { getProxySettlementConfig } from '@/lib/proxy/config'
+import { settleSourceInvoice } from '@/lib/proxy/source-settlement'
 import { reconcileProxyPayments } from '@/lib/proxy/reconcile'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import type { LookupInvoiceResult } from '@/lib/wallet/drivers/types'
@@ -30,8 +31,8 @@ import {
  * payer-driven LUD-21 verify poll, and the NIP-57 settlement sweep that covers
  * wallets which don't implement NIP-47 notifications. The preimage checks below
  * are the reason it lives in one place — a second copy that skipped
- * {@link preimageMatchesPaymentHash} would let a wallet mark a proxy payment
- * forwardable with a preimage that proves nothing.
+ * {@link preimageMatchesPaymentHash} would let a wallet mark an invoice paid
+ * (or a proxy payment forwardable) with a preimage that proves nothing.
  */
 
 export type SettlementSource = 'lud21_verify' | 'zap_settlement_sweep'
@@ -171,13 +172,15 @@ export async function settleInvoiceFromWallet(
     return { outcome: 'unavailable' }
   }
 
-  // A proxy invoice's preimage is about to make the payment forwardable, so it
-  // has to actually hash to this payment hash.
+  // The answering wallet may be controlled by the address owner, so its
+  // "settled" is only believed with proof: a preimage that hashes to this
+  // payment hash. For a proxy invoice that preimage also makes the payment
+  // forwardable; for any other it is what a LUD-21 verifier and the zap
+  // receipt rely on.
   const trustworthy =
     lookup.settled &&
     !!lookup.preimage &&
-    (!invoice.proxyPayment ||
-      preimageMatchesPaymentHash(lookup.preimage, invoice.paymentHash))
+    preimageMatchesPaymentHash(lookup.preimage, invoice.paymentHash)
   if (!trustworthy || !lookup.preimage) return { outcome: 'pending' }
 
   const preimage = lookup.preimage
@@ -185,28 +188,14 @@ export async function settleInvoiceFromWallet(
 
   if (invoice.proxyPayment) {
     const proxyPaymentId = invoice.proxyPayment.id
-    await prisma.$transaction(async database => {
-      await database.invoice.update({
-        where: { paymentHash: invoice.paymentHash },
-        data: { status: 'PAID', preimage, paidAt }
+    await prisma.$transaction(tx =>
+      settleSourceInvoice(tx, {
+        invoiceId: invoice.id,
+        proxyPaymentId,
+        preimage,
+        paidAt
       })
-      await database.proxyPayment.update({
-        where: { id: proxyPaymentId },
-        data: {
-          sourcePaidAt: paidAt,
-          sourcePreimage: preimage,
-          nextRetryAt: new Date(),
-          lastError: null
-        }
-      })
-      await database.proxyPayment.updateMany({
-        where: {
-          id: proxyPaymentId,
-          status: { in: ['PENDING_INBOUND', 'BLOCKED'] }
-        },
-        data: { status: 'READY_TO_FORWARD' }
-      })
-    })
+    )
     schedule(async () => {
       await reconcileProxyPayments({ ids: [proxyPaymentId] })
     })
@@ -264,6 +253,7 @@ async function resolveSettlementWallet(
     const proxy = await getProxySettlementConfig()
     if (!proxy?.connectionString) return null
     return driverForWallet({
+      userId: null,
       type: 'NWC',
       config: { connectionString: proxy.connectionString }
     })
@@ -273,6 +263,7 @@ async function resolveSettlementWallet(
   if (route.kind !== 'wallet') return null
   return driverForWallet({
     id: route.walletId ?? undefined,
+    userId: invoice.userId,
     type: route.type,
     config: route.config
   })

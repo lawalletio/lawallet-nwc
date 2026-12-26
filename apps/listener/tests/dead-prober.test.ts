@@ -17,6 +17,8 @@ vi.mock('@getalby/sdk', () => {
   }
   class Nip47WalletError extends Nip47Error {}
   class Nip47TimeoutError extends Nip47Error {}
+  class Nip47PublishError extends Nip47Error {}
+  class Nip47PublishTimeoutError extends Nip47TimeoutError {}
 
   class NWCClient {
     relayUrls = ['wss://relay.test']
@@ -40,10 +42,22 @@ vi.mock('@getalby/sdk', () => {
     close() {}
   }
 
-  return { NWCClient, Nip47Error, Nip47WalletError, Nip47TimeoutError }
+  return {
+    NWCClient,
+    Nip47Error,
+    Nip47WalletError,
+    Nip47TimeoutError,
+    Nip47PublishError,
+    Nip47PublishTimeoutError
+  }
 })
 
-import { Nip47Error, Nip47TimeoutError } from '@getalby/sdk'
+import {
+  Nip47Error,
+  Nip47PublishError,
+  Nip47PublishTimeoutError,
+  Nip47TimeoutError
+} from '@getalby/sdk'
 import type { NWCClient } from '@getalby/sdk'
 import type pg from 'pg'
 import type { NwcWalletDeadOutcome } from '@lawallet-nwc/shared'
@@ -127,6 +141,7 @@ function fakePool(opts: {
   liveness?: WalletLivenessSnapshot[]
   /** What `isReady()` reports at report time (the final anti-race re-check). */
   ready?: boolean
+  relays?: 'refused' | 'untried' | 'failed'
 }) {
   const subscribed = opts.candidates.map(c => ({
     wallet: c.wallet,
@@ -141,7 +156,8 @@ function fakePool(opts: {
     markResponsive: vi.fn(),
     livenessSnapshot: vi.fn(() => opts.liveness ?? []),
     parkWallet: vi.fn(),
-    isReady: vi.fn(() => opts.ready ?? false)
+    isReady: vi.fn(() => opts.ready ?? false),
+    relayVerdict: vi.fn(async () => opts.relays ?? 'failed')
   }
 }
 
@@ -327,6 +343,31 @@ describe('DeadWalletProber.evaluate', () => {
     expect(metrics.walletsDeclaredDead).toBe(0)
   })
 
+  it.each([
+    [
+      'publish timeout',
+      () => new Nip47PublishTimeoutError('publish timeout: x', 'INTERNAL')
+    ],
+    [
+      'publish refused',
+      () => new Nip47PublishError('failed to publish: x', 'OTHER')
+    ]
+  ])(
+    'a relay %s is inconclusive: no death report, no proof of life',
+    async (_label, makeErr) => {
+      control.getInfo.mockRejectedValue(makeErr())
+      const dispatcher = archivingDispatcher()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const client = { getInfo: () => control.getInfo() } as any
+      const pool = fakePool({ candidates: [candidate(client)] })
+      const prober = makeProber(pool, dispatcher)
+
+      await prober.evaluate()
+      expect(dispatcher.sendWalletDead).not.toHaveBeenCalled()
+      expect(pool.markResponsive).not.toHaveBeenCalled()
+    }
+  )
+
   it('does not treat a transport error as death (inconclusive)', async () => {
     control.getInfo.mockRejectedValue(new Error('websocket closed'))
     const dispatcher = archivingDispatcher()
@@ -472,6 +513,66 @@ describe('DeadWalletProber — 48h idle archive', () => {
         String(sql).includes('archive_reported_at = $2')
       )
     ).toBe(true)
+  })
+
+  it('never reports a wallet whose relays this service refuses', async () => {
+    const dispatcher = archivingDispatcher()
+    const pool = fakePool({
+      candidates: [],
+      liveness: [livenessEntry({ state: 'error' })],
+      relays: 'refused'
+    })
+    const { db, query } = fakeDb([
+      {
+        wallet_id: 'wallet-1',
+        last_active_at: new Date(Date.now() - 49 * HOUR_MS),
+        ready_at: null,
+        archive_reported_at: null
+      }
+    ])
+    const before = metrics.walletsArchiveRequested
+
+    await makeProber(pool, dispatcher, undefined, db).evaluate()
+
+    expect(pool.relayVerdict).toHaveBeenCalledWith(wallet)
+    expect(dispatcher.sendWalletDead).not.toHaveBeenCalled()
+    expect(metrics.walletsArchiveRequested).toBe(before)
+    // Its idle clock restarts, so allowing the relay does not archive it.
+    const write = (query.mock.calls as unknown as [string, unknown[]][]).find(
+      ([sql]) => sql.includes('last_active_at = GREATEST')
+    )
+    expect(write?.[1]).toEqual(['wallet-1', expect.any(Date), false])
+    expect((write?.[1][1] as Date).getTime()).toBeGreaterThan(
+      Date.now() - 60_000
+    )
+  })
+
+  it('waits for a connection to fail once its relays can be used again', async () => {
+    const dispatcher = archivingDispatcher()
+    const pool = fakePool({
+      candidates: [],
+      liveness: [livenessEntry({ state: 'error' })],
+      relays: 'untried'
+    })
+    const { db, query } = fakeDb([
+      {
+        wallet_id: 'wallet-1',
+        last_active_at: new Date(Date.now() - 49 * HOUR_MS),
+        ready_at: null,
+        archive_reported_at: null
+      }
+    ])
+    const prober = makeProber(pool, dispatcher, undefined, db)
+    await prober.evaluate()
+    expect(dispatcher.sendWalletDead).not.toHaveBeenCalled()
+    // Its idle clock is not restarted: a dead wallet is reported next time.
+    expect(
+      query.mock.calls.some(([sql]) => String(sql).includes('GREATEST'))
+    ).toBe(false)
+
+    pool.relayVerdict.mockResolvedValue('failed')
+    await prober.evaluate()
+    expect(dispatcher.sendWalletDead).toHaveBeenCalledOnce()
   })
 
   it('reports `idle` (not `warmup_failed`) for a wallet that was ready before', async () => {

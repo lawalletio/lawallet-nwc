@@ -2,13 +2,14 @@ import type { onboarding as En } from '../en/onboarding'
 
 export const onboarding: typeof En = {
   landing: {
+    headline: 'Tus claves. Tus sats.',
     tagline:
       'Guarda y administra tus sats, experiencias e identidad Lightning en un solo lugar.',
     createAccount: 'Crear cuenta',
     login: 'Iniciar sesión'
   },
   login: {
-    title: 'Iniciar sesión',
+    title: 'Abre tu billetera.',
     subtitle: 'Entra con una passkey o con tus credenciales de Nostr.',
     passkey: 'Continuar con passkey',
     or: 'o',
@@ -17,13 +18,13 @@ export const onboarding: typeof En = {
     createAccount: 'Crear una cuenta'
   },
   nostr: {
-    title: 'Continuar con Nostr',
+    title: 'Continuar con Nostr.',
     subtitle: 'Elige cómo quieres conectar tu clave de Nostr.',
     submit: 'Iniciar sesión',
     loading: 'Iniciando sesión...'
   },
   signup: {
-    title: 'Crea tu cuenta',
+    title: 'Crea tu cuenta.',
     subtitlePasskey:
       'Usa una passkey para empezar de la forma más simple, o elige una clave de Nostr si ya conoces el tema.',
     subtitleNostr:
@@ -33,7 +34,7 @@ export const onboarding: typeof En = {
     haveKey: 'Ya tengo una clave'
   },
   createAccount: {
-    title: 'Crear cuenta',
+    title: 'Guarda tu clave.',
     subtitle:
       'Generamos una clave privada para tu nueva billetera. Guárdala en un lugar seguro: si la pierdes, pierdes el acceso a tu cuenta.',
     confirmLabel:
@@ -42,7 +43,7 @@ export const onboarding: typeof En = {
     failed: 'No se pudo crear la cuenta'
   },
   passkey: {
-    title: 'Crear con passkey',
+    title: 'Crear con passkey.',
     subtitle: community =>
       `Tu dispositivo crea una passkey${community ? ` para ${community}` : ''} con Face ID, Touch ID o el bloqueo de pantalla. Sin contraseñas, nada que anotar.`,
     benefitBiometric:
@@ -57,7 +58,7 @@ export const onboarding: typeof En = {
     submit: 'Crear mi cuenta'
   },
   welcome: {
-    title: 'Bienvenido a LaWallet',
+    title: 'Ya estás dentro.',
     body: 'Esta billetera es parte de una plataforma comunitaria de autocustodia construida sobre Lightning y Nostr. Tú tienes tus propias claves, y cada pago pasa por tu conexión Nostr Wallet Connect.',
     thingsToKnow: 'Algunas cosas que debes saber',
     tipKey: 'Tu clave privada nunca sale de este dispositivo.',

@@ -48,6 +48,18 @@ describe('getEnv', () => {
     expect(env.RATE_LIMIT_MAX_REQUESTS_AUTH).toBe(300)
   })
 
+  it.each(['wallet.example.com', 'ftp://wallet.example.com'])(
+    'refuses PUBLIC_URL=%s and says what is missing',
+    async value => {
+      process.env.DATABASE_URL = 'postgresql://localhost/test'
+      process.env.PUBLIC_URL = value
+      const { getEnv } = await import('@/lib/config/env')
+      expect(() => getEnv(true)).toThrow(
+        'PUBLIC_URL must start with http:// or https://'
+      )
+    }
+  )
+
   it('treats blank optional listener variables as unconfigured', async () => {
     process.env.DATABASE_URL = 'postgresql://localhost/test'
     process.env.LISTENER_URL = ''
@@ -60,6 +72,31 @@ describe('getEnv', () => {
     expect(env.LISTENER_URL).toBeUndefined()
     expect(env.LISTENER_AUTH_SECRET).toBeUndefined()
     expect(env.LISTENER_REQUEST_AUTH_SECRET).toBeUndefined()
+  })
+
+  it('treats blank Upstash variables as unconfigured', async () => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test'
+    process.env.UPSTASH_REDIS_URL = ''
+    process.env.UPSTASH_REDIS_TOKEN = ''
+    setNodeEnv('test')
+    const { getEnv } = await import('@/lib/config/env')
+
+    const env = getEnv(true)
+    expect(env.UPSTASH_REDIS_URL).toBeUndefined()
+    expect(env.UPSTASH_REDIS_TOKEN).toBeUndefined()
+  })
+
+  it.each([
+    ['a Redis connection string', 'rediss://default:pw@x.upstash.io:6379'],
+    ['plain http', 'http://x.upstash.io'],
+    ['embedded credentials', 'https://user:pw@x.upstash.io'],
+    ['an embedded password', 'https://:pw@x.upstash.io']
+  ])('rejects %s as UPSTASH_REDIS_URL', async (_label, url) => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test'
+    process.env.UPSTASH_REDIS_URL = url
+    setNodeEnv('test')
+    const { getEnv } = await import('@/lib/config/env')
+    expect(() => getEnv(true)).toThrow('Environment variable validation failed')
   })
 
   it('validates JWT_SECRET min length', async () => {
@@ -163,6 +200,48 @@ describe('getConfig', () => {
     expect(config.jwt.enabled).toBe(true)
   })
 
+  it('reads the Vercel Marketplace KV_REST_API_* names as Upstash fallbacks', async () => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test'
+    delete process.env.UPSTASH_REDIS_URL
+    delete process.env.UPSTASH_REDIS_TOKEN
+    process.env.KV_REST_API_URL = 'https://kv.upstash.io'
+    process.env.KV_REST_API_TOKEN = 'kv-token'
+    setNodeEnv('test')
+    const { getConfig } = await import('@/lib/config')
+    expect(getConfig().rateLimit.upstash).toEqual({
+      url: 'https://kv.upstash.io',
+      token: 'kv-token',
+      enabled: true
+    })
+  })
+
+  it('never pairs a URL from one variable set with a token from the other', async () => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test'
+    process.env.UPSTASH_REDIS_URL = 'https://own.upstash.io'
+    delete process.env.UPSTASH_REDIS_TOKEN
+    process.env.KV_REST_API_URL = 'https://kv.upstash.io'
+    process.env.KV_REST_API_TOKEN = 'kv-token'
+    setNodeEnv('test')
+    const { getConfig } = await import('@/lib/config')
+    expect(getConfig().rateLimit.upstash).toEqual({
+      url: 'https://kv.upstash.io',
+      token: 'kv-token',
+      enabled: true
+    })
+  })
+
+  it('prefers UPSTASH_REDIS_* over the KV_REST_API_* fallbacks', async () => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test'
+    process.env.UPSTASH_REDIS_URL = 'https://own.upstash.io'
+    process.env.UPSTASH_REDIS_TOKEN = 'own-token'
+    process.env.KV_REST_API_URL = 'https://kv.upstash.io'
+    process.env.KV_REST_API_TOKEN = 'kv-token'
+    setNodeEnv('test')
+    const { getConfig } = await import('@/lib/config')
+    expect(getConfig().rateLimit.upstash.url).toBe('https://own.upstash.io')
+    expect(getConfig().rateLimit.upstash.token).toBe('own-token')
+  })
+
   it('caches config and returns same reference', async () => {
     process.env.DATABASE_URL = 'postgresql://localhost/test'
     setNodeEnv('test')
@@ -212,6 +291,28 @@ describe('getConfig', () => {
     expect(config.requestLimits.maxJsonSize).toBe(102400)
     expect(config.requestLimits.maxFileSize).toBe(5242880)
     expect(config.requestLimits.maxFiles).toBe(10)
+  })
+
+  it('normalizes LNCURL_API_KEY_ORIGIN to a bare origin, unset by default', async () => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test'
+    setNodeEnv('test')
+    delete process.env.LNCURL_API_KEY
+    delete process.env.LNCURL_API_KEY_ORIGIN
+    const { getConfig, resetConfig } = await import('@/lib/config')
+    expect(getConfig().lncurl).toEqual({
+      apiKey: undefined,
+      apiKeyOrigin: undefined
+    })
+
+    process.env.LNCURL_API_KEY = 'k'.repeat(32)
+    process.env.LNCURL_API_KEY_ORIGIN = 'https://LNCurl.example.com/some/path'
+    resetConfig()
+    vi.resetModules()
+    const fresh = await import('@/lib/config')
+    expect(fresh.getConfig().lncurl).toEqual({
+      apiKey: 'k'.repeat(32),
+      apiKeyOrigin: 'https://lncurl.example.com'
+    })
   })
 
   it('sets rateLimit from env defaults', async () => {

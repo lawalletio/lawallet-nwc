@@ -1,6 +1,8 @@
 import { prisma } from '@/lib/prisma'
 import { logger } from '@/lib/logger'
 import { getServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { noteRelayOwner } from '@/lib/wallet/relay-guard'
 
 /**
  * Whether an NWC connection may be spent from.
@@ -30,15 +32,6 @@ const PROBE_TIMEOUT_MS = 3000
 const RECEIVE_ONLY_TTL_MS = 5 * 60_000
 const receiveOnlyUntil = new Map<string, number>()
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error('NWC get_info timed out')), ms)
-    )
-  ])
-}
-
 /**
  * Asks the wallet which methods it grants.
  *
@@ -51,7 +44,11 @@ export async function probeNwcCanSend(
 ): Promise<boolean | null> {
   try {
     const client = await getServerNwcClient(connectionString)
-    const info = await withTimeout(client.getInfo(), PROBE_TIMEOUT_MS)
+    const info = await withTimeout(
+      client.getInfo(),
+      PROBE_TIMEOUT_MS,
+      'NWC get_info timed out'
+    )
     const methods = Array.isArray(info.methods) ? info.methods.map(String) : []
     return methods.includes('pay_invoice')
   } catch (err) {
@@ -93,6 +90,7 @@ export async function resolveNwcModeForCreate(
  */
 export async function nwcWalletCanSend(input: {
   walletId: string | null
+  userId: string | null
   config: unknown
 }): Promise<boolean> {
   const config = input.config as { connectionString?: string; mode?: string }
@@ -103,6 +101,7 @@ export async function nwcWalletCanSend(input: {
   const until = receiveOnlyUntil.get(cacheKey)
   if (until !== undefined && until > Date.now()) return false
 
+  noteRelayOwner(config.connectionString, input)
   const canSend = await probeNwcCanSend(config.connectionString)
   if (canSend === null) return false
 
@@ -117,27 +116,20 @@ export async function nwcWalletCanSend(input: {
 }
 
 /**
- * Rewrites just the `mode` key on the stored config. The connection string is
- * left exactly as it sits in the row — still vault-encrypted — so this never
- * needs the plaintext and can never re-encrypt it under the wrong wallet id.
+ * Rewrites just the `mode` key on the stored config, in one statement. A
+ * read-then-write of the whole JSON could put back a connection string the
+ * owner rotated in between; `jsonb_set` never carries it. The string is left
+ * exactly as it sits in the row — still vault-encrypted — so this never needs
+ * the plaintext and can never re-encrypt it under the wrong wallet id.
  */
 async function persistSendReceive(walletId: string): Promise<void> {
   try {
-    const wallet = await prisma.remoteWallet.findUnique({
-      where: { id: walletId },
-      select: { config: true }
-    })
-    if (!wallet) return
-
-    await prisma.remoteWallet.update({
-      where: { id: walletId },
-      data: {
-        config: {
-          ...(wallet.config as Record<string, unknown>),
-          mode: 'SEND_RECEIVE'
-        }
-      }
-    })
+    await prisma.$executeRaw`
+      UPDATE "RemoteWallet"
+         SET "config" = jsonb_set("config", '{mode}', '"SEND_RECEIVE"'),
+             "updatedAt" = NOW() AT TIME ZONE 'UTC'
+       WHERE "id" = ${walletId}
+    `
     logger.info({ walletId }, 'nwc.send_capability_repaired')
   } catch (err) {
     // A failed repair only costs another probe on the next tap — never fail the

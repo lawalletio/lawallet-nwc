@@ -19,6 +19,7 @@ const launchPath = join(root, '.claude', 'launch.json')
 const nodeVersion = readFileSync(join(root, '.nvmrc'), 'utf8').trim()
 
 const command = process.argv[2] || 'start'
+// nosemgrep: node_sha1 -- non-cryptographic worktree id hash
 const hash = createHash('sha1').update(root).digest('hex').slice(0, 8)
 const slug = `lawallet_${hash}`
 const composeProject = `lawallet-nwc-${hash}`
@@ -214,19 +215,7 @@ function launchConfig(env) {
         'pnpm --filter @lawallet-nwc/listener dev',
         Number(env.LISTENER_PORT)
       ),
-      app('docs', 'pnpm --filter @lawallet-nwc/docs dev', 3001, true),
-      app(
-        'example-onboarding',
-        'pnpm --filter lawallet-example-onboarding dev',
-        5173,
-        true
-      ),
-      app(
-        'example-admin-provisioning',
-        'pnpm --filter lawallet-example-admin-provisioning dev',
-        5174,
-        true
-      )
+      app('docs', 'pnpm --filter @lawallet-nwc/docs dev', 3001, true)
     ]
   }
 }

@@ -29,13 +29,15 @@ vi.mock('@/lib/middleware/maintenance', () => ({
   checkMaintenance: vi.fn()
 }))
 
-vi.mock('@/lib/auth/unified-auth', () => ({
+// The role and scope rules stay real; only who is calling is stubbed.
+vi.mock('@/lib/auth/unified-auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/auth/unified-auth')>()),
   authenticateWithPermission: vi.fn()
 }))
 
 import { GET, PATCH, DELETE } from '@/app/api/cards/[id]/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
-import { Role } from '@/lib/auth/permissions'
+import { Permission, Role } from '@/lib/auth/permissions'
 
 const mockAdmin = () =>
   vi.mocked(authenticateWithPermission).mockResolvedValue({
@@ -94,6 +96,50 @@ describe('GET /api/cards/[id]', () => {
     const res = await GET(req, createParamsPromise({ id: 'some-id' }))
 
     expect(res.status).toBeGreaterThanOrEqual(400)
+  })
+})
+
+describe('GET /api/cards/[id] pairing code', () => {
+  it.each([
+    ['ADMIN', { role: Role.ADMIN }, true],
+    ['OPERATOR', { role: Role.OPERATOR }, true],
+    ['VIEWER', { role: Role.VIEWER }, false],
+    [
+      'a device token that only reads cards',
+      { role: Role.ADMIN, scopes: [Permission.CARDS_READ], deviceToken: true },
+      false
+    ],
+    [
+      'a device token that writes cards',
+      {
+        role: Role.USER,
+        scopes: [Permission.CARDS_READ, Permission.CARDS_WRITE],
+        deviceToken: true
+      },
+      true
+    ]
+  ])('%s sees the pairing code: %s', async (_, caller, sees) => {
+    vi.mocked(authenticateWithPermission).mockResolvedValue({
+      pubkey: 'caller',
+      method: 'jwt',
+      ...caller
+    })
+    vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
+      ...createCardFixture(),
+      otc: 'otc-1',
+      design: createCardDesignFixture(),
+      ntag424: null,
+      user: null
+    } as any)
+
+    const body: any = await assertResponse(
+      await GET(
+        createNextRequest('/api/cards/c1'),
+        createParamsPromise({ id: 'c1' })
+      ),
+      200
+    )
+    expect(body.otc).toBe(sees ? 'otc-1' : undefined)
   })
 })
 
@@ -303,6 +349,75 @@ describe('PATCH /api/cards/[id]', () => {
 
     expect(res.status).toBe(400)
     expect(prismaMock.card.update).not.toHaveBeenCalled()
+  })
+
+  describe('unowned card', () => {
+    // A tap on an unowned card spends from whatever wallet it is bound to, so
+    // CARDS_WRITE alone must not point one at somebody else's wallet.
+    function seed(walletOwner: string) {
+      const card = createCardFixture({ userId: null, remoteWalletId: null })
+      const wallet = createRemoteWalletFixture({
+        userId: walletOwner,
+        status: 'ACTIVE'
+      })
+      vi.mocked(prismaMock.card.findUnique).mockResolvedValue(card as any)
+      vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+        wallet as any
+      )
+      vi.mocked(prismaMock.card.update).mockResolvedValue({
+        ...card,
+        remoteWalletId: wallet.id,
+        design: createCardDesignFixture(),
+        ntag424: createNtag424Fixture(),
+        user: null
+      } as any)
+      return PATCH(
+        patchReq(card.id, { remoteWalletId: wallet.id }),
+        createParamsPromise({ id: card.id })
+      )
+    }
+
+    function mockOperator(deviceToken = false) {
+      vi.mocked(authenticateWithPermission).mockResolvedValue({
+        pubkey: 'operator',
+        role: Role.OPERATOR,
+        method: 'jwt',
+        ...(deviceToken && { deviceToken: true, scopes: ['cards:write'] })
+      } as any)
+      vi.mocked(prismaMock.nostrIdentity.findUnique).mockResolvedValue({
+        user: { id: 'operator-1', pubkey: 'operator', role: 'OPERATOR' }
+      } as any)
+    }
+
+    it('403s an OPERATOR binding it to another user’s wallet', async () => {
+      mockOperator()
+
+      const res = await seed('victim-1')
+
+      expect(res.status).toBe(403)
+      expect(prismaMock.card.update).not.toHaveBeenCalled()
+    })
+
+    it('403s a device token, even for its owner’s wallet', async () => {
+      mockOperator(true)
+
+      const res = await seed('operator-1')
+
+      expect(res.status).toBe(403)
+      expect(prismaMock.card.update).not.toHaveBeenCalled()
+    })
+
+    it('lets an OPERATOR bind it to their own wallet', async () => {
+      mockOperator()
+
+      await assertResponse(await seed('operator-1'), 200)
+    })
+
+    it('lets an ADMIN session bind it to any wallet', async () => {
+      mockAdmin()
+
+      await assertResponse(await seed('victim-1'), 200)
+    })
   })
 
   it('rejects unauthenticated callers', async () => {

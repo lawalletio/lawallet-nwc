@@ -2,10 +2,10 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
-import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { Separator } from '@/components/ui/separator'
 import { Spinner } from '@/components/ui/spinner'
+import { SATS_UNCLEAR } from '@/components/shared/amount-hint'
+import { parseSats } from '@/lib/client/parse-amount'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { isLightningAddress } from '@/lib/ln-address'
 import {
@@ -14,6 +14,13 @@ import {
   SettingTextInput,
   SettingInputGroup
 } from '@/components/admin/settings/auto-save-controls'
+import {
+  Field,
+  Notice,
+  SettingRow,
+  SettingsPage,
+  SettingsSection
+} from '@/components/admin/settings/settings-layout'
 import { DEFAULT_LNCURL_SERVER } from '@/lib/lncurl'
 import { useRemoteWallets } from '@/lib/client/hooks/use-remote-wallets'
 import {
@@ -24,6 +31,25 @@ import {
   SelectValue
 } from '@/components/ui/select'
 
+/**
+ * A switch whose fields disappear with it. Those save a pending edit on their
+ * way out, with the callback of the render that still showed them on, so the
+ * save reads the switch from the ref.
+ */
+function useSwitchState() {
+  const [on, setOn] = useState(false)
+  const ref = useRef(false)
+  const set = useCallback((next: boolean) => {
+    ref.current = next
+    setOn(next)
+  }, [])
+  return [on, set, ref] as const
+}
+
+const satsUnclear = (text: string) => text !== '' && parseSats(text) === null
+const satsHint = (text: string) =>
+  text && `${parseSats(text)?.toLocaleString()} sats`
+
 export function WalletTab() {
   const { data: settings, loading: settingsLoading } = useSettings()
   const saveSetting = useSettingSaver()
@@ -32,7 +58,8 @@ export function WalletTab() {
   const [registrationLnAddress, setRegistrationLnAddress] = useState('')
   const [registrationPrice, setRegistrationPrice] = useState('21')
   const [registrationUserEnabled, setRegistrationUserEnabled] = useState(true)
-  const [registrationEnabled, setRegistrationEnabled] = useState(false)
+  const [registrationEnabled, setRegistrationEnabled, registrationEnabledRef] =
+    useSwitchState()
   const [registrationAdminBypass, setRegistrationAdminBypass] = useState(true)
   const [registrationFirstFree, setRegistrationFirstFree] = useState(false)
   const [lncurlEnabled, setLncurlEnabled] = useState(false)
@@ -41,11 +68,15 @@ export function WalletTab() {
   const [lncurlAutoRecreate, setLncurlAutoRecreate] = useState(false)
   const [paidToggleSaving, setPaidToggleSaving] = useState(false)
   const [cardFreeLnEnabled, setCardFreeLnEnabled] = useState(true)
-  const [cardSatsEnabled, setCardSatsEnabled] = useState(false)
+  const [cardSatsEnabled, setCardSatsEnabled, cardSatsEnabledRef] =
+    useSwitchState()
   const [cardSatsAmount, setCardSatsAmount] = useState('1000')
   const [cardSatsWalletId, setCardSatsWalletId] = useState('')
   const [satsToggleSaving, setSatsToggleSaving] = useState(false)
   const { data: adminWallets } = useRemoteWallets({ status: 'ACTIVE' })
+  // The default stands in for a bonus that was never set, or is stored as 0.
+  const storedBonus = settings?.card_sats_bonus_amount ?? ''
+  const bonusAmount = Number(storedBonus) > 0 ? storedBonus : '1000'
 
   // Restore local form state from the currently stored settings. With per-field
   // auto-save there's no Cancel/reset path, so we hydrate exactly once — re-running
@@ -69,9 +100,9 @@ export function WalletTab() {
     setLncurlAutoRecreate(settings.lncurl_auto_recreate === 'true')
     setCardFreeLnEnabled((settings.card_free_ln_enabled ?? 'true') === 'true')
     setCardSatsEnabled(settings.card_sats_bonus_enabled === 'true')
-    setCardSatsAmount(settings.card_sats_bonus_amount ?? '1000')
+    setCardSatsAmount(bonusAmount)
     setCardSatsWalletId(settings.card_sats_bonus_wallet_id ?? '')
-  }, [settings])
+  }, [settings, bonusAmount, setRegistrationEnabled, setCardSatsEnabled])
 
   const hydratedRef = useRef(false)
   useEffect(() => {
@@ -85,22 +116,28 @@ export function WalletTab() {
   // so the toggle + address + price persist together as one unit.
   const persistPaid = useCallback(
     async (patch: { enabled?: boolean; address?: string; price?: string }) => {
-      const enabled = patch.enabled ?? registrationEnabled
+      const enabled = patch.enabled ?? registrationEnabledRef.current
       const address = (patch.address ?? registrationLnAddress).trim()
-      const price = (patch.price ?? registrationPrice) || '21'
+      const price = parseSats((patch.price ?? registrationPrice) || '21')
       // Can't enable paid registration without a payment address — keep the DB
       // consistent (disabled) until one is provided; the inline hint explains it.
       if (enabled && !address) {
         await saveSetting({ registration_ln_enabled: 'false' })
         return
       }
+      if (enabled && price === null) throw new Error(SATS_UNCLEAR)
       await saveSetting({
         registration_ln_enabled: enabled ? 'true' : 'false',
         registration_ln_address: address,
-        registration_price: price
+        ...(price === null ? {} : { registration_price: String(price) })
       })
     },
-    [saveSetting, registrationEnabled, registrationLnAddress, registrationPrice]
+    [
+      saveSetting,
+      registrationEnabledRef,
+      registrationLnAddress,
+      registrationPrice
+    ]
   )
 
   async function handlePaidToggle(next: boolean) {
@@ -128,20 +165,34 @@ export function WalletTab() {
       amount?: string
       walletId?: string
     }) => {
-      const enabled = patch.enabled ?? cardSatsEnabled
-      const amount = (patch.amount ?? cardSatsAmount) || '1000'
+      const enabled = patch.enabled ?? cardSatsEnabledRef.current
+      const amount = parseSats((patch.amount ?? cardSatsAmount) || '1000')
       const walletId = (patch.walletId ?? cardSatsWalletId).trim()
-      if (enabled && (!walletId || Number.parseInt(amount, 10) <= 0)) {
+      if (enabled && (!walletId || amount === 0)) {
         await saveSetting({ card_sats_bonus_enabled: 'false' })
+        // A bonus of 0 is no bonus: the switch says so, and the field is ready
+        // for the next time. Without a wallet the hint asks for one instead.
+        if (walletId) {
+          setCardSatsEnabled(false)
+          setCardSatsAmount(bonusAmount)
+        }
         return
       }
+      if (enabled && amount === null) throw new Error(SATS_UNCLEAR)
       await saveSetting({
         card_sats_bonus_enabled: enabled ? 'true' : 'false',
-        card_sats_bonus_amount: amount,
+        ...(amount === null ? {} : { card_sats_bonus_amount: String(amount) }),
         card_sats_bonus_wallet_id: walletId
       })
     },
-    [saveSetting, cardSatsEnabled, cardSatsAmount, cardSatsWalletId]
+    [
+      saveSetting,
+      bonusAmount,
+      setCardSatsEnabled,
+      cardSatsEnabledRef,
+      cardSatsAmount,
+      cardSatsWalletId
+    ]
   )
 
   async function handleSatsToggle(next: boolean) {
@@ -176,386 +227,348 @@ export function WalletTab() {
   }
 
   return (
-    <div className="flex flex-col gap-8 px-4 pt-10 pb-8 w-full max-w-[1024px] mx-auto">
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Maintenance</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Put services into maintenance mode.
-          </p>
-        </div>
-        <div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium">General Maintenance</p>
-              <p className="text-sm text-muted-foreground">
-                Enable maintenance mode for all services.
-              </p>
-            </div>
-            <SettingSwitch
-              checked={maintenanceEnabled}
-              onCheckedChange={setMaintenanceEnabled}
-              save={next =>
-                saveSetting({ maintenance_enabled: next ? 'true' : 'false' })
-              }
-            />
-          </div>
-        </div>
-      </div>
+    <SettingsPage>
+      <SettingsSection
+        title="Maintenance"
+        description="Put services into maintenance mode."
+      >
+        <SettingRow
+          title="General maintenance"
+          description="Enable maintenance mode for all services."
+        >
+          <SettingSwitch
+            checked={maintenanceEnabled}
+            onCheckedChange={setMaintenanceEnabled}
+            save={next =>
+              saveSetting({ maintenance_enabled: next ? 'true' : 'false' })
+            }
+          />
+        </SettingRow>
+      </SettingsSection>
 
-      <Separator />
-
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Lightning Address</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Configure Lightning Address registration and pricing.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium">User Registration</p>
-              <p className="text-sm text-muted-foreground">
-                Allow non-admin users to create Lightning Addresses. When off,
-                only admins can create them.
-              </p>
-            </div>
-            <SettingSwitch
-              checked={registrationUserEnabled}
-              onCheckedChange={setRegistrationUserEnabled}
-              save={next =>
-                saveSetting({
-                  registration_user_enabled: next ? 'true' : 'false'
-                })
-              }
+      <SettingsSection
+        title="Lightning Address"
+        description="Configure Lightning Address registration and pricing."
+      >
+        <SettingRow
+          title="User registration"
+          description="Allow non-admin users to create Lightning Addresses. When off, only admins can create them."
+        >
+          <SettingSwitch
+            checked={registrationUserEnabled}
+            onCheckedChange={setRegistrationUserEnabled}
+            save={next =>
+              saveSetting({
+                registration_user_enabled: next ? 'true' : 'false'
+              })
+            }
+          />
+        </SettingRow>
+        <SettingRow
+          title="Paid registration"
+          description="Charge users a fee to register a Lightning Address."
+        >
+          <span className="inline-flex items-center gap-2">
+            {paidToggleSaving && (
+              <Spinner size={16} className="text-muted-foreground" />
+            )}
+            <Switch
+              checked={registrationEnabled}
+              disabled={paidToggleSaving}
+              onCheckedChange={handlePaidToggle}
             />
-          </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium">Paid Registration</p>
-              <p className="text-sm text-muted-foreground">
-                Charge users a fee to register a Lightning Address.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-2">
-              {paidToggleSaving && (
-                <Spinner size={16} className="text-muted-foreground" />
-              )}
-              <Switch
-                checked={registrationEnabled}
-                disabled={paidToggleSaving}
-                onCheckedChange={handlePaidToggle}
+          </span>
+        </SettingRow>
+        {registrationEnabled && (
+          <DependentSettings>
+            <Field
+              label="Payment address"
+              htmlFor="wallet-registration-address"
+              warning={
+                paidNeedsAddress &&
+                'Enter a payment address to activate paid registration.'
+              }
+              hint="Lightning address where registration payments will be sent."
+            >
+              <SettingTextInput
+                id="wallet-registration-address"
+                type="text"
+                suggestLightningAddress
+                placeholder="admin@getalby.com"
+                value={registrationLnAddress}
+                onValueChange={setRegistrationLnAddress}
+                save={addr => persistPaid({ address: addr })}
+                invalid={
+                  registrationLnAddress.length > 0 &&
+                  !isLightningAddress(registrationLnAddress)
+                }
+                isInvalidValue={next =>
+                  next.length > 0 && !isLightningAddress(next)
+                }
               />
-            </span>
-          </div>
-          {registrationEnabled && (
-            <>
-              <div className="space-y-1">
-                <Label>Payment Address</Label>
-                <SettingTextInput
-                  type="text"
-                  suggestLightningAddress
-                  placeholder="admin@getalby.com"
-                  value={registrationLnAddress}
-                  onValueChange={setRegistrationLnAddress}
-                  save={addr => persistPaid({ address: addr })}
-                  invalid={
-                    registrationLnAddress.length > 0 &&
-                    !isLightningAddress(registrationLnAddress)
-                  }
-                  isInvalidValue={next =>
-                    next.length > 0 && !isLightningAddress(next)
-                  }
-                />
-                <p
-                  className={
-                    paidNeedsAddress
-                      ? 'text-xs text-amber-500'
-                      : 'text-xs text-muted-foreground'
-                  }
-                >
-                  {paidNeedsAddress
-                    ? 'Enter a payment address to activate paid registration.'
-                    : 'Lightning address where registration payments will be sent.'}
-                </p>
-              </div>
-              <div className="space-y-1">
-                <Label>Price</Label>
-                <SettingInputGroup
-                  type="number"
-                  placeholder="21"
-                  min={1}
-                  value={registrationPrice}
-                  onValueChange={setRegistrationPrice}
-                  save={price => persistPaid({ price })}
-                  suffix="sats"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium">First address free</p>
-                  <p className="text-sm text-muted-foreground">
-                    Each account registers its first Lightning Address for
-                    free. Additional addresses require payment.
-                  </p>
-                </div>
-                <SettingSwitch
-                  checked={registrationFirstFree}
-                  onCheckedChange={setRegistrationFirstFree}
-                  save={next =>
-                    saveSetting({
-                      registration_first_free: next ? 'true' : 'false'
-                    })
-                  }
-                />
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium">
-                    Admins & operators bypass payment
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    When an admin or operator creates an address, skip the
-                    registration fee.
-                  </p>
-                </div>
-                <SettingSwitch
-                  checked={registrationAdminBypass}
-                  onCheckedChange={setRegistrationAdminBypass}
-                  save={next =>
-                    saveSetting({
-                      registration_admin_bypass: next ? 'true' : 'false'
-                    })
-                  }
-                />
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Card activation bonuses</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Activating a card lets a new account register its first Lightning
-            Address for free, and can optionally fund the new wallet from an
-            admin treasury.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium">Free Lightning Address</p>
-              <p className="text-sm text-muted-foreground">
-                A cardholder with no Lightning Address registers their first
-                one for free, even when paid registration is on and even if
-                the card was activated before. Each account can do this once.
-              </p>
-            </div>
-            <SettingSwitch
-              checked={cardFreeLnEnabled}
-              onCheckedChange={setCardFreeLnEnabled}
-              save={next =>
-                saveSetting({
-                  card_free_ln_enabled: next ? 'true' : 'false'
-                })
-              }
-            />
-          </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium">Sats bonus</p>
-              <p className="text-sm text-muted-foreground">
-                Send sats from a treasury Remote Wallet the first time a card
-                is activated. Delivered once per card.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-2">
-              {satsToggleSaving && (
-                <Spinner size={16} className="text-muted-foreground" />
-              )}
-              <Switch
-                checked={cardSatsEnabled}
-                disabled={satsToggleSaving}
-                onCheckedChange={handleSatsToggle}
+            </Field>
+            <Field
+              label="Price"
+              htmlFor="wallet-registration-price"
+              hint={satsHint(registrationPrice)}
+              error={satsUnclear(registrationPrice) && SATS_UNCLEAR}
+              className="max-w-xs"
+            >
+              <SettingInputGroup
+                id="wallet-registration-price"
+                inputMode="numeric"
+                placeholder="21"
+                invalid={satsUnclear(registrationPrice)}
+                isInvalidValue={satsUnclear}
+                value={registrationPrice}
+                onValueChange={setRegistrationPrice}
+                save={price => persistPaid({ price })}
+                suffix="sats"
+                className="tabular-nums"
               />
-            </span>
-          </div>
-          {cardSatsEnabled && (
-            <>
-              <div className="space-y-1">
-                <Label>Amount</Label>
-                <SettingInputGroup
-                  type="number"
-                  placeholder="1000"
-                  min={1}
-                  value={cardSatsAmount}
-                  onValueChange={setCardSatsAmount}
-                  save={amount => persistSats({ amount })}
-                  suffix="sats"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Treasury wallet</Label>
-                <Select
-                  value={cardSatsWalletId || undefined}
-                  onValueChange={async next => {
-                    setCardSatsWalletId(next)
-                    try {
-                      await persistSats({ walletId: next })
-                    } catch (err) {
-                      toast.error(
-                        err instanceof Error
-                          ? err.message
-                          : 'Failed to update setting'
-                      )
-                    }
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select a Remote Wallet" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {activeWallets.map(wallet => (
-                      <SelectItem key={wallet.id} value={wallet.id}>
-                        {wallet.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p
-                  className={
-                    satsNeedsWallet
-                      ? 'text-xs text-amber-500'
-                      : 'text-xs text-muted-foreground'
-                  }
-                >
-                  {satsNeedsWallet
-                    ? 'Select a funded Remote Wallet to activate the sats bonus.'
-                    : 'Funds are taken from this wallet and paid into the newly activated card wallet.'}
-                </p>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">LNCurl Wallets</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Let users spin up a disposable custodial wallet instead of pasting
-            an NWC connection string.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium">Enable LNCurl</p>
-              <p className="text-sm text-muted-foreground">
-                Show a “Create an LNCurl wallet” option when connecting a
-                wallet.
-              </p>
-            </div>
-            <SettingSwitch
-              checked={lncurlEnabled}
-              onCheckedChange={setLncurlEnabled}
-              save={async next => {
-                if (next) {
-                  await saveSetting({ lncurl_enabled: 'true' })
-                } else {
-                  // Disabling LNCurl also clears its dependent auto-* flags so
-                  // they can't fire while the feature is off.
-                  setLncurlAutoCreate(false)
-                  setLncurlAutoRecreate(false)
-                  await saveSetting({
-                    lncurl_enabled: 'false',
-                    lncurl_auto_create: 'false',
-                    lncurl_auto_recreate: 'false'
+            </Field>
+            <SettingRow
+              title="First address free"
+              description="Each account registers its first Lightning Address for free. Additional addresses require payment."
+            >
+              <SettingSwitch
+                checked={registrationFirstFree}
+                onCheckedChange={setRegistrationFirstFree}
+                save={next =>
+                  saveSetting({
+                    registration_first_free: next ? 'true' : 'false'
                   })
                 }
-              }}
+              />
+            </SettingRow>
+            <SettingRow
+              title="Admins & operators bypass payment"
+              description="When an admin or operator creates an address, skip the registration fee."
+            >
+              <SettingSwitch
+                checked={registrationAdminBypass}
+                onCheckedChange={setRegistrationAdminBypass}
+                save={next =>
+                  saveSetting({
+                    registration_admin_bypass: next ? 'true' : 'false'
+                  })
+                }
+              />
+            </SettingRow>
+          </DependentSettings>
+        )}
+      </SettingsSection>
+
+      <SettingsSection
+        title="Card activation bonuses"
+        description="Activating a card lets a new account register its first Lightning Address for free, and can optionally fund the new wallet from an admin treasury."
+      >
+        <SettingRow
+          title="Free Lightning Address"
+          description="A cardholder with no Lightning Address registers their first one for free, even when paid registration is on and even if the card was activated before. Each account can do this once."
+        >
+          <SettingSwitch
+            checked={cardFreeLnEnabled}
+            onCheckedChange={setCardFreeLnEnabled}
+            save={next =>
+              saveSetting({
+                card_free_ln_enabled: next ? 'true' : 'false'
+              })
+            }
+          />
+        </SettingRow>
+        <SettingRow
+          title="Sats bonus"
+          description="Send sats from a treasury Remote Wallet the first time a card is activated. Delivered once per card."
+        >
+          <span className="inline-flex items-center gap-2">
+            {satsToggleSaving && (
+              <Spinner size={16} className="text-muted-foreground" />
+            )}
+            <Switch
+              checked={cardSatsEnabled}
+              disabled={satsToggleSaving}
+              onCheckedChange={handleSatsToggle}
             />
-          </div>
-
-          {lncurlEnabled && (
-            <>
-              <div className="space-y-1">
-                <Label>Server URL</Label>
-                <SettingTextInput
-                  type="url"
-                  placeholder={DEFAULT_LNCURL_SERVER}
-                  value={lncurlServerUrl}
-                  onValueChange={setLncurlServerUrl}
-                  save={url =>
-                    saveSetting({
-                      lncurl_server_url: url.trim() || DEFAULT_LNCURL_SERVER
-                    })
+          </span>
+        </SettingRow>
+        {cardSatsEnabled && (
+          <DependentSettings>
+            <Field
+              label="Amount"
+              htmlFor="wallet-card-sats-amount"
+              hint={satsHint(cardSatsAmount)}
+              error={satsUnclear(cardSatsAmount) && SATS_UNCLEAR}
+              className="max-w-xs"
+            >
+              <SettingInputGroup
+                id="wallet-card-sats-amount"
+                inputMode="numeric"
+                placeholder="1000"
+                invalid={satsUnclear(cardSatsAmount)}
+                isInvalidValue={satsUnclear}
+                value={cardSatsAmount}
+                onValueChange={setCardSatsAmount}
+                save={amount => persistSats({ amount })}
+                suffix="sats"
+                className="tabular-nums"
+              />
+            </Field>
+            <Field
+              label="Treasury wallet"
+              htmlFor="wallet-card-sats-wallet"
+              warning={
+                satsNeedsWallet &&
+                'Select a funded Remote Wallet to activate the sats bonus.'
+              }
+              hint="Funds are taken from this wallet and paid into the newly activated card wallet."
+            >
+              <Select
+                value={cardSatsWalletId || undefined}
+                onValueChange={async next => {
+                  const prev = cardSatsWalletId
+                  setCardSatsWalletId(next)
+                  try {
+                    await persistSats({ walletId: next })
+                  } catch (err) {
+                    setCardSatsWalletId(prev)
+                    toast.error(
+                      err instanceof Error
+                        ? err.message
+                        : 'Failed to update setting'
+                    )
                   }
-                />
-                <p className="text-xs text-muted-foreground">
+                }}
+              >
+                <SelectTrigger id="wallet-card-sats-wallet">
+                  <SelectValue placeholder="Select a Remote Wallet" />
+                </SelectTrigger>
+                <SelectContent>
+                  {activeWallets.map(wallet => (
+                    <SelectItem key={wallet.id} value={wallet.id}>
+                      {wallet.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          </DependentSettings>
+        )}
+      </SettingsSection>
+
+      <SettingsSection
+        title="LNCurl wallets"
+        description="Let users spin up a disposable custodial wallet instead of pasting an NWC connection string."
+      >
+        <SettingRow
+          title="Enable LNCurl"
+          description="Show a “Create an LNCurl wallet” option when connecting a wallet."
+        >
+          <SettingSwitch
+            checked={lncurlEnabled}
+            onCheckedChange={setLncurlEnabled}
+            save={async next => {
+              if (next) {
+                await saveSetting({ lncurl_enabled: 'true' })
+              } else {
+                // Disabling LNCurl also clears its dependent auto-* flags so
+                // they can't fire while the feature is off.
+                await saveSetting({
+                  lncurl_enabled: 'false',
+                  lncurl_auto_create: 'false',
+                  lncurl_auto_recreate: 'false'
+                })
+                setLncurlAutoCreate(false)
+                setLncurlAutoRecreate(false)
+              }
+            }}
+          />
+        </SettingRow>
+
+        {lncurlEnabled && (
+          <DependentSettings>
+            <Field
+              label="Server URL"
+              htmlFor="wallet-lncurl-server"
+              hint={
+                <>
                   LNCurl provider that mints the wallets. Defaults to{' '}
-                  <code>{DEFAULT_LNCURL_SERVER}</code>.
-                </p>
-              </div>
+                  <code className="font-mono text-foreground">
+                    {DEFAULT_LNCURL_SERVER}
+                  </code>
+                  .
+                </>
+              }
+            >
+              <SettingTextInput
+                id="wallet-lncurl-server"
+                type="url"
+                placeholder={DEFAULT_LNCURL_SERVER}
+                value={lncurlServerUrl}
+                onValueChange={setLncurlServerUrl}
+                save={url =>
+                  saveSetting({
+                    lncurl_server_url: url.trim() || DEFAULT_LNCURL_SERVER
+                  })
+                }
+              />
+            </Field>
 
-              <div className="rounded-md border border-yellow-500/40 bg-yellow-500/5 p-3 text-xs text-yellow-700 dark:text-yellow-400">
-                LNCurl wallets cost <strong>1 sat every 4 hours</strong> to
-                stay alive — the <strong>first hour is free</strong>. If the
-                balance runs out and hits{' '}
-                <strong>0 sats the wallet is permanently destroyed</strong>.
-                They&apos;re for quick, low-value use — not for storing funds.
-              </div>
+            <Notice variant="warning">
+              LNCurl wallets cost{' '}
+              <strong className="font-semibold text-foreground">
+                1 sat every 4 hours
+              </strong>{' '}
+              to stay alive, and the{' '}
+              <strong className="font-semibold text-foreground">
+                first hour costs nothing
+              </strong>
+              . If the balance runs out and hits{' '}
+              <strong className="font-semibold text-foreground">
+                0 sats the wallet is permanently destroyed
+              </strong>
+              . They&apos;re for quick, low-value use, not for storing funds.
+            </Notice>
 
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium">
-                    Autocreate wallet on new account
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    Give every new account a default LNCurl wallet at signup.
-                  </p>
-                </div>
-                <SettingSwitch
-                  checked={lncurlAutoCreate}
-                  onCheckedChange={setLncurlAutoCreate}
-                  save={next =>
-                    saveSetting({ lncurl_auto_create: next ? 'true' : 'false' })
-                  }
-                />
-              </div>
+            <SettingRow
+              title="Autocreate wallet on new account"
+              description="Give every new account a default LNCurl wallet at signup."
+            >
+              <SettingSwitch
+                checked={lncurlAutoCreate}
+                onCheckedChange={setLncurlAutoCreate}
+                save={next =>
+                  saveSetting({ lncurl_auto_create: next ? 'true' : 'false' })
+                }
+              />
+            </SettingRow>
 
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium">
-                    Recreate when a wallet dies
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    If an LNCurl wallet is destroyed, mint a replacement on the
-                    next incoming payment so the Lightning Address keeps
-                    receiving.
-                  </p>
-                </div>
-                <SettingSwitch
-                  checked={lncurlAutoRecreate}
-                  onCheckedChange={setLncurlAutoRecreate}
-                  save={next =>
-                    saveSetting({
-                      lncurl_auto_recreate: next ? 'true' : 'false'
-                    })
-                  }
-                />
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+            <SettingRow
+              title="Recreate when a wallet dies"
+              description="If an LNCurl wallet is destroyed, mint a replacement on the next incoming payment so the Lightning Address keeps receiving."
+            >
+              <SettingSwitch
+                checked={lncurlAutoRecreate}
+                onCheckedChange={setLncurlAutoRecreate}
+                save={next =>
+                  saveSetting({
+                    lncurl_auto_recreate: next ? 'true' : 'false'
+                  })
+                }
+              />
+            </SettingRow>
+          </DependentSettings>
+        )}
+      </SettingsSection>
+    </SettingsPage>
+  )
+}
+
+/** Settings a switch reveals: set apart on an inner panel under their switch. */
+function DependentSettings({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="lw-inset flex animate-fade flex-col gap-5 rounded-2xl p-4 sm:p-5">
+      {children}
     </div>
   )
 }

@@ -158,25 +158,27 @@ export function useBlossomUpload() {
 
   const upload = useCallback(
     async (file: File): Promise<BlossomUploadResult> => {
-      // Lazily rehydrate the signer: non-extension login methods (nsec,
-      // bunker) lose their signer on reload. Rather than forcing a full
-      // re-login, the AuthProvider opens a narrow "Unlock signer" dialog
-      // on demand so the user can supply a fresh one and continue.
-      const activeSigner = signer ?? (await requestSigner())
-      if (servers.length === 0) {
-        throw new Error(
-          'No Blossom servers configured. Add one in Infrastructure settings.'
-        )
-      }
-
       // Cancel any prior upload still running.
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
 
+      // From the start, the wait for a signer included: the caller may already
+      // show a local preview, which must not be saved meanwhile.
       setState({ progress: 0, uploading: true, error: null })
 
       try {
+        // Lazily rehydrate the signer: non-extension login methods (nsec,
+        // bunker) lose their signer on reload. Rather than forcing a full
+        // re-login, the AuthProvider opens a narrow "Unlock signer" dialog
+        // on demand so the user can supply a fresh one and continue.
+        const activeSigner = signer ?? (await requestSigner())
+        if (servers.length === 0) {
+          throw new Error(
+            'No Blossom servers configured. Add one in Infrastructure settings.'
+          )
+        }
+
         // Unified adapter: works identically for nsec, NIP-07 extension, and
         // NIP-46 bunker — all three implement the nostrify `NostrSigner`
         // interface. The helper validates the returned event's shape at
@@ -189,6 +191,8 @@ export function useBlossomUpload() {
           message: `Upload ${file.name}`
         })
         const authHeader = encodeAuthHeader(authEvent)
+        // The file's own hash, which the event authorizes.
+        const sha256 = authEvent.tags.find(tag => tag[0] === 'x')?.[1]
 
         // Track per-server progress so aggregate reflects real bandwidth.
         const loaded = new Array(servers.length).fill(0)
@@ -212,7 +216,12 @@ export function useBlossomUpload() {
                 setState(s => (s.uploading ? { ...s, progress: pct } : s))
               },
               controller.signal
-            )
+            ).then(descriptor => {
+              if (descriptor.sha256 !== sha256) {
+                throw new Error(`${url} answered with another file's hash`)
+              }
+              return descriptor
+            })
           })
         )
 
@@ -232,7 +241,6 @@ export function useBlossomUpload() {
         }
 
         if (failures.length > 0) {
-          // eslint-disable-next-line no-console
           console.warn(
             '[blossom] partial upload failure on',
             failures.length,
@@ -250,8 +258,11 @@ export function useBlossomUpload() {
         return { url: descriptor.url, sha256: descriptor.sha256, descriptor }
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err))
-        setState({ progress: 0, uploading: false, error })
-        abortRef.current = null
+        // An upload that was cancelled leaves the state to what replaced it.
+        if (abortRef.current === controller) {
+          setState({ progress: 0, uploading: false, error })
+          abortRef.current = null
+        }
         throw error
       }
     },

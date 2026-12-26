@@ -1,9 +1,9 @@
+import { relayRefusal } from '@/lib/wallet/relay-guard'
 import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { LUD06CallbackSuccess } from '@/types/lnurl'
 import { prisma } from '@/lib/prisma'
 import {
-  InternalServerError,
   NotFoundError,
   ServiceUnavailableError,
   ValidationError
@@ -13,17 +13,28 @@ import {
   LUD12_MAX_COMMENT_LENGTH
 } from '@/lib/validation/schemas'
 import { validateQuery } from '@/lib/validation/middleware'
+import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
+import { isSelfCall } from '@/lib/proxy/self-call'
+import { loadLud16Address } from '../../load-address'
+import {
+  LUD16_MAX_SENDABLE_MSATS,
+  LUD16_MIN_SENDABLE_MSATS,
+  MAX_INVOICE_AMOUNT_MSATS
+} from '@/lib/lud16-limits'
 import { resolveApiUrl } from '@/lib/public-url'
 import { resolvePublicEndpoint } from '@/lib/public-url'
 import {
-  extractPaymentHash,
-  extractExpiry,
+  parseExactPaymentInvoice,
   type InvoiceMetadata
 } from '@/lib/invoice-utils'
 import type { Prisma } from '@/lib/generated/prisma'
 import { logger } from '@/lib/logger'
 import { resolveWalletRoute } from '@/lib/wallet/resolve-payment-route'
 import { DriverError, driverForWallet } from '@/lib/wallet/drivers'
+import {
+  holdsProtectedBalance,
+  readWalletBalance
+} from '@/lib/wallet/last-balance'
 import { eventBus } from '@/lib/events/event-bus'
 import { getSettings } from '@/lib/settings'
 import {
@@ -51,6 +62,8 @@ export default async function pay(
   req: NextRequest,
   username: string
 ): Promise<NextResponse> {
+  if (!isSelfCall()) await rateLimit(req, RateLimitPresets.lud16Callback)
+
   const { amount, comment, nostr } = validateQuery(
     req.url,
     lud16CallbackQuerySchema
@@ -64,28 +77,9 @@ export default async function pay(
       .replace(/[\x00-\x1f\x7f]/g, '')
       .slice(0, LUD12_MAX_COMMENT_LENGTH) || undefined
 
-  // Same shape as the metadata route — pull the address's bound wallet and
-  // Same shape as the metadata route so /cb stays in lockstep with the
+  // The same loader as the metadata route, so /cb stays in lockstep with the
   // LUD-16 lookup.
-  const lightningAddress = await prisma.lightningAddress.findUnique({
-    where: { username },
-    include: {
-      remoteWallet: {
-        select: { id: true, type: true, config: true, status: true }
-      },
-      user: {
-        select: {
-          id: true,
-          pubkey: true,
-          nostrIdentities: {
-            where: { isPrimary: true },
-            select: { pubkey: true },
-            take: 1
-          }
-        }
-      }
-    }
-  })
+  const lightningAddress = await loadLud16Address(username)
 
   if (!lightningAddress) {
     throw new NotFoundError('Lightning address not found')
@@ -115,6 +109,12 @@ export default async function pay(
     const amountMsats = Number(amount)
     if (!/^[1-9]\d*$/.test(amount) || !Number.isSafeInteger(amountMsats)) {
       throw new ValidationError('Invalid payment amount')
+    }
+    // The destination's own range is enforced by createProxyPayRequest before
+    // it asks the proxy wallet for an invoice. This is the ceiling the
+    // metadata route clamps that range to.
+    if (amountMsats > MAX_INVOICE_AMOUNT_MSATS) {
+      throw new ValidationError('Amount is outside the allowed range')
     }
     const [publicEndpoint, apiUrl] = await Promise.all([
       resolvePublicEndpoint(req),
@@ -146,6 +146,19 @@ export default async function pay(
       routes: [],
       verify
     } satisfies LUD06CallbackSuccess)
+  }
+
+  // Enforce the advertised range before anything reaches a wallet: courtesy
+  // revive, LNCurl provisioning and make_invoice all sit below this line.
+  const amountMsats = Number(amount)
+  if (!/^[1-9]\d*$/.test(amount) || !Number.isSafeInteger(amountMsats)) {
+    throw new ValidationError('Invalid payment amount')
+  }
+  if (
+    amountMsats < LUD16_MIN_SENDABLE_MSATS ||
+    amountMsats > LUD16_MAX_SENDABLE_MSATS
+  ) {
+    throw new ValidationError('Amount is outside the allowed range')
   }
 
   // The listener archives a dead courtesy wallet and unlinks the primary
@@ -256,10 +269,6 @@ export default async function pay(
     throw new NotFoundError('User not configured for payments')
   }
 
-  const amountMsats = Number(amount)
-  if (!/^[1-9]\d*$/.test(amount) || !Number.isSafeInteger(amountMsats)) {
-    throw new ValidationError('Invalid payment amount')
-  }
   // NIP-57 is intentionally unavailable while the listener is disabled:
   // without an authenticated settlement notification we cannot guarantee a
   // receipt will be published. Validate and commit the raw request before
@@ -286,10 +295,15 @@ export default async function pay(
   // `{ type, config }` resolved from the RemoteWallet (or synthesised from
   // a legacy NWC connection string), so this is wallet-type-agnostic.
   const amountSats = Math.floor(amountMsats / 1000)
+  // The wallet that actually minted the invoice — it is the only one later
+  // asked whether the invoice settled, so an LNCurl replacement below must
+  // move it to the replacement wallet.
+  let mintedWalletId: string | null = mintRoute.walletId ?? null
   let made
   try {
     const { driver, config } = driverForWallet({
       id: mintRoute.walletId ?? undefined,
+      userId: lightningAddress.user.id,
       type: mintRoute.type,
       config: mintRoute.config
     })
@@ -322,7 +336,20 @@ export default async function pay(
           (await getPrimaryRemoteWalletForUser(lightningAddress.user.id))?.id ??
           null
 
-        if (lncurl_auto_recreate === 'true' && deadWalletId) {
+        // One failed make_invoice is not death. A wallet that still answers
+        // get_balance is alive, and one that may hold funds is never swapped
+        // out automatically — either way this payer just gets a 503.
+        // A relay this server refuses is not a dead wallet: a replacement from
+        // the same LNCurl server is refused too, one per payer request. A relay
+        // that no longer resolves may be one that is gone.
+        const refusal = relayRefusal(err)?.reason
+        const replaceable =
+          (!refusal || refusal === 'unresolved') &&
+          lncurl_auto_recreate === 'true' &&
+          deadWalletId != null &&
+          (await isReplaceableLncurlWallet(deadWalletId))
+
+        if (replaceable && deadWalletId) {
           try {
             const replacement = await createLncurlRemoteWallet({
               userId: lightningAddress.user.id,
@@ -341,6 +368,7 @@ export default async function pay(
             eventBus.emit({ type: 'users:updated', timestamp: Date.now() })
             const { driver, config } = driverForWallet({
               id: replacement.id,
+              userId: lightningAddress.user.id,
               type: replacement.type,
               config: replacement.config
             })
@@ -349,6 +377,7 @@ export default async function pay(
               description,
               descriptionHash
             })
+            mintedWalletId = replacement.id
           } catch (recoveryErr) {
             logger.error(
               { username, err: String(recoveryErr) },
@@ -377,7 +406,7 @@ export default async function pay(
 
   const pr = made.bolt11
   if (!pr) {
-    throw new InternalServerError('Failed to generate invoice')
+    throw new ServiceUnavailableError('Wallet returned no invoice')
   }
 
   if (
@@ -390,24 +419,56 @@ export default async function pay(
     )
   }
 
-  // Prefer the wallet-reported payment hash; fall back to parsing the
-  // bolt11 so the LUD-21 verify URL is always derivable.
-  const paymentHash = made.paymentHash || extractPaymentHash(pr)
-  if (!paymentHash) {
-    logger.error({ username }, 'Failed to extract payment hash from bolt11')
-    throw new InternalServerError('Invalid invoice returned from wallet')
+  // The wallet behind an address belongs to the address owner, who may be
+  // the attacker: never trust its reported hash or amount. Decode the bolt11
+  // (checksum + signature verified) and require it to be exactly the invoice
+  // we asked for. Without this a wallet could hand back somebody else's
+  // bolt11 and have its payment hash recorded against this address.
+  let decoded: ReturnType<typeof parseExactPaymentInvoice>
+  try {
+    decoded = parseExactPaymentInvoice(pr)
+  } catch (err) {
+    logger.error(
+      { username, err: String(err) },
+      'LUD16 wallet returned an undecodable invoice'
+    )
+    throw new ServiceUnavailableError('Wallet returned an invalid invoice')
   }
+  if (decoded.amountMsats !== amountMsats) {
+    throw new ServiceUnavailableError(
+      'Wallet returned an invoice with the wrong amount'
+    )
+  }
+  if (
+    made.paymentHash &&
+    made.paymentHash.toLowerCase() !== decoded.paymentHash
+  ) {
+    throw new ServiceUnavailableError(
+      'Wallet returned inconsistent payment hashes'
+    )
+  }
+  if (descriptionHash && decoded.descriptionHash !== descriptionHash) {
+    throw new ServiceUnavailableError(
+      'Wallet did not commit the zap request into the invoice'
+    )
+  }
+  const paymentHash = decoded.paymentHash
+  const expiresAt = new Date(decoded.expiresAt)
 
-  // Persist invoice to DB (required for LUD-21 verification)
-  // Use upsert to gracefully handle duplicate payment hashes (unique constraint)
+  // Persist invoice to DB (required for LUD-21 verification).
   const metadata: InvoiceMetadata = {
     username,
     ...(sanitizedComment ? { comment: sanitizedComment } : {})
   }
   // Prisma's JSON column accepts plain objects; cast through its branded type.
   const metadataJson = metadata as unknown as Prisma.InputJsonValue
-  const invoice = await prisma.invoice.upsert({
-    where: { paymentHash },
+  const zapRequestJson = zap
+    ? (zap.event as unknown as Prisma.InputJsonValue)
+    : undefined
+  const invoice = await persistLud16Invoice({
+    paymentHash,
+    userId: lightningAddress.user.id,
+    remoteWalletId: mintedWalletId,
     create: {
       bolt11: pr,
       paymentHash,
@@ -417,25 +478,19 @@ export default async function pay(
       purpose: 'LUD16_PAYMENT',
       status: 'PENDING',
       userId: lightningAddress.user.id,
-      remoteWalletId: mintRoute.walletId ?? undefined,
-      zapRequest: zap
-        ? (zap.event as unknown as Prisma.InputJsonValue)
-        : undefined,
+      remoteWalletId: mintedWalletId ?? undefined,
+      zapRequest: zapRequestJson,
       zapRequestJson: zap?.canonicalJson,
-      expiresAt: extractExpiry(pr),
+      expiresAt,
       metadata: metadataJson
     },
-    update: {
-      // If somehow re-issued with same hash, just refresh the bolt11/expiry
+    refresh: {
       bolt11: pr,
       description,
       amountMsats: BigInt(amountMsats),
-      remoteWalletId: mintRoute.walletId ?? undefined,
-      zapRequest: zap
-        ? (zap.event as unknown as Prisma.InputJsonValue)
-        : undefined,
+      zapRequest: zapRequestJson,
       zapRequestJson: zap?.canonicalJson,
-      expiresAt: extractExpiry(pr),
+      expiresAt,
       metadata: metadataJson
     }
   })
@@ -447,7 +502,7 @@ export default async function pay(
       paymentHash,
       amountSats,
       hasComment: Boolean(sanitizedComment),
-      remoteWalletId: mintRoute.walletId ?? null,
+      remoteWalletId: mintedWalletId,
       zap: Boolean(zap)
     },
     'LUD-16 invoice created'
@@ -471,4 +526,91 @@ export default async function pay(
   }
 
   return NextResponse.json(response)
+}
+
+/**
+ * Insert the freshly minted invoice. A payment hash that is already on file
+ * is only accepted when it is a re-issue of the same address owner's PENDING
+ * invoice from the same wallet (some wallets hand back the same invoice for
+ * identical requests); anything else is a wallet replaying another invoice's
+ * hash, and the existing row — its owner, wallet and status — is never
+ * touched.
+ */
+async function persistLud16Invoice(input: {
+  paymentHash: string
+  userId: string
+  remoteWalletId: string | null
+  create: Prisma.InvoiceUncheckedCreateInput
+  refresh: Prisma.InvoiceUncheckedUpdateManyInput
+}) {
+  try {
+    return await prisma.invoice.create({ data: input.create })
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code !== 'P2002') throw err
+  }
+  const existing = await prisma.invoice.findUnique({
+    where: { paymentHash: input.paymentHash }
+  })
+  const sameIssuer =
+    existing !== null &&
+    existing.purpose === 'LUD16_PAYMENT' &&
+    existing.status === 'PENDING' &&
+    existing.userId === input.userId &&
+    (existing.remoteWalletId ?? null) === input.remoteWalletId
+  if (!existing || !sameIssuer) {
+    logger.warn(
+      {
+        paymentHash: input.paymentHash,
+        userId: input.userId,
+        remoteWalletId: input.remoteWalletId
+      },
+      'LUD16 wallet returned a payment hash that belongs to another invoice'
+    )
+    throw new ServiceUnavailableError('Wallet returned an invalid invoice')
+  }
+  const refreshed = await prisma.invoice.updateMany({
+    where: {
+      id: existing.id,
+      status: 'PENDING',
+      userId: input.userId,
+      remoteWalletId: input.remoteWalletId
+    },
+    data: input.refresh
+  })
+  if (refreshed.count === 0) {
+    throw new ServiceUnavailableError('Wallet returned an invalid invoice')
+  }
+  return prisma.invoice.findUniqueOrThrow({ where: { id: existing.id } })
+}
+
+/**
+ * True when the LNCurl wallet behind a failed make_invoice is safe to replace:
+ * it no longer answers get_balance and it may not hold more than a few sats.
+ */
+async function isReplaceableLncurlWallet(walletId: string): Promise<boolean> {
+  const wallet = await prisma.remoteWallet.findUnique({
+    where: { id: walletId },
+    select: {
+      id: true,
+      userId: true,
+      type: true,
+      config: true,
+      lastBalanceSats: true,
+      lastBalanceAt: true
+    }
+  })
+  if (!wallet) return false
+  const alive = await readWalletBalance(wallet).then(
+    () => true,
+    () => false
+  )
+  if (alive) {
+    logger.warn({ walletId }, 'LNCurl replacement skipped: wallet answers')
+    return false
+  }
+  if (await holdsProtectedBalance(wallet)) {
+    logger.warn({ walletId }, 'LNCurl replacement skipped: wallet holds funds')
+    return false
+  }
+  return true
 }

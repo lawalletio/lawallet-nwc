@@ -6,15 +6,22 @@ import { clearAllSeenNotifications } from '@/lib/client/cache/nwc-notification-d
 import { clearAll as clearAllActivity } from '@/lib/client/cache/activity-cache'
 import { clearNwcCacheKeyMemo } from '@/lib/client/cache/key'
 import { clearContactsCache } from '@/lib/client/contacts-store'
+import { clearSwapRecipients } from '@/lib/client/swap-recipients-store'
 import { clearCurrencyPreferences } from '@/lib/client/currencies-store'
 import { clearNostrProfileCache } from '@/lib/client/cache/nostr-profile-cache'
+import { dismissActivationBonus } from '@/lib/client/activation-bonus-notice'
 import { clearAllAvatars } from '@/lib/client/cache/avatar-cache'
+import { clearPaymentDestinations } from '@/lib/client/payment-destinations'
+import { clearActivityDetailStore } from '@/lib/client/activity-detail-store'
+import { resetAllFlows } from '@/lib/client/wallet-flow-store'
 
 // API reads only. The page cache holds the precached app shell, which is not
 // account data; the service worker prunes its other entries on logout.
 const USER_CACHE_STORAGE_PREFIXES = ['lawallet-api-']
+/** An invoice for an address that may be paid. It names its account. */
+export const PENDING_INVOICE_KEY = 'lawallet:pending-invoice'
 const USER_SESSION_STORAGE_PREFIXES = [
-  'lawallet:pending-invoice',
+  PENDING_INVOICE_KEY,
   'lawallet:first-load-done',
   'lawallet-loading-recovery-at',
   'lawallet-domain-wizard-'
@@ -23,7 +30,7 @@ const CLEAR_USER_DATA_MESSAGE = 'CLEAR_USER_DATA'
 
 let cleanupPromise: Promise<void> = Promise.resolve()
 
-function removeSessionStorageData(): void {
+function removeSessionStorageData(keepPendingInvoice?: boolean): void {
   if (typeof window === 'undefined') return
   try {
     const keys: string[] = []
@@ -31,6 +38,7 @@ function removeSessionStorageData(): void {
       const key = window.sessionStorage.key(i)
       if (
         key &&
+        !(keepPendingInvoice && key === PENDING_INVOICE_KEY) &&
         USER_SESSION_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix))
       ) {
         keys.push(key)
@@ -80,17 +88,29 @@ function notifyServiceWorker(): void {
  * Clears every account-scoped browser cache. Synchronous stores are wiped
  * before this returns; asynchronous IndexedDB/CacheStorage cleanup continues
  * through the returned promise.
+ *
+ * `keepPaymentDestinations` is for a session that expired with its credentials
+ * kept: who the account paid, and an address invoice it may have paid, are
+ * stored nowhere else, and the same account is expected back. A different account signing in drops them (see
+ * `claimPaymentDestinations`).
  */
-export function clearSessionCaches(): Promise<void> {
+export function clearSessionCaches(
+  options: { keepPaymentDestinations?: boolean } = {}
+): Promise<void> {
   clearApiCache()
   clearAllBalances()
   clearAllSeenNotifications()
   clearNwcCacheKeyMemo()
   clearContactsCache()
+  clearSwapRecipients()
   clearCurrencyPreferences()
   clearNostrProfileCache()
   clearAllAvatars()
-  removeSessionStorageData()
+  if (!options.keepPaymentDestinations) clearPaymentDestinations()
+  clearActivityDetailStore()
+  dismissActivationBonus()
+  resetAllFlows()
+  removeSessionStorageData(options.keepPaymentDestinations)
   notifyServiceWorker()
 
   cleanupPromise = Promise.all([

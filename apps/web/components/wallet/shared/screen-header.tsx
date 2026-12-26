@@ -3,6 +3,7 @@
 import React from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { useT } from '@/lib/client/i18n'
 import { cn } from '@/lib/utils'
 
@@ -36,26 +37,36 @@ export function ScreenHeader({
   return (
     <header
       className={cn(
-        'sticky top-0 z-20 flex h-14 items-center justify-between bg-background/80 px-3 backdrop-blur-xl',
+        // No border and no blur: the bar fades into the page's light, and
+        // whatever scrolls under it fades out with it. From sm the column is
+        // narrower than the window, so the fade moves to a full-bleed layer
+        // instead of painting a column-wide box over the light. A host that
+        // clips must clip only vertically (`overflow-y-clip`) to let it bleed.
+        'sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between bg-linear-to-b from-background via-background/80 to-transparent px-2',
+        'sm:bg-none sm:before:absolute sm:before:inset-y-0 sm:before:left-1/2 sm:before:-z-10 sm:before:w-screen sm:before:-translate-x-1/2 sm:before:bg-linear-to-b sm:before:from-background sm:before:via-background/80 sm:before:to-transparent',
         className
       )}
     >
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         onClick={back}
         aria-label={t.shared.goBack}
-        className="flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        className="text-xl"
       >
-        <Icon className="size-5" />
-      </button>
+        <Icon />
+      </Button>
 
       {title && (
-        <h1 className="absolute left-1/2 -translate-x-1/2 text-base font-medium text-foreground">
+        <h1 className="pointer-events-none absolute left-1/2 max-w-[60%] -translate-x-1/2 truncate text-[17px] font-semibold tracking-tight text-foreground">
           {title}
         </h1>
       )}
 
-      <div className="flex min-w-10 items-center justify-end">{trailing}</div>
+      <div className="flex min-w-[46px] items-center justify-end">
+        {trailing}
+      </div>
     </header>
   )
 }

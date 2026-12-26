@@ -12,9 +12,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { InputGroup, InputGroupText } from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -34,17 +32,26 @@ import {
   useSaveStatus,
   useDebouncedCallback,
   SettingTextInput,
-  SettingInputGroup,
   SaveStatusIcon,
-  INVALID_CLASSES,
-  SETTING_DEBOUNCE_MS
+  SETTING_DEBOUNCE_MS,
+  type SaveStatus
 } from '@/components/admin/settings/auto-save-controls'
+import {
+  DataTile,
+  Field,
+  FieldMessage,
+  Notice,
+  SettingRow,
+  SettingsPage,
+  SettingsSection
+} from '@/components/admin/settings/settings-layout'
 import { useAuth } from '@/components/admin/auth-context'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { DEFAULT_BLOSSOM_SERVERS } from '@/lib/client/blossom-defaults'
-import { buildPublicUrl } from '@/lib/public-url-utils'
-import { cn } from '@/lib/utils'
+import { buildPublicUrl, isValidDomain } from '@/lib/public-url-utils'
 import { DomainOnboardingWizard } from '@/components/admin/settings/domain-onboarding-wizard'
+import { EmailSettingsSection } from '@/components/admin/settings/email-settings-section'
+import { SilentPaymentsSection } from '@/components/admin/settings/silent-payments-section'
 import type { DomainProbeResult } from '@/lib/domain-onboarding'
 
 const IS_DEV = process.env.NODE_ENV !== 'production'
@@ -71,16 +78,6 @@ function parseStringArray(
 }
 
 // ── Validators ──────────────────────────────────────────────────────────────
-// Hostname only — no protocol, no path. Must include at least one dot and a
-// 2+ character TLD. Labels are 1–63 chars, letters/digits/hyphens, no leading
-// or trailing hyphen.
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
-
-function isValidDomain(value: string): boolean {
-  return DOMAIN_PATTERN.test(value.trim())
-}
-
 function isValidUrlWithProtocol(
   value: string,
   allowed: readonly string[]
@@ -140,18 +137,22 @@ type DomainProbeState =
   | { status: 'problem'; result?: DomainProbeResult; error?: string }
 
 /**
- * The endpoint field is never shown blank. An unset endpoint falls back to the
- * configured domain — the same default `POST /api/settings` persists — and,
- * before a domain exists, to the origin this page is served from, which is by
- * definition where the instance is reachable. Reads `window` directly so
- * hydration never races the mount effect that captures the origin.
+ * What applies while the endpoint is unset: the operator's `PUBLIC_URL`, else
+ * the configured domain — the default `POST /api/settings` persists when there
+ * is no `PUBLIC_URL` — and, before a domain exists, the origin this page is served from, which is by definition where the instance
+ * is reachable. It is the field's placeholder and the setup wizard's starting
+ * value, never the field's value: an empty setting has to look empty, because
+ * sign-in only falls back to this address outside production. Reads `window`
+ * directly so hydration never races the mount effect that captures the origin.
  */
 export function resolveEndpointValue(
   endpoint?: string,
-  domain?: string
+  domain?: string,
+  publicUrl?: string
 ): string {
   if (endpoint?.trim()) return endpoint
   return (
+    publicUrl ||
     buildPublicUrl(domain) ||
     (typeof window === 'undefined' ? '' : window.location.origin)
   )
@@ -204,10 +205,6 @@ export function InfrastructureTab() {
 
   const [relays, setRelays] = useState<string[]>([''])
   const [blossomServers, setBlossomServers] = useState<string[]>([''])
-  const [smtpHost, setSmtpHost] = useState('')
-  const [smtpPort, setSmtpPort] = useState('')
-  const [smtpUsername, setSmtpUsername] = useState('')
-  const [smtpPassword, setSmtpPassword] = useState('')
   const [gtagId, setGtagId] = useState('')
 
   // Capture the current browser origin once on mount for the endpoint placeholder
@@ -234,15 +231,11 @@ export function InfrastructureTab() {
   const loadFromSettings = useCallback(() => {
     if (!settings) return
     setDomain(settings.domain ?? '')
-    setEndpoint(resolveEndpointValue(settings.endpoint, settings.domain))
+    setEndpoint(settings.endpoint?.trim() ? settings.endpoint : '')
     setRelays(parseStringArray(settings.relays))
     setBlossomServers(
       parseStringArray(settings.blossom_servers, DEFAULT_BLOSSOM_SERVERS)
     )
-    setSmtpHost(settings.smtp_host ?? '')
-    setSmtpPort(settings.smtp_port ?? '')
-    setSmtpUsername(settings.smtp_username ?? '')
-    setSmtpPassword(settings.smtp_password ?? '')
     setGtagId(settings.gtag_id ?? '')
   }, [settings])
 
@@ -314,7 +307,6 @@ export function InfrastructureTab() {
   const blossomInvalid = blossomServers.map(
     s => s.trim() !== '' && !isValidUrlWithProtocol(s, HTTP_PROTOCOLS)
   )
-  const smtpHostInvalid = smtpHost.trim() !== '' && !isValidDomain(smtpHost)
   const gtagIdInvalid = !isValidGtagId(gtagId)
   const savedDomain = settings?.domain?.trim().toLowerCase() ?? ''
   const savedEndpoint = (settings?.endpoint ?? '')
@@ -525,12 +517,17 @@ export function InfrastructureTab() {
     domainProbe.status === 'problem' ? (domainProbe.error ?? null) : null
 
   return (
-    <div className="flex flex-col gap-8 px-4 pt-10 pb-8 w-full max-w-[1024px] mx-auto">
+    <SettingsPage>
       <DomainOnboardingWizard
         open={domainWizardOpen}
         onOpenChange={setDomainWizardOpen}
         initialDomain={domain}
-        initialEndpoint={endpoint}
+        initialEndpoint={resolveEndpointValue(
+          endpoint,
+          domain,
+          settings?.public_url
+        )}
+        publicUrl={settings?.public_url}
         currentOrigin={currentOrigin}
         latestProbeResult={latestDomainProbeResult}
         latestProbeError={latestDomainProbeError}
@@ -543,110 +540,64 @@ export function InfrastructureTab() {
           lastAutoProbeKey.current = null
         }}
       />
-      <div
-        className={cn(
-          'grid grid-cols-1 gap-8',
-          !showFullWidthDomainSummary && 'md:grid-cols-[280px_1fr]'
-        )}
+
+      <SettingsSection
+        title="Domain"
+        description="The domain your members' Lightning addresses live on, and where this instance answers for it."
+        stacked={showFullWidthDomainSummary}
       >
-        {!showFullWidthDomainSummary && (
-          <div className="hidden md:block" aria-hidden="true" />
-        )}
-        <div className="flex flex-col gap-4">
-          {showDomainSuccess && (
-            <div className="relative min-w-0 overflow-hidden rounded-md border border-emerald-500/30 bg-emerald-500/6 p-4">
-              <div className="absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent via-emerald-400/80 to-transparent" />
-              <div className="grid min-w-0 gap-4">
-                <div className="flex min-w-0 items-start justify-between gap-3">
-                  <span
-                    className="relative grid size-20 shrink-0 place-items-center rounded-full sm:size-16"
-                    style={{
-                      backgroundColor:
-                        'color-mix(in srgb, var(--theme-300) 14%, transparent)',
-                      boxShadow:
-                        'inset 0 0 0 1px color-mix(in srgb, var(--theme-300) 24%, transparent)',
-                      color: 'var(--theme-400)'
-                    }}
-                  >
-                    <span
-                      className="absolute inset-3 rounded-full"
-                      style={{
-                        backgroundColor:
-                          'color-mix(in srgb, var(--theme-400) 8%, transparent)'
-                      }}
-                    />
-                    <CheckCircle2
-                      className="relative size-11 sm:size-9"
-                      strokeWidth={2.5}
-                    />
-                  </span>
-                  {!domainConnectionEditorOpen && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8 max-w-[calc(100%-6rem)] shrink-0 border-emerald-500/25 bg-background/70 text-xs"
-                      onClick={() => setDomainConnectionEditorOpen(true)}
-                    >
-                      <Route className="mr-2 size-3.5" />
-                      Change domain connection
-                    </Button>
-                  )}
-                </div>
-                <div className="min-w-0 space-y-1">
-                  <p className="text-2xl font-semibold leading-tight text-emerald-50 sm:text-xl">
+        {showDomainSuccess && (
+          <div className="lw-tint lw-tint-success flex min-w-0 animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
+            <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span className="grid size-12 shrink-0 place-items-center rounded-full bg-success/14 text-success">
+                  <CheckCircle2 className="size-6" strokeWidth={2.25} />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-lg font-semibold leading-snug tracking-tight">
                     Domain connected
                   </p>
-                  <p className="max-w-prose text-sm leading-6 text-muted-foreground">
+                  <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">
                     {domainVerified || domainProbe.status === 'ready'
                       ? 'LNURL and NIP-05 discovery are verified for this domain.'
                       : 'This instance is currently hosted on the configured domain.'}
                   </p>
                 </div>
-                <div className="min-w-0 rounded-md border border-emerald-500/20 bg-background/70 px-3 py-2">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    Domain
-                  </p>
-                  <p
-                    className="mt-1 min-w-0 truncate font-mono text-sm text-foreground"
-                    title={savedDomain}
-                  >
-                    {savedDomain}
-                  </p>
-                </div>
               </div>
+              {!domainConnectionEditorOpen && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0 self-start sm:self-center"
+                  onClick={() => setDomainConnectionEditorOpen(true)}
+                >
+                  <Route />
+                  Change domain connection
+                </Button>
+              )}
             </div>
-          )}
+            <DataTile label="Domain" value={savedDomain} />
+          </div>
+        )}
 
-          {showDomainAction && (
-            <div className="flex flex-col gap-3 rounded-md border bg-muted/25 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
-                  {hasConfiguredDomain ? (
-                    <Route className="size-4" />
-                  ) : (
-                    <WandSparkles className="size-4" />
-                  )}
-                </span>
-                <div className="space-y-1">
-                  <p className="text-sm font-medium">{domainActionTitle}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {domainActionDescription}
-                  </p>
-                </div>
-              </div>
+        {showDomainAction && (
+          <Notice
+            variant={hasConfiguredDomain ? 'warning' : 'tone'}
+            icon={hasConfiguredDomain ? undefined : WandSparkles}
+            title={domainActionTitle}
+            className="animate-fade"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <p>{domainActionDescription}</p>
               <Button
                 type="button"
                 size="sm"
                 variant={hasConfiguredDomain ? 'outline' : 'default'}
-                className="shrink-0"
+                className="shrink-0 self-start"
                 onClick={() => setDomainWizardOpen(true)}
               >
-                {hasConfiguredDomain ? (
-                  <Route className="mr-2 size-4" />
-                ) : (
-                  <WandSparkles className="mr-2 size-4" />
-                )}
+                {hasConfiguredDomain ? <Route /> : <WandSparkles />}
                 {domainConnectionEditorOpen || domainRoutingEdited
                   ? 'Verify domain'
                   : hasConfiguredDomain
@@ -654,330 +605,262 @@ export function InfrastructureTab() {
                     : 'Configure domain'}
               </Button>
             </div>
-          )}
+          </Notice>
+        )}
 
-          {!showDomainSuccess && showDomainConnectionFields && (
-            <>
-              <div className="space-y-1">
-                <Label>Domain</Label>
-                <InputGroup className={cn(domainInvalid && INVALID_CLASSES)}>
-                  <InputGroupText>https://</InputGroupText>
-                  <Input
-                    placeholder="example.com"
-                    value={domain}
-                    onChange={e => setDomain(e.target.value)}
-                    aria-invalid={domainInvalid || undefined}
-                    className="border-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
-                  />
-                </InputGroup>
-                {domainInvalid ? (
-                  <p className="text-xs text-destructive">
-                    Enter a valid domain (e.g. example.com) — no protocol.
-                  </p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    The official domain for your users.
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <Label>This instance endpoint</Label>
+        {!showDomainSuccess && showDomainConnectionFields && (
+          <>
+            <Field
+              label="Domain"
+              htmlFor="infra-domain"
+              error={
+                domainInvalid &&
+                'Enter a valid domain (e.g. example.com), without the protocol.'
+              }
+              hint="The official domain for your users."
+            >
+              <InputGroup>
+                <InputGroupText>https://</InputGroupText>
                 <Input
-                  placeholder={currentOrigin || 'https://app.domain.com'}
-                  value={endpoint}
-                  onChange={e => setEndpoint(e.target.value)}
-                  aria-invalid={endpointInvalid || undefined}
-                  className={cn(endpointInvalid && INVALID_CLASSES)}
+                  id="infra-domain"
+                  placeholder="example.com"
+                  value={domain}
+                  onChange={e => setDomain(e.target.value)}
+                  aria-invalid={domainInvalid || undefined}
                 />
-                {endpointInvalid ? (
-                  <p className="text-xs text-destructive">
-                    Enter a full URL or hostname (e.g. app.example.com).
-                  </p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    Public URL where this instance is running. Defaults to
-                    https:// if no protocol is provided.
-                  </p>
-                )}
-              </div>
+              </InputGroup>
+            </Field>
 
-              <div className="rounded-md bg-muted/40 px-3 py-2">
-                <p className="text-xs text-muted-foreground">
-                  Lightning addresses will resolve as{' '}
-                  <span className="font-mono text-foreground">
-                    username@{previewDomain}
-                  </span>
-                </p>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Nostr</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Configure Nostr relay connections.
-          </p>
-        </div>
-        <div className="flex flex-col gap-3">
-          {relays.map((relay, index) => (
-            <div key={index} className="flex items-center gap-2">
-              <Input
-                className={cn('flex-1', relayInvalid[index] && INVALID_CLASSES)}
-                placeholder="wss://relay.example.com"
-                value={relay}
-                onChange={e => updateRelay(index, e.target.value)}
-                aria-invalid={relayInvalid[index] || undefined}
-              />
-              {relays.length > 1 && (
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => removeRelay(index)}
-                >
-                  <Minus className="size-4" />
-                </Button>
-              )}
-            </div>
-          ))}
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-fit"
-              onClick={addRelay}
+            <Field
+              label="This instance endpoint"
+              htmlFor="infra-endpoint"
+              error={
+                endpointInvalid &&
+                'Enter a full URL or hostname (e.g. app.example.com).'
+              }
+              hint={
+                (savedEndpoint ? '' : 'Not set. ') +
+                'Public URL where this instance is running. Defaults to https:// if no protocol is provided.'
+              }
             >
-              <Plus className="size-4 mr-1" />
-              Add Relay
-            </Button>
-            <SaveStatusIcon status={relaysStatus} />
-          </div>
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Blossom Media Server</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Configure the Blossom media server URL.
-          </p>
-        </div>
-        <div className="flex flex-col gap-3">
-          {blossomServers.map((server, index) => (
-            <div key={index} className="flex items-center gap-2">
               <Input
-                className={cn(
-                  'flex-1',
-                  blossomInvalid[index] && INVALID_CLASSES
-                )}
-                placeholder="https://blossom.example.com"
-                value={server}
-                onChange={e => updateBlossom(index, e.target.value)}
-                aria-invalid={blossomInvalid[index] || undefined}
+                id="infra-endpoint"
+                placeholder={
+                  resolveEndpointValue('', domain, settings?.public_url) ||
+                  'https://app.domain.com'
+                }
+                value={endpoint}
+                onChange={e => setEndpoint(e.target.value)}
+                aria-invalid={endpointInvalid || undefined}
               />
-              {blossomServers.length > 1 && (
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => removeBlossom(index)}
-                >
-                  <Minus className="size-4" />
-                </Button>
-              )}
+            </Field>
+
+            <div className="lw-tint flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-xl px-4 py-3 text-[13px] text-muted-foreground">
+              Lightning addresses will resolve as
+              <span className="break-all font-mono text-sm text-foreground">
+                username@{previewDomain}
+              </span>
             </div>
-          ))}
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-fit"
-              onClick={addBlossom}
-            >
-              <Plus className="size-4 mr-1" />
-              Add Server
-            </Button>
-            <SaveStatusIcon status={blossomStatus} />
-          </div>
-        </div>
-      </div>
+          </>
+        )}
+      </SettingsSection>
 
-      <Separator />
+      <SettingsSection
+        title="Nostr relays"
+        description="The relays this instance publishes to and reads from."
+      >
+        <UrlList
+          values={relays}
+          invalid={relayInvalid}
+          placeholder="wss://relay.example.com"
+          itemLabel="relay"
+          addLabel="Add relay"
+          invalidMessage="Enter a WebSocket relay URL, like wss://relay.example.com."
+          status={relaysStatus}
+          onChange={updateRelay}
+          onRemove={removeRelay}
+          onAdd={addRelay}
+        />
+      </SettingsSection>
 
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">SMTP / AWS SES</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Configure email service for notifications.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="space-y-1">
-            <Label>Host</Label>
-            <SettingInputGroup
-              prefix="https://"
-              placeholder="smtp.example.com"
-              value={smtpHost}
-              onValueChange={setSmtpHost}
-              save={v => saveSetting({ smtp_host: v.trim().toLowerCase() })}
-              invalid={smtpHostInvalid}
-              isInvalidValue={v => v.trim() !== '' && !isValidDomain(v)}
-            />
-            {smtpHostInvalid && (
-              <p className="text-xs text-destructive">
-                Enter a valid host (e.g. smtp.example.com) — no protocol.
-              </p>
-            )}
-          </div>
-          <div className="space-y-1">
-            <Label>Port</Label>
-            <SettingTextInput
-              placeholder="587"
-              inputMode="numeric"
-              value={smtpPort}
-              onValueChange={setSmtpPort}
-              save={v => saveSetting({ smtp_port: v.trim() })}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label>Username</Label>
-            <SettingTextInput
-              placeholder="user@example.com"
-              value={smtpUsername}
-              onValueChange={setSmtpUsername}
-              save={v => saveSetting({ smtp_username: v.trim() })}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label>Password</Label>
-            <SettingTextInput
-              type="password"
-              placeholder="••••••••"
-              value={smtpPassword}
-              onValueChange={setSmtpPassword}
-              save={v => saveSetting({ smtp_password: v })}
-            />
-          </div>
-        </div>
-      </div>
+      <SettingsSection
+        title="Blossom media servers"
+        description="Where uploaded images are stored: logos, avatars and card designs."
+      >
+        <UrlList
+          values={blossomServers}
+          invalid={blossomInvalid}
+          placeholder="https://blossom.example.com"
+          itemLabel="server"
+          addLabel="Add server"
+          invalidMessage="Enter a server URL that starts with https:// or http://."
+          status={blossomStatus}
+          onChange={updateBlossom}
+          onRemove={removeBlossom}
+          onAdd={addBlossom}
+        />
+      </SettingsSection>
 
-      <Separator />
+      <EmailSettingsSection settings={settings} saveSetting={saveSetting} />
 
-      <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-        <div>
-          <h3 className="text-sm font-semibold">Analytics</h3>
-          <p className="text-sm text-muted-foreground mt-1">
-            Optional Google Analytics integration. Leave empty to disable.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4">
-          <div className="space-y-1">
-            <Label>Google Tag ID</Label>
-            <SettingTextInput
-              placeholder="G-XXXXXXXXXX"
-              value={gtagId}
-              onValueChange={setGtagId}
-              save={v => saveSetting({ gtag_id: v.trim() })}
-              invalid={gtagIdInvalid}
-              isInvalidValue={v => !isValidGtagId(v)}
-            />
-            {gtagIdInvalid ? (
-              <p className="text-xs text-destructive">
-                Enter a valid Google Tag ID (e.g. G-XXXXXXXXXX, GT-XXXXXXX,
-                AW-XXXXXXXX).
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Loads gtag.js across the site, dashboard, and wallet. Users stay
-                anonymous: no Nostr keys, lightning addresses, or amounts are
-                sent.
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
+      <SilentPaymentsSection
+        key={`${settings?.silent_payments_enabled}:${settings?.bolt12_offers_enabled}:${settings?.silent_payments_dns_provider}`}
+        settings={settings}
+        saveSetting={saveSetting}
+      />
+
+      <SettingsSection
+        title="Analytics"
+        description="Optional Google Analytics integration. Leave empty to disable."
+      >
+        <Field
+          label="Google Tag ID"
+          htmlFor="infra-gtag"
+          error={
+            gtagIdInvalid &&
+            'Enter a valid Google Tag ID (e.g. G-XXXXXXXXXX, GT-XXXXXXX, AW-XXXXXXXX).'
+          }
+          hint="Loads gtag.js across the site, dashboard, and wallet. Nothing identifies a user: no Nostr keys, lightning addresses, or amounts are sent."
+        >
+          <SettingTextInput
+            id="infra-gtag"
+            placeholder="G-XXXXXXXXXX"
+            value={gtagId}
+            onValueChange={setGtagId}
+            save={v => saveSetting({ gtag_id: v.trim() })}
+            invalid={gtagIdInvalid}
+            isInvalidValue={v => !isValidGtagId(v)}
+          />
+        </Field>
+      </SettingsSection>
 
       {IS_DEV && (
-        <>
-          <Separator />
-
-          <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-8">
-            <div>
-              <h3 className="text-sm font-semibold text-destructive">
-                Danger Zone
-              </h3>
-              <p className="text-sm text-muted-foreground mt-1">
-                Development only. These actions are destructive and cannot be
-                undone.
-              </p>
-            </div>
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="space-y-0.5">
-                <p className="text-sm font-medium">Wipe and restart</p>
-                <p className="text-xs text-muted-foreground">
-                  Deletes all users, settings, cards, addresses, and activity
-                  logs, then signs you out so you can re-run the onboarding
-                  wizard from a clean state.
-                </p>
-              </div>
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    className="shrink-0"
+        <SettingsSection
+          danger
+          title="Danger zone"
+          description="Development only. These actions are destructive and cannot be undone."
+        >
+          <SettingRow
+            title="Wipe and restart"
+            description="Deletes all users, settings, cards, addresses, and activity logs, then signs you out so you can re-run the onboarding wizard from a clean state."
+            className="flex-col sm:flex-row"
+          >
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="shrink-0"
+                  disabled={wiping}
+                >
+                  {wiping ? (
+                    <>
+                      <Spinner size={16} />
+                      Wiping…
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 />
+                      Wipe & restart
+                    </>
+                  )}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Wipe entire database?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This permanently deletes all users, settings, cards,
+                    addresses, and activity logs, then signs you out and reloads
+                    to the setup wizard. Available in development only.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel disabled={wiping}>
+                    Cancel
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={e => {
+                      e.preventDefault()
+                      handleWipe()
+                    }}
                     disabled={wiping}
+                    className={buttonVariants({ variant: 'destructive' })}
                   >
-                    {wiping ? (
-                      <>
-                        <Spinner size={16} className="mr-2" />
-                        Wiping…
-                      </>
-                    ) : (
-                      <>
-                        <Trash2 className="size-4 mr-2" />
-                        Wipe & restart
-                      </>
-                    )}
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Wipe entire database?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This permanently deletes all users, settings, cards,
-                      addresses, and activity logs — then signs you out and
-                      reloads to the setup wizard. Available in development
-                      only.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel disabled={wiping}>
-                      Cancel
-                    </AlertDialogCancel>
-                    <AlertDialogAction
-                      onClick={e => {
-                        e.preventDefault()
-                        handleWipe()
-                      }}
-                      disabled={wiping}
-                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    >
-                      {wiping ? 'Wiping…' : 'Yes, wipe everything'}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </div>
-          </div>
-        </>
+                    {wiping ? 'Wiping…' : 'Yes, wipe everything'}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </SettingRow>
+        </SettingsSection>
       )}
+    </SettingsPage>
+  )
+}
+
+/**
+ * An editable list of URLs (relays, media servers). Rows persist through the
+ * parent's section-level save; a malformed row blocks it and says why.
+ */
+function UrlList({
+  values,
+  invalid,
+  placeholder,
+  itemLabel,
+  addLabel,
+  invalidMessage,
+  status,
+  onChange,
+  onRemove,
+  onAdd
+}: {
+  values: string[]
+  invalid: boolean[]
+  placeholder: string
+  /** Names a row for assistive tech: "relay", "server". */
+  itemLabel: string
+  addLabel: string
+  invalidMessage: string
+  status: SaveStatus
+  onChange: (index: number, value: string) => void
+  onRemove: (index: number) => void
+  onAdd: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      {values.map((value, index) => (
+        <div key={index} className="flex items-center gap-2">
+          <Input
+            className="flex-1 font-mono text-sm"
+            placeholder={placeholder}
+            aria-label={`${itemLabel} ${index + 1}`}
+            value={value}
+            onChange={e => onChange(index, e.target.value)}
+            aria-invalid={invalid[index] || undefined}
+          />
+          {values.length > 1 && (
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={`Remove ${itemLabel} ${index + 1}`}
+              onClick={() => onRemove(index)}
+            >
+              <Minus />
+            </Button>
+          )}
+        </div>
+      ))}
+      {invalid.some(Boolean) && (
+        <FieldMessage variant="error">{invalidMessage}</FieldMessage>
+      )}
+      <div className="flex items-center gap-3">
+        <Button variant="outline" size="sm" className="w-fit" onClick={onAdd}>
+          <Plus />
+          {addLabel}
+        </Button>
+        <SaveStatusIcon status={status} />
+      </div>
     </div>
   )
 }

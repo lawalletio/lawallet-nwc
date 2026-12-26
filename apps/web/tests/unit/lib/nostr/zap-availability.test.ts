@@ -8,7 +8,8 @@ import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
  *
  * Advertising without the sweep is the original bug — a zap is paid and never
  * receipted. Sweeping without advertising is wasted relay traffic. Both read
- * `getZapReceiptCapability()`, and these tests exist to keep it that way.
+ * `getZapReceiptCapability()` (advertising through its short-TTL memo), and
+ * these tests exist to keep it that way.
  */
 
 const capability = vi.hoisted(() => ({ nip57: true }))
@@ -17,8 +18,8 @@ vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }
 }))
 
-vi.mock('@/lib/nostr/zap-receipts', () => ({
-  getZapReceiptCapability: vi.fn(async () => ({
+vi.mock('@/lib/nostr/zap-receipts', () => {
+  const getZapReceiptCapability = vi.fn(async () => ({
     lud21: true,
     nip57: capability.nip57,
     receiptPubkey: capability.nip57 ? 'b'.repeat(64) : null,
@@ -26,7 +27,12 @@ vi.mock('@/lib/nostr/zap-receipts', () => ({
       ? null
       : 'NIP-57 requires the NWC listener to detect settlement.'
   }))
-}))
+  // The advertised read is a short-TTL memo over the same function.
+  return {
+    getZapReceiptCapability,
+    getAdvertisedZapReceiptCapability: getZapReceiptCapability
+  }
+})
 
 vi.mock('@/lib/proxy/config', () => ({ getActiveProxyConfig: vi.fn() }))
 vi.mock('@/lib/listener-config', () => ({ getListenerConfig: vi.fn() }))

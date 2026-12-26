@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-2225
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
@@ -9,10 +8,7 @@ const Card = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn(
-      'rounded-lg border text-card-foreground shadow-xs',
-      className
-    )}
+    className={cn('lw-card rounded-3xl text-card-foreground', className)}
     {...props}
   />
 ))

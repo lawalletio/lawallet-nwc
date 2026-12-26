@@ -1,40 +1,59 @@
 /*
- * Connection Map — admin-themed overrides for React Flow's built-in
- * Controls panel (Zoom In / Out / Fit View) and the canvas background.
+ * Connection map: React Flow dressed in the LaWallet brand kit.
  *
- * Without these, the Controls fall back to xyflow's light-mode defaults
- * (white buttons, black icons), which read as a foreign tile glued onto
- * our dark canvas. xyflow's own `colorMode="dark"` flips a few palette
- * variables but its grey is a different shade than the admin theme, so
- * we map the relevant rules onto the same HSL tokens shadcn uses
- * elsewhere in the app.
+ * Loaded AFTER `@xyflow/react/dist/style.css` (see connection-map.tsx).
+ * xyflow ships its rules inside `@layer xyflow`; these are unlayered, so they
+ * win without `!important`.
  *
- * Loaded AFTER `@xyflow/react/dist/style.css` (see connection-map.tsx)
- * so source-order wins on equal specificity.
+ * Everything here is built on the brand tokens (app/brand/tokens.css and the
+ * white-label layer in app/globals.css): the page tone for anything lit,
+ * white at an alpha for rims and resting wires, Geist / Geist Mono for type.
  *
- * Tokens (from globals.css):
- *   --card        button surface
- *   --popover     hover surface (one notch lighter than card)
- *   --border      hairline between buttons + outer ring
- *   --foreground  icon fill (near-white, via `currentColor`)
- *   --radius      shared rounding so the group matches Card / Button
+ * Motion budget (this is the heaviest animated surface in the admin):
+ *   - Pan and zoom move ONE transformed container (`.react-flow__viewport`,
+ *     xyflow's own). Nothing in here adds a transform, a filter, a blur or
+ *     a layer hint to a node, so a pan stays a compositor-only move.
+ *   - Hover changes are opacity only (nodes dim, a tone overlay fades in) plus
+ *     a stroke colour change on the wire.
+ *   - The only looping animation is the flow of light along a wire
+ *     (`stroke-dashoffset` on a thin path). It exists only while a wire is lit
+ *     by a hover or is being dragged, so the canvas is still at rest.
+ *   - Reduced motion is handled globally (app/globals.css): the loop lands on
+ *     its last frame and the wire stays a static dashed line.
  */
 
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-dots-color: rgb(255 255 255 / 0.1);
+  --xy-edge-stroke: var(--lw-color-rim-strong);
+  --xy-edge-stroke-width: 2;
+  --xy-connectionline-stroke: var(--lw-tone-light);
+  --xy-handle-background-color: rgb(255 255 255 / 0.4);
+  --xy-handle-border-color: var(--lw-color-night);
+  font-family: var(--font-sans);
+}
+
+/* ── Controls (zoom in / out / fit): a small floating glass stack ────────── */
+
 .react-flow__controls {
-  background: transparent;
-  box-shadow: none;
-  border: 1px solid hsl(var(--border));
-  border-radius: calc(var(--radius) - 4px);
   overflow: hidden;
+  border-radius: var(--lw-radius-tile);
+  background: var(--lw-gradient-float);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.12),
+    var(--lw-shadow-float);
 }
 
 .react-flow__controls-button {
-  background-color: hsl(var(--card));
-  border-bottom: 1px solid hsl(var(--border));
-  color: hsl(var(--foreground));
-  width: 28px;
-  height: 28px;
-  transition: background-color 120ms ease;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: transparent;
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
+  color: var(--lw-color-text-2);
+  transition:
+    background-color var(--lw-duration-in) var(--lw-ease-ui),
+    color var(--lw-duration-in) var(--lw-ease-ui);
 }
 
 .react-flow__controls-button:last-child {
@@ -42,27 +61,90 @@
 }
 
 .react-flow__controls-button:hover {
-  background-color: hsl(var(--popover));
+  background: rgb(255 255 255 / 0.08);
+  color: var(--lw-color-text);
 }
 
-/* The default rule is `fill: currentColor`, but xyflow also sets
- * `fill: <grey>` directly on the button — re-asserting currentColor
- * here keeps the icon following our `color` token instead.
- */
-.react-flow__controls-button,
+.react-flow__controls-button:active {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.react-flow__controls-button:focus-visible {
+  outline-offset: -2px;
+}
+
 .react-flow__controls-button svg {
+  max-width: 14px;
+  max-height: 14px;
   fill: currentColor;
 }
 
-/* Marching-ants animation for the in-flight connection line (the
- * custom `ConnectionLine` component). The dash pattern is `4 4`; one
- * full cycle is 8 user units, so animating stroke-dashoffset to -8
- * loops seamlessly and reads as the wire "flowing" toward the cursor
- * while the user draws.
- *
- * `motion-reduce` disables it for users who prefer reduced motion —
- * the dashed line is still perfectly legible static.
- */
+/* ── Handles: the dots a wire is dragged from ────────────────────────────── */
+
+/* Neutral by default (a read-only end). `scale` is the individual transform
+   property, so it composes with xyflow's own `transform: translate(…)`. */
+.react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border-width: 2px;
+  transition:
+    scale var(--lw-duration-in) var(--lw-ease-ui),
+    background-color var(--lw-duration-in) var(--lw-ease-ui);
+}
+
+/* A handle that can start or receive a wire right now takes the tone. */
+.react-flow__handle.connectionindicator {
+  background-color: var(--lw-tone-light);
+}
+
+.react-flow__handle.connectionindicator:hover,
+.react-flow__handle.connectingfrom,
+.react-flow__handle.connectingto {
+  scale: 1.5;
+}
+
+/* ── Wires ───────────────────────────────────────────────────────────────── */
+
+/* The map's wires are neither selectable nor clickable, which xyflow marks
+   `inactive` and takes out of hit-testing. They are still hoverable (a wire
+   lights its two ends and shows what kind of binding it is), so put the
+   stroke back. */
+.react-flow__edge.inactive {
+  pointer-events: visibleStroke;
+}
+
+.connection-map-edge {
+  transition:
+    opacity var(--lw-duration-in) var(--lw-ease-ui),
+    stroke var(--lw-duration-in) var(--lw-ease-ui);
+}
+
+/* Light travelling along a lit wire, source to target. The dash pattern is
+   `2 14` (one cycle = 16 user units), so an offset of -16 loops seamlessly. */
+@keyframes connection-map-flow {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+.connection-map-flow {
+  fill: none;
+  pointer-events: none;
+  stroke: var(--lw-color-white);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 2 14;
+  animation: connection-map-flow 0.9s linear infinite;
+}
+
+/* While a wire is being dragged it is the one thing that moves: the lit
+   wires behind it hold still. */
+.react-flow:has(.react-flow__connectionline) .connection-map-flow {
+  animation-play-state: paused;
+}
+
+/* The wire in flight (custom `ConnectionLine`): marching dashes, `4 4`, so
+   one cycle is 8 user units. */
 @keyframes connection-map-dash {
   to {
     stroke-dashoffset: -8;
@@ -71,10 +153,4 @@
 
 .connection-map-line {
   animation: connection-map-dash 0.5s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .connection-map-line {
-    animation: none;
-  }
 }

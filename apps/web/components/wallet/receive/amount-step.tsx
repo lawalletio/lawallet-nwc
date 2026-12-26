@@ -51,6 +51,10 @@ export function ReceiveAmountStep() {
   const [description, setDescription] = useState('')
   const [loading, setLoading] = useState(false)
   const noteRef = useRef<HTMLInputElement>(null)
+  // Enter reaches `create` without the button, so `loading` cannot lock it.
+  const creating = useRef(false)
+  // The wallet can answer after the user left; that invoice is not wanted.
+  const left = useRef(false)
 
   useEffect(() => {
     // Re-entering this route always starts a new request. A leftover
@@ -58,10 +62,15 @@ export function ReceiveAmountStep() {
     // keypad (or get reused if the user backs from the invoice screen).
     receiveActions.reset()
     trackEvent(AnalyticsEvent.WALLET_RECEIVE_STARTED)
+    left.current = false
+    return () => {
+      left.current = true
+    }
   }, [])
 
   async function create() {
-    if (canonicalAmount === null) return
+    if (canonicalAmount === null || creating.current) return
+    creating.current = true
     setLoading(true)
     receiveActions.setAmount(canonicalAmount)
     receiveActions.setDescription(description)
@@ -81,32 +90,32 @@ export function ReceiveAmountStep() {
         invalidateApiPath('/api/users/me')
         invalidateApiPath('/api/remote-wallets')
       }
+      if (left.current) return
       if (!nwc) {
         toast.error(t.receive.noWallet)
         return
       }
       const invoice = await makeInvoice(nwc, canonicalAmount, description)
+      if (left.current) return
       trackEvent(AnalyticsEvent.WALLET_RECEIVE_INVOICE_GENERATED)
       receiveActions.setInvoice(invoice)
       router.push('/wallet/receive/invoice')
     } catch (err) {
+      if (left.current) return
       const message = nwcErrorText(t, err)
       receiveActions.setError(message)
       toast.error(message)
     } finally {
+      creating.current = false
       setLoading(false)
     }
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-5">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4">
       <div className="flex min-h-0 flex-1 flex-col justify-between gap-5">
-        <div className="flex flex-col items-center gap-3">
-          <AmountDisplay
-            value={value}
-            unit={displayUnit}
-            className="py-1 pt-2"
-          />
+        <div className="flex flex-col items-center gap-4">
+          <AmountDisplay value={value} unit={displayUnit} className="py-2" />
           <CurrencyToggle
             currencies={activeCurrencies}
             value={currencyCode}
@@ -123,39 +132,39 @@ export function ReceiveAmountStep() {
           disabled={loading}
           noteRef={noteRef}
           onSubmit={create}
-          className="min-h-0 flex-1 grid-rows-4 gap-3"
-          buttonClassName="h-full min-h-[58px] rounded-2xl bg-card/90 text-3xl"
+          className="min-h-0 flex-1 grid-rows-4 gap-2"
+          buttonClassName="h-full min-h-[52px]"
         />
       </div>
 
-      <div className="flex flex-col gap-3 pt-1">
+      <div className="flex shrink-0 flex-col gap-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1">
         <Input
           ref={noteRef}
           placeholder={t.receive.notePlaceholder}
           value={description}
           onChange={e => setDescription(e.target.value)}
           disabled={loading}
-          className="h-11"
         />
         <Button
           type="button"
+          size="lg"
           onClick={create}
           disabled={
             canonicalAmount === null ||
             loading ||
             (!effectiveNwc && !autoCreate)
           }
-          className="h-12 w-full"
+          className="w-full"
         >
           {loading ? (
             <>
-              <Spinner size={16} />
+              <Spinner size={16} className="text-current" />
               {t.receive.creatingInvoice}
             </>
           ) : (
             <>
               {t.common.continue}
-              <ArrowRight className="size-4" />
+              <ArrowRight />
             </>
           )}
         </Button>

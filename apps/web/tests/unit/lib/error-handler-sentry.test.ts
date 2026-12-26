@@ -42,7 +42,11 @@ const { captureException } = vi.hoisted(() => ({
 }))
 vi.mock('@sentry/nextjs', () => ({ captureException }))
 
-import { handleApiError, toApiError } from '@/types/server/error-handler'
+import {
+  handleApiError,
+  toApiError,
+  withErrorHandling
+} from '@/types/server/error-handler'
 import {
   AuthenticationError,
   InternalServerError,
@@ -50,6 +54,7 @@ import {
   ServiceUnavailableError
 } from '@/types/server/errors'
 import { logActivity } from '@/lib/activity-log'
+import { getConfig } from '@/lib/config'
 import { Prisma } from '@/lib/generated/prisma'
 import {
   TransactionTimeoutError,
@@ -101,12 +106,70 @@ describe('handleApiError Sentry forwarding', () => {
     expect(captureException.mock.calls[0][0]).toBe(cause)
   })
 
-  it('skips maintenance 503s (ServiceUnavailableError)', async () => {
+  it('skips a 503 thrown on purpose (no cause)', async () => {
     const response = handleApiError(new ServiceUnavailableError())
     await flushSentryImport()
 
     expect(response.status).toBe(503)
     expect(captureException).not.toHaveBeenCalled()
+  })
+
+  it('skips the maintenance-mode 503', async () => {
+    vi.mocked(getConfig).mockReturnValueOnce({
+      maintenance: { enabled: true }
+    } as never)
+
+    const response = await withErrorHandling(
+      async (_request: Request) => new Response('ok')
+    )(new Request('http://localhost:3000/api/cards'))
+    await flushSentryImport()
+
+    expect(response.status).toBe(503)
+    expect((await response.json()).error.message).toMatch(/maintenance/)
+    expect(captureException).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'a database timeout',
+      new TransactionTimeoutError('Transaction timed out', {
+        elapsedMs: 130000,
+        timeoutMs: 120000
+      })
+    ],
+    [
+      'a database outage',
+      new TransactionConnectionError('Connection refused', {
+        cause: new Error("Can't reach database server")
+      })
+    ],
+    [
+      'an upstream timeout',
+      new DOMException(
+        'The operation was aborted due to timeout',
+        'TimeoutError'
+      )
+    ]
+  ])('captures a 503 caused by %s', async (_label, error) => {
+    const response = handleApiError(error)
+    await flushSentryImport()
+
+    expect(response.status).toBe(503)
+    expect(captureException).toHaveBeenCalledTimes(1)
+    expect(captureException.mock.calls[0][0]).toBe(error)
+  })
+
+  it('maps an outbound fetch timeout to a 503 with a retry hint', async () => {
+    const response = handleApiError(
+      new DOMException(
+        'The operation was aborted due to timeout',
+        'TimeoutError'
+      )
+    )
+    await flushSentryImport()
+
+    expect(response.status).toBe(503)
+    expect((await response.json()).error.message).toMatch(/try again/)
   })
 
   it('skips 4xx client errors', async () => {

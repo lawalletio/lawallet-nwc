@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-2558
 'use client'
 
 import * as React from 'react'
@@ -7,6 +6,8 @@ import { Check } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
+// The kit's 22px box: glass until checked, then the page's tone with the
+// check drawn in. `after:` widens the hit area to 44px without moving layout.
 const Checkbox = React.forwardRef<
   React.ElementRef<typeof CheckboxPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>
@@ -14,15 +15,16 @@ const Checkbox = React.forwardRef<
   <CheckboxPrimitive.Root
     ref={ref}
     className={cn(
-      'peer h-4 w-4 shrink-0 rounded-sm border border-primary ring-offset-background focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground',
+      'peer relative grid size-[22px] shrink-0 place-items-center rounded-sm bg-white/5 text-primary-foreground inset-ring-[1.5px] inset-ring-white/28 transition-[scale,background-color] after:absolute after:-inset-[11px] hover:inset-ring-[1.5px] hover:inset-ring-tone-light active:scale-[0.88] active:duration-80 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:bg-primary data-[state=indeterminate]:bg-primary data-[state=checked]:inset-ring-[1.5px] data-[state=checked]:inset-ring-primary data-[state=indeterminate]:inset-ring-[1.5px] data-[state=indeterminate]:inset-ring-primary',
       className
     )}
     {...props}
   >
-    <CheckboxPrimitive.Indicator
-      className={cn('flex items-center justify-center text-current')}
-    >
-      <Check className="h-4 w-4" />
+    <CheckboxPrimitive.Indicator className="grid place-items-center text-current">
+      <Check
+        strokeWidth={3.2}
+        className="size-3.5 [&_path]:animate-[draw-check_var(--lw-duration-fast)_var(--lw-ease-out)_forwards] [&_path]:[stroke-dasharray:24] [&_path]:[stroke-dashoffset:24]"
+      />
     </CheckboxPrimitive.Indicator>
   </CheckboxPrimitive.Root>
 ))

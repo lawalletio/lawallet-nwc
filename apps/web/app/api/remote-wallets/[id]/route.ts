@@ -1,72 +1,36 @@
 import { NextResponse } from 'next/server'
+import type { RemoteWalletStatus } from '@/lib/generated/prisma'
 import { prisma } from '@/lib/prisma'
-import { authenticate } from '@/lib/auth/unified-auth'
 import { requireUserId } from '@/lib/auth/account'
 import {
   loadOwnedRemoteWallet,
   loadViewableRemoteWallet
 } from '@/lib/remote-wallets/owned'
-import { withErrorHandling } from '@/types/server/error-handler'
+import { toRemoteWalletDto } from '@/lib/remote-wallets/dto'
 import {
-  ConflictError,
-  NotFoundError,
-  ValidationError
-} from '@/types/server/errors'
+  announceRemoval,
+  assertBalanceConfirmed,
+  assertNoOpenPayments,
+  moveBindingsToPrimary,
+  type WalletMove
+} from '@/lib/remote-wallets/remove'
+import { withErrorHandling } from '@/types/server/error-handler'
+import { ConflictError, ValidationError } from '@/types/server/errors'
 import { idParam, updateRemoteWalletSchema } from '@/lib/validation/schemas'
 import { validateBody, validateParams } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { eventBus } from '@/lib/events/event-bus'
-import type { RemoteWallet, RemoteWalletStatus } from '@/lib/generated/prisma'
 import {
   bindPrimaryAddressToWallet,
-  clearPrimaryWalletLinkToWallet
+  clearPrimaryWalletLinkToWallet,
+  isArchived
 } from '@/lib/wallet/primary-wallet'
 import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
 
+import { reviewOpenPayments } from './open-payments'
+
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
-
-interface RemoteWalletDto {
-  id: string
-  name: string
-  type: RemoteWallet['type']
-  status: RemoteWalletStatus
-  isDefault: boolean
-  createdAt: string
-  updatedAt: string
-  /** Set only for archived (DEAD) wallets — when the wallet was detected dead. */
-  diedAt: string | null
-  /** Why it was archived: `unresponsive`, `idle` or `warmup_failed`. Null unless DEAD. */
-  diedReason: string | null
-  /** `'lncurl'` for a disposable LNCurl-provisioned wallet, else null. Drives the UI tag + countdown. */
-  provider: 'lncurl' | null
-  /** For LNCurl wallets, the server that minted THIS wallet (stored per-wallet, so a later settings change doesn't move it). Null otherwise. */
-  lncurlServerUrl: string | null
-}
-
-function toDto(w: RemoteWallet): RemoteWalletDto {
-  const cfg = w.config as {
-    provider?: unknown
-    lncurlServerUrl?: unknown
-  } | null
-  const isLncurl = cfg?.provider === 'lncurl'
-  return {
-    id: w.id,
-    name: w.name,
-    type: w.type,
-    status: w.status,
-    isDefault: w.isDefault,
-    createdAt: w.createdAt.toISOString(),
-    updatedAt: w.updatedAt.toISOString(),
-    diedAt: w.diedAt ? w.diedAt.toISOString() : null,
-    diedReason: w.diedReason,
-    provider: isLncurl ? 'lncurl' : null,
-    lncurlServerUrl:
-      isLncurl && typeof cfg?.lncurlServerUrl === 'string'
-        ? cfg.lncurlServerUrl
-        : null
-  }
-}
 
 /**
  * `GET /api/remote-wallets/[id]` — fetch a single wallet by id. Readable by
@@ -87,7 +51,7 @@ export const GET = withErrorHandling(
 
     const receiveCapabilities = await getZapReceiptCapability()
     return NextResponse.json({
-      ...toDto(wallet),
+      ...toRemoteWalletDto(wallet),
       receiveCapabilities,
       // Drives view-only mode in the UI. An admin looking at somebody else's
       // wallet gets the same payload minus every affordance that spends.
@@ -109,6 +73,10 @@ export const GET = withErrorHandling(
  *  - Status is a simple enum write — we deliberately don't enforce
  *    "REVOKED is terminal" at the API layer; the UI is the right place to
  *    hide that affordance, and tests/admins benefit from the freedom.
+ *  - Setting REVOKED or DEAD retires the wallet, so it is refused under the
+ *    same conditions as DELETE: a payment with no final result, a forward that
+ *    is not finished, or a balance the caller has not confirmed. Its cards and
+ *    addresses move the same way.
  */
 export const PATCH = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -126,18 +94,26 @@ export const PATCH = withErrorHandling(
         'RemoteWallet.isDefault is derived from the primary lightning address'
       )
     }
-    if (
-      body.isDefault === true &&
-      (wallet.status === 'REVOKED' ||
-        wallet.status === 'DEAD' ||
-        body.status === 'REVOKED' ||
-        body.status === 'DEAD')
-    ) {
-      throw new ValidationError(
-        'Cannot use an archived wallet for the primary address'
-      )
+    // Restoring (`status: 'ACTIVE'`) may rebind the primary in the same call.
+    const assertUsableAsPrimary = (status: RemoteWalletStatus) => {
+      if (body.isDefault === true && isArchived(status)) {
+        throw new ValidationError(
+          'Cannot use an archived wallet for the primary address'
+        )
+      }
+    }
+    assertUsableAsPrimary(body.status ?? wallet.status)
+
+    const retires =
+      (body.status === 'REVOKED' || body.status === 'DEAD') &&
+      body.status !== wallet.status
+    if (retires) {
+      const unchecked = await reviewOpenPayments(id)
+      await assertNoOpenPayments(id, request, { unchecked })
+      await assertBalanceConfirmed(wallet, request)
     }
 
+    let move: WalletMove | undefined
     try {
       const updated = await prisma.$transaction(async tx => {
         await tx.$executeRaw`
@@ -177,12 +153,20 @@ export const PATCH = withErrorHandling(
         }
 
         if (body.isDefault === true) {
+          // It may have been removed since the check above.
+          assertUsableAsPrimary(updatedWallet.status)
           await bindPrimaryAddressToWallet(userId, id, tx)
           return tx.remoteWallet.findUniqueOrThrow({ where: { id } })
         }
 
         if (body.status === 'REVOKED' || body.status === 'DEAD') {
-          await clearPrimaryWalletLinkToWallet(userId, id, tx)
+          if (retires) {
+            move = await moveBindingsToPrimary(userId, id, request, tx)
+            // Last, so a payment that started meanwhile undoes all of it.
+            await assertNoOpenPayments(id, request, { client: tx })
+          } else {
+            await clearPrimaryWalletLinkToWallet(userId, id, tx)
+          }
           return tx.remoteWallet.findUniqueOrThrow({ where: { id } })
         }
 
@@ -206,8 +190,9 @@ export const PATCH = withErrorHandling(
         eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
         eventBus.emit({ type: 'users:updated', timestamp: Date.now() })
       }
+      if (move) announceRemoval(wallet, move)
 
-      return NextResponse.json(toDto(updated))
+      return NextResponse.json(toRemoteWalletDto(updated))
     } catch (err) {
       if (
         err &&
@@ -224,16 +209,23 @@ export const PATCH = withErrorHandling(
 
 /**
  * `DELETE /api/remote-wallets/[id]` — by default a **soft delete** that flips
- * status to `REVOKED` and keeps the row for audit (both `Card.remoteWalletId`
- * and `LightningAddress.remoteWalletId` are `onDelete: SetNull`).
+ * status to `REVOKED` and keeps the row for audit.
  *
  * `?permanent=true` performs a **hard delete** — used to clear an archived
  * (DEAD) or otherwise retired wallet out of the list for good. It's refused
- * for ACTIVE wallets so we never drop a live wallet (and its bindings) without
- * first retiring it; the SetNull relations make the row drop itself safe.
+ * for ACTIVE wallets so we never drop a live wallet without first retiring it.
  *
  * Either way, if this wallet backs the primary Lightning Address, that address
- * is moved to IDLE and the synchronized display flag is cleared.
+ * is moved to IDLE and the synchronized display flag is cleared. The owner's
+ * other addresses and cards on it move to their primary wallet, or are left
+ * without one when there is no usable primary (`moveBindingsToPrimary`).
+ *
+ * Either way it is refused with a 409 while a payment out of the wallet has no
+ * final result or an automatic forward is not finished, and while the wallet
+ * holds sats or does not answer. The latter goes through when
+ * `x-confirm-balance` repeats `details.balanceSats`, or `unknown` when that is
+ * null. The wallet is asked about its payments first; when all that is left is
+ * over 30 days old, `x-confirm-unresolved` repeats `details.unresolved`.
  */
 export const DELETE = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {
@@ -245,22 +237,20 @@ export const DELETE = withErrorHandling(
     const permanent =
       new URL(request.url).searchParams.get('permanent') === 'true'
 
+    // A revoked wallet was already confirmed; only dropping its row for good,
+    // credentials included, asks again.
+    const confirmRemoval = async () => {
+      const unchecked = await reviewOpenPayments(id)
+      await assertNoOpenPayments(id, request, { unchecked })
+      if (permanent || wallet.status !== 'REVOKED') {
+        await assertBalanceConfirmed(wallet, request)
+      }
+    }
+
     if (permanent) {
       if (wallet.status === 'ACTIVE') {
         throw new ValidationError(
           'Disable or delete the wallet before removing it permanently'
-        )
-      }
-      const unresolvedPayment = await prisma.cardPaymentAttempt.findFirst({
-        where: {
-          walletId: id,
-          status: { in: ['PENDING', 'UNKNOWN'] }
-        },
-        select: { id: true }
-      })
-      if (unresolvedPayment) {
-        throw new ConflictError(
-          'This wallet has an unresolved card payment and cannot be removed yet'
         )
       }
       const unresolvedForwarding =
@@ -275,13 +265,17 @@ export const DELETE = withErrorHandling(
           'This wallet has forwarding audit records and cannot be permanently removed'
         )
       }
-      await prisma.$transaction(async tx => {
+      await confirmRemoval()
+      const move = await prisma.$transaction(async tx => {
         await tx.$executeRaw`
           SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
         `
-        await clearPrimaryWalletLinkToWallet(userId, id, tx)
+        const moved = await moveBindingsToPrimary(userId, id, request, tx)
+        await assertNoOpenPayments(id, request, { client: tx })
         await tx.remoteWallet.delete({ where: { id } })
+        return moved
       })
+      announceRemoval(wallet, move)
       eventBus.emit({ type: 'listener:updated', timestamp: Date.now() })
       eventBus.emit({
         type: 'remote-wallet-forwarding:updated',
@@ -292,7 +286,8 @@ export const DELETE = withErrorHandling(
       return new NextResponse(null, { status: 204 })
     }
 
-    await prisma.$transaction(async tx => {
+    await confirmRemoval()
+    const move = await prisma.$transaction(async tx => {
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))
       `
@@ -304,8 +299,11 @@ export const DELETE = withErrorHandling(
         where: { remoteWalletId: id },
         data: { enabled: false, pausedAt: new Date() }
       })
-      await clearPrimaryWalletLinkToWallet(userId, id, tx)
+      const moved = await moveBindingsToPrimary(userId, id, request, tx)
+      await assertNoOpenPayments(id, request, { client: tx })
+      return moved
     })
+    announceRemoval(wallet, move)
 
     eventBus.emit({ type: 'listener:updated', timestamp: Date.now() })
     eventBus.emit({

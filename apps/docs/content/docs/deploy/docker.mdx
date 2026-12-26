@@ -42,15 +42,23 @@ cloud-mode output, placement, backups, and rotation.
 
 Common Compose overrides:
 
-| Variable                                              | Default                  | Notes                                                                                                         |
-| ----------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `LAWALLET_TAG`                                        | `latest`                 | Image tag to run (pin to a release, e.g. `1.0.0`)                                                             |
-| `PORT`                                                | `2288`                   | Host port the app is published on                                                                             |
-| `JWT_SECRET`                                          | _(required)_             | **Set this** — must be ≥ 32 characters; Compose refuses to start without it                                    |
-| `LISTENER_URL`                                        | _(unset)_                | Set to `http://listener:4100` when enabling the bundled listener profile                                      |
-| `LISTENER_AUTH_SECRET`                                | _(unset)_                | Operator-generated shared secret for the optional listener, ≥ 32 characters                                   |
-| `NWC_VAULT_SECRET`                                    | _(unset)_                | Dedicated ≥32-character key shared by web/listener; required for stored NWC RemoteWallets or proxy settlement |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `lawallet`               | Bundled Postgres credentials                                                                                  |
+| Variable                                              | Default      | Notes                                                                                                         |
+| ----------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------- |
+| `LAWALLET_TAG`                                        | `latest`     | Image tag to run (pin to a release, e.g. `1.0.0`)                                                             |
+| `PORT`                                                | `2288`       | Host port the app is published on                                                                             |
+| `JWT_SECRET`                                          | _(required)_ | **Set this** — must be ≥ 32 characters; Compose refuses to start without it                                   |
+| `LISTENER_URL`                                        | _(unset)_    | Set to `http://listener:4100` when enabling the bundled listener profile                                      |
+| `LISTENER_AUTH_SECRET`                                | _(unset)_    | Operator-generated shared secret for the optional listener, ≥ 32 characters                                   |
+| `NWC_VAULT_SECRET`                                    | _(unset)_    | Dedicated ≥32-character key shared by web/listener; required for stored NWC RemoteWallets or proxy settlement |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `lawallet`   | Bundled Postgres credentials                                                                                  |
+| `TRUSTED_PROXY_HOPS`                                  | `1`          | Reverse proxies in front of web that append to `X-Forwarded-For`; rate limits key on that hop                 |
+
+Put the app behind a reverse proxy (Caddy, nginx with
+`$proxy_add_x_forwarded_for`, Traefik) instead of publishing port 2288 to the
+internet. Rate limits key on the client address the proxy appends to
+`X-Forwarded-For`, and a client talking to the app directly can forge that
+header. If more than one proxy sits in front (for example Cloudflare, then
+nginx), set `TRUSTED_PROXY_HOPS` to how many there are.
 
 Postgres data persists in the `lawallet_hub_pgdata` named volume.
 
@@ -108,6 +116,28 @@ cd lawallet-nwc
 pnpm deploy:env
 docker compose up -d
 ```
+
+This file requires `POSTGRES_PASSWORD` (the generator writes one) and publishes
+Postgres on `127.0.0.1` only. A database created before the password was
+required uses `lawallet_password`: set that in `.env` to keep using it, then
+change it.
+
+### Change the Postgres password
+
+`POSTGRES_PASSWORD` only applies when the database volume is created. Editing it
+in `.env` alone locks the app out of its own database. Change it in Postgres
+first, then in `.env`:
+
+```bash
+openssl rand -hex 24   # the new password: letters and digits only, it goes in a URL
+docker compose exec postgres psql -U lawallet -d lawallet \
+  -c "ALTER ROLE lawallet PASSWORD '<new password>'"
+# now set POSTGRES_PASSWORD=<new password> in .env
+docker compose up -d
+```
+
+Use your `POSTGRES_USER` and `POSTGRES_DB` if you changed them, and add
+`-f docker-compose.hub.yml` when you run the published image.
 
 ## Publishing the image
 

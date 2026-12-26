@@ -6,18 +6,27 @@ import Link from 'next/link'
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  AtSign,
   Copy,
   Forward,
   MoreHorizontal,
   Plus,
   ScanSearch,
+  Search,
   Star
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { ProtocolChips } from '@/components/wallet/shared/protocol-chips'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import {
+  CursorPagination,
+  useCursorPagination
+} from '@/components/wallet/shared/cursor-pagination'
+import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
 import {
   Table,
   TableBody,
@@ -46,7 +55,7 @@ import {
   type WalletAddress
 } from '@/lib/client/hooks/use-wallet-addresses'
 import {
-  useAddresses,
+  useAddressesPage,
   type AddressData
 } from '@/lib/client/hooks/use-addresses'
 import { NewAddressDialog } from '@/components/wallet/new-address-dialog'
@@ -57,6 +66,9 @@ import { useAuth } from '@/components/admin/auth-context'
 import { Role } from '@/lib/auth/permissions'
 import { truncateNpub } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
+
+const PAGE_SIZE = 10
 
 const NWC_LABEL: Record<WalletAddress['nwcMode'], string> = {
   NONE: 'None',
@@ -77,7 +89,7 @@ function NwcCapabilityIcons({ mode }: { mode: WalletAddress['nwcMode'] }) {
       title={NWC_LABEL[mode]}
       aria-label={NWC_LABEL[mode]}
     >
-      <ArrowDownLeft className="size-3.5 text-emerald-500" aria-hidden />
+      <ArrowDownLeft className="size-3.5 text-success" aria-hidden />
       {mode === 'SEND_RECEIVE' && (
         <ArrowUpRight className="size-3.5" aria-hidden />
       )}
@@ -115,8 +127,25 @@ export default function AdminAddressesPage() {
   const adminView = isAdmin && showAllUsers
 
   const mine = useMyAddresses()
-  const all = useAddresses()
-  const { data, loading, refetch } = adminView ? all : mine
+  // All users: the server searches and pages; wait for a pause in typing
+  // before asking it. The first page is prefetched for admins so the "all
+  // users" toggle switches instantly; non-admins (who'd get a 403) never
+  // request it.
+  const [search, setSearch] = useState('')
+  const query = useDebouncedValue(search, 250)
+  const pagination = useCursorPagination()
+  const all = useAddressesPage(
+    { limit: PAGE_SIZE, cursor: pagination.cursor, q: query },
+    isAdmin
+  )
+  const data = adminView ? all.data?.items : mine.data
+  const { loading, error, refetch } = adminView ? all : mine
+
+  function handleSearch(value: string) {
+    setSearch(value)
+    // A cursor belongs to the search it was issued for.
+    pagination.reset()
+  }
 
   const { setAsPrimary, settingPrimary } = useAddressMutations()
   const [createOpen, setCreateOpen] = useState(false)
@@ -176,30 +205,11 @@ export default function AdminAddressesPage() {
         : a
     )
 
-  /**
-   * Copy the full lightning address (username@domain) to the clipboard.
-   * Falls back to a textarea + execCommand in insecure contexts (http:// in
-   * local dev). Toast confirms success either way.
-   */
+  /** Copy the full lightning address (username@domain) to the clipboard. */
   async function handleCopyAddress(username: string) {
     const full = `${username}@${domain}`
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(full)
-      } else {
-        const ta = document.createElement('textarea')
-        ta.value = full
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        document.execCommand('copy')
-        ta.remove()
-      }
-      toast.success(`Copied ${full}`)
-    } catch {
-      toast.error('Could not copy to clipboard')
-    }
+    if (await copyText(full)) toast.success(`Copied ${full}`)
+    else toast.error('Could not copy to clipboard')
   }
 
   return (
@@ -208,15 +218,20 @@ export default function AdminAddressesPage() {
         title="Addresses"
         subtitle={
           adminView
-            ? 'Viewing all users’ lightning addresses.'
-            : 'Manage your lightning addresses.'
+            ? 'Viewing all users’ Lightning addresses.'
+            : 'Manage your Lightning addresses.'
         }
         actions={
           <div className="flex items-center gap-3">
             {isAdmin && (
-              <Button variant="outline" onClick={() => setVerifyOpen(true)}>
+              // Phones: the icon alone, so the primary action stays on screen.
+              <Button
+                variant="outline"
+                onClick={() => setVerifyOpen(true)}
+                className="max-md:size-[46px] max-md:px-0"
+              >
                 <ScanSearch data-icon="inline-start" />
-                Verify Protocols
+                <span className="max-md:sr-only">Verify protocols</span>
               </Button>
             )}
             {isAdmin && (
@@ -240,11 +255,7 @@ export default function AdminAddressesPage() {
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span className="inline-flex" tabIndex={0}>
-                        <Button
-                          variant="theme"
-                          disabled
-                          title={createDisabledMessage}
-                        >
+                        <Button disabled title={createDisabledMessage}>
                           <Plus className="size-4" />
                           New address
                         </Button>
@@ -254,7 +265,7 @@ export default function AdminAddressesPage() {
                   </Tooltip>
                 </TooltipProvider>
               ) : (
-                <Button variant="theme" onClick={openCreateDialog}>
+                <Button onClick={openCreateDialog}>
                   <Plus className="size-4" />
                   New address
                 </Button>
@@ -269,54 +280,106 @@ export default function AdminAddressesPage() {
           feels responsive on hover while still avoiding accidental fires
           on quick mouse passes. */}
       <TooltipProvider delayDuration={150}>
-        <div className="space-y-4 px-4 py-6 sm:px-6">
-          <div className="rounded-lg border border-border bg-card">
+        <div className="flex flex-col gap-4 px-4 py-6 sm:px-6">
+          {adminView && (
+            <div className="relative w-full sm:max-w-sm">
+              <Search
+                className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle"
+                aria-hidden
+              />
+              <Input
+                placeholder="Search by address or pubkey..."
+                aria-label="Search addresses"
+                maxLength={200}
+                value={search}
+                onChange={e => handleSearch(e.target.value)}
+                className="pl-11"
+              />
+            </div>
+          )}
+          <div className="lw-card animate-fade overflow-hidden rounded-3xl">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Address</TableHead>
-                  {adminView && <TableHead>Owner</TableHead>}
-                  <TableHead>Mode</TableHead>
-                  <TableHead>Protocols</TableHead>
-                  <TableHead className="w-12 text-right">Actions</TableHead>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="whitespace-nowrap">Address</TableHead>
+                  {adminView && (
+                    <TableHead className="whitespace-nowrap">Owner</TableHead>
+                  )}
+                  <TableHead className="whitespace-nowrap">Mode</TableHead>
+                  <TableHead className="whitespace-nowrap">Protocols</TableHead>
+                  <TableHead className="whitespace-nowrap w-12 text-right">
+                    Actions
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {loading ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={adminView ? 5 : 4}
-                      className="py-12 text-center"
-                    >
-                      <Spinner size={24} />
+                {/* Above whatever rows are still on screen, never instead of
+                    them: a failed page or search is not an empty one. */}
+                {error && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={adminView ? 5 : 4} className="p-4">
+                      <EndpointError
+                        error={error}
+                        label={
+                          displayedAddresses?.length
+                            ? 'Couldn’t load the addresses. These are the last ones that loaded.'
+                            : 'Couldn’t load the addresses'
+                        }
+                        onRetry={refetch}
+                      />
                     </TableCell>
                   </TableRow>
-                ) : !displayedAddresses || displayedAddresses.length === 0 ? (
-                  <TableRow>
+                )}
+                {loading ? (
+                  <TableRow className="hover:bg-transparent">
                     <TableCell
                       colSpan={adminView ? 5 : 4}
-                      className="py-12 text-center text-sm text-muted-foreground"
+                      className="py-16 text-center"
                     >
-                      {adminView ? (
-                        <>No lightning addresses exist yet.</>
-                      ) : creationRestricted ? (
-                        <>
-                          You don&rsquo;t have any addresses yet. Ask an admin
-                          to create one for you.
-                        </>
-                      ) : (
-                        <>
-                          You don&rsquo;t have any addresses yet.{' '}
-                          <button
+                      <Spinner size={24} className="mx-auto" />
+                    </TableCell>
+                  </TableRow>
+                ) : error &&
+                  !displayedAddresses?.length ? null : !displayedAddresses ||
+                  displayedAddresses.length === 0 ? (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell
+                      colSpan={adminView ? 5 : 4}
+                      className="px-6 py-16 text-center"
+                    >
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-4">
+                        <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+                          <AtSign className="size-5" aria-hidden />
+                        </span>
+                        <p className="text-sm text-muted-foreground">
+                          {adminView ? (
+                            pagination.page > 1 ? (
+                              <>No more addresses.</>
+                            ) : query.trim() ? (
+                              <>No addresses match your search.</>
+                            ) : (
+                              <>No Lightning addresses exist yet.</>
+                            )
+                          ) : creationRestricted ? (
+                            <>
+                              You don&rsquo;t have any addresses yet. Ask an
+                              admin to create one for you.
+                            </>
+                          ) : (
+                            <>You don&rsquo;t have any addresses yet.</>
+                          )}
+                        </p>
+                        {!adminView && !creationRestricted && (
+                          <Button
                             type="button"
+                            variant="secondary"
+                            size="sm"
                             onClick={openCreateDialog}
-                            className="text-foreground underline-offset-4 hover:underline"
                           >
                             Create your first one
-                          </button>
-                          .
-                        </>
-                      )}
+                          </Button>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -332,15 +395,15 @@ export default function AdminAddressesPage() {
                             next to the star + actions. */}
                           <Link
                             href={`/admin/addresses/${encodeURIComponent(addr.username)}`}
-                            className="font-medium hover:underline underline-offset-4"
+                            className="font-medium underline-offset-4 hover:underline"
                           >
                             {addr.username}
                             <span className="hidden sm:inline">@{domain}</span>
                           </Link>
                           <Button
                             variant="ghost"
-                            size="icon"
-                            className="size-7 text-muted-foreground hover:text-foreground"
+                            size="icon-sm"
+                            className="text-muted-foreground hover:text-foreground"
                             onClick={() => handleCopyAddress(addr.username)}
                             aria-label={`Copy ${addr.username}@${domain}`}
                           >
@@ -358,7 +421,7 @@ export default function AdminAddressesPage() {
                               <Tooltip>
                                 <TooltipTrigger asChild>
                                   <span
-                                    className="inline-flex size-5 items-center justify-center text-yellow-500 md:hidden"
+                                    className="inline-flex size-5 items-center justify-center text-tone-light md:hidden"
                                     aria-label="Primary address"
                                   >
                                     <Star
@@ -373,11 +436,11 @@ export default function AdminAddressesPage() {
                                 prefix. No tooltip needed here since the
                                 label is already readable. */}
                               <Badge
-                                variant="secondary"
-                                className="hidden items-center gap-1 text-xs md:inline-flex"
+                                variant="tone"
+                                className="hidden md:inline-flex"
                               >
                                 <Star
-                                  className="size-3 fill-yellow-500 text-yellow-500"
+                                  className="size-3 fill-current"
                                   aria-hidden
                                 />
                                 Primary
@@ -391,7 +454,7 @@ export default function AdminAddressesPage() {
                           {'pubkey' in addr ? (
                             <Link
                               href={`/admin/users/${encodeURIComponent(addr.pubkey)}`}
-                              className="font-mono text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                              className="rounded-md font-mono text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
                               title={`View ${truncateNpub(addr.pubkey)} user profile`}
                               aria-label={`View user profile for ${truncateNpub(addr.pubkey)}`}
                             >
@@ -405,7 +468,7 @@ export default function AdminAddressesPage() {
                         </TableCell>
                       )}
                       <TableCell>
-                        <div className="flex flex-col gap-0.5">
+                        <div className="flex flex-col items-start gap-1">
                           {/* Column shows the *configured* LightningAddress
                             mode (what the user picked on the edit page).
                             For NWC modes the sub-line discloses the
@@ -419,50 +482,52 @@ export default function AdminAddressesPage() {
                             surfacing it as the badge content keeps the
                             cell to one row and conveys both intent and
                             destination at once. */}
-                          {addr.mode === 'ALIAS' ||
-                          addr.mode === 'PROXY_ALIAS' ? (
-                            addr.redirect && (
+                          <div className="flex items-center gap-2">
+                            {addr.mode === 'ALIAS' ||
+                            addr.mode === 'PROXY_ALIAS' ? (
+                              addr.redirect && (
+                                <Badge
+                                  variant="outline"
+                                  className="h-auto min-h-6 w-fit whitespace-normal py-1 font-mono font-normal"
+                                >
+                                  <Forward
+                                    className="size-3 shrink-0"
+                                    aria-hidden
+                                  />
+                                  <span className="break-all">
+                                    {addr.mode === 'PROXY_ALIAS'
+                                      ? `Proxy → ${addr.redirect}`
+                                      : addr.redirect}
+                                  </span>
+                                </Badge>
+                              )
+                            ) : (
                               <Badge
-                                variant="outline"
-                                className="w-fit items-center gap-1 font-mono text-xs font-normal"
+                                variant={
+                                  addr.mode === 'IDLE' ||
+                                  (addr.mode === 'CUSTOM_NWC' &&
+                                    addr.nwcMode === 'NONE')
+                                    ? 'outline'
+                                    : 'tone'
+                                }
+                                className={cn(
+                                  'w-fit',
+                                  addr.mode === 'IDLE' &&
+                                    'text-muted-foreground'
+                                )}
                               >
-                                <Forward
-                                  className="size-3 shrink-0"
-                                  aria-hidden
-                                />
-                                <span className="break-all">
-                                  {addr.mode === 'PROXY_ALIAS'
-                                    ? `Proxy → ${addr.redirect}`
-                                    : addr.redirect}
-                                </span>
+                                {MODE_LABEL[addr.mode]}
                               </Badge>
-                            )
-                          ) : (
-                            <Badge
-                              variant={
-                                addr.mode === 'IDLE' ||
-                                (addr.mode === 'CUSTOM_NWC' &&
-                                  addr.nwcMode === 'NONE')
-                                  ? 'outline'
-                                  : 'default'
-                              }
-                              className={cn(
-                                'w-fit text-xs',
-                                addr.mode === 'IDLE' &&
-                                  'italic text-muted-foreground'
-                              )}
-                            >
-                              {MODE_LABEL[addr.mode]}
-                            </Badge>
-                          )}
+                            )}
 
-                          {/* Only surface the derived NWC capability when
+                            {/* Only surface the derived NWC capability when
                             we actually resolved one. A "None" sub-line
                             under the badge duplicated the outline badge's
                             own muted styling and wasted a row of height. */}
-                          {addr.mode === 'CUSTOM_NWC' && (
-                            <NwcCapabilityIcons mode={addr.nwcMode} />
-                          )}
+                            {addr.mode === 'CUSTOM_NWC' && (
+                              <NwcCapabilityIcons mode={addr.nwcMode} />
+                            )}
+                          </div>
 
                           {/* Name of the bound RemoteWallet, linking to its
                             detail page. Only linkable in the "mine" view —
@@ -488,12 +553,23 @@ export default function AdminAddressesPage() {
                       <TableCell>
                         <ProtocolChips
                           protocols={addr.protocols?.protocols ?? {}}
+                          bip353={
+                            'bip353' in addr
+                              ? addr.bip353
+                              : !!(
+                                  addr.silentPaymentAddress || addr.bolt12Offer
+                                )
+                          }
                         />
                       </TableCell>
                       <TableCell className="text-right">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Actions for ${addr.username}@${domain}`}
+                            >
                               <MoreHorizontal className="size-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -523,6 +599,18 @@ export default function AdminAddressesPage() {
                 )}
               </TableBody>
             </Table>
+            {adminView && (
+              <CursorPagination
+                label="addresses"
+                page={pagination.page}
+                hasNext={Boolean(all.data?.nextCursor)}
+                // The cursor on screen belongs to `query`: until the debounce
+                // catches up, Next would page the previous search.
+                loading={all.loading || search !== query}
+                onPrevious={pagination.previous}
+                onNext={() => pagination.next(all.data?.nextCursor)}
+              />
+            )}
           </div>
         </div>
       </TooltipProvider>

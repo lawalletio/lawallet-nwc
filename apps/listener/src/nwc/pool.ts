@@ -13,6 +13,8 @@ import type {
 } from '@lawallet-nwc/shared'
 import type { DesiredWallet } from '../db'
 import { diffWallets, type CurrentWallet } from './reconcile'
+import { RelayRefusedError } from './private-relay'
+import { SharedRelayHub, type RelaySocket } from './shared-relays'
 
 const SUBSCRIBED_TYPES: Nip47NotificationType[] = [
   'payment_received',
@@ -41,6 +43,8 @@ type WalletState =
 
 interface WalletConnection {
   wallet: DesiredWallet
+  /** Relay hosts from the connection string — the cooldown key. */
+  hosts: string[]
   client: NWCClient | null
   unsub: (() => void) | null
   state: WalletState
@@ -66,6 +70,8 @@ interface WalletConnection {
   parked: boolean
   retryTimer: NodeJS.Timeout | null
   retryAttempt: number
+  /** The last connect attempt passed the relay check and failed all the same. */
+  connectFailed: boolean
   errorNotified: boolean
   /** Relay-connectivity snapshot the reconnect watcher diffs against. */
   wasConnected: boolean
@@ -109,6 +115,23 @@ const METHOD_MAP: Record<
 
 export interface NwcPoolDeps {
   log: Logger
+  /** Per-relay-host cooldown (env RELAY_COOLDOWN_BASE_MS / _MAX_MS). */
+  relayCooldownBaseMs?: number
+  relayCooldownMaxMs?: number
+  /** Min gap between connect starts (env CONNECT_STAGGER_MS). */
+  connectStaggerMs?: number
+  /** REQs per shared relay socket before spilling to another (env RELAY_MAX_SUBS_PER_SOCKET). */
+  relayMaxSubsPerSocket?: number
+  /**
+   * Keeps wallets off relays on a private network; omitted when env
+   * NWC_ALLOW_PRIVATE_RELAYS is set. `check` runs before every connect and
+   * throws to refuse the wallet, `webSocket` is what every relay socket is
+   * opened with, reconnects included.
+   */
+  relayGuard?: {
+    check: (wallet: DesiredWallet) => Promise<void>
+    webSocket: RelaySocket
+  }
   onNotification: (
     wallet: DesiredWallet,
     notification: Nip47Notification
@@ -163,6 +186,20 @@ const WARMUP_TIMEOUT_MS = 15000
  * consecutive attempts) are worth alerting on.
  */
 const WARMUP_RETRY_SENTRY_THRESHOLD = 3
+/** A cooldown probe that never reports back (wallet removed mid-connect) frees the slot after this. */
+const PROBE_STALE_MS = 60000
+
+/**
+ * Shared backoff for one relay host. Every wallet on the host waits it out;
+ * once it expires exactly one connect (the probe) may try. Probe success
+ * clears it, probe failure doubles it.
+ */
+interface HostCooldown {
+  until: number
+  attempt: number
+  prober: string | null
+  probeAt: number
+}
 
 /**
  * Holds one live NWCClient per ACTIVE NWC RemoteWallet for the process
@@ -183,9 +220,30 @@ export class NwcPool {
   >()
   private connectQueue: WalletConnection[] = []
   private activeConnects = 0
+  /**
+   * relay.getalby.com 429s a single IP opening ~94 sockets (2026-11-25). The
+   * per-wallet backoff can't help there — N wallets on one host keep dialing
+   * it — so failures to connect are tracked per HOST and every wallet on it
+   * pauses together.
+   */
+  private readonly hostCooldowns = new Map<string, HostCooldown>()
+  private readonly cooldownBaseMs: number
+  private readonly cooldownMaxMs: number
+  private readonly connectStaggerMs: number
+  private nextConnectAt = 0
+  private drainTimer: NodeJS.Timeout | null = null
+  /** One WebSocket per relay for every pooled client, not one per client. */
+  private readonly relayHub: SharedRelayHub
 
   constructor(deps: NwcPoolDeps) {
     this.deps = deps
+    this.cooldownBaseMs = deps.relayCooldownBaseMs ?? 5000
+    this.cooldownMaxMs = deps.relayCooldownMaxMs ?? 300000
+    this.connectStaggerMs = deps.connectStaggerMs ?? 0
+    this.relayHub = new SharedRelayHub(
+      deps.relayMaxSubsPerSocket ?? 100,
+      deps.relayGuard?.webSocket
+    )
     // State accuracy matters to the payment fast path even when missed-event
     // catch-up is disabled, so the relay watcher always runs. onReconnected
     // remains optional.
@@ -205,9 +263,15 @@ export class NwcPool {
         continue
       }
       const connected = isConnectedSafe(conn.client)
+      if (!connected && this.isHostCooling(conn)) {
+        this.suspend(conn, 'relay host cooling down')
+        continue
+      }
       if (!connected) {
         conn.state = 'disconnected'
       } else if (!conn.wasConnected || conn.state === 'disconnected') {
+        // The SDK completed a fresh handshake on its own: the host is back.
+        this.clearHostCooldowns(connectedHosts(conn.client))
         conn.state = 'ready'
         this.resolveReadyWaiters(conn.wallet.id, true)
         this.deps.onReconnected?.(conn.wallet, conn.client)
@@ -220,6 +284,33 @@ export class NwcPool {
   noteCatchup(walletId: string, at: Date): void {
     const conn = this.connections.get(walletId)
     if (conn) conn.lastCatchupAt = at
+  }
+
+  /**
+   * Whether a silent wallet could have been heard:
+   *
+   *  - `refused`: this service does not connect to its relays right now. It
+   *    refuses them, or none of their names resolves;
+   *  - `untried`: its relays can be used, but no connection has failed since. A
+   *    client that waits out its own reconnect delay is redialled now;
+   *  - `failed`: its relays can be used, and the last connection failed.
+   */
+  async relayVerdict(
+    wallet: DesiredWallet
+  ): Promise<'refused' | 'untried' | 'failed'> {
+    try {
+      await this.deps.relayGuard?.check(wallet)
+    } catch (err) {
+      if (err instanceof RelayRefusedError) return 'refused'
+    }
+    const conn = this.connections.get(wallet.id)
+    if (!conn) return 'untried'
+    // A host cools down because connecting to it failed.
+    if (conn.connectFailed || this.isHostCooling(conn)) return 'failed'
+    if (conn.state === 'disconnected') {
+      this.suspend(conn, 'redialled after a long silence')
+    }
+    return 'untried'
   }
 
   /** Bump the liveness clock — called by the prober on a successful probe. */
@@ -305,6 +396,8 @@ export class NwcPool {
       }
       // Relays down → unreachable is a transport fault, NOT wallet death.
       if (!isConnectedSafe(conn.client)) continue
+      // A probe's reply subscription would reconnect into the cooling host.
+      if (this.isHostCooling(conn)) continue
       if (!conn.lastResponsiveAt) continue
       const unresponsiveMs = now - conn.lastResponsiveAt.getTime()
       if (unresponsiveMs >= thresholdMs) {
@@ -418,6 +511,7 @@ export class NwcPool {
   private addWallet(wallet: DesiredWallet, priority = false): void {
     const conn: WalletConnection = {
       wallet: { ...wallet },
+      hosts: relayHosts(wallet.connectionString),
       client: null,
       unsub: null,
       state: 'connecting',
@@ -430,6 +524,7 @@ export class NwcPool {
       parked: false,
       retryTimer: null,
       retryAttempt: 0,
+      connectFailed: false,
       errorNotified: false,
       wasConnected: false,
       generation: 0,
@@ -453,14 +548,160 @@ export class NwcPool {
       this.activeConnects < MAX_CONCURRENT_NEGOTIATIONS &&
       this.connectQueue.length > 0
     ) {
+      const staggerWait = this.nextConnectAt - Date.now()
+      if (staggerWait > 0) {
+        this.scheduleDrain(staggerWait)
+        return
+      }
       const conn = this.connectQueue.shift()!
       if (this.connections.get(conn.wallet.id) !== conn) continue
+      const hostWait = this.hostWaitMs(conn)
+      if (hostWait > 0) {
+        this.deferConnect(conn, hostWait)
+        continue
+      }
+      this.nextConnectAt = Date.now() + this.connectStaggerMs
       this.activeConnects++
       void this.connect(conn).finally(() => {
         this.activeConnects--
         this.drainConnectQueue()
       })
     }
+  }
+
+  private scheduleDrain(ms: number): void {
+    if (this.drainTimer) return
+    this.drainTimer = setTimeout(() => {
+      this.drainTimer = null
+      this.drainConnectQueue()
+    }, ms)
+    this.drainTimer.unref()
+  }
+
+  /** Re-queue after the host cooldown, spread by up to 25% so the herd thins. */
+  private deferConnect(conn: WalletConnection, ms: number): void {
+    if (conn.retryTimer) clearTimeout(conn.retryTimer)
+    conn.retryTimer = setTimeout(
+      () => {
+        conn.retryTimer = null
+        this.enqueueConnect(conn, false)
+      },
+      // nosemgrep: node_insecure_random_generator -- retry/cooldown jitter, not security-sensitive
+      Math.round(ms * (1 + Math.random() * 0.25))
+    )
+    conn.retryTimer.unref()
+  }
+
+  /** True while EVERY relay host of the wallet is inside an active cooldown. */
+  isRelayCoolingDown(walletId: string): boolean {
+    const conn = this.connections.get(walletId)
+    return !!conn && this.isHostCooling(conn)
+  }
+
+  private isHostCooling(conn: WalletConnection): boolean {
+    const now = Date.now()
+    return (
+      conn.hosts.length > 0 &&
+      conn.hosts.every(host => (this.hostCooldowns.get(host)?.until ?? 0) > now)
+    )
+  }
+
+  /**
+   * 0 = this connect may dial now (some host is open, or this connect is the
+   * probe for an expired cooldown). Otherwise how long to wait.
+   */
+  private hostWaitMs(conn: WalletConnection): number {
+    if (conn.hosts.length === 0) return 0
+    const now = Date.now()
+    let wait = Infinity
+    for (const host of conn.hosts) {
+      const cd = this.hostCooldowns.get(host)
+      if (!cd) return 0
+      if (cd.until > now) {
+        wait = Math.min(wait, cd.until - now)
+      } else if (!cd.prober || now - cd.probeAt > PROBE_STALE_MS) {
+        cd.prober = conn.wallet.id
+        cd.probeAt = now
+        return 0
+      } else {
+        // Another wallet is probing — check back once it has had time to land.
+        wait = Math.min(wait, this.cooldownBaseMs)
+      }
+    }
+    return wait
+  }
+
+  /**
+   * A 429 / failed handshake: open (or extend) the cooldown on each of the
+   * wallet's hosts. Failures that land while a cooldown is already active
+   * are the same outage seen by concurrent connects — they don't escalate.
+   */
+  private noteHostFailure(conn: WalletConnection, error: Error): void {
+    const now = Date.now()
+    let opened = false
+    for (const host of conn.hosts) {
+      const cd = this.hostCooldowns.get(host)
+      if (cd && cd.until > now) continue
+      const attempt = cd ? cd.attempt + 1 : 0
+      const base = Math.min(
+        this.cooldownBaseMs * 2 ** attempt,
+        this.cooldownMaxMs
+      )
+      // nosemgrep: node_insecure_random_generator -- retry/cooldown jitter, not security-sensitive
+      const cooldownMs = Math.round(base * (1 + Math.random() * 0.25))
+      this.hostCooldowns.set(host, {
+        until: now + cooldownMs,
+        attempt,
+        prober: null,
+        probeAt: 0
+      })
+      opened = true
+      this.deps.log.warn(
+        { host, cooldownMs, attempt, error: error.message },
+        'pool.relay_host_cooldown'
+      )
+    }
+    if (!opened) return
+    for (const other of this.connections.values()) {
+      if (
+        (other.state === 'ready' || other.state === 'disconnected') &&
+        other.client &&
+        !isConnectedSafe(other.client) &&
+        this.isHostCooling(other)
+      ) {
+        this.suspend(other, 'relay host cooling down')
+      }
+    }
+  }
+
+  private clearHostCooldowns(hosts: string[]): void {
+    for (const host of hosts) {
+      if (this.hostCooldowns.delete(host)) {
+        this.deps.log.info({ host }, 'pool.relay_host_recovered')
+      }
+    }
+  }
+
+  /** A probe that ended without a verdict lets the next wallet probe. */
+  private releaseProbe(conn: WalletConnection): void {
+    for (const host of conn.hosts) {
+      const cd = this.hostCooldowns.get(host)
+      if (cd?.prober === conn.wallet.id) cd.prober = null
+    }
+  }
+
+  /**
+   * A disconnected client's SDK subscription runs its own reconnect loop
+   * (1s → 5min, per wallet), which is exactly the storm the cooldown exists
+   * to stop. Drop the client and let the gated connect queue bring it back.
+   */
+  private suspend(conn: WalletConnection, reason: string): void {
+    this.teardownClient(conn)
+    conn.state = 'error'
+    conn.wasConnected = false
+    conn.lastErrorAt = new Date()
+    conn.lastError = reason
+    this.enqueueConnect(conn, false)
   }
 
   private removeWallet(walletId: string): void {
@@ -471,7 +712,13 @@ export class NwcPool {
     this.resolveReadyWaiters(walletId, false)
     if (conn.retryTimer) clearTimeout(conn.retryTimer)
     this.teardownClient(conn)
-    this.byConnectionString.delete(conn.wallet.connectionString)
+    // Two rows can carry the same connection string; only the row that owns
+    // the routing entry may drop it.
+    if (
+      this.byConnectionString.get(conn.wallet.connectionString) === walletId
+    ) {
+      this.byConnectionString.delete(conn.wallet.connectionString)
+    }
     this.connections.delete(walletId)
     this.deps.log.info({ walletId }, 'pool.wallet_removed')
   }
@@ -501,11 +748,15 @@ export class NwcPool {
     const generation = conn.generation
     const { log } = this.deps
     conn.state = 'connecting'
+    let client: NWCClient | null = null
 
     try {
-      const client = new NWCClient({
+      await this.deps.relayGuard?.check(conn.wallet)
+      if (conn.generation !== generation) return
+      client = new NWCClient({
         nostrWalletConnectUrl: conn.wallet.connectionString
       })
+      this.relayHub.adopt(client as unknown as { pool: unknown })
       const unsub = await client.subscribeNotifications(notification => {
         // A synchronous throw here would escape into the SDK's relay event
         // dispatch (unhandled). Isolate it. A received notification is also
@@ -562,8 +813,10 @@ export class NwcPool {
         return
       }
 
+      this.clearHostCooldowns(connectedHosts(client))
       conn.state = 'ready'
       conn.retryAttempt = 0
+      conn.connectFailed = false
       conn.errorNotified = false
       conn.everReady = true
       conn.parked = false
@@ -581,12 +834,31 @@ export class NwcPool {
       this.resolveReadyWaiters(conn.wallet.id, true)
       this.deps.onSubscribed?.(conn.wallet, client)
     } catch (err) {
+      // Until the subscription resolves the client lives only in this frame,
+      // so `teardownClient` below cannot reach it. Close it here or every
+      // failed attempt leaves its relay subscriptions behind.
+      if (client && conn.client !== client) {
+        try {
+          client.close()
+        } catch {
+          // best-effort
+        }
+      }
       if (conn.generation !== generation) return
       const error = err instanceof Error ? err : new Error(String(err))
       conn.state = 'error'
+      conn.connectFailed = !(error instanceof RelayRefusedError)
       conn.lastErrorAt = new Date()
       conn.lastError = error.message
+      // Read before teardown: a relay that took the handshake isn't throttling.
+      const reachedHosts = client ? connectedHosts(client) : []
       this.teardownClient(conn)
+      if (isRelayThrottleError(error)) {
+        this.noteHostFailure(conn, error)
+      } else {
+        this.clearHostCooldowns(reachedHosts)
+        this.releaseProbe(conn)
+      }
 
       const isRetryable = isRetryableWarmupError(error)
       if (conn.retryAttempt === 0) {
@@ -642,6 +914,7 @@ export class NwcPool {
     // Parked: the single archive-interval retry is already scheduled.
     if (conn.parked) return
     const base = Math.min(1000 * 2 ** conn.retryAttempt, 60000)
+    // nosemgrep: node_insecure_random_generator -- retry/cooldown jitter, not security-sensitive
     const jitter = base * 0.25 * (Math.random() * 2 - 1)
     conn.retryAttempt++
     conn.retryTimer = setTimeout(
@@ -708,24 +981,11 @@ export class NwcPool {
       ])
       // A wallet that answered a proxied call is demonstrably alive.
       this.noteResponsive(conn)
+      this.clearHostCooldowns(connectedHosts(client))
       return result
     } catch (err) {
       if (err instanceof NwcPoolError) throw err
-      conn.lastErrorAt = new Date()
-      conn.lastError = err instanceof Error ? err.message : String(err)
-      if (err instanceof Nip47WalletError) {
-        throw new NwcPoolError('wallet_error', err.message, err.code)
-      }
-      if (err instanceof Nip47TimeoutError) {
-        throw new NwcPoolError('timeout', err.message)
-      }
-      if (err instanceof Nip47Error) {
-        throw new NwcPoolError('relay_error', err.message)
-      }
-      throw new NwcPoolError(
-        'relay_error',
-        err instanceof Error ? err.message : 'Unknown NWC transport error'
-      )
+      throw this.mapSdkError(conn, err)
     } finally {
       if (timer) clearTimeout(timer)
     }
@@ -818,7 +1078,7 @@ export class NwcPool {
     walletId: string,
     invoice: string
   ): Promise<unknown> {
-    const conn = this.requireReady(walletId)
+    const conn = this.requireReady(walletId, 'wallet_not_connected')
     const client = conn.client as NWCClient
     conn.foregroundPayments++
     try {
@@ -837,7 +1097,7 @@ export class NwcPool {
     walletId: string,
     paymentHash: string
   ): Promise<unknown> {
-    const conn = this.requireReady(walletId)
+    const conn = this.requireReady(walletId, 'wallet_not_connected')
     try {
       const result = await conn.client!.lookupInvoice({
         payment_hash: paymentHash
@@ -912,6 +1172,10 @@ export class NwcPool {
       clearInterval(this.watcherTimer)
       this.watcherTimer = null
     }
+    if (this.drainTimer) {
+      clearTimeout(this.drainTimer)
+      this.drainTimer = null
+    }
     for (const conn of this.connections.values()) {
       conn.generation++
       conn.state = 'closed'
@@ -930,13 +1194,27 @@ export class NwcPool {
     this.deps.onLiveness?.(conn.wallet.id, conn.lastResponsiveAt, false)
   }
 
-  private requireReady(walletId: string): WalletConnection {
+  /**
+   * `coolingCode`: payments pass `wallet_not_connected` because payments.ts
+   * reads only that (and `wallet_not_found`) as "never dispatched, safe to
+   * fall back"; a `relay_error` there would mark the payment ambiguous.
+   */
+  private requireReady(
+    walletId: string,
+    coolingCode: NwcProxyErrorCode = 'relay_error'
+  ): WalletConnection {
     const conn = this.connections.get(walletId)
     if (!conn) {
       throw new NwcPoolError(
         'wallet_not_found',
         'No pooled connection for this wallet'
       )
+    }
+    // ponytail: the SDK's reply subscription can't be cancelled from outside
+    // (it reconnects until its own replyTimeout, publish failure or not), so
+    // the only way to keep requests out of a relay storm is not to start them.
+    if (this.isHostCooling(conn)) {
+      throw new NwcPoolError(coolingCode, 'Relay host is cooling down')
     }
     if (
       conn.state !== 'ready' ||
@@ -958,6 +1236,9 @@ export class NwcPool {
   private mapSdkError(conn: WalletConnection, err: unknown): NwcPoolError {
     conn.lastErrorAt = new Date()
     conn.lastError = err instanceof Error ? err.message : String(err)
+    if (err instanceof Error && isRelayThrottleError(err)) {
+      this.noteHostFailure(conn, err)
+    }
     if (err instanceof Nip47WalletError) {
       return new NwcPoolError('wallet_error', err.message, err.code)
     }
@@ -978,6 +1259,40 @@ export class NwcPool {
     if (!waiters) return
     for (const resolve of [...waiters]) resolve(ready)
   }
+}
+
+/** Relay hosts a wallet dials, read from its connection string. */
+export function relayHosts(connectionString: string): string[] {
+  try {
+    const relays = new URL(connectionString).searchParams.getAll('relay')
+    return [...new Set(relays.map(r => new URL(r).host.toLowerCase()))]
+  } catch {
+    return []
+  }
+}
+
+/** Hosts whose socket the client currently holds open. */
+function connectedHosts(client: NWCClient): string[] {
+  try {
+    const hosts: string[] = []
+    for (const [url, up] of client.pool.listConnectionStatus()) {
+      if (up) hosts.push(new URL(url).host.toLowerCase())
+    }
+    return hosts
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The relay refused or never completed the handshake. The SDK hides the 429
+ * itself behind `Failed to connect to <relays>` (`_checkConnected`) or
+ * `connection failure: …` (publish); relays that do answer say `rate-limited`.
+ */
+export function isRelayThrottleError(err: Error): boolean {
+  return /\b429\b|failed to connect|connection failure|rate.?limit/i.test(
+    err.message
+  )
 }
 
 /**

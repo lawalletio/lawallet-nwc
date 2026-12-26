@@ -1,12 +1,13 @@
 {
   "name": "lawallet-nwc-monorepo",
-  "version": "2.9.1",
+  "version": "2.12.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.26.0",
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
+    "brand:sync": "node scripts/sync-branding.mjs",
     "dev:setup": "node scripts/dev-worktree.mjs setup",
     "start:dev-server": "node scripts/dev-worktree.mjs start",
     "dev:bootstrap": "node scripts/dev-worktree.mjs bootstrap",
@@ -24,6 +25,7 @@
     "e2e:domain": "turbo run e2e:domain --filter=@lawallet-nwc/web",
     "bench": "turbo run bench --filter=@lawallet-nwc/web",
     "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "clean": "turbo run clean",
     "docs:check": "node scripts/docs-sync.mjs --check",
     "docs:sync": "node scripts/docs-sync.mjs --write",
@@ -37,7 +39,7 @@
     "plugin:new": "node scripts/plugin-new.mjs"
   },
   "devDependencies": {
-    "prettier": "^3.9.10",
-    "turbo": "^2.11.10"
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.17"
   }
 }

@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import Link from 'next/link'
 import { AtSign, ExternalLink, Star } from 'lucide-react'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -17,7 +16,6 @@ interface Props {
   address: WalletAddress
   domain: string
   wallets: RemoteWalletData[]
-  primaryWallet: RemoteWalletData | null
   /**
    * Optional — when provided, the "Bound wallet" line becomes a button
    * that swaps the LA body out for the wallet body inside the shared
@@ -47,7 +45,6 @@ export function AddressDetailBody({
   address,
   domain,
   wallets,
-  primaryWallet,
   onOpenWallet
 }: Props) {
   // An address always names its wallet explicitly.
@@ -64,13 +61,16 @@ export function AddressDetailBody({
     // children of the parent's `grid gap-4` wrapper.
     <>
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
-          <AtSign className="size-4 text-emerald-400" />
-          Lightning Address
+        <DialogTitle className="flex items-center gap-3">
+          {/* The address IS Lightning: its icon carries the network colour. */}
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-lw-lightning/16 text-lw-lightning-light">
+            <AtSign className="size-4" />
+          </span>
+          Lightning address
         </DialogTitle>
       </DialogHeader>
 
-      <div className="space-y-4">
+      <div className="space-y-5">
         {/* Hero — reuses the success-card-style lightning bolt visual
               from new-address-dialog.tsx so the LA gets a proper
               "this is your lightning address" presentation instead of a
@@ -79,21 +79,29 @@ export function AddressDetailBody({
         <SuccessHeroCard address={`${address.username}@${domain}`} />
         {address.isPrimary && (
           <div>
-            <Badge variant="secondary" className="gap-1">
-              <Star className="size-3 fill-amber-400 text-amber-400" />
+            <Badge variant="tone">
+              <Star className="size-3 fill-current" />
               Primary
             </Badge>
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="lw-inset grid grid-cols-2 gap-x-4 gap-y-5 rounded-2xl p-4">
           <InfoField
             label="Mode"
-            value={<Badge variant="outline">{address.mode}</Badge>}
+            value={
+              <Badge variant="outline" className="font-mono font-medium">
+                {address.mode}
+              </Badge>
+            }
           />
           <InfoField
             label="Effective NWC"
-            value={<Badge variant="outline">{address.nwcMode}</Badge>}
+            value={
+              <Badge variant="outline" className="font-mono font-medium">
+                {address.nwcMode}
+              </Badge>
+            }
           />
 
           {(address.mode === 'ALIAS' || address.mode === 'PROXY_ALIAS') &&
@@ -122,12 +130,12 @@ export function AddressDetailBody({
                   <button
                     type="button"
                     onClick={() => onOpenWallet(boundWallet.id)}
-                    className="flex items-center gap-1 text-left hover:underline"
+                    className="relative flex items-center gap-1 text-left text-tone-light underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-3.5 hover:underline"
                   >
                     {boundWallet.name}
                     {boundWallet.isDefault && (
                       <Star
-                        className="size-3 fill-amber-400 text-amber-400"
+                        className="size-3 fill-current"
                         aria-label="Primary"
                       />
                     )}
@@ -137,7 +145,7 @@ export function AddressDetailBody({
                     {boundWallet.name}
                     {boundWallet.isDefault && (
                       <Star
-                        className="size-3 fill-amber-400 text-amber-400"
+                        className="size-3 fill-tone-light text-tone-light"
                         aria-label="Primary"
                       />
                     )}
@@ -184,8 +192,8 @@ export function AddressDetailBody({
           <Link
             href={`/admin/addresses/${encodeURIComponent(address.username)}`}
           >
+            <ExternalLink />
             Edit address
-            <ExternalLink className="ml-1 size-3" />
           </Link>
         </Button>
       </DialogFooter>

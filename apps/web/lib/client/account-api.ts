@@ -6,9 +6,7 @@ import type {
 } from '@/lib/validation/schemas'
 import { createNsecSigner } from '@/lib/client/nostr-signer'
 import { resolvePasskeyIdentity } from '@/lib/client/passkey-api'
-
-/** NIP-42 client-authentication kind; the server accepts it as link proof. */
-const LINK_PROOF_EVENT_KIND = 22242
+import { buildProofEventTemplate } from '@/lib/account/proof-format'
 
 async function request<T>(
   path: string,
@@ -56,12 +54,9 @@ export async function proveNostrKey(
     { body: { method: 'nostr' } }
   )
 
-  const event = await signer.signEvent({
-    kind: LINK_PROOF_EVENT_KIND,
-    created_at: Math.floor(Date.now() / 1000),
-    tags: [['challenge', begin.nonce]],
-    content: ''
-  })
+  const event = await signer.signEvent(
+    buildProofEventTemplate('link', begin.nonce)
+  )
 
   return request<AccountLinkVerifyResponse>(
     '/api/account/identities/link/verify',
@@ -105,21 +100,22 @@ export function fetchMergePreview(
 }
 
 /**
- * Destructive merge commit. `mainPubkey` picks the surviving primary;
- * `resolutions` carries the wizard's per-conflict answers (omitted fields
- * fall back to survivor-wins defaults server-side).
+ * Destructive merge commit. `mainPubkey` picks the surviving primary; the
+ * survivor's primary address and default wallet always stay (incoming ones
+ * join as secondary). `discardUnexportedKey` is the explicit "Lose the key"
+ * override for the other account's never-exported custodied key.
  */
 export function commitMerge(
   token: string,
   mergeTicket: string,
   mainPubkey: string,
-  resolutions?: { primaryAddressUsername?: string; defaultWalletId?: string }
+  options?: { discardUnexportedKey?: boolean }
 ): Promise<AccountMergeResponse> {
   return request<AccountMergeResponse>('/api/account/merge', token, {
     body: {
       mergeTicket,
       mainPubkey,
-      ...(resolutions ? { resolutions } : {})
+      ...(options?.discardUnexportedKey ? { discardUnexportedKey: true } : {})
     }
   })
 }

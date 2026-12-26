@@ -3,8 +3,12 @@
 import React, { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
-  ChevronLeft,
+  BadgeCheck,
+  Check,
+  Copy,
   KeyRound,
+  Lock,
+  LogIn,
   LogOut,
   ShieldCheck,
   UserRound
@@ -13,6 +17,16 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
+import {
+  IconDisc,
+  RowText,
+  SettingsGroup,
+  SettingsHeader,
+  SettingsHint,
+  SettingsSection,
+  settingsRowClass,
+  settingsRowInteractiveClass
+} from '@/components/wallet/settings/settings-ui'
 import { SecretKeyReveal } from '@/components/shared/secret-key-reveal'
 import { useAuth } from '@/components/admin/auth-context'
 import { PasskeysSection } from '@/components/wallet/settings/passkeys-section'
@@ -23,6 +37,7 @@ import { toNpub, truncateNpub } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
 import type { PasskeyImportSource } from '@/lib/passkey-import-sources'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
 
 const SIGNER_SECRET_KEY = 'lawallet-signer-secret'
 
@@ -49,12 +64,8 @@ export function SecurityScreen({
   async function handleCopyPubkey() {
     if (!pubkey) return
     const npub = toNpub(pubkey)
-    try {
-      await copyText(npub)
-      toast.success(s.npubCopied)
-    } catch {
-      toast.error(s.copyFailed)
-    }
+    if (await copyText(npub)) toast.success(s.npubCopied)
+    else toast.error(s.copyFailed)
   }
 
   async function handleVerifySigner() {
@@ -92,37 +103,31 @@ export function SecurityScreen({
   }
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
-      <header className="sticky top-0 z-20 grid h-14 grid-cols-3 items-center bg-background/80 px-3 backdrop-blur-xl">
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="flex h-9 w-fit items-center gap-1.5 rounded-full bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-        >
-          <ChevronLeft className="size-4" />
-          {t.common.back}
-        </button>
-        <h1 className="text-center text-base font-semibold text-foreground">
-          {t.settings.security}
-        </h1>
-        <span aria-hidden />
-      </header>
+    <div className="flex flex-1 flex-col pb-36">
+      <SettingsHeader
+        title={t.settings.security}
+        onBack={() => router.back()}
+      />
 
-      <main className="flex flex-1 flex-col gap-6 px-4 pt-4">
-        <Section title={t.settings.account}>
-          <RowGroup>
+      <main className="stagger-in flex flex-1 flex-col gap-7 px-4 pt-4">
+        <SettingsSection title={t.settings.account}>
+          <SettingsGroup>
             <InfoRow
-              icon={<UserRound className="size-5" />}
+              icon={<UserRound />}
               label={s.publicKey}
-              value={pubkey ? truncateNpub(pubkey) : s.notSignedIn}
+              // Short enough to keep its head and tail on a 360px phone.
+              value={pubkey ? truncateNpub(pubkey, 4) : s.notSignedIn}
+              valueClassName="max-w-none font-mono text-xs"
               onClick={pubkey ? () => void handleCopyPubkey() : undefined}
             />
             <InfoRow
+              icon={<BadgeCheck />}
               label={s.role}
               value={role ? (s.roles[role] ?? role.toLowerCase()) : s.unknown}
               valueClassName="capitalize"
             />
             <InfoRow
+              icon={<LogIn />}
               label={s.loginMethod}
               value={
                 loginMethod && loginMethod in s.methods
@@ -130,107 +135,97 @@ export function SecurityScreen({
                   : s.unknown
               }
             />
-          </RowGroup>
-        </Section>
+          </SettingsGroup>
+        </SettingsSection>
 
-        <Section title={s.session}>
-          <RowGroup>
+        <SettingsSection title={s.session}>
+          <SettingsGroup>
             <StatusRow
-              icon={<ShieldCheck className="size-5" />}
+              icon={<ShieldCheck />}
               label={s.session}
               active={status === 'authenticated' && Boolean(jwt)}
               activeLabel={s.active}
               inactiveLabel={s.sessionLocked}
             />
             <StatusRow
-              icon={<KeyRound className="size-5" />}
+              icon={<KeyRound />}
               label={s.signer}
               active={Boolean(signer)}
               activeLabel={s.unlocked}
               inactiveLabel={s.signerLocked}
             />
-          </RowGroup>
+          </SettingsGroup>
           <Button
             type="button"
             variant="secondary"
-            className="h-12 w-full"
+            className="w-full"
             onClick={() => void handleVerifySigner()}
           >
-            <ShieldCheck data-icon="inline-start" />
+            <ShieldCheck />
             {s.verifySigner}
           </Button>
-        </Section>
+        </SettingsSection>
 
-        <Section title={s.passkeys}>
+        <SettingsSection title={s.passkeys}>
           <PasskeysSection importSources={passkeyImportSources} />
-        </Section>
+        </SettingsSection>
 
-        <Section title={s.connectedApps}>
+        <SettingsSection title={s.connectedApps}>
           <ConnectedApps />
-        </Section>
+        </SettingsSection>
 
-        <Section title={s.cardRecovery.title}>
+        <SettingsSection title={s.cardRecovery.title}>
           <CardRecoverySection />
-        </Section>
+        </SettingsSection>
 
-        {(loginMethod === 'nsec' || loginMethod === 'passkey') && (
-          <Section title={s.secretKey}>
+        {(loginMethod === 'nsec' ||
+          loginMethod === 'passkey' ||
+          loginMethod === 'email') && (
+          <SettingsSection title={s.secretKey}>
             {revealedSecret ? (
               <SecretKeyReveal nsec={revealedSecret} />
             ) : (
               <Button
                 type="button"
                 variant="secondary"
-                className="h-12 w-full"
+                className="w-full"
                 onClick={handleRevealSecret}
               >
-                <KeyRound data-icon="inline-start" />
+                <KeyRound />
                 {s.revealSecret}
               </Button>
             )}
-            <p className="px-1 text-xs text-muted-foreground">
-              {loginMethod === 'passkey' ? s.passkeyKeyHint : s.nsecKeyHint}
-            </p>
-          </Section>
+            <SettingsHint>
+              {loginMethod === 'passkey'
+                ? s.passkeyKeyHint
+                : loginMethod === 'email'
+                  ? s.emailKeyHint
+                  : s.nsecKeyHint}
+            </SettingsHint>
+          </SettingsSection>
         )}
 
-        <Section title={s.device} className="mt-auto">
-          <Button
-            type="button"
-            variant="destructive"
-            className="h-12 w-full"
-            onClick={handleRemoveDevice}
-          >
-            <LogOut data-icon="inline-start" />
-            {s.removeDevice}
-          </Button>
-        </Section>
+        <SettingsSection title={s.device}>
+          <SettingsGroup>
+            <button
+              type="button"
+              onClick={handleRemoveDevice}
+              className={cn(settingsRowClass, settingsRowInteractiveClass)}
+            >
+              <IconDisc tone="danger">
+                <LogOut />
+              </IconDisc>
+              <span className="flex-1 text-base font-medium text-danger">
+                {s.removeDevice}
+              </span>
+            </button>
+          </SettingsGroup>
+        </SettingsSection>
       </main>
 
       <NavTabbar />
     </div>
   )
-}
-
-function Section({
-  title,
-  children,
-  className
-}: {
-  title: string
-  children: React.ReactNode
-  className?: string
-}) {
-  return (
-    <section className={cn('flex flex-col gap-2', className)}>
-      <h2 className="text-sm font-medium text-muted-foreground">{title}</h2>
-      {children}
-    </section>
-  )
-}
-
-function RowGroup({ children }: { children: React.ReactNode }) {
-  return <div className="flex flex-col rounded-2xl bg-card">{children}</div>
 }
 
 function InfoRow({
@@ -249,17 +244,12 @@ function InfoRow({
   const t = useT()
   const content = (
     <>
-      <div className="flex min-w-0 items-center gap-3">
-        {icon && (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
-            {icon}
-          </span>
-        )}
-        <span className="text-base font-medium text-foreground">{label}</span>
-      </div>
+      {icon && <IconDisc>{icon}</IconDisc>}
+      {/* The label stays whole; the value gives way. */}
+      <RowText title={label} className="flex-none" />
       <span
         className={cn(
-          'max-w-[48%] truncate text-right text-sm text-muted-foreground',
+          'ml-auto min-w-0 max-w-[48%] truncate text-right text-sm text-muted-foreground',
           valueClassName
         )}
       >
@@ -274,18 +264,15 @@ function InfoRow({
         type="button"
         onClick={onClick}
         aria-label={t.settings.securityScreen.copyLabel(label)}
-        className="flex min-h-14 w-full items-center justify-between gap-3 border-b border-border/40 px-4 text-left transition-colors hover:bg-accent/40 active:bg-accent/60 last:border-b-0"
+        className={cn(settingsRowClass, settingsRowInteractiveClass)}
       >
         {content}
+        <Copy className="size-4 shrink-0 text-subtle" />
       </button>
     )
   }
 
-  return (
-    <div className="flex min-h-14 items-center justify-between gap-3 border-b border-border/40 px-4 last:border-b-0">
-      {content}
-    </div>
-  )
+  return <div className={settingsRowClass}>{content}</div>
 }
 
 function StatusRow({
@@ -302,44 +289,13 @@ function StatusRow({
   label: string
 }) {
   return (
-    <div className="flex min-h-14 items-center justify-between gap-3 border-b border-border/40 px-4 last:border-b-0">
-      <div className="flex min-w-0 items-center gap-3">
-        {icon && (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
-            {icon}
-          </span>
-        )}
-        <span className="text-base font-medium text-foreground">{label}</span>
-      </div>
-      <Badge variant={active ? 'default' : 'secondary'}>
+    <div className={settingsRowClass}>
+      {icon && <IconDisc>{icon}</IconDisc>}
+      <RowText title={label} />
+      <Badge variant={active ? 'success' : 'secondary'}>
+        {active ? <Check className="size-3" /> : <Lock className="size-3" />}
         {active ? activeLabel : inactiveLabel}
       </Badge>
     </div>
   )
-}
-
-async function copyText(value: string) {
-  if (copyWithSelection(value)) return
-
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value)
-    return
-  }
-
-  throw new Error('Clipboard unavailable')
-}
-
-function copyWithSelection(value: string) {
-  const textarea = document.createElement('textarea')
-  textarea.value = value
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.left = '-9999px'
-  document.body.appendChild(textarea)
-  textarea.select()
-  try {
-    return document.execCommand('copy')
-  } finally {
-    document.body.removeChild(textarea)
-  }
 }

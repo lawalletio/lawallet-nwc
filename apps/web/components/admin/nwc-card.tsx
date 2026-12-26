@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
-  ArrowRight,
   Calendar,
   ChevronDown,
   Key,
@@ -77,7 +76,7 @@ export function NwcCard({ username }: NwcCardProps = {}) {
       toast(isIncoming ? `Received ${amount}` : `Sent ${amount}`, {
         description,
         icon: React.createElement(isIncoming ? ArrowDownLeft : ArrowUpRight, {
-          className: `size-4 ${isIncoming ? 'text-green-500' : 'text-yellow-500'}`
+          className: `size-4 ${isIncoming ? 'text-success' : 'text-muted-foreground'}`
         })
       })
     }
@@ -95,11 +94,11 @@ export function NwcCard({ username }: NwcCardProps = {}) {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-border bg-card p-5">
+    <div className="space-y-3">
+      <div className="lw-card rounded-3xl p-5 sm:p-6">
         <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative flex size-11 shrink-0 items-center justify-center rounded-lg bg-[#897FFF]/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="relative flex size-11 shrink-0 items-center justify-center rounded-lg bg-white/8">
               <Image
                 src="/logos/nwc.svg"
                 alt="NWC"
@@ -112,20 +111,18 @@ export function NwcCard({ username }: NwcCardProps = {}) {
               {balance.error && (
                 <span
                   title="Balance unavailable"
-                  className="absolute -left-1.5 -top-1.5 flex items-center justify-center rounded-full bg-card p-0.5"
+                  className="absolute -left-1.5 -top-1.5 flex items-center justify-center rounded-full bg-lw-night p-0.5"
                 >
                   <AlertTriangle
-                    className="size-4 text-destructive"
+                    className="size-4 text-danger"
                     aria-label="Balance unavailable"
                   />
                 </span>
               )}
             </div>
-            <div className="flex flex-col">
-              <span className="text-xs uppercase tracking-wider text-muted-foreground">
-                Balance
-              </span>
-              <span className="text-xs text-muted-foreground">
+            <div className="flex flex-col gap-1.5">
+              <span className="lw-label">Balance</span>
+              <span className="text-sm text-muted-foreground">
                 Primary wallet
               </span>
             </div>
@@ -141,27 +138,32 @@ export function NwcCard({ username }: NwcCardProps = {}) {
               title={
                 expanded ? 'Hide connection details' : 'Show connection details'
               }
-              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+              className="-mr-2 -mt-2 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
             >
               <ChevronDown
-                className={`size-4 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                className={`size-4 transition-transform duration-200 ease-out ${expanded ? 'rotate-180' : ''}`}
               />
             </button>
           )}
         </div>
 
         {/* Balance value */}
-        <div className="mt-4 flex min-h-9 items-baseline gap-1.5">
+        <div className="mt-6 flex min-h-12 items-baseline gap-2">
           {balance.sats !== null ? (
             <>
-              <span className="text-4xl font-semibold tabular-nums leading-none">
+              <span className="lw-balance animate-fade text-5xl">
                 {balance.sats.toLocaleString()}
               </span>
-              <span className="text-sm text-muted-foreground">sats</span>
+              <span className="text-base text-muted-foreground">sats</span>
             </>
           ) : balance.error ? (
-            // Error is surfaced by the warning badge on the NWC icon above.
-            <span className="text-sm text-muted-foreground">—</span>
+            // The warning badge on the NWC icon flags it; say it in words too.
+            <span className="flex items-baseline gap-2">
+              <span className="lw-balance text-5xl text-subtle">—</span>
+              <span className="text-sm text-muted-foreground">
+                Balance unavailable
+              </span>
+            </span>
           ) : (
             <Spinner size={24} className="text-muted-foreground" />
           )}
@@ -170,9 +172,8 @@ export function NwcCard({ username }: NwcCardProps = {}) {
         {/* Jump to the full end-user wallet experience (send / receive / activity). */}
         <Button
           asChild
-          variant="theme"
           className={cn(
-            'mt-5 w-full',
+            'mt-6 w-full',
             navigating && 'pointer-events-none opacity-70'
           )}
         >
@@ -181,31 +182,28 @@ export function NwcCard({ username }: NwcCardProps = {}) {
             onClick={() => setNavigating(true)}
             aria-disabled={navigating}
           >
-            {navigating ? <Spinner size={16} /> : <Wallet className="size-4" />}
-            Switch to Wallet View
-            {!navigating && <ArrowRight className="size-4" />}
+            {navigating ? <Spinner size={16} /> : <Wallet />}
+            Switch to wallet view
           </Link>
         </Button>
       </div>
 
       {parsedNwc && expanded && (
-        <div className="flex flex-col gap-2 rounded-md bg-muted/40 px-3 py-3">
-          <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="lw-inset flex animate-fade flex-col gap-3 rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <div className="flex items-center gap-2">
               {balance.status === 'connected' ? (
                 <>
                   <span className="relative flex size-2 shrink-0">
-                    <span className="absolute inline-flex size-full rounded-full bg-green-500 opacity-75 animate-ping" />
-                    <span className="relative inline-flex size-2 rounded-full bg-green-500" />
+                    <span className="absolute inline-flex size-full animate-ring-expand rounded-full bg-success" />
+                    <span className="relative inline-flex size-2 rounded-full bg-success" />
                   </span>
-                  <span className="text-foreground font-medium">Connected</span>
+                  <span className="font-medium text-foreground">Connected</span>
                 </>
               ) : balance.status === 'disconnected' ? (
                 <>
-                  <WifiOff className="size-3.5 text-destructive shrink-0" />
-                  <span className="text-destructive font-medium">
-                    Disconnected
-                  </span>
+                  <WifiOff className="size-3.5 shrink-0 text-danger" />
+                  <span className="font-medium text-danger">Disconnected</span>
                 </>
               ) : (
                 <>
@@ -220,7 +218,7 @@ export function NwcCard({ username }: NwcCardProps = {}) {
               <Link href="/admin/remote-wallets">Manage wallets</Link>
             </Button>
           </div>
-          <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs pl-5">
+          <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-3 text-xs lw-hairline">
             {parsedNwc.name && (
               <>
                 <div className="flex items-center gap-1.5 text-muted-foreground">

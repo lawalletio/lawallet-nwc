@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
 import { lud16CallbackActionSchema } from '@/lib/validation/schemas'
@@ -7,6 +7,8 @@ import {
   publicActionOptions,
   withPublicActionCors
 } from '@/lib/public-cors'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
+import { withSelfCallDepth } from '@/lib/proxy/self-call'
 import pay from './actions/pay'
 import voucher from './actions/voucher'
 
@@ -26,17 +28,23 @@ type Ctx = { params: Promise<{ username: string }> }
 
 export const OPTIONS = publicActionOptions
 
-export const GET = withErrorHandling(
-  withPublicActionCors(async (req: NextRequest, { params }: Ctx) => {
-    const { username } = await params
-    return pay(req, username.trim().toLowerCase())
-  }),
-  { headers: PUBLIC_ACTION_CORS_HEADERS }
+export const GET = withSelfCallDepth(
+  withErrorHandling(
+    withPublicActionCors(async (req: NextRequest, { params }: Ctx) => {
+      const { username } = await params
+      return pay(req, username.trim().toLowerCase())
+    }),
+    { headers: PUBLIC_ACTION_CORS_HEADERS, lnurl: true }
+  )
 )
 
 export const POST = withErrorHandling(
   withPublicActionCors(async (req: NextRequest, { params }: Ctx) => {
     const { username } = await params
+
+    // Before the body is parsed: this route is public, and the dispatch below
+    // reads all of it.
+    await checkRequestLimits(req, 'json')
 
     // Read the action without consuming the body the handler needs. Cloning is
     // cheaper than threading a parsed object through every signature, and it
@@ -56,5 +64,5 @@ export const POST = withErrorHandling(
 
     return actionHandlers[action.data](req, username.trim().toLowerCase())
   }),
-  { headers: PUBLIC_ACTION_CORS_HEADERS }
+  { headers: PUBLIC_ACTION_CORS_HEADERS, lnurl: true }
 )

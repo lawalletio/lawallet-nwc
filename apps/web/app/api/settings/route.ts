@@ -6,17 +6,35 @@ import { getConfig } from '@/lib/config'
 import { getListenerConfig } from '@/lib/listener-config'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { ValidationError } from '@/types/server/errors'
-import { settingsBodySchema } from '@/lib/validation/schemas'
+import {
+  emailAddressSchema,
+  settingsBodySchema
+} from '@/lib/validation/schemas'
 import { validateBody } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
-import {
-  authenticateSettingsReadRequest,
-  authenticateSettingsWriteRequest
-} from '@/lib/settings-auth'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { eventBus } from '@/lib/events/event-bus'
 import { probeLud21Support } from '@/lib/lnurl-probe'
+import { envPublicUrl } from '@/lib/public-url'
 import { buildPublicUrl, parseEndpoint } from '@/lib/public-url-utils'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
+import { EMAIL_SECRET_KEYS, isEmailProviderType } from '@/lib/email/providers'
+import { isEmailConfigured } from '@/lib/email/send'
+import { isVaultConfigured } from '@/lib/auth/key-vault'
+import type { IntegrationId } from '@lawallet-nwc/shared'
+import {
+  DNS_INTEGRATION_IDS,
+  INTEGRATION_SECRET_KEYS,
+  BOLT12_ENABLED_KEY,
+  SP_ENABLED_KEY,
+  SP_PROVIDER_KEY
+} from '@/lib/integrations/catalog'
+import {
+  getAllIntegrationSettings,
+  isAvailable,
+  publicIntegrationFlags
+} from '@/lib/integrations/server'
 
 /**
  * Settings keys that must NEVER be serialized to clients, regardless of role.
@@ -25,13 +43,21 @@ import { ActivityEvent, logActivity } from '@/lib/activity-log'
  * `payment_received` events and move funds. The UI works with presence flags
  * (`listener_secret_configured`) and write-only updates instead.
  */
-const SENSITIVE_SETTINGS_KEYS = new Set(['listener_auth_secret'])
+const SENSITIVE_SETTINGS_KEYS = new Set([
+  'listener_auth_secret',
+  // Email provider credentials (smtp_password, ses_secret_access_key,
+  // resend_api_key) — write-only; the UI reads `<key>_configured` flags.
+  ...EMAIL_SECRET_KEYS,
+  // Integration API keys (bullbitcoin_api_key, wapu_api_key) — managed only
+  // through /api/integrations, which never returns them either.
+  ...INTEGRATION_SECRET_KEYS
+])
 
 export const GET = withErrorHandling(async (request: NextRequest) => {
   // Validate authentication (JWT or NIP-98). Unauthenticated users only get public settings.
   let canReadFullSettings = false
   try {
-    await authenticateSettingsReadRequest(request)
+    await authenticateWithPermission(request, Permission.SETTINGS_READ)
     canReadFullSettings = true
   } catch {
     canReadFullSettings = false
@@ -73,6 +99,9 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
       isotypo_url: settings.isotypo_url,
       community_cover_url: settings.community_cover_url,
       maintenance_enabled: settings.maintenance_enabled,
+      // Lets every form that claims an address say so up front when only
+      // admins may create one, instead of refusing it once it is filled in.
+      registration_user_enabled: settings.registration_user_enabled,
       // LNCurl flags are non-secret feature signals the wallet UI (open to
       // every authenticated user, not just admins/operators with SETTINGS_READ)
       // needs: `lncurl_enabled` gates the "Create LNCurl wallet" option, and
@@ -87,7 +116,15 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
       social_website: settings.social_website,
       social_nostr: settings.social_nostr,
       social_email: settings.social_email,
-      gtag_id: settings.gtag_id
+      gtag_id: settings.gtag_id,
+      // `integration_<id>: 'true'` for each enabled + configured integration
+      // (cash-out providers, alias lookup) — the wallet + Android gate on it.
+      ...publicIntegrationFlags(settings),
+      // Gates the "Continue with email" login form. Only advertised (key
+      // present) when it can actually work: provider + from + key vault.
+      ...(settings.email_login_enabled === 'true' && emailLoginUsable(settings)
+        ? { email_login_enabled: 'true' }
+        : {})
     })
   }
 
@@ -105,18 +142,39 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
     listener_url_source: listener.urlSource,
     listener_secret_source: listener.secretSource,
     listener_url_effective: listener.url ?? '',
+    // The address the operator set outside the app, which applies while
+    // `endpoint` is empty: the domain wizard has to suggest this one.
+    public_url: envPublicUrl() ?? '',
     // Presence flag only — the secret value itself is never exposed (see
     // SENSITIVE_SETTINGS_KEYS). The settings UI uses this to keep the stored
     // secret when saving unrelated listener fields.
-    listener_secret_configured: settings.listener_auth_secret ? 'true' : 'false'
+    listener_secret_configured: settings.listener_auth_secret
+      ? 'true'
+      : 'false',
+    ...Object.fromEntries(
+      EMAIL_SECRET_KEYS.map(key => [
+        `${key}_configured`,
+        settings[key] ? 'true' : 'false'
+      ])
+    ),
+    ...publicIntegrationFlags(settings),
+    email_configured: isEmailConfigured(settings) ? 'true' : 'false',
+    key_vault_configured: isVaultConfigured() ? 'true' : 'false'
   })
 })
+
+function emailLoginUsable(settings: Record<string, string>): boolean {
+  return isEmailConfigured(settings) && isVaultConfigured()
+}
 
 export const POST = withErrorHandling(async (request: NextRequest) => {
   await checkRequestLimits(request, 'json')
 
   // Validate authentication (JWT or NIP-98)
-  const authenticatedPubkey = await authenticateSettingsWriteRequest(request)
+  const { pubkey: authenticatedPubkey } = await authenticateWithPermission(
+    request,
+    Permission.SETTINGS_WRITE
+  )
 
   // Fetch all settings records from the database
   const settings = await getSettings([
@@ -147,12 +205,16 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
   // itself — the overwhelmingly common single-host setup. Only routing saves
   // trigger this, so an unrelated settings write never rewrites the endpoint
   // (and never resets domain verification as a side effect).
+  //
+  // Not when the operator set PUBLIC_URL: that already says where the instance
+  // runs, and a stored endpoint would outrank it and move sign-in to a host the
+  // admin may not be able to open.
   if (shouldResetDomainVerification) {
     const effectiveDomain = body.domain ?? settings.domain ?? ''
     const effectiveEndpoint = body.endpoint ?? settings.endpoint ?? ''
     const domainHost = parseEndpoint(effectiveDomain)?.host
 
-    if (domainHost && !effectiveEndpoint.trim()) {
+    if (domainHost && !effectiveEndpoint.trim() && !envPublicUrl()) {
       body.endpoint = buildPublicUrl(domainHost)
     }
   }
@@ -237,6 +299,76 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
       throw new ValidationError(
         'Enabling the listener requires a listener URL and shared secret (set them below or via LISTENER_URL / LISTENER_AUTH_SECRET)'
       )
+    }
+  }
+
+  if (
+    body.email_default_provider !== undefined &&
+    body.email_default_provider !== '' &&
+    !isEmailProviderType(body.email_default_provider)
+  ) {
+    throw new ValidationError('Unknown email provider')
+  }
+  if (
+    body.email_from_address !== undefined &&
+    body.email_from_address.trim() !== '' &&
+    !emailAddressSchema.safeParse(body.email_from_address).success
+  ) {
+    throw new ValidationError('"From" address must be a valid email')
+  }
+  if (body.email_login_enabled === 'true') {
+    // Effective email config after this save (posted keys over stored).
+    const merged = { ...(await getSettings()), ...body }
+    if (!isEmailConfigured(merged)) {
+      throw new ValidationError(
+        'Email login requires a configured default email provider and a "from" address'
+      )
+    }
+    if (!isVaultConfigured()) {
+      throw new ValidationError(
+        'Email login requires KEY_VAULT_SECRET or JWT_SECRET (it custodies new users’ keys)'
+      )
+    }
+  }
+
+  // BIP-353 silent payments: the provider must be a DNS integration, and the
+  // feature can only be on while that integration is enabled + configured.
+  const spProvider = body[SP_PROVIDER_KEY]
+  if (
+    spProvider !== undefined &&
+    spProvider !== '' &&
+    !DNS_INTEGRATION_IDS.includes(spProvider as IntegrationId)
+  ) {
+    throw new ValidationError('Unknown DNS provider')
+  }
+  // BOLT12 offers publish into the same BIP-353 record, so they share the
+  // provider and the same requirement.
+  if (
+    body[SP_ENABLED_KEY] === 'true' ||
+    body[BOLT12_ENABLED_KEY] === 'true' ||
+    spProvider !== undefined
+  ) {
+    const merged = {
+      ...(await getSettings([
+        SP_ENABLED_KEY,
+        BOLT12_ENABLED_KEY,
+        SP_PROVIDER_KEY
+      ])),
+      ...body
+    }
+    if (
+      merged[SP_ENABLED_KEY] === 'true' ||
+      merged[BOLT12_ENABLED_KEY] === 'true'
+    ) {
+      const id = merged[SP_PROVIDER_KEY] as IntegrationId
+      if (
+        !DNS_INTEGRATION_IDS.includes(id) ||
+        !isAvailable(id, await getAllIntegrationSettings())
+      ) {
+        throw new ValidationError(
+          'BIP-353 publishing needs an enabled and configured DNS integration'
+        )
+      }
     }
   }
 

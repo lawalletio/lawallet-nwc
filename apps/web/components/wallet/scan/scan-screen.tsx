@@ -1,9 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import type { BrowserMultiFormatReader } from '@zxing/library'
-import { AlertCircle, Camera, ExternalLink } from 'lucide-react'
+import { AlertCircle, Camera, CameraOff, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -26,6 +26,7 @@ import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { useT } from '@/lib/client/i18n'
 import { errorText } from '@/lib/client/i18n/errors'
+import { cn } from '@/lib/utils'
 
 /**
  * Auto-opening QR scanner reachable from the home tabbar's center button.
@@ -222,25 +223,30 @@ export function ScanScreen() {
 
   if (notice) {
     return (
-      <div className="flex flex-1 flex-col bg-background">
+      <div className="flex flex-1 flex-col">
         <ScreenHeader
           title={t.scan.title}
           closeStyle
           onBack={() => router.replace('/wallet')}
         />
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-10 text-center">
-          <AlertCircle className="size-10 text-lw-gold" />
-          <h2 className="text-base font-semibold text-foreground">
-            {t.scan.differentCommunity}
-          </h2>
-          <p className="max-w-xs text-sm text-muted-foreground">
-            {notice.message}
-          </p>
-          <div className="flex w-full max-w-xs flex-col gap-2 pt-2">
+        <div className="flex flex-1 animate-fade-in flex-col items-center justify-center gap-6 px-6 pb-10 text-center">
+          <span className="flex size-16 items-center justify-center rounded-full bg-warning/14 text-warning">
+            <AlertCircle className="size-7" />
+          </span>
+          <div className="flex flex-col items-center gap-2">
+            <h2 className="text-2xl font-bold tracking-tight text-foreground">
+              {t.scan.differentCommunity}
+            </h2>
+            <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
+              {notice.message}
+            </p>
+          </div>
+          <div className="flex w-full max-w-xs flex-col gap-3">
             <Button
+              size="lg"
               onClick={() => window.open(notice.url, '_blank', 'noopener')}
             >
-              <ExternalLink className="size-4" />
+              <ExternalLink />
               {t.scan.openLink}
             </Button>
             <Button variant="secondary" onClick={scanAgain}>
@@ -252,67 +258,136 @@ export function ScanScreen() {
     )
   }
 
+  if (permission === 'denied') {
+    return (
+      <div className="flex flex-1 flex-col">
+        <ScreenHeader
+          title={t.scan.title}
+          closeStyle
+          onBack={() => router.replace('/wallet')}
+        />
+        <div className="flex flex-1 animate-fade-in flex-col items-center justify-center gap-6 px-6 pb-10 text-center">
+          <span className="flex size-16 items-center justify-center rounded-full bg-danger/14 text-danger">
+            <CameraOff className="size-7" />
+          </span>
+          <div className="flex flex-col items-center gap-2">
+            <h2 className="text-2xl font-bold tracking-tight text-foreground">
+              {t.scan.cameraUnavailable}
+            </h2>
+            <p className="max-w-xs text-[15px] leading-relaxed text-muted-foreground">
+              {error}
+            </p>
+          </div>
+          <Button variant="secondary" onClick={() => router.replace('/wallet')}>
+            {t.scan.backToWallet}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  // The camera runs edge to edge; the bar, the viewfinder and the caption sit
+  // on it. Black, not Night: this is the camera's surface, not a page.
   return (
-    <div className="flex flex-1 flex-col bg-background">
+    <div className="relative flex flex-1 flex-col overflow-hidden bg-black">
+      <video
+        ref={videoRef}
+        playsInline
+        muted
+        className="absolute inset-0 size-full object-cover"
+      />
+
       <ScreenHeader
         title={t.scan.title}
         closeStyle
         onBack={() => router.replace('/wallet')}
+        className="from-black via-black/60"
       />
 
-      <div className="relative flex flex-1 flex-col items-center justify-center gap-6 px-6 pb-10">
-        {permission === 'denied' ? (
-          <div className="flex flex-col items-center gap-3 text-center">
-            <AlertCircle className="size-10 text-destructive" />
-            <h2 className="text-base font-semibold text-foreground">
-              {t.scan.cameraUnavailable}
-            </h2>
-            <p className="text-sm text-muted-foreground">{error}</p>
-            <Button
-              variant="secondary"
-              onClick={() => router.replace('/wallet')}
-            >
-              {t.scan.backToWallet}
-            </Button>
-          </div>
-        ) : (
-          <>
-            <div className="relative aspect-square w-full max-w-sm overflow-hidden rounded-3xl border border-border bg-black">
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                className="h-full w-full object-cover"
-              />
-              <ScannerFrame />
-              {permission !== 'granted' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 text-center text-muted-foreground">
-                  <Camera className="size-10" />
-                  <span className="text-sm">{t.scan.requestingCamera}</span>
-                </div>
-              )}
-              {resolving && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 text-center text-muted-foreground">
-                  <Spinner size={32} />
-                  <span className="text-sm">{t.scan.readingCode}</span>
-                </div>
-              )}
+      <div className="relative flex flex-1 items-center justify-center px-6">
+        <ScannerFrame active={permission === 'granted' && !resolving}>
+          {permission !== 'granted' && (
+            <div className="flex animate-fade flex-col items-center gap-3 text-center text-muted-foreground">
+              <Camera className="size-9" />
+              <span className="text-sm">{t.scan.requestingCamera}</span>
             </div>
+          )}
+          {resolving && (
+            <div className="flex animate-fade flex-col items-center gap-3 text-center text-foreground">
+              <Spinner size={32} />
+              <span className="text-sm font-medium">{t.scan.readingCode}</span>
+            </div>
+          )}
+        </ScannerFrame>
+      </div>
 
-            <p className="text-center text-sm text-muted-foreground">
-              {t.scan.hint}
-            </p>
-          </>
-        )}
+      <div className="relative flex flex-col items-center gap-2 bg-linear-to-t from-black via-black/70 to-transparent px-8 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-12 text-center">
+        <p className="text-2xl font-extrabold tracking-tight text-foreground">
+          {t.scan.tagline}
+        </p>
+        <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
+          {t.scan.hint}
+        </p>
       </div>
     </div>
   )
 }
 
-function ScannerFrame() {
+const CORNER = 'absolute size-10 border-tone-light'
+
+/**
+ * The viewfinder: a square window with a corner bracket at each turn, in the
+ * light step of the tone. Everything outside it is dimmed by one static
+ * outline (no animation, nothing to repaint); `children` covers the window
+ * while the camera is not reading (asking for access, resolving a code).
+ */
+function ScannerFrame({
+  active,
+  children
+}: {
+  active: boolean
+  children?: ReactNode
+}) {
   return (
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-      <div className="size-3/4 rounded-2xl border-2 border-foreground/40 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]" />
+    <div
+      className={cn(
+        'relative flex aspect-square w-full max-w-[280px] items-center justify-center rounded-3xl outline-[100vmax] outline-black/45',
+        !active && 'bg-black/60'
+      )}
+    >
+      <div
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute inset-0 transition-opacity duration-200 ease-out',
+          active ? 'opacity-100' : 'opacity-50'
+        )}
+      >
+        <span
+          className={cn(
+            CORNER,
+            'left-0 top-0 rounded-tl-3xl border-l-[3px] border-t-[3px]'
+          )}
+        />
+        <span
+          className={cn(
+            CORNER,
+            'right-0 top-0 rounded-tr-3xl border-r-[3px] border-t-[3px]'
+          )}
+        />
+        <span
+          className={cn(
+            CORNER,
+            'bottom-0 left-0 rounded-bl-3xl border-b-[3px] border-l-[3px]'
+          )}
+        />
+        <span
+          className={cn(
+            CORNER,
+            'bottom-0 right-0 rounded-br-3xl border-b-[3px] border-r-[3px]'
+          )}
+        />
+      </div>
+      {children}
     </div>
   )
 }

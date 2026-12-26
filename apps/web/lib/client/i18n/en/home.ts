@@ -13,7 +13,7 @@ export const home = {
   dismissBonus: 'Dismiss card bonus note',
   receive: 'Receive',
   send: 'Send',
-  address: 'Address',
+  address: 'Lightning address',
   claimAddress: 'Claim your free Lightning address',
   autoCreateTitle: 'Your wallet is created when you receive',
   autoCreateBody:
@@ -31,6 +31,27 @@ export const home = {
       error: 'Couldn’t load activity.',
       empty: 'No activity yet.'
     }
+  },
+  nip05Claim: {
+    verifiedAs: (address: string) => `Verified as ${address}`,
+    eyebrow: 'Nostr identity',
+    title: 'Tell Nostr this address is yours.',
+    body: (domain: string) =>
+      `Publish a signed claim so Nostr apps can verify your address and find you among ${domain} members.`,
+    unclaimed: 'Not claimed yet',
+    verified: 'Claimed',
+    whatGetsPublished: 'What gets published',
+    tagHint:
+      'A NIP-39 identity tag on your Nostr key. Your other linked accounts stay as they are.',
+    publish: 'Publish to Nostr',
+    signing: 'Waiting for your signature…',
+    publishing: 'Sending to relays…',
+    notNow: 'Not now',
+    successTitle: 'You’re on the map.',
+    successBody: (address: string) =>
+      `Nostr apps can now verify ${address} as yours.`,
+    done: 'Done',
+    failed: 'Couldn’t publish your claim'
   },
   install: {
     nativeTitle: 'Install the wallet',

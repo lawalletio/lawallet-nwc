@@ -12,6 +12,7 @@ import {
   accountSummaryResponseSchema,
   cardScanCallbackQuerySchema,
   cardListQuerySchema,
+  listPageQuerySchema,
   cardRecoverySettingSchema,
   cardBalanceSharingSettingSchema,
   claimActivationTokenSchema,
@@ -21,6 +22,8 @@ import {
   createCardDesignSchema,
   createCardSchema,
   depositVoucherSchema,
+  createWithdrawLinkSchema,
+  claimWithdrawLinkSchema,
   sendVoucherSchema,
   updateVoucherSettingsSchema,
   updateCardSchema,
@@ -34,6 +37,7 @@ import {
   idParam,
   jwtRequestSchema,
   qrJwtGenerateSchema,
+  qrJwtRevokeSchema,
   lightningAddressModeSchema,
   lud16CallbackQuerySchema,
   lud16UsernameParam,
@@ -72,8 +76,15 @@ import {
   updateUserCurrencyPrefsSchema,
   updateWalletCardSchema,
   updateWalletAddressSchema,
+  setSilentPaymentSchema,
+  setUsdtPolygonSchema,
+  setBolt12OfferSchema,
   userIdParam,
-  walletAddressUsernameParam
+  walletAddressUsernameParam,
+  createSwapSchema,
+  createOnchainSwapSchema,
+  createUsdtSwapSchema,
+  updateIntegrationSchema
 } from '@lawallet-nwc/shared'
 import { z } from 'zod'
 import { registry } from './registry'
@@ -112,6 +123,7 @@ export const schemas = {
     })
   ),
   CardListQuery: registry.register('CardListQuery', cardListQuerySchema),
+  ListPageQuery: registry.register('ListPageQuery', listPageQuerySchema),
   ScanCardQuery: registry.register('ScanCardQuery', scanCardQuerySchema),
   PayActionQuery: registry.register('PayActionQuery', payActionQuerySchema),
   CardScanCallbackQuery: registry.register(
@@ -193,6 +205,18 @@ export const schemas = {
   WalletAddressUpdateRequest: registry.register(
     'WalletAddressUpdateRequest',
     updateWalletAddressSchema
+  ),
+  WalletSilentPaymentRequest: registry.register(
+    'WalletSilentPaymentRequest',
+    setSilentPaymentSchema
+  ),
+  WalletUsdtPolygonRequest: registry.register(
+    'WalletUsdtPolygonRequest',
+    setUsdtPolygonSchema
+  ),
+  WalletBolt12OfferRequest: registry.register(
+    'WalletBolt12OfferRequest',
+    setBolt12OfferSchema
   ),
   WalletAliasProbeRequest: registry.register(
     'WalletAliasProbeRequest',
@@ -334,7 +358,10 @@ export const schemas = {
   ),
   InvoiceClaimRequest: registry.register(
     'InvoiceClaimRequest',
-    claimInvoiceSchema
+    // The same extension as in apps/web/lib/validation/schemas.ts.
+    claimInvoiceSchema.extend({
+      username: createInvoiceSchema.shape.metadata.unwrap().shape.username
+    })
   ),
 
   // ── JWT ───────────────────────────────────────────────────────────────
@@ -342,6 +369,10 @@ export const schemas = {
   QrJwtGenerateRequest: registry.register(
     'QrJwtGenerateRequest',
     qrJwtGenerateSchema
+  ),
+  QrJwtRevokeRequest: registry.register(
+    'QrJwtRevokeRequest',
+    qrJwtRevokeSchema
   ),
 
   // ── Passkeys ──────────────────────────────────────────────────────────
@@ -363,8 +394,9 @@ export const schemas = {
         '`RegistrationResponseJSON` produced by @simplewebauthn/browser ' +
         '`startRegistration()`, the PRF-derived Nostr `pubkey` this credential ' +
         'IS, and `proof` — a NIP-42 (kind 22242) event signed by the derived ' +
-        'key with the WebAuthn challenge in a `challenge` tag, proving the ' +
-        'client actually controls the pubkey it claims.'
+        'key with the WebAuthn challenge in a `challenge` tag and content ' +
+        '`lawallet:register-passkey` (no `relay` tag), proving the client ' +
+        'actually controls the pubkey it claims.'
     })
   ),
   PasskeyCredentialUpdateRequest: registry.register(
@@ -394,7 +426,9 @@ export const schemas = {
       description:
         'Proof of control of another Nostr key: the challenge from link/begin ' +
         'plus a kind-22242 event signed by the key being linked (nonce echoed ' +
-        'in a `challenge` tag). For a passkey-held key the client derives the ' +
+        'in a `challenge` tag, content `lawallet:link-identity`, no `relay` ' +
+        'tag — a plain relay AUTH event is refused). For a passkey-held key ' +
+        'the client derives the ' +
         'signing key via the WebAuthn PRF extension and produces this same ' +
         'proof client-side.'
     })
@@ -649,5 +683,62 @@ export const SendVoucher = registry.register(
     description:
       'Recipient lightning address for a voucher transfer, plus an optional ' +
       'message. Irreversible once the recipient accepts.'
+  })
+)
+
+export const CreateSwap = registry.register(
+  'CreateSwap',
+  createSwapSchema.openapi({
+    description:
+      'A Lightning → ARS cash-out. `destination` is a 22-digit CBU/CVU or a ' +
+      'bank alias; Bull Bitcoin needs a CBU/CVU (an alias is resolved through ' +
+      'the alias integration when it is enabled).'
+  })
+)
+
+export const CreateOnchainSwap = registry.register(
+  'CreateOnchainSwap',
+  createOnchainSwapSchema.openapi({
+    description:
+      'An on-chain BTC → ARS cash-out through Bull Bitcoin. Same fields as ' +
+      '`CreateSwap` minus `provider`, plus `payjoin` to request a BIP77 ' +
+      'payjoin pay-in.'
+  })
+)
+
+export const CreateUsdtSwap = registry.register(
+  'CreateUsdtSwap',
+  createUsdtSwapSchema.openapi({
+    description:
+      'A USDT → ARS cash-out through Wapu. Same fields as `CreateSwap` ' +
+      'minus `provider`, plus the EVM `network` the USDT is sent on.'
+  })
+)
+
+export const UpdateIntegration = registry.register(
+  'UpdateIntegration',
+  updateIntegrationSchema.openapi({
+    description:
+      'Toggle an integration and/or set its fields. `config` keys are the ' +
+      'integration’s field keys; a blank secret keeps the stored one.'
+  })
+)
+
+export const CreateWithdrawLink = registry.register(
+  'CreateWithdrawLink',
+  createWithdrawLinkSchema.openapi({
+    description:
+      'A fixed-sats, single-use withdraw link funded by one of the caller’s ' +
+      'wallets. Nothing is reserved: the wallet pays only when a claim wins. ' +
+      '`expiresAt` is an ISO instant with offset, 5 minutes to 1 year ahead.'
+  })
+)
+
+export const ClaimWithdrawLink = registry.register(
+  'ClaimWithdrawLink',
+  claimWithdrawLinkSchema.openapi({
+    description:
+      'Where the link’s sats go: an invoice for the exact amount, a Lightning ' +
+      'Address, or (signed in) one of the caller’s own wallets.'
   })
 )

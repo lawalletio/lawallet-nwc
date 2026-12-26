@@ -1,9 +1,9 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
-import Image from 'next/image'
-import { Zap, ArrowRight } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { CONTAINER } from '@/components/landing/section'
+import { cn } from '@/lib/utils'
 
 interface HeroSectionProps {
   onClaim: () => void
@@ -42,45 +42,71 @@ const techItems = [
   'Next.js'
 ]
 
-function useScrambleText(words: string[], interval = 3000) {
+/**
+ * Cycles through `words` every `interval` ms with a scramble transition.
+ * Lives in its own component so the 35ms scramble ticks re-render only this
+ * span, not the whole hero. Reduced-motion users get a plain word swap.
+ */
+function ScrambleText({
+  words,
+  interval = 3000
+}: {
+  words: string[]
+  interval?: number
+}) {
   const [display, setDisplay] = useState(words[0])
-  const indexRef = useRef(0)
+  const displayRef = useRef(words[0])
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      indexRef.current = (indexRef.current + 1) % words.length
-      const target = words[indexRef.current]
-      const maxLen = Math.max(display.length, target.length)
-      let iteration = 0
-      const totalSteps = maxLen + 6
+    const reduceMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches
+    const show = (text: string) => {
+      displayRef.current = text
+      setDisplay(text)
+    }
+    let index = 0
+    let scramble: ReturnType<typeof setInterval> | undefined
 
-      const scramble = setInterval(() => {
+    const timer = setInterval(() => {
+      index = (index + 1) % words.length
+      const target = words[index]
+      clearInterval(scramble)
+      if (reduceMotion) return show(target)
+
+      const from = displayRef.current.length
+      const totalSteps = Math.max(from, target.length) + 6
+      let iteration = 0
+
+      scramble = setInterval(() => {
         const result = target.split('').map((char, i) => {
           if (i < iteration - 3) return char
           return SCRAMBLE_CHARS[
+            // nosemgrep: node_insecure_random_generator -- decorative text-scramble animation
             Math.floor(Math.random() * SCRAMBLE_CHARS.length)
           ]
         })
-
-        // Trim or pad to animate length transition
+        // Trim or pad to animate the length transition.
         const currentLen = Math.round(
-          display.length +
-            (target.length - display.length) * (iteration / totalSteps)
+          from + (target.length - from) * (iteration / totalSteps)
         )
         setDisplay(result.slice(0, Math.max(currentLen, 1)).join(''))
 
         iteration++
         if (iteration > totalSteps) {
-          setDisplay(target)
           clearInterval(scramble)
+          show(target)
         }
       }, 35)
     }, interval)
 
-    return () => clearInterval(timer)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      clearInterval(timer)
+      clearInterval(scramble)
+    }
+  }, [words, interval])
 
-  return display
+  return <span className="text-foreground">{display}</span>
 }
 
 export function HeroSection({
@@ -90,125 +116,89 @@ export function HeroSection({
   domain,
   loading
 }: HeroSectionProps) {
-  const scrambledUser = useScrambleText(usernames, 3000)
   const displayDomain = domain || 'domain.com'
 
   return (
-    <section className="relative flex min-h-[90vh] items-center justify-center px-4 pt-16 overflow-hidden">
-      {/* Double gradient background */}
-      <div
-        className="pointer-events-none absolute inset-0"
+    // Pulled up under the transparent navbar so the watermark runs behind it.
+    <section className="relative -mt-16 flex min-h-[calc(100dvh-2rem)] flex-col overflow-hidden text-center">
+      {/* The giant @ behind the headline, in the page's tone, fading out. */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute right-[-7%] top-[-12vw] -rotate-10 select-none bg-clip-text text-[74vw] font-extrabold leading-none text-transparent opacity-[0.34]"
         style={{
-          background: `
-            radial-gradient(ellipse 80% 60% at 50% 0%, var(--theme-200) 0%, transparent 60%),
-            radial-gradient(ellipse 60% 50% at 80% 100%, var(--theme-400) 0%, transparent 50%)
-          `,
-          opacity: 0.08
+          backgroundImage:
+            'linear-gradient(140deg, var(--lw-tone-light) 12%, var(--lw-tone) 42%, rgb(var(--lw-tone-pool-rgb)) 78%)',
+          maskImage: 'linear-gradient(200deg, black 30%, transparent 82%)',
+          WebkitMaskImage: 'linear-gradient(200deg, black 30%, transparent 82%)'
         }}
-      />
+      >
+        @
+      </span>
 
-      {/* Grid pattern overlay */}
       <div
-        className="pointer-events-none absolute inset-0 opacity-[0.04]"
-        style={{
-          backgroundImage: `linear-gradient(currentColor 1px, transparent 1px), linear-gradient(90deg, currentColor 1px, transparent 1px)`,
-          backgroundSize: '60px 60px',
-          color: 'var(--theme-400)'
-        }}
-      />
-
-      {/* Background @ symbol */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden select-none">
-        <span
-          className="text-[30rem] md:text-[50rem] font-black leading-none opacity-[0.02]"
-          style={{
-            background: `linear-gradient(180deg, var(--theme-400) 0%, transparent 80%)`,
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent'
-          }}
-        >
-          @
-        </span>
-      </div>
-
-      {/* Content */}
-      <div className="relative z-10 flex flex-col items-center gap-8 max-w-3xl mx-auto text-center">
-        {/* Headline */}
-        <h1 className="text-6xl md:text-8xl lg:text-[96px] font-black tracking-tight leading-none">
-          <span
-            style={{
-              background: 'linear-gradient(180deg, #ffffff 0%, #a3a3a3 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent'
-            }}
-          >
-            Get your
+        className={cn(
+          CONTAINER,
+          'relative flex flex-1 flex-col items-center justify-center pb-16 pt-36 md:pb-24 md:pt-44'
+        )}
+      >
+        {/* The address you get, as the wallet shows it. */}
+        <p className="lw-tint flex max-w-full animate-rise flex-col items-center gap-2 rounded-pill px-6 py-2.5">
+          <span className="lw-label text-[10px]">Lightning address</span>
+          <span className="max-w-full truncate text-base font-medium leading-none text-muted-foreground">
+            <ScrambleText words={usernames} />@{displayDomain}
           </span>
-          <br />
-          <span
-            style={{
-              background: `linear-gradient(135deg, var(--theme-400), var(--theme-200), var(--theme-400))`,
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent'
-            }}
-          >
-            Lightning Address
-          </span>
+        </p>
+
+        <h1 className="lw-display mt-8 animate-rise text-balance [animation-delay:80ms]">
+          {setupNeeded ? (
+            <>
+              Your community.
+              <br />
+              Your server.
+            </>
+          ) : (
+            <>
+              Get your
+              <br />
+              Lightning address.
+            </>
+          )}
         </h1>
 
-        {/* Address display */}
-        <div className="relative rounded-2xl border border-white/8 bg-[rgba(10,10,15,0.6)] px-8 py-4 backdrop-blur-xs">
-          <div
-            className="pointer-events-none absolute inset-0 rounded-2xl"
-            style={{
-              background: `linear-gradient(135deg, rgba(var(--theme-400), 0.05), transparent 60%)`
-            }}
-          />
-          <span className="relative z-10 font-mono text-xl md:text-2xl tracking-wide text-muted-foreground">
-            <span style={{ color: 'var(--theme-400)' }}>&#9889;</span>{' '}
-            <span className="text-foreground">{scrambledUser}</span>@
-            {displayDomain}{' '}
-            <span style={{ color: 'var(--theme-400)' }}>&#9889;</span>
-          </span>
-        </div>
+        <p className="mt-6 max-w-[672px] animate-rise text-balance text-lg leading-normal text-muted-foreground [animation-delay:160ms] md:text-xl">
+          {setupNeeded
+            ? 'This instance is not set up yet. Sign in to take the root role and finish setup.'
+            : `Claim a name at ${displayDomain} and get paid from any Lightning wallet. Connect your own wallet, or start with the one built in.`}
+        </p>
 
-        {/* CTA */}
         <Button
-          variant="theme"
-          className="px-8 h-12 text-base"
+          size="lg"
+          className="mt-8 animate-rise [animation-delay:240ms]"
           onClick={setupNeeded ? onSetup : onClaim}
           disabled={loading}
         >
-          {setupNeeded ? 'Setup now' : 'Get Started'}
-          <ArrowRight className="size-4 ml-1" />
+          {setupNeeded ? 'Set up' : 'Claim your address'}
         </Button>
+
+        <p className="mt-8 animate-rise font-mono text-xs leading-none text-subtle [animation-delay:320ms]">
+          open source · MIT · Nostr · NFC cards
+        </p>
       </div>
 
-      {/* Tech marquee */}
-      <div className="absolute bottom-0 left-0 right-0 w-full overflow-hidden border-y border-white/6 py-3">
-        <div className="flex marquee-scroll whitespace-nowrap gap-8 text-xs font-mono text-muted-foreground/50">
-          {[...techItems, ...techItems].map((item, i) => (
-            <span key={i} className="flex items-center gap-2">
-              <Zap className="size-3" style={{ color: 'var(--theme-400)' }} />
-              {item}
-            </span>
+      {/* What it is built on: a quiet strip, no movement. */}
+      <div className="relative border-t lw-hairline">
+        <ul
+          aria-label="Built on"
+          className={cn(
+            CONTAINER,
+            'flex flex-wrap justify-center gap-x-6 gap-y-2.5 py-5 font-mono text-xs leading-none text-subtle'
+          )}
+        >
+          {techItems.map(item => (
+            <li key={item}>{item}</li>
           ))}
-        </div>
+        </ul>
       </div>
-
-      <style jsx>{`
-        @keyframes marquee {
-          0% {
-            transform: translateX(0);
-          }
-          100% {
-            transform: translateX(-50%);
-          }
-        }
-        .marquee-scroll {
-          animation: marquee 30s linear infinite;
-        }
-      `}</style>
     </section>
   )
 }

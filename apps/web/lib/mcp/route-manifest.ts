@@ -9,6 +9,11 @@ type RouteModule = Record<string, unknown>
 /* v8 ignore start -- generated loaders, exercised through dispatch */
 export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/account': () => import('@/app/api/account/route'),
+  '/api/account/emails': () => import('@/app/api/account/emails/route'),
+  '/api/account/emails/verify': () =>
+    import('@/app/api/account/emails/verify/route'),
+  '/api/account/emails/{email}': () =>
+    import('@/app/api/account/emails/[email]/route'),
   '/api/account/identities/link/begin': () =>
     import('@/app/api/account/identities/link/begin/route'),
   '/api/account/identities/link/verify': () =>
@@ -34,6 +39,20 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/admin/backup/import/route'),
   '/api/admin/listener/status': () =>
     import('@/app/api/admin/listener/status/route'),
+  '/api/admin/polls': () => import('@/app/api/admin/polls/route'),
+  '/api/admin/polls/voters': () => import('@/app/api/admin/polls/voters/route'),
+  '/api/admin/polls/voters/{userId}': () =>
+    import('@/app/api/admin/polls/voters/[userId]/route'),
+  '/api/admin/polls/{id}': () => import('@/app/api/admin/polls/[id]/route'),
+  '/api/admin/polls/{id}/custom-answers': () =>
+    import('@/app/api/admin/polls/[id]/custom-answers/route'),
+  '/api/admin/polls/{id}/results': () =>
+    import('@/app/api/admin/polls/[id]/results/route'),
+  '/api/admin/tools/invoice': () =>
+    import('@/app/api/admin/tools/invoice/route'),
+  '/api/auth/email/preview': () => import('@/app/api/auth/email/preview/route'),
+  '/api/auth/email/request': () => import('@/app/api/auth/email/request/route'),
+  '/api/auth/email/verify': () => import('@/app/api/auth/email/verify/route'),
   '/api/auth/passkey/credentials': () =>
     import('@/app/api/auth/passkey/credentials/route'),
   '/api/auth/passkey/credentials/{id}': () =>
@@ -44,10 +63,9 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/auth/passkey/registration/verify/route'),
   '/api/auth/qr-jwt/generate': () =>
     import('@/app/api/auth/qr-jwt/generate/route'),
+  '/api/auth/qr-jwt/revoke': () => import('@/app/api/auth/qr-jwt/revoke/route'),
   '/api/card-designs': () => import('@/app/api/card-designs/route'),
   '/api/card-designs/count': () => import('@/app/api/card-designs/count/route'),
-  '/api/card-designs/get/{id}': () =>
-    import('@/app/api/card-designs/get/[id]/route'),
   '/api/card-designs/import': () =>
     import('@/app/api/card-designs/import/route'),
   '/api/card-designs/import-veintiuno': () =>
@@ -82,19 +100,20 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/cards/{id}/write-token': () =>
     import('@/app/api/cards/[id]/write-token/route'),
   '/api/health': () => import('@/app/api/health/route'),
+  '/api/integrations': () => import('@/app/api/integrations/route'),
+  '/api/integrations/{id}': () => import('@/app/api/integrations/[id]/route'),
+  '/api/integrations/{id}/test': () =>
+    import('@/app/api/integrations/[id]/test/route'),
   '/api/invoices': () => import('@/app/api/invoices/route'),
   '/api/invoices/{id}/claim': () =>
     import('@/app/api/invoices/[id]/claim/route'),
   '/api/jwt': () => import('@/app/api/jwt/route'),
-  '/api/jwt/protected': () => import('@/app/api/jwt/protected/route'),
   '/api/lightning-addresses': () =>
     import('@/app/api/lightning-addresses/route'),
   '/api/lightning-addresses/check': () =>
     import('@/app/api/lightning-addresses/check/route'),
   '/api/lightning-addresses/counts': () =>
     import('@/app/api/lightning-addresses/counts/route'),
-  '/api/lightning-addresses/relays': () =>
-    import('@/app/api/lightning-addresses/relays/route'),
   '/api/lightning-addresses/verify-protocols': () =>
     import('@/app/api/lightning-addresses/verify-protocols/route'),
   '/api/lud16/{username}': () => import('@/app/api/lud16/[username]/route'),
@@ -106,6 +125,9 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/openapi.json': () => import('@/app/api/openapi.json/route'),
   '/api/plugins': () => import('@/app/api/plugins/route'),
   '/api/plugins/{plugin}': () => import('@/app/api/plugins/[plugin]/route'),
+  '/api/polls/{slug}': () => import('@/app/api/polls/[slug]/route'),
+  '/api/polls/{slug}/response': () =>
+    import('@/app/api/polls/[slug]/response/route'),
   '/api/remote-connections/{externalDeviceKey}': () =>
     import('@/app/api/remote-connections/[externalDeviceKey]/route'),
   '/api/remote-connections/{externalDeviceKey}/cards': () =>
@@ -146,6 +168,8 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/settings': () => import('@/app/api/settings/route'),
   '/api/settings/domain-probe': () =>
     import('@/app/api/settings/domain-probe/route'),
+  '/api/settings/email-test': () =>
+    import('@/app/api/settings/email-test/route'),
   '/api/settings/listener-probe': () =>
     import('@/app/api/settings/listener-probe/route'),
   '/api/settings/lud16-proxy': () =>
@@ -158,6 +182,7 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/settings/lud16-proxy/test/route'),
   '/api/setup/status': () => import('@/app/api/setup/status/route'),
   '/api/users': () => import('@/app/api/users/route'),
+  '/api/users/counts': () => import('@/app/api/users/counts/route'),
   '/api/users/me': () => import('@/app/api/users/me/route'),
   '/api/users/me/account-transfer/dismiss': () =>
     import('@/app/api/users/me/account-transfer/dismiss/route'),
@@ -183,6 +208,8 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/wallet/addresses/alias-probe/route'),
   '/api/wallet/addresses/{username}': () =>
     import('@/app/api/wallet/addresses/[username]/route'),
+  '/api/wallet/addresses/{username}/bolt12-offer': () =>
+    import('@/app/api/wallet/addresses/[username]/bolt12-offer/route'),
   '/api/wallet/addresses/{username}/invoices': () =>
     import('@/app/api/wallet/addresses/[username]/invoices/route'),
   '/api/wallet/addresses/{username}/invoices/{invoiceId}/forwarding': () =>
@@ -191,8 +218,28 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/wallet/addresses/[username]/primary/route'),
   '/api/wallet/addresses/{username}/proxy-balance': () =>
     import('@/app/api/wallet/addresses/[username]/proxy-balance/route'),
+  '/api/wallet/addresses/{username}/silent-payment': () =>
+    import('@/app/api/wallet/addresses/[username]/silent-payment/route'),
+  '/api/wallet/addresses/{username}/usdt-polygon': () =>
+    import('@/app/api/wallet/addresses/[username]/usdt-polygon/route'),
+  '/api/wallet/alias/{query}': () =>
+    import('@/app/api/wallet/alias/[query]/route'),
   '/api/wallet/cards': () => import('@/app/api/wallet/cards/route'),
   '/api/wallet/cards/{id}': () => import('@/app/api/wallet/cards/[id]/route'),
+  '/api/wallet/swaps': () => import('@/app/api/wallet/swaps/route'),
+  '/api/wallet/swaps/onchain': () =>
+    import('@/app/api/wallet/swaps/onchain/route'),
+  '/api/wallet/swaps/quote': () => import('@/app/api/wallet/swaps/quote/route'),
+  '/api/wallet/swaps/usdt': () => import('@/app/api/wallet/swaps/usdt/route'),
+  '/api/wallet/swaps/usdt/quote': () =>
+    import('@/app/api/wallet/swaps/usdt/quote/route'),
+  '/api/wallet/swaps/{id}': () => import('@/app/api/wallet/swaps/[id]/route'),
+  '/api/wallet/swaps/{id}/cancel': () =>
+    import('@/app/api/wallet/swaps/[id]/cancel/route'),
+  '/api/wallet/swaps/{id}/paid': () =>
+    import('@/app/api/wallet/swaps/[id]/paid/route'),
+  '/api/wallet/swaps/{id}/receipt': () =>
+    import('@/app/api/wallet/swaps/[id]/receipt/route'),
   '/api/wallet/vouchers': () => import('@/app/api/wallet/vouchers/route'),
   '/api/wallet/vouchers/settings': () =>
     import('@/app/api/wallet/vouchers/settings/route'),
@@ -201,6 +248,17 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/wallet/vouchers/{id}/refresh': () =>
     import('@/app/api/wallet/vouchers/[id]/refresh/route'),
   '/api/wallet/vouchers/{id}/send': () =>
-    import('@/app/api/wallet/vouchers/[id]/send/route')
+    import('@/app/api/wallet/vouchers/[id]/send/route'),
+  '/api/withdraw-links': () => import('@/app/api/withdraw-links/route'),
+  '/api/withdraw-links/claim/{token}': () =>
+    import('@/app/api/withdraw-links/claim/[token]/route'),
+  '/api/withdraw-links/lnurl/cb': () =>
+    import('@/app/api/withdraw-links/lnurl/cb/route'),
+  '/api/withdraw-links/lnurl/{token}': () =>
+    import('@/app/api/withdraw-links/lnurl/[token]/route'),
+  '/api/withdraw-links/{id}': () =>
+    import('@/app/api/withdraw-links/[id]/route'),
+  '/api/withdraw-links/{id}/reclaim': () =>
+    import('@/app/api/withdraw-links/[id]/reclaim/route')
 }
 /* v8 ignore stop */

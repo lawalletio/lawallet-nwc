@@ -4,23 +4,20 @@
   scripts/release-image.mjs, which fills it from
   docs/changelogs/assets/v<version>.json. Edit the look here; edit the words
   in the JSON.
+
+  Built on the LaWallet brand kit (apps/web/DESIGN.md, app/brand/tokens.css):
+  Night canvas, the Lightning tone as light (a dome from above and its softer
+  pool), Geist + Geist Mono, white headlines, one tone for every accent.
 -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@700;800&display=block"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&family=Geist+Mono:wght@400;500&display=block"
       rel="stylesheet"
     />
+    <link rel="stylesheet" href="../../apps/web/app/brand/tokens.css" />
     <style>
-      :root {
-        --yellow: #fdc800;
-        --red: #e95052;
-        --green: #55b68c;
-        --ink: #0a0a0a;
-      }
       * {
         box-sizing: border-box;
         margin: 0;
@@ -30,180 +27,124 @@
         width: 1200px;
         height: 675px;
         overflow: hidden;
-        background: var(--ink);
-        color: #fff;
-        font-family: Inter, system-ui, sans-serif;
+        background: var(--lw-color-night);
+        color: var(--lw-color-text);
+        font-family: var(--lw-font-sans);
       }
       .card {
         position: relative;
         width: 1200px;
         height: 675px;
-        padding: 56px 64px 0;
+        /* Margin = short side ÷ 12. */
+        padding: 45px 56px 0;
         background:
           radial-gradient(
-            ellipse 520px 420px at 100% 0%,
-            rgba(85, 182, 140, 0.32),
-            transparent 70%
+            574px circle at var(--lw-tone-pool-x) 66%,
+            rgb(var(--lw-tone-pool-rgb) / var(--lw-tone-pool-alpha)),
+            rgb(
+                var(--lw-tone-pool-rgb) / calc(var(--lw-tone-pool-alpha) * 0.35)
+              )
+              55%,
+            transparent
           ),
           radial-gradient(
-            ellipse 420px 300px at 0% 100%,
-            rgba(253, 200, 0, 0.16),
-            transparent 70%
+            709px circle at 50% 20%,
+            rgb(var(--lw-tone-rgb) / var(--lw-tone-dome-alpha)),
+            rgb(var(--lw-tone-rgb) / calc(var(--lw-tone-dome-alpha) * 0.35)) 55%,
+            transparent
           ),
-          radial-gradient(
-            ellipse 460px 260px at 45% 105%,
-            rgba(233, 80, 82, 0.16),
-            transparent 70%
-          ),
-          var(--ink);
-      }
-      .grid {
-        position: absolute;
-        inset: 0;
-        background-image:
-          linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-          linear-gradient(
-            90deg,
-            rgba(255, 255, 255, 0.025) 1px,
-            transparent 1px
-          );
-        background-size: 48px 48px;
-        mask-image: radial-gradient(
-          ellipse 700px 500px at 85% 15%,
-          #000,
-          transparent
-        );
-      }
-      header {
-        position: relative;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        height: 40px;
+          var(--lw-color-night);
       }
       header img {
-        height: 40px;
+        display: block;
+        height: 39px;
       }
-      .pill {
-        background: var(--yellow);
-        color: #111;
-        font:
-          800 15px/1 'JetBrains Mono',
-          monospace;
-        letter-spacing: 0.14em;
-        padding: 11px 15px 10px;
-        border-radius: 999px;
+      .label {
+        margin-top: 40px;
+        font: var(--lw-type-label);
+        letter-spacing: var(--lw-type-label-tracking);
+        text-transform: uppercase;
+        color: var(--lw-tone-light);
+      }
+      .label span {
+        opacity: 0.45;
       }
       .hero {
-        position: relative;
         display: flex;
         align-items: center;
-        gap: 28px;
-        margin-top: 42px;
-        height: 118px;
+        gap: 32px;
+        margin-top: 14px;
+        height: 104px;
       }
       .version {
-        font:
-          900 128px/1 Inter,
-          sans-serif;
-        letter-spacing: -0.045em;
-        background: linear-gradient(90deg, #fff 52%, var(--green) 100%);
-        -webkit-background-clip: text;
-        background-clip: text;
-        color: transparent;
-        padding-right: 6px;
+        font: 800 112px/0.93 var(--lw-font-sans);
+        letter-spacing: -0.04em;
+        padding-right: 4px;
       }
       .headline {
-        font:
-          800 33px/1.15 Inter,
-          sans-serif;
-        letter-spacing: -0.02em;
+        font: 800 34px/1.05 var(--lw-font-sans);
+        letter-spacing: var(--lw-type-headline-tracking);
       }
       .headline em {
         font-style: normal;
-        color: var(--green);
+        color: var(--lw-tone-light);
       }
       .tagline {
         margin-top: 10px;
-        font:
-          400 16.5px/1.3 Inter,
-          sans-serif;
-        color: rgba(255, 255, 255, 0.62);
+        font: 400 17px/1.35 var(--lw-font-sans);
+        color: var(--lw-color-text-2);
       }
       .cards {
-        position: relative;
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 14px;
-        margin-top: 44px;
+        margin-top: 40px;
       }
       .item {
-        height: 116px;
-        padding: 18px 18px 0;
-        border-radius: 14px;
-        background: rgba(255, 255, 255, 0.035);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        height: 112px;
+        padding: 18px 20px 0;
+        border-radius: var(--lw-radius-control);
+        background: var(--lw-gradient-card);
+        box-shadow: inset 0 0 0 1px var(--lw-color-rim);
       }
       .item h3 {
         display: flex;
         align-items: center;
-        gap: 12px;
-        font:
-          800 23px/1 'JetBrains Mono',
-          monospace;
+        gap: 10px;
+        font: 600 21px/1.1 var(--lw-font-sans);
         letter-spacing: -0.01em;
       }
       .item h3::before {
         content: '';
-        width: 10px;
-        height: 10px;
+        width: 8px;
+        height: 8px;
         border-radius: 50%;
         background: var(--dot);
         flex: none;
       }
       .item p {
-        margin-top: 14px;
-        font:
-          400 15.5px/1.35 Inter,
-          sans-serif;
-        color: rgba(255, 255, 255, 0.78);
+        margin-top: 12px;
+        font: 400 15.5px/1.35 var(--lw-font-sans);
+        color: var(--lw-color-text-2);
       }
       footer {
         position: absolute;
-        left: 64px;
-        right: 64px;
-        bottom: 54px;
+        left: 56px;
+        right: 56px;
+        bottom: 45px;
         display: flex;
         justify-content: space-between;
-        align-items: center;
-        font:
-          400 15.5px/1 Inter,
-          sans-serif;
-        color: rgba(255, 255, 255, 0.5);
-      }
-      footer b {
-        font-weight: 600;
-        color: #fff;
-      }
-      .bars {
-        display: flex;
-        align-items: center;
-        gap: 16px;
-      }
-      .bars span {
-        width: 28px;
-        height: 5px;
-        border-radius: 3px;
+        font: 400 15px/1 var(--lw-font-mono);
+        color: var(--lw-color-text-2);
       }
     </style>
   </head>
   <body>
-    <div class="card">
-      <div class="grid"></div>
+    <div class="card" data-tone="ln">
       <header>
-        <img src="../../apps/web/public/logos/lawallet.svg" alt="lawallet" />
-        <div class="pill">NEW RELEASE</div>
+        <img src="../../apps/web/public/logos/lawallet.svg" alt="LaWallet" />
       </header>
+      <p class="label"><span>//</span> New release</p>
       <section class="hero">
         <div class="version" id="version"></div>
         <div>
@@ -213,16 +154,8 @@
       </section>
       <section class="cards" id="cards"></section>
       <footer>
-        <div>
-          <b>Lightning Addresses + Nostr Wallet Connect</b> &nbsp;·&nbsp; open
-          source
-        </div>
-        <div class="bars">
-          github.com/lawalletio/lawallet-nwc
-          <span style="background: var(--red)"></span>
-          <span style="background: var(--yellow)"></span>
-          <span style="background: var(--green)"></span>
-        </div>
+        <div>Lightning addresses + Nostr Wallet Connect · open source</div>
+        <div>github.com/lawalletio/lawallet-nwc</div>
       </footer>
     </div>
     <script>
@@ -235,10 +168,12 @@
           .map((w, i, a) => (i === a.length - 1 ? `<em>${w}</em>` : `${w}`))
           .join(' ')
         el('tagline').textContent = tagline
+        // The JSON's dot names are categories, not colours: one tone, three
+        // strengths, so the card never mixes hues.
         const dot = {
-          green: 'var(--green)',
-          red: 'var(--red)',
-          yellow: 'var(--yellow)'
+          green: 'var(--lw-tone)',
+          yellow: 'var(--lw-tone-light)',
+          red: 'var(--lw-color-white)'
         }
         el('cards').innerHTML = cards
           .map(

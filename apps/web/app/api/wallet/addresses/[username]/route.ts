@@ -25,21 +25,30 @@ import {
 import { Prisma, type RemoteWallet } from '@/lib/generated/prisma'
 import {
   getPrimaryRemoteWalletForUser,
+  lockWalletForBinding,
   syncPrimaryRemoteWalletFlag
 } from '@/lib/wallet/primary-wallet'
 import { getActiveProxyConfig, isProxyEnabled } from '@/lib/proxy/config'
+import { revealableConnectionString } from '@/lib/remote-wallets/custody'
 import { getListenerConfig } from '@/lib/listener-config'
 import {
   assertNoForwardingCycle,
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
-import { getZapReceiptCapability } from '@/lib/nostr/zap-receipts'
+import {
+  isBolt12OffersActive,
+  isSilentPaymentsActive,
+  unpublishBip353
+} from '@/lib/silent-payments'
+import { keepAlive } from '@/lib/observability/report'
+import { logger } from '@/lib/logger'
 import {
   aliasProtocolsFromProbe,
   resolveAddressProtocols,
   type StoredAliasProtocols
 } from '@/lib/wallet/address-protocols'
 import { probeLightningAddressCapabilities } from '@/lib/lnurl-probe'
+import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -108,7 +117,8 @@ export const GET = withErrorHandling(
     request: Request,
     { params }: { params: Promise<{ username: string }> }
   ) => {
-    const auth = await authenticate(request)
+    // Device tokens see addresses only through ADDRESSES_READ, never as owner.
+    const auth = await authenticate(request, { allowDeviceToken: true })
     const { username } = validateParams(
       await params,
       walletAddressUsernameParam
@@ -136,7 +146,12 @@ export const GET = withErrorHandling(
     }
 
     const caller = await resolveAccountByPubkey(auth.pubkey)
-    const isOwner = !!caller && caller.id === address.userId
+    const isOwner =
+      !auth.deviceToken && !!caller && caller.id === address.userId
+    const [silentPaymentsEnabled, bolt12OffersEnabled] = await Promise.all([
+      isSilentPaymentsActive(),
+      isBolt12OffersActive()
+    ])
 
     if (!isOwner) {
       // Scope-aware check (device tokens included) via the shared helper.
@@ -161,13 +176,15 @@ export const GET = withErrorHandling(
       const wallets = sortWalletsWithPrimary(selectable, primaryWallet)
 
       return NextResponse.json({
-        address: toWalletAddressDto(address, primaryWallet),
+        address: toWalletAddressDto(address),
         wallets: wallets.map(w => toWalletSummaryWithPrimary(w, primaryWallet)),
         // The connection URI is the owner's wallet secret — never surfaced to
         // an admin viewing someone else's address.
         effectiveConnectionString: null,
         deferredProxyEnabled,
         protocols,
+        silentPaymentsEnabled,
+        bolt12OffersEnabled,
         isOwner: false,
         ownerPubkey: address.user.pubkey
       })
@@ -197,18 +214,25 @@ export const GET = withErrorHandling(
       redirect: address.redirect,
       remoteWallet: address.remoteWallet
     })
+    // Withheld for a `backend`-custody wallet: its credentials never leave
+    // the server.
     const effectiveConnectionString =
       route.kind === 'wallet'
-        ? ((route.config as { connectionString?: string } | null)
-            ?.connectionString ?? null)
+        ? revealableConnectionString(
+            address.remoteWallet,
+            (route.config as { connectionString?: string } | null)
+              ?.connectionString
+          )
         : null
 
     return NextResponse.json({
-      address: toWalletAddressDto(address, primaryWallet),
+      address: toWalletAddressDto(address),
       wallets: wallets.map(w => toWalletSummaryWithPrimary(w, primaryWallet)),
       effectiveConnectionString,
       deferredProxyEnabled,
       protocols,
+      silentPaymentsEnabled,
+      bolt12OffersEnabled,
       isOwner: true,
       ownerPubkey: auth.pubkey
     })
@@ -295,12 +319,16 @@ export const PUT = withErrorHandling(
       // address list reports without re-fetching every target.
       if (body.mode === 'ALIAS') {
         try {
+          // Same budget as the preview: the probe mints an invoice on the
+          // target.
+          await rateLimit(request, RateLimitPresets.lnurlProbe)
           aliasProtocols = aliasProtocolsFromProbe(
             await probeLightningAddressCapabilities(body.redirect)
           )
         } catch {
-          // A probe failure must not block saving a valid alias; the address
-          // simply reports "unknown" until the next save.
+          // A failed probe, or a spent probe budget, must not block saving a
+          // valid alias; the address simply reports "unknown" until the next
+          // save.
           aliasProtocols = null
         }
       }
@@ -325,6 +353,7 @@ export const PUT = withErrorHandling(
     }
 
     const updated = await prisma.$transaction(async tx => {
+      if (remoteWalletId) await lockWalletForBinding(remoteWalletId, tx)
       const address = await tx.lightningAddress.update({
         where: { username },
         data: {
@@ -342,8 +371,6 @@ export const PUT = withErrorHandling(
       }
       return address
     })
-
-    const defaultWallet = await getPrimaryRemoteWalletForUser(user.id)
 
     eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
     if (existing.isPrimary) {
@@ -383,7 +410,7 @@ export const PUT = withErrorHandling(
       })
     }
 
-    return NextResponse.json(toWalletAddressDto(updated, defaultWallet))
+    return NextResponse.json(toWalletAddressDto(updated))
   }
 )
 
@@ -429,10 +456,6 @@ export const DELETE = withErrorHandling(
       : null
 
     await prisma.$transaction(async tx => {
-      const fallbackWallet = existing.isPrimary
-        ? await getPrimaryRemoteWalletForUser(user.id, tx)
-        : null
-
       await tx.lightningAddress.delete({ where: { username } })
 
       if (nextPrimary) {
@@ -446,6 +469,15 @@ export const DELETE = withErrorHandling(
         await syncPrimaryRemoteWalletFlag(user.id, tx)
       }
     })
+
+    // Best effort: a stale TXT record must never block the delete.
+    if (existing.silentPaymentAddress || existing.bolt12Offer) {
+      keepAlive(
+        unpublishBip353(username).catch(err =>
+          logger.warn({ err, username }, 'BIP-353 record cleanup failed')
+        )
+      )
+    }
 
     eventBus.emit({ type: 'addresses:updated', timestamp: Date.now() })
     if (existing.isPrimary) {

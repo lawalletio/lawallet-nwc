@@ -1,7 +1,13 @@
 import { NextRequest } from 'next/server'
 import { verifyJwtToken } from '@/lib/jwt'
 import { getConfig } from '@/lib/config'
-import { getRolePermissions, isValidRole } from '@/lib/auth/permissions'
+import {
+  getRolePermissions,
+  isValidRole,
+  type Permission
+} from '@/lib/auth/permissions'
+import { resolveJwtAuth } from '@/lib/auth/unified-auth'
+import { ApiError } from '@/types/server/errors'
 import { validateNip98QueryToken } from '@/lib/nip98'
 import { resolveRole } from '@/lib/auth/resolve-role'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
@@ -17,13 +23,17 @@ const HEARTBEAT_INTERVAL = 30_000 // 30 seconds
 // reconnects at once without treating it as a drop.
 const STREAM_LIFETIME_MS = (maxDuration - 10) * 1000
 
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
+/** Same retry hint as a 503 from the API error handler. */
+const UNAVAILABLE_HEADERS = { ...JSON_HEADERS, 'Retry-After': '30' }
+
 export async function GET(request: NextRequest) {
   // Extract token from query params (EventSource can't send headers)
   const token = request.nextUrl.searchParams.get('token')
   if (!token) {
     return new Response(JSON.stringify({ error: 'Missing token parameter' }), {
       status: 401,
-      headers: { 'Content-Type': 'application/json' }
+      headers: JSON_HEADERS
     })
   }
 
@@ -34,43 +44,59 @@ export async function GET(request: NextRequest) {
   // token cannot commit to a URL containing itself.
   let role: string
   let userId: string | undefined
+  let scopes: Permission[] | undefined
   if (token.split('.').length === 3) {
     const config = getConfig()
     if (!config.jwt.secret) {
       return new Response(JSON.stringify({ error: 'JWT not configured' }), {
         status: 503,
-        headers: { 'Content-Type': 'application/json' }
+        headers: UNAVAILABLE_HEADERS
       })
     }
 
-    let payload
+    // Same rules as every REST route: only session/device JWTs, role
+    // re-resolved from the DB, device scopes honoured. The role claim baked
+    // into the token is never trusted on its own. This runs once, at
+    // connect: a device token revoked afterwards keeps this stream until it
+    // is recycled (`STREAM_LIFETIME_MS`) and is refused on the reconnect.
     try {
-      const result = verifyJwtToken(token, config.jwt.secret, {
+      const { payload } = verifyJwtToken(token, config.jwt.secret, {
         issuer: 'lawallet-nwc',
         audience: 'lawallet-users'
       })
-      payload = result.payload
-    } catch {
+      const auth = await resolveJwtAuth(payload)
+      role = auth.role
+      scopes = auth.scopes
+      userId = auth.deviceToken
+        ? (await resolveAccountByPubkey(auth.pubkey))?.id
+        : payload.userId
+    } catch (error) {
+      const unavailable = error instanceof ApiError && error.statusCode === 503
       return new Response(
-        JSON.stringify({ error: 'Invalid or expired token' }),
+        JSON.stringify({
+          error: unavailable
+            ? 'Role resolution unavailable'
+            : 'Invalid or expired token'
+        }),
         {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' }
+          status: unavailable ? 503 : 401,
+          headers: unavailable ? UNAVAILABLE_HEADERS : JSON_HEADERS
         }
       )
     }
-    role = payload.role as string
-    userId = payload.userId
   } else {
     let pubkey: string
     try {
       ;({ pubkey } = await validateNip98QueryToken(request, token))
-    } catch {
+    } catch (error) {
+      const unavailable = error instanceof ApiError && error.statusCode === 503
       return new Response(
-        JSON.stringify({ error: 'Invalid or expired token' }),
+        JSON.stringify({
+          error: unavailable ? error.message : 'Invalid or expired token'
+        }),
         {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' }
+          status: unavailable ? 503 : 401,
+          headers: unavailable ? UNAVAILABLE_HEADERS : JSON_HEADERS
         }
       )
     }
@@ -85,14 +111,15 @@ export async function GET(request: NextRequest) {
         JSON.stringify({ error: 'Role resolution unavailable' }),
         {
           status: 503,
-          headers: { 'Content-Type': 'application/json' }
+          headers: UNAVAILABLE_HEADERS
         }
       )
     }
   }
 
   // Resolve permissions from role
-  const permissions = isValidRole(role) ? getRolePermissions(role) : []
+  const permissions =
+    scopes ?? (isValidRole(role) ? getRolePermissions(role) : [])
 
   // Create SSE stream
   const clientId = crypto.randomUUID()

@@ -52,12 +52,22 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'auth.qrJwt.generate': exclude(
     'mints a device JWT; credential minting stays with the signed-in user'
   ),
-  'auth.protected.get': exclude(TOKEN_PLUMBING),
-  'auth.protected.post': exclude(TOKEN_PLUMBING),
+  'auth.qrJwt.revoke': exclude(
+    'revokes a device JWT; credential management stays with the signed-in admin'
+  ),
 
   // Passkeys
   'passkey.registration.options': exclude(WEBAUTHN),
   'passkey.registration.verify': exclude(WEBAUTHN),
+
+  // Email magic-link login
+  'auth.email.request': exclude(
+    'sends a sign-in email to an arbitrary address on the caller’s behalf'
+  ),
+  'auth.email.preview': exclude(TOKEN_PLUMBING),
+  'auth.email.verify': exclude(
+    'releases a custodied secret key; sign-in stays with the email owner'
+  ),
   'passkey.credentials.list': READ,
   'passkey.credentials.update': exclude(
     'account-security change: edits a passkey that signs in to this account'
@@ -77,6 +87,9 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'account.merge': exclude(IDENTITY),
   'account.identities.update': exclude(IDENTITY),
   'account.identities.delete': exclude(IDENTITY),
+  'account.emails.link': exclude(IDENTITY),
+  'account.emails.verify': exclude(IDENTITY),
+  'account.emails.delete': exclude(IDENTITY),
 
   // Cards
   'cards.list': READ,
@@ -161,11 +174,35 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   ),
   'wallet.addresses.delete': exclude(ADDRESS_RELEASE),
   'wallet.addresses.setPrimary': WRITE,
+  'wallet.addresses.silentPayment.set': exclude(
+    'repoints where on-chain payments to ₿user@domain go (BIP-353 DNS record)'
+  ),
+  'wallet.addresses.silentPayment.remove': WRITE,
+  'wallet.addresses.bolt12Offer.set': exclude(
+    'repoints where BOLT12 payments to ₿user@domain go (BIP-353 DNS record)'
+  ),
+  'wallet.addresses.bolt12Offer.remove': WRITE,
+  'wallet.addresses.usdtPolygon.set': exclude(
+    'repoints where USDT payments to user@domain go (UMA settlement address)'
+  ),
+  'wallet.addresses.usdtPolygon.remove': WRITE,
   'wallet.addresses.invoices': READ,
 
   // Users
   'users.list': READ,
+  'users.counts': READ,
   'users.me': READ,
+  'polls.get': READ,
+  'polls.respond': WRITE,
+  'admin.polls.list': READ,
+  'admin.polls.create': WRITE,
+  'admin.polls.get': READ,
+  'admin.polls.update': WRITE,
+  'admin.polls.delete': WRITE,
+  'admin.polls.results': READ,
+  'admin.polls.voters': READ,
+  'admin.polls.dismissVoter': WRITE,
+  'admin.polls.renameCustomAnswer': WRITE,
   'users.me.currencyPrefs.set': WRITE,
   'users.me.cardRecovery.set': exclude(
     'account-security change: decides whether a lost card can take over this account'
@@ -198,6 +235,9 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'settings.listenerProbe': exclude(
     'sends the stored listener secret (by default the one that signs payment webhooks) to a caller-supplied URL'
   ),
+  'settings.emailTest': exclude(
+    'sends email from the instance to a caller-supplied address'
+  ),
 
   // Plugins
   'plugins.list': READ,
@@ -222,6 +262,9 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
 
   // Remote wallets
   'remoteWallets.list': READ,
+  'remoteWallets.connectionString': exclude(
+    'reveals the wallet’s NWC connection string; whoever holds it can spend from the wallet outside wallet_pay_invoice and its budget'
+  ),
   'remoteWallets.create': exclude(
     'registers any external wallet and can bind the primary address to it (isDefault), redirecting incoming payments'
   ),
@@ -250,6 +293,7 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   // Activity
   'activity.list': READ,
   'admin.listener.status': READ,
+  'admin.tools.invoiceLookup': READ,
 
   // LUD-16 proxy
   'lud16Proxy.config.get': READ,
@@ -276,6 +320,53 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'wallet.vouchers.settings.update': WRITE,
   'wallet.vouchers.send': exclude(
     'hands a voucher to another address, an irreversible transfer of value'
+  ),
+
+  // Withdraw links: the URLs are bearer money, so nothing that mints, reveals
+  // or redeems one is exposed to an agent.
+  'withdrawLinks.list': READ,
+  'withdrawLinks.get': exclude(
+    'reveals a withdraw link’s bearer URLs: whoever holds them can claim the sats'
+  ),
+  'withdrawLinks.create': exclude(
+    'mints a bearer link that lets anyone holding it spend from the wallet'
+  ),
+  'withdrawLinks.reclaim': WRITE,
+  'withdrawLinks.preview': exclude(
+    'public claim-landing endpoint keyed by a bearer token'
+  ),
+  'withdrawLinks.claim': exclude(MOVES_FUNDS),
+  'withdrawLinks.lnurl': exclude(
+    'LUD-03 protocol endpoint, called by a receiving wallet'
+  ),
+  'withdrawLinks.callback': exclude(MOVES_FUNDS),
+
+  // Integrations (admin) + cash-out (wallet)
+  'integrations.list': READ,
+  'integrations.update': exclude(
+    'instance control: sets third-party API credentials and switches cash-out providers on for every user'
+  ),
+  'integrations.test': exclude(
+    'uses the instance’s stored third-party credentials against the provider'
+  ),
+  'wallet.swaps.quote': READ,
+  'wallet.swaps.list': READ,
+  'wallet.swaps.get': READ,
+  'wallet.swaps.paid': WRITE,
+  'wallet.swaps.cancel': WRITE,
+  'wallet.swaps.receipt': exclude(
+    'returns a PDF document (binary), not JSON a tool can use'
+  ),
+  'wallet.swaps.create': exclude(
+    'places a payout of the user’s sats to a bank account; spending only goes through wallet_pay_invoice and its budget'
+  ),
+  'wallet.swaps.createOnchain': exclude(
+    'places a payout of the user’s sats to a bank account'
+  ),
+  'wallet.swaps.createUsdt': exclude('places a payout to a bank account'),
+  'wallet.swaps.quoteUsdt': READ,
+  'wallet.alias.lookup': exclude(
+    'reveals third parties’ bank account owner names and tax ids'
   )
 }
 

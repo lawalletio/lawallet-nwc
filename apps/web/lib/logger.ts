@@ -2,6 +2,7 @@ import pino, { type Logger } from 'pino'
 import { randomUUID } from 'node:crypto'
 import { getConfig } from '@/lib/config'
 import { requestContext } from '@/lib/request-context'
+import { redactPathBearerTokens } from '@/lib/observability/pii'
 
 export type LogLevel =
   'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent'
@@ -61,7 +62,9 @@ function reqSummary(req: unknown): {
   let path: string | undefined
   if (typeof r?.url === 'string') {
     try {
-      path = new URL(r.url).pathname
+      // Bearer-token segments (OTC, activation, withdraw links) never reach
+      // the log sink.
+      path = redactPathBearerTokens(new URL(r.url).pathname)
     } catch {
       path = undefined
     }
@@ -153,14 +156,6 @@ export const logger: Logger = pino({
  */
 export function createLogger(context?: Record<string, unknown>) {
   return context ? logger.child(context) : logger
-}
-
-/**
- * Convenience for logging an error with optional structured context. Uses Pino's
- * standard `err` serializer so stack traces render cleanly in JSON output.
- */
-export function logError(err: unknown, context?: Record<string, unknown>) {
-  logger.error({ err, ...context }, 'error')
 }
 
 /**

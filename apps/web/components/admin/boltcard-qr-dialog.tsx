@@ -1,8 +1,8 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
-import { Copy, QrCode } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { useEffect, useState } from 'react'
+import { Copy, Lock, QrCode, TriangleAlert } from 'lucide-react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { ApiClientError } from '@/lib/client/api-client'
+import { copyText } from '@/components/ui/copy-text'
 
 type MintState = 'loading' | 'ready' | 'used' | 'error'
 
@@ -87,10 +88,9 @@ export function BoltcardQrDialog({
 
   async function handleCopy() {
     if (!url) return
-    try {
-      await navigator.clipboard.writeText(url)
+    if (await copyText(url)) {
       toast.success('URL copied')
-    } catch {
+    } else {
       toast.error('Could not copy')
     }
   }
@@ -99,8 +99,8 @@ export function BoltcardQrDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader className="items-center text-center">
-          <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-muted">
-            <QrCode className="size-5 text-muted-foreground" aria-hidden />
+          <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+            <QrCode className="size-5" aria-hidden />
           </div>
           <DialogTitle>Program BoltCard</DialogTitle>
           <DialogDescription>
@@ -111,31 +111,35 @@ export function BoltcardQrDialog({
         </DialogHeader>
 
         {state === 'used' ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            This card has already been tapped, so its keys are locked and it
-            can&apos;t be re-programmed. Reset it first (Delete → Reset) to
-            issue a fresh card.
-          </p>
+          <div className="flex animate-fade flex-col items-center gap-3 py-6 text-center">
+            <Lock className="size-6 text-muted-foreground" aria-hidden />
+            <p className="text-sm text-muted-foreground">
+              This card has already been tapped, so its keys are locked and it
+              can&apos;t be re-programmed. Reset it first (Delete → Reset) to
+              issue a fresh card.
+            </p>
+          </div>
         ) : state === 'error' ? (
-          <p className="py-6 text-center text-sm text-destructive">
-            {errorMsg}
-          </p>
+          <div className="flex animate-fade flex-col items-center gap-3 py-6 text-center">
+            <TriangleAlert className="size-6 text-danger" aria-hidden />
+            <p className="text-sm text-danger">{errorMsg}</p>
+          </div>
         ) : (
           // `min-w-0` lets this grid item shrink to the dialog width — without
           // it the long, unbreakable token URL forces the column to its
           // intrinsic width and the field + QR spill past the modal's edge.
           <div className="flex w-full min-w-0 flex-col items-center gap-4 py-2">
-            <div className="rounded-lg bg-white p-3">
+            <div className="rounded-3xl bg-white p-4">
               {state === 'ready' && url ? (
-                <QRCodeSVG value={url} size={208} />
+                <QRCodeSVG value={url} size={208} className="animate-fade" />
               ) : (
-                <div className="flex size-52 items-center justify-center bg-muted/40">
-                  <Spinner size={24} className="text-muted-foreground" />
+                <div className="flex size-52 items-center justify-center">
+                  <Spinner size={24} className="text-black/50" />
                 </div>
               )}
             </div>
 
-            <div className="w-full min-w-0 overflow-hidden rounded-md border bg-muted/40 px-3 py-2">
+            <div className="lw-inset w-full min-w-0 overflow-hidden rounded-xl px-4 py-3">
               <p
                 className="truncate font-mono text-xs text-muted-foreground"
                 title={url ?? ''}
@@ -148,14 +152,12 @@ export function BoltcardQrDialog({
 
         <DialogFooter className="gap-2 sm:gap-2">
           {state === 'ready' && (
-            <Button variant="outline" onClick={handleCopy} disabled={!url}>
-              <Copy className="mr-2 size-4" />
+            <Button variant="secondary" onClick={handleCopy} disabled={!url}>
+              <Copy />
               Copy URL
             </Button>
           )}
-          <Button variant="theme" onClick={() => onOpenChange(false)}>
-            Done
-          </Button>
+          <Button onClick={() => onOpenChange(false)}>Done</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

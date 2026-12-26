@@ -20,7 +20,9 @@ export const ActivityEvent = {
   // USER
   USER_JWT_ISSUED: 'user.jwt_issued',
   USER_DEVICE_TOKEN_ISSUED: 'user.device_token_issued',
+  USER_DEVICE_TOKEN_REVOKED: 'user.device_token_revoked',
   USER_SIGNUP: 'user.signup',
+  USER_EMAIL_LOGIN: 'user.email_login',
   USER_AUTH_FAILED: 'user.auth_failed',
   USER_ROLE_CHANGED: 'user.role_changed',
   USER_RELAYS_UPDATED: 'user.relays_updated',
@@ -56,7 +58,14 @@ export const ActivityEvent = {
   // OAuth grants handed to MCP clients (Claude, ChatGPT, …). A grant carrying
   // the `spend` scope logs at WARN.
   OAUTH_GRANT_CREATED: 'user.oauth_grant_created',
+  OAUTH_GRANT_UPDATED: 'user.oauth_grant_updated',
   OAUTH_GRANT_REVOKED: 'user.oauth_grant_revoked',
+  // Lightning → ARS cash-out through a swap integration.
+  USER_SWAP_CREATED: 'user.swap_created',
+  // A cash-out someone has to look at: it has a payment but its provider
+  // failed, closed or cannot confirm it, or it was closed without being able to
+  // ask the provider. Logged at WARN.
+  USER_SWAP_NEEDS_REVIEW: 'user.swap_needs_review',
   // ADDRESS
   ADDRESS_CREATED: 'address.created',
   ADDRESS_UPDATED: 'address.updated',
@@ -74,9 +83,17 @@ export const ActivityEvent = {
   NWC_PAYMENT_SENT: 'nwc.payment_sent',
   NWC_LISTENER_ERROR: 'nwc.listener_error',
   NWC_WALLET_DEAD: 'nwc.wallet_dead',
+  // Removed by its owner. The metadata names the cards and addresses it served
+  // and the wallet that serves them now.
+  NWC_WALLET_REMOVED: 'nwc.wallet_removed',
   // Payments sent by an MCP client through `wallet_pay_invoice`.
   MCP_PAYMENT_SENT: 'nwc.mcp_payment_sent',
   MCP_PAYMENT_FAILED: 'nwc.mcp_payment_failed',
+  // Single-use withdraw links (LUD-03 vouchers) funded by a RemoteWallet.
+  WITHDRAW_LINK_CREATED: 'nwc.withdraw_link_created',
+  WITHDRAW_LINK_RECLAIMED: 'nwc.withdraw_link_reclaimed',
+  WITHDRAW_LINK_PAID: 'nwc.withdraw_link_paid',
+  WITHDRAW_LINK_PAYMENT_FAILED: 'nwc.withdraw_link_payment_failed',
   PROXY_DESTINATION_CHANGED: 'proxy.destination_changed',
   PROXY_FORWARD_RETRY_REQUESTED: 'proxy.forward_retry_requested',
   // INVOICE

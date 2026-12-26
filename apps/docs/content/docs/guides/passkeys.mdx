@@ -1,0 +1,180 @@
+---
+title: 'Passkeys'
+description: 'How passkey sign-in works in LaWallet NWC, what an operator has to configure, where members create and manage passkeys, and what breaks them.'
+---
+
+A member can sign up and sign in with a passkey: Face ID, Touch ID or the
+device screen lock. The passkey also **is** the member's Nostr key. The browser
+asks the authenticator for a WebAuthn PRF output, runs it through HKDF-SHA256
+with a fixed salt, and uses the result as the secret key. The same passkey
+gives the same key on every device it syncs to.
+
+The server never sees or stores that key. It records the credential (id,
+public key, device type, label, the domain it was created for and the Nostr
+pubkey it derives) and nothing else. Available since v2.0.0.
+
+## Prerequisites
+
+- **`JWT_SECRET`** must be set. Without it the registration endpoint answers
+  `503 Passkey login is not configured`.
+- **A stable domain.** A passkey is bound to the hostname of the page it was
+  created on. See [Changing the domain](#changing-the-domain).
+- **A browser and passkey provider with PRF support.** The v2.0.0 release notes
+  list iOS 18 or later, macOS 15 or later, and recent Chrome and Android. A
+  provider without PRF fails with "Your passkey provider can't create the key
+  LaWallet needs. Use Google Password Manager or iCloud Keychain, or sign in
+  another way."
+
+There is no setting that turns passkeys on or off. The option appears wherever
+the browser supports WebAuthn. `KEY_VAULT_SECRET` is not involved: no key is
+stored on the server.
+
+The name a device shows for the passkey is the **community name** setting, or
+"LaWallet" when it is empty.
+
+## Where members use it
+
+### Create an account
+
+- **Wallet:** on the sign-up screen, **Create with a passkey**
+  (`/wallet/create-passkey`).
+- **Admin:** in the login dialog, choose **Passkey**, then **Create a passkey
+  account**.
+- **Card activation:** a new cardholder can choose **Passkey** on the
+  activation page. See [Card activation](/docs/guides/card-activation).
+
+### Sign in
+
+**Continue with passkey** in the wallet or the admin login dialog. The browser
+gets the PRF output from the passkey, derives the key, and signs in like any
+other Nostr key (NIP-98, then a JWT session). The server takes no part in the
+passkey prompt at sign-in.
+
+A member with no passkey on the current device can pick "use a phone or
+tablet" in the browser prompt and scan the QR with the device that has it.
+
+Before the session starts, the app shows the public key it recovered and asks
+the member to confirm it. This sign-in is temporary: the key and the session
+token stay in memory, so reloading the page, signing out or the 24-hour token
+expiry ends it, and the member unlocks the passkey again. A session opened with
+**Create with a passkey** in the wallet is kept on the device, as before.
+
+### Add, rename or delete a passkey
+
+- **Wallet:** **Settings**, **Security**, **Passkeys**
+  (`/wallet/settings/security`).
+- **Admin:** **Account settings**, **Login methods**, **Passkeys**
+  (`/admin/account`).
+
+**Add a passkey** on an existing account creates a new credential. Because
+each passkey derives its own key, it is linked to the account as a secondary
+Nostr identity. See [Multi-pubkey accounts](/docs/guides/multi-pubkey-accounts).
+
+Deleting a passkey removes only the server's record of it. The identity it
+derives stays linked to the account until the member unlinks it, and the
+passkey on the device can still derive the key.
+
+## Passkey handles
+
+Every passkey carries a user handle that says how its key is obtained. A new
+LaWallet passkey gets a tagged handle; one created before has a UUID and keeps
+the same key.
+
+| User handle                                                  | Meaning                               | Key                                                                          |
+| ------------------------------------------------------------ | ------------------------------------- | ---------------------------------------------------------------------------- |
+| UUID, or any other untagged value                            | LaWallet passkey from before the tags | Derived: PRF salt label `lawallet-nsec-prf-v1`, HKDF info `lawallet-nsec-v1` |
+| `4E 50 4B 01`, `01`, `02`, then 16 random bytes (22 in all)  | LaWallet passkey                      | Derived, same as above                                                       |
+| `4E 50 4B 01`, `01`, `01`, then 16 random bytes (22 in all)  | Common `nostr-passkey` parameter set  | Derived: `nostr-passkey:derive:v1`, `nostr-passkey:nsec:v1`                  |
+| `4E 50 4B 01`, `02`, then the 32-byte public key (37 in all) | LaWallet copy of an imported key      | Decrypted from the record in the passkey's `largeBlob`                       |
+
+A client must read the handle before it derives anything. Deriving a key from a
+passkey that stores one gives a different, empty account. Handles LaWallet does
+not know are refused.
+
+## Passkeys from other apps
+
+A pilot, off by default. A member can sign in with a Nostr key that another
+app's passkey protects. List the apps in
+[`PASSKEY_IMPORT_SOURCES`](/docs/deploy/environment#passkeys-from-other-apps-optional):
+
+```bash
+PASSKEY_IMPORT_SOURCES='[{"label":"Other app","rpId":"passkeys.example.com"}]'
+```
+
+Each entry is `{ label, rpId, relays? }`. The source's `/.well-known/webauthn`
+must authorize this instance's origin. This is a trust decision: once a member
+unlocks a source passkey, this app receives its decrypted keys, including every
+account of a vault before one is chosen.
+
+1. The member picks a configured source, or types a domain. A typed domain uses
+   the default relays and cannot be remembered.
+2. The app compares the recovery records in the passkey and on the relays, and
+   shows the account to confirm. A vault with several accounts asks which one.
+3. **Use this time** opens a temporary session. An unchecked option remembers
+   the account on the device: the domain, the credential id and the public key,
+   never the secret. A source that is no longer configured stops working.
+4. In **Settings**, **Security**, a signed-in member can link the key to the
+   account, or save a copy in a new LaWallet passkey. The copy needs a confirmed
+   `largeBlob` write before it is registered.
+
+The server never receives PRF results or private keys. The relay records use
+kind 31778 (31777 for older ones), which is provisional. If one recovery copy
+cannot be opened and another can, the app says so before the member confirms.
+
+## Changing the domain
+
+The WebAuthn relying party ID is the hostname of the page the ceremony runs
+on. When a request does not carry a same-host `Origin`, the server falls back
+to the `endpoint` setting, then to `PUBLIC_URL`, then to the `Host` header.
+
+A passkey created on one hostname does not work on another. If you move the
+instance to a new domain:
+
+- Existing passkeys stop producing a sign-in on the new domain.
+- Members need another way in (a Nostr key they saved, or an email) to add a
+  new passkey there.
+- A passkey created on the new domain is a different credential and derives a
+  different Nostr key.
+
+Each stored credential keeps the hostname it was created for.
+
+## Native apps
+
+Both are optional and off when unset. See
+[Environment variables](/docs/deploy/environment#native-android-wallet-optional).
+
+| Variable                  | Effect                                                                                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ANDROID_APP_PACKAGE`     | Android package name. Defaults to `io.lawallet.wallet`.                                                                                        |
+| `ANDROID_APP_CERT_SHA256` | Comma-separated signing-certificate fingerprints. Serves `/.well-known/assetlinks.json` and accepts that app's origin at passkey registration. |
+| `APPLE_APP_IDS`           | Comma-separated `TEAMID.bundle.id` values. Serves `/.well-known/apple-app-site-association`.                                                   |
+
+List only a signing key you hold privately. Any app signed with a listed key
+can run passkey ceremonies for your domain, and the output of a passkey is the
+member's Nostr key.
+
+## Limits and failure modes
+
+| Situation                                                                     | What happens                                                                            |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `JWT_SECRET` not set                                                          | `503 Passkey login is not configured`.                                                  |
+| Provider without PRF                                                          | Registration stops in the browser with the message above. Nothing is created.           |
+| The registration takes longer than 5 minutes                                  | The challenge expires. `401 Passkey verification failed`.                               |
+| Origin or relying party ID mismatch, for example behind a misconfigured proxy | `401` with the same generic message. The real reason is only in the server log.         |
+| The same credential is registered twice                                       | `409 This passkey is already registered`.                                               |
+| Adding a passkey that already belongs to another account                      | `409 This passkey belongs to another account`. The UI offers to merge the two accounts. |
+| Signing up with a passkey that already has an account                         | No new account. The credential is attached to the existing one and the member signs in. |
+
+Things to know:
+
+- A registration challenge is single-use and deleted when read, so a captured
+  request cannot be replayed.
+- Registration requires a discoverable credential and user verification.
+  Attestation is not requested.
+- Passkey records are **not** part of
+  [Backup and restore](/docs/guides/backup-and-restore). After a restore onto an
+  empty database, a member whose passkey-derived key is the account's primary
+  identity can still sign in, because sign-in does not need the record. A
+  passkey that was a secondary identity is no longer linked.
+- If a member loses every device and synced copy of a passkey and has no other
+  login method, the key is gone. Nothing on the server can recreate it.

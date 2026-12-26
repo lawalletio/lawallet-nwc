@@ -8,6 +8,7 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef
 } from 'react'
@@ -34,7 +35,12 @@ import {
   clearSessionCaches,
   waitForSessionCacheCleanup
 } from '@/lib/client/cache/session-cache'
+import {
+  claimPaymentDestinations,
+  isLocalDataOfAnother
+} from '@/lib/client/payment-destinations'
 import { trackEvent } from '@/lib/analytics/gtag'
+import { closeAllNwcClients } from '@/lib/client/nwc/nwc-client'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 
 const JWT_STORAGE_KEY = 'lawallet-jwt'
@@ -122,6 +128,25 @@ async function claimsOf(token: string): Promise<JwtValidation> {
 }
 
 /**
+ * What this browser keeps belongs to one account. Another one starts without
+ * it; the same one, even through another of its linked keys, keeps it.
+ */
+async function claimLocalData(
+  previousToken: string | null,
+  token: string,
+  pubkey: string
+): Promise<void> {
+  const userOf = (jwt: string | null) => jwt && readJwtPayload(jwt)?.userId
+  const user = userOf(token)
+  const sameUser = !!user && user === userOf(previousToken)
+  if (!sameUser && isLocalDataOfAnother(pubkey)) {
+    closeAllNwcClients()
+    await clearSessionCaches()
+  }
+  claimPaymentDestinations(pubkey, sameUser)
+}
+
+/**
  * Only a 401/403 from GET /api/jwt says the token is bad. Offline, timeouts,
  * aborted navigations and 5xx say nothing about it.
  */
@@ -131,7 +156,8 @@ function isAuthRejection(err: unknown): boolean {
 }
 
 async function restoreStoredSigner(
-  storedMethod: LoginMethod | null
+  storedMethod: LoginMethod | null,
+  onBunkerRefused: () => void
 ): Promise<NostrSigner | null> {
   let signer: NostrSigner | null = null
   const storedSecret = readStorage(SIGNER_SECRET_KEY)
@@ -163,11 +189,16 @@ async function restoreStoredSigner(
   } else if (storedMethod === 'bunker' && storedSecret) {
     try {
       signer = await createBunkerSigner(storedSecret, { timeout: 15_000 })
-    } catch {
+    } catch (err) {
       // Bunker relay unreachable or signer rejected the resume.
       // Keep the secret so a manual retry can pick it up later.
+      const { BunkerRelayError } = await import('@/lib/nostr')
+      if (err instanceof BunkerRelayError) onBunkerRefused()
     }
-  } else if (storedMethod === 'passkey' && storedSecret) {
+  } else if (
+    (storedMethod === 'passkey' || storedMethod === 'email') &&
+    storedSecret
+  ) {
     // A passkey session is an nsec session whose key came from the PRF
     // extension — restore it exactly like the nsec method.
     try {
@@ -196,7 +227,8 @@ declare global {
   }
 }
 
-export type LoginMethod = 'nsec' | 'bunker' | 'extension' | 'passkey'
+/** `'email'`: an nsec session whose key the server custodies (magic link). */
+export type LoginMethod = 'nsec' | 'bunker' | 'extension' | 'passkey' | 'email'
 export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated'
 
 export interface AuthState {
@@ -225,11 +257,18 @@ export interface SignerCredentials {
 }
 
 export interface AuthContextValue extends AuthState {
+  /**
+   * `proceed` runs once the server accepted the signer, right before the
+   * session is stored and published; if it throws, neither happens.
+   */
   login: (
     signer: NostrSigner,
     method: LoginMethod,
-    credentials?: SignerCredentials
+    credentials?: SignerCredentials,
+    proceed?: () => void
   ) => Promise<void>
+  /** The stored bunker URL names a relay the app does not connect to. */
+  storedBunkerRefused: boolean
   logout: () => void
   isAuthorized: (permission: Permission) => boolean
   apiClient: ApiClient
@@ -323,6 +362,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const sessionGenerationRef = useRef(0)
+  const [storedBunkerRefused, setStoredBunkerRefused] = useState(false)
+
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Pending signer-unlock request. When set, the SignerUnlockDialog is
@@ -347,6 +388,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // the same ensureFreshSession() that visibility/pageshow/focus use.
   const ensureFreshSessionRef = useRef<() => Promise<void>>(async () => {})
 
+  // Before paint, so a different account never renders the previous one's
+  // payment destinations.
+  useLayoutEffect(() => {
+    if (state.pubkey) claimPaymentDestinations(state.pubkey)
+  }, [state.pubkey])
+
   // Logout - clear everything
   const logout = useCallback(() => {
     sessionGenerationRef.current++
@@ -359,9 +406,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     sessionStorage.remove(LOGIN_METHOD_KEY)
     sessionStorage.remove(SIGNER_SECRET_KEY)
     sessionStorage.remove(IMPERSONATOR_RETURN_KEY)
+    setStoredBunkerRefused(false)
     // Synchronous stores are gone before this returns. IndexedDB and browser
     // CacheStorage continue behind a barrier that the next login awaits.
     void clearSessionCaches()
+    // Drop pooled relay subscriptions so the next account never reuses them.
+    closeAllNwcClients()
     closePasskeyProviderSigner(signerRef.current)
     signerRef.current = null
     setState({
@@ -385,7 +435,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       refreshTimerRef.current = null
     }
     sessionStorage.remove(JWT_STORAGE_KEY)
-    void clearSessionCaches()
+    // The same account is expected back, possibly offline: keep the one store
+    // that exists only on this device.
+    void clearSessionCaches({ keepPaymentDestinations: true })
     closePasskeyProviderSigner(signerRef.current)
     signerRef.current = null
     setState({
@@ -450,7 +502,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (
       signer: NostrSigner,
       method: LoginMethod,
-      credentials?: SignerCredentials
+      credentials?: SignerCredentials,
+      proceed?: () => void
     ) => {
       const generation = ++sessionGenerationRef.current
       credentials?.signal?.throwIfAborted()
@@ -462,6 +515,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       credentials?.signal?.throwIfAborted()
       if (generation !== sessionGenerationRef.current)
         throw new Error('Session changed during sign-in')
+      // Past this the session starts: below, only our own cleanup waits.
+      proceed?.()
+      const previousToken = sessionStorage.read(JWT_STORAGE_KEY)
+      setStoredBunkerRefused(false)
       sessionStorage.start(
         credentials?.persistence === 'memory',
         validation.expiresAt
@@ -480,6 +537,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         closePasskeyProviderSigner(signerRef.current)
       signerRef.current = signer
       confirmedJwtRef.current = token
+      // The first signed-in render already reads them.
+      await claimLocalData(previousToken, token, validation.pubkey)
       setState({
         status: 'authenticated',
         jwt: token,
@@ -531,9 +590,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout()
         return false
       }
+      const previousToken = sessionStorage.read(JWT_STORAGE_KEY)
       sessionStorage.write(JWT_STORAGE_KEY, token)
       if (signer) signerRef.current = signer
       confirmedJwtRef.current = token
+      await claimLocalData(previousToken, token, validation.pubkey)
       setState(prev => ({
         ...prev,
         jwt: token,
@@ -664,7 +725,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (signerRef.current) return
       const restored = sessionStorage.isTemporary()
         ? null
-        : await restoreStoredSigner(method)
+        : await restoreStoredSigner(method, () => setStoredBunkerRefused(true))
       if (cancelled || !restored) return
       signerRef.current = restored
       setState(prev => {
@@ -697,7 +758,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           signerRef.current ??
           (sessionStorage.isTemporary()
             ? null
-            : await restoreStoredSigner(storedMethod))
+            : await restoreStoredSigner(storedMethod, () =>
+                setStoredBunkerRefused(true)
+              ))
 
         // Dev impersonation is a pure-JWT session. Reminting with the
         // admin signer would swap identities; never do that.
@@ -892,7 +955,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Passkey sessions restore from the stored PRF-derived secret like any
     // nsec session; when it's gone (cleared storage) the dialog covers it.
-    if (state.loginMethod === 'passkey') {
+    if (state.loginMethod === 'passkey' || state.loginMethod === 'email') {
       const storedSecret = sessionStorage.read(SIGNER_SECRET_KEY)
       if (storedSecret) {
         const { createNsecSigner } = await import('@/lib/client/nostr-signer')
@@ -919,6 +982,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: LoginMethod,
       credentials?: SignerCredentials
     ) => {
+      setStoredBunkerRefused(false)
       // Keep localStorage aligned so future reloads pick the same method
       // and can silently re-create the signer.
       sessionStorage.write(LOGIN_METHOD_KEY, method)
@@ -970,7 +1034,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthorized,
       apiClient,
       requestSigner,
-      refreshSession
+      refreshSession,
+      storedBunkerRefused
     }),
     [
       state,
@@ -979,7 +1044,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthorized,
       apiClient,
       requestSigner,
-      refreshSession
+      refreshSession,
+      storedBunkerRefused
     ]
   )
 

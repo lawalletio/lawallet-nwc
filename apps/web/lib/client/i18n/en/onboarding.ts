@@ -1,13 +1,14 @@
 /** Public onboarding: landing, login, sign-up, account creation, welcome. */
 export const onboarding = {
   landing: {
+    headline: 'Your keys. Your sats.',
     tagline:
-      'Manage and store your sats, experiences, and lightning identity in one place.',
+      'Manage and store your sats, experiences, and Lightning identity in one place.',
     createAccount: 'Create account',
-    login: 'Login'
+    login: 'Log in'
   },
   login: {
-    title: 'Login',
+    title: 'Open your wallet.',
     subtitle: 'Sign in with a passkey or your Nostr credentials.',
     passkey: 'Continue with passkey',
     or: 'or',
@@ -16,13 +17,13 @@ export const onboarding = {
     createAccount: 'Create an account'
   },
   nostr: {
-    title: 'Continue with Nostr',
+    title: 'Continue with Nostr.',
     subtitle: 'Choose how you want to connect your Nostr key.',
-    submit: 'Login',
+    submit: 'Log in',
     loading: 'Signing in...'
   },
   signup: {
-    title: 'Create your account',
+    title: 'Create your account.',
     subtitlePasskey:
       'Use a passkey for the simplest start — or pick a Nostr key if you know your way around.',
     subtitleNostr:
@@ -32,7 +33,7 @@ export const onboarding = {
     haveKey: 'I already have a key'
   },
   createAccount: {
-    title: 'Create Account',
+    title: 'Save your key.',
     subtitle:
       'We generated a private key for your new wallet. Save it somewhere safe — losing it means losing access to your account.',
     confirmLabel:
@@ -41,7 +42,7 @@ export const onboarding = {
     failed: 'Failed to create account'
   },
   passkey: {
-    title: 'Create with a passkey',
+    title: 'Create with a passkey.',
     subtitle: (community: string | null) =>
       `Your device creates a passkey${community ? ` for ${community}` : ''} — Face ID, Touch ID, or screen lock. No passwords, nothing to write down.`,
     benefitBiometric:
@@ -55,7 +56,7 @@ export const onboarding = {
     submit: 'Create my account'
   },
   welcome: {
-    title: 'Welcome to LaWallet',
+    title: 'You’re in.',
     body: 'This wallet is part of a self-custodial community platform built on Lightning and Nostr. You hold your own keys, and every payment routes through your Nostr Wallet Connect connection.',
     thingsToKnow: 'A few things to know',
     tipKey: 'Your private key never leaves this device.',

@@ -28,17 +28,6 @@ export const NWC_WEBHOOK_TIMESTAMP_HEADER = 'x-lawallet-timestamp'
 export const NWC_WEBHOOK_SIGNATURE_PREFIX = 'sha256='
 export const NWC_WEBHOOK_MAX_SKEW_MS = 5 * 60 * 1000
 
-/**
- * Notification kinds forwarded by the listener. `hold_invoice_accepted`
- * exists in NIP-47 / @getalby/sdk and is reserved here so enabling it later
- * isn't a contract break — v1 only subscribes to the first two.
- */
-export const nwcNotificationTypeSchema = z.enum([
-  'payment_received',
-  'payment_sent',
-  'hold_invoice_accepted'
-])
-
 const hex64 = z
   .string()
   .regex(/^[0-9a-f]{64}$/i, 'Must be a 64-char hex string')
@@ -223,6 +212,13 @@ export const zapSettleAckSchema = z.object({
   nextPollAt: z.string().nullable().optional()
 })
 export type ZapSettleAck = z.infer<typeof zapSettleAckSchema>
+
+/**
+ * Web's answer to a swap reconcile tick — same shape as the zap ack:
+ * `pending` says whether any cash-out swap is still being followed, so the
+ * listener ticks fast while one is and backs off while none is.
+ */
+export type SwapReconcileAck = ZapSettleAck
 
 // ── POST {listener}/nwc/request — proxy NWC calls over the live pool ────────
 
@@ -422,6 +418,8 @@ export const listenerStatusResponseSchema = z.object({
     webhooksFailed: z.number().int().nonnegative(),
     /** Currently-undelivered webhooks still being retried (0 = all caught up). */
     webhooksPending: z.number().int().nonnegative().optional(),
+    /** Catch-up webhooks left for the sweep because the inline cap was reached. */
+    webhooksShed: z.number().int().nonnegative().optional(),
     nwcRequests: z.number().int().nonnegative(),
     nwcRequestErrors: z.number().int().nonnegative(),
     nwcPayments: z.number().int().nonnegative().optional(),

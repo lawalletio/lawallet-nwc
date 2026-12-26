@@ -1,7 +1,8 @@
 'use client'
 
+import { memo } from 'react'
 import Link from 'next/link'
-import { ArrowUpRight, ArrowDownLeft } from 'lucide-react'
+import { ArrowUpRight, ArrowDownRight } from 'lucide-react'
 import { useLocale, useT, type Dict } from '@/lib/client/i18n'
 import { cn } from '@/lib/utils'
 import type { NwcTransaction } from '@/lib/client/nwc/transactions'
@@ -19,11 +20,17 @@ interface TransactionRowProps {
   className?: string
 }
 
-export function TransactionRow({ tx, href, className }: TransactionRowProps) {
+// Memoized: activity lists re-render on every poll / page append, but a
+// row only changes when its own transaction does.
+export const TransactionRow = memo(function TransactionRow({
+  tx,
+  href,
+  className
+}: TransactionRowProps) {
   const t = useT()
   const locale = useLocale()
   const incoming = tx.type === 'incoming'
-  const Icon = incoming ? ArrowDownLeft : ArrowUpRight
+  const Icon = incoming ? ArrowDownRight : ArrowUpRight
   const timestamp = tx.settledAt ?? tx.createdAt
   // Outgoing Lightning Address sends are remembered locally at pay time;
   // everything else only has the invoice description to go on.
@@ -45,7 +52,7 @@ export function TransactionRow({ tx, href, className }: TransactionRowProps) {
   }
 
   const classNames = cn(
-    'flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-accent/60',
+    'flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-[transform,translate,scale,rotate,background-color] duration-140 ease-ui hover:bg-white/6 active:scale-[0.985] active:bg-white/10 active:duration-80',
     className
   )
 
@@ -53,15 +60,13 @@ export function TransactionRow({ tx, href, className }: TransactionRowProps) {
     <>
       {destination ? (
         <div className="relative shrink-0">
-          <Avatar className="size-10 bg-card">
+          <Avatar className="size-10 bg-white/8">
             {avatarUrl && (
               <AvatarImage src={avatarUrl} alt="" className="object-cover" />
             )}
-            <AvatarFallback className="text-xs font-medium uppercase">
-              {destination.address.slice(0, 2)}
-            </AvatarFallback>
+            <AvatarFallback>{destination.address.slice(0, 2)}</AvatarFallback>
           </Avatar>
-          <span className="absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-orange-500 text-background ring-2 ring-background">
+          <span className="absolute -bottom-0.5 -right-0.5 flex size-[18px] items-center justify-center rounded-full bg-background text-foreground inset-ring inset-ring-input">
             <Icon className="size-2.5" strokeWidth={3} />
           </span>
         </div>
@@ -69,40 +74,41 @@ export function TransactionRow({ tx, href, className }: TransactionRowProps) {
         <div
           className={cn(
             'flex size-10 shrink-0 items-center justify-center rounded-full',
+            // Money in is the success colour; money out stays neutral glass.
             incoming
-              ? 'bg-green-500/10 text-green-500'
-              : 'bg-orange-500/10 text-orange-500'
+              ? 'bg-success/14 text-success'
+              : 'bg-white/8 text-foreground'
           )}
         >
-          <Icon className="size-4" />
+          <Icon className="size-[18px]" />
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">
+        <span className="truncate text-[15px] font-medium leading-tight text-foreground">
           {title}
         </span>
         {comment && (
-          <span className="truncate text-xs text-foreground/80">
+          <span className="truncate text-[13px] text-muted-foreground">
             “{comment}”
           </span>
         )}
-        <span className="text-xs text-muted-foreground">
+        <span className="text-[13px] text-subtle">
           {formatRelative(timestamp, t, locale)}
         </span>
       </div>
 
-      <div className="text-right tabular-nums">
+      <div className="shrink-0 text-right tabular-nums">
         <span
           className={cn(
-            'text-sm font-semibold',
-            incoming ? 'text-green-500' : 'text-foreground'
+            'text-[15px] font-medium',
+            incoming ? 'text-success' : 'text-muted-foreground'
           )}
         >
           {incoming ? '+' : '−'}
           {tx.amountSats.toLocaleString()}
         </span>
-        <span className="ml-1 text-xs text-muted-foreground">sats</span>
+        <span className="ml-1 text-xs text-subtle">sats</span>
       </div>
     </>
   )
@@ -125,7 +131,7 @@ export function TransactionRow({ tx, href, className }: TransactionRowProps) {
   }
 
   return <div className={classNames}>{body}</div>
-}
+})
 
 function formatRelative(ms: number, t: Dict, locale: string): string {
   const s = t.shared.tx

@@ -28,7 +28,7 @@ describe('web app manifest', () => {
     mockSettings({})
     await manifest()
     expect(getSettings).toHaveBeenCalledWith(
-      ['community_name', 'isotypo_url', 'brand_theme'],
+      ['community_name', 'isotypo_url'],
       { cache: 'hot' }
     )
   })
@@ -41,11 +41,12 @@ describe('web app manifest', () => {
   })
 
   it('uses operator branding when present', async () => {
-    mockSettings({ community_name: 'Acme Sats', brand_theme: '#ec4899' })
+    mockSettings({ community_name: 'Acme Sats' })
     const m = await manifest()
     expect(m.name).toBe('Acme Sats')
     expect(m.short_name).toBe('Acme Sats')
-    expect(m.theme_color).toBe('#ec4899')
+    // System bars stay Night whatever the community's colour is.
+    expect(m.theme_color).toBe('#0a0a0a')
   })
 
   it('always ships bundled icons including a maskable one', async () => {

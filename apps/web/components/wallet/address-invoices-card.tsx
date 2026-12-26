@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   XCircle
 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
   useAddressInvoices,
@@ -52,36 +53,41 @@ export function AddressInvoicesCard({ username }: AddressInvoicesCardProps) {
 
   return (
     <>
-      <div className="rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between border-b border-border/60 px-5 py-3">
-          <h3 className="text-sm font-medium">{t.title}</h3>
-          <button
+      <section className="lw-card overflow-hidden rounded-3xl">
+        <div className="flex items-center justify-between gap-3 py-2.5 pl-5 pr-2.5 sm:pl-6">
+          <h3 className="text-lg font-semibold tracking-tight">{t.title}</h3>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={refetch}
             disabled={loading}
             aria-label={t.refresh}
-            className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-50"
+            className="text-muted-foreground hover:text-foreground"
           >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          </button>
+            {/* The empty list shows its own spinner while it loads. */}
+            <RefreshCw
+              className={cn(loading && invoices.length > 0 && 'animate-spin')}
+            />
+          </Button>
         </div>
 
         {error && invoices.length === 0 ? (
-          <div className="flex items-center gap-3 px-5 py-8 text-sm text-destructive">
-            <WifiOff className="size-4 shrink-0" />
+          <div className="flex items-center gap-3 border-t lw-hairline px-5 py-10 text-sm text-danger sm:px-6">
+            <WifiOff className="size-4 shrink-0" aria-hidden />
             <span>{t.loadFailed}</span>
           </div>
         ) : invoices.length === 0 && loading ? (
-          <div className="flex items-center justify-center py-10">
+          <div className="flex items-center justify-center border-t lw-hairline py-12">
             <Spinner size={24} className="text-muted-foreground" />
           </div>
         ) : invoices.length === 0 ? (
-          <div className="flex items-center gap-3 px-5 py-8 text-sm text-muted-foreground">
-            <Clock className="size-4 shrink-0" />
+          <div className="flex items-center gap-3 border-t lw-hairline px-5 py-10 text-sm text-muted-foreground sm:px-6">
+            <Clock className="size-4 shrink-0" aria-hidden />
             <span>{t.empty}</span>
           </div>
         ) : (
-          <ul className="divide-y divide-border/60">
+          <ul className="stagger-in divide-y divide-white/6 border-t lw-hairline">
             {invoices.map(inv => (
               <InvoiceRow
                 key={inv.id}
@@ -91,7 +97,7 @@ export function AddressInvoicesCard({ username }: AddressInvoicesCardProps) {
             ))}
           </ul>
         )}
-      </div>
+      </section>
 
       <AddressInvoiceDetailsDialog
         username={username}
@@ -105,35 +111,32 @@ export function AddressInvoicesCard({ username }: AddressInvoicesCardProps) {
 }
 
 /**
- * Icon + colour palette for the three invoice states. Kept as a lookup so
- * adding another state (e.g. REFUNDED) is a single map entry.
+ * Icon + colour for the three invoice states. Kept as a lookup so adding
+ * another state (e.g. REFUNDED) is a single map entry. Only a settled payment
+ * takes the success colour, and it carries its own icon and a `+`.
  */
 const STATUS_META: Record<
   AddressInvoiceStatus,
   {
     icon: React.ComponentType<{ className?: string }>
-    iconClass: string
-    bgClass: string
+    discClass: string
     amountClass: string
   }
 > = {
   PAID: {
     icon: CheckCircle2,
-    iconClass: 'text-green-500',
-    bgClass: 'bg-green-500/10',
-    amountClass: 'text-green-500'
+    discClass: 'bg-success/14 text-success',
+    amountClass: 'text-success'
   },
   PENDING: {
     icon: ArrowDownLeft,
-    iconClass: 'text-muted-foreground',
-    bgClass: 'bg-muted',
+    discClass: 'bg-white/8 text-foreground',
     amountClass: 'text-foreground'
   },
   EXPIRED: {
     icon: XCircle,
-    iconClass: 'text-muted-foreground',
-    bgClass: 'bg-muted/60',
-    amountClass: 'text-muted-foreground line-through'
+    discClass: 'bg-white/5 text-subtle',
+    amountClass: 'text-subtle line-through'
   }
 }
 
@@ -162,35 +165,37 @@ function InvoiceRow({
         type="button"
         onClick={onSelect}
         aria-label={t.viewDetails(primaryLine)}
-        className="group flex w-full items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/35 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="group flex w-full items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-white/5 focus-visible:-outline-offset-2 active:bg-white/8 sm:px-6"
       >
-        <div
-          className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-full',
-            meta.bgClass
-          )}
-        >
-          <Icon className={cn('size-4', meta.iconClass)} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="truncate text-sm font-medium">{primaryLine}</p>
-          <p className="text-xs text-muted-foreground">
-            {formatRelativeTime(new Date(whenIso))}
-            {invoice.status !== 'PAID' && (
-              <span className="ml-2 italic">· {t.status[invoice.status]}</span>
-            )}
-          </p>
-        </div>
         <span
           className={cn(
-            'shrink-0 text-sm font-semibold tabular-nums',
+            'grid size-[38px] shrink-0 place-items-center rounded-full',
+            meta.discClass
+          )}
+        >
+          <Icon className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-medium">
+            {primaryLine}
+          </span>
+          <span className="block text-[13px] text-muted-foreground">
+            {formatRelativeTime(new Date(whenIso))}
+            {invoice.status !== 'PAID' && (
+              <span className="ml-2">· {t.status[invoice.status]}</span>
+            )}
+          </span>
+        </span>
+        <span
+          className={cn(
+            'shrink-0 text-[15px] font-semibold tabular-nums',
             meta.amountClass
           )}
         >
           {invoice.status === 'PAID' ? '+' : ''}
           {invoice.amountSats.toLocaleString()} sats
         </span>
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground" />
+        <ChevronRight className="size-4 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5" />
       </button>
     </li>
   )

@@ -1,6 +1,6 @@
 'use client'
 
-import { useApi } from '@/lib/client/hooks/use-api'
+import { useApi, usePageApi, withQuery } from '@/lib/client/hooks/use-api'
 import type {
   EffectiveNwcMode,
   LightningAddressMode
@@ -18,6 +18,8 @@ export interface AddressData {
   isPrimary: boolean
   /** Server-derived effective NWC capability for this address. */
   nwcMode: EffectiveNwcMode
+  /** Publishes BIP-353 DNS payment instructions. */
+  bip353: boolean
   createdAt: string
   updatedAt: string
   protocols?: {
@@ -49,10 +51,23 @@ export interface AddressCounts {
 }
 
 /**
- * Fetch all lightning addresses.
+ * GET /api/lightning-addresses?limit= — one page of the admin-only list,
+ * optionally searched (username or owner pubkey). Pass `enabled: false` to
+ * skip the request, e.g. for non-admins who would just get a 403.
  */
-export function useAddresses() {
-  return useApi<AddressData[]>('/api/lightning-addresses')
+export function useAddressesPage(
+  params: { limit: number; cursor: string | null; q: string },
+  enabled = true
+) {
+  return usePageApi<{ items: AddressData[]; nextCursor: string | null }>(
+    enabled
+      ? withQuery('/api/lightning-addresses', {
+          limit: params.limit,
+          cursor: params.cursor ?? undefined,
+          q: params.q.trim()
+        })
+      : null
+  )
 }
 
 /**

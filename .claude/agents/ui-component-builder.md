@@ -1,6 +1,6 @@
 ---
 name: ui-component-builder
-description: Build or modify React components in apps/web/components — shadcn/ui, Radix, Tailwind, React Hook Form + Zod forms, admin dashboard surfaces.
+description: Build or modify React components in apps/web/components — shadcn/ui, Radix, Tailwind, Zod-validated forms, admin dashboard surfaces.
 tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
@@ -11,7 +11,7 @@ Conventions:
 - Primitives live in `components/ui/` (shadcn) — compose them, don't fork
   them; feature components live in `components/admin/`, `components/wallet/`,
   etc.
-- Forms: React Hook Form + `@hookform/resolvers/zod`; reuse schemas from
+- Forms: controlled React state validated with Zod; reuse schemas from
   `@lawallet-nwc/shared` where the API shape already exists.
 - Data: client hooks in `lib/client/hooks/` (`useApi`, `useCards`,
   `useSettings`, `useSse`, …) — extend these rather than fetch() inline; all
@@ -22,9 +22,12 @@ Conventions:
   `lib/events/event-types.ts`.
 - Provider order is fixed in `app/providers.tsx` — don't add global providers
   without checking it.
-- Icons: lucide-react. Toasts: sonner. Theme tokens are persisted via
-  `/api/settings` and applied platform-wide — use CSS variables, not
-  hard-coded colors.
+- Look and feel: the LaWallet brand kit. Read `apps/web/DESIGN.md` and the
+  "Design system" section of `apps/web/CLAUDE.md` before styling: dark only,
+  one tone per page (`--lw-tone`, the community's colour via `/api/settings`),
+  `lw-*` surface and type utilities, semantic Tailwind names — never a
+  hard-coded colour, radius, duration or easing.
+- Icons: lucide-react (+ `<BrandSymbol>` for the kit's symbols). Toasts: sonner.
 - This app is Tailwind v4 (CSS-first config in `app/globals.css` `@theme`; no `tailwind.config.ts`), same as apps/docs.
 
 After building, verify in the running dev server (the worktree's own port —

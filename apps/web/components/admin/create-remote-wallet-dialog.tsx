@@ -6,7 +6,9 @@ import {
   ArrowDownToLine,
   ArrowLeftRight,
   Check,
-  Plus
+  Link2,
+  Plus,
+  Zap
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -19,6 +21,7 @@ import {
   DialogTrigger
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { InputWithQrScanner } from '@/components/ui/input-with-qr-scanner'
 import { Label } from '@/components/ui/label'
@@ -295,14 +298,14 @@ export function CreateRemoteWalletDialog({
     >
       {showTrigger && (
         <DialogTrigger asChild>
-          <Button className="gap-2">
-            <Plus className="size-4" />
+          <Button>
+            <Plus />
             Add wallet
           </Button>
         </DialogTrigger>
       )}
 
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle>Add a wallet</DialogTitle>
           <DialogDescription>
@@ -311,35 +314,25 @@ export function CreateRemoteWalletDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
           {lncurlEnabled && (
-            <div className="grid grid-cols-2 gap-2 rounded-lg border p-1">
-              <button
-                type="button"
+            <div className="grid grid-cols-2 gap-2.5">
+              <MethodTile
+                label="Create LNCurl wallet"
+                hint="Disposable, ready in a second"
+                icon={<Zap />}
+                selected={method === 'lncurl'}
                 disabled={creating}
-                onClick={() => setMethod('lncurl')}
-                className={cn(
-                  'rounded-md px-3 py-2 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-60',
-                  method === 'lncurl'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-muted'
-                )}
-              >
-                Create LNCurl wallet
-              </button>
-              <button
-                type="button"
+                onSelect={() => setMethod('lncurl')}
+              />
+              <MethodTile
+                label="Paste connection string"
+                hint="Your own NWC wallet"
+                icon={<Link2 />}
+                selected={method === 'nwc'}
                 disabled={creating}
-                onClick={() => setMethod('nwc')}
-                className={cn(
-                  'rounded-md px-3 py-2 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-60',
-                  method === 'nwc'
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-muted'
-                )}
-              >
-                Paste connection string
-              </button>
+                onSelect={() => setMethod('nwc')}
+              />
             </div>
           )}
 
@@ -347,10 +340,7 @@ export function CreateRemoteWalletDialog({
             <div className="flex flex-col gap-2">
               <Label htmlFor="wallet-name">
                 Name
-                <span className="font-normal text-muted-foreground">
-                  {' '}
-                  (optional)
-                </span>
+                <span className="font-normal text-subtle"> (optional)</span>
               </Label>
               <Input
                 id="wallet-name"
@@ -377,7 +367,7 @@ export function CreateRemoteWalletDialog({
                     autoFocus
                     disabled={creating}
                   />
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs leading-relaxed text-subtle">
                     That name is already used. Pick another.
                   </p>
                 </div>
@@ -408,7 +398,7 @@ export function CreateRemoteWalletDialog({
                   autoFocus
                   disabled={creating}
                 />
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs leading-relaxed text-subtle">
                   Paste or scan the NWC pairing QR from your wallet (Alby,
                   Mutiny, Phoenix, …). It’s stored encrypted and never displayed
                   again.
@@ -422,18 +412,18 @@ export function CreateRemoteWalletDialog({
                 <div className="flex flex-col gap-2">
                   <Label>Capabilities</Label>
                   <CapabilitiesPanel probe={probeForUri} />
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs leading-relaxed text-subtle">
                     Detected automatically from the wallet’s NIP-47{' '}
-                    <code>get_info</code> response. We use this to decide
-                    whether the wallet can both send and receive, or receive
-                    only.
+                    <code className="font-mono">get_info</code> response. We use
+                    this to decide whether the wallet can both send and receive,
+                    or receive only.
                   </p>
                 </div>
               ) : null}
 
               {!onlyWallet && (
-                <div className="flex items-center justify-between rounded-md border p-3">
-                  <div className="flex flex-col gap-0.5">
+                <div className="lw-inset flex items-center justify-between gap-4 rounded-xl px-4 py-3.5">
+                  <div className="flex flex-col gap-1.5">
                     <Label
                       htmlFor="wallet-default"
                       className={
@@ -444,7 +434,7 @@ export function CreateRemoteWalletDialog({
                     >
                       Use for primary address
                     </Label>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
                       {cannotReceive
                         ? 'This wallet cannot receive payments, so it cannot be used for your primary Lightning Address.'
                         : 'If you have a primary address, it will be linked to this wallet.'}
@@ -461,30 +451,34 @@ export function CreateRemoteWalletDialog({
             </>
           ) : (
             <>
-              <div className="flex items-start gap-2 rounded-md border border-yellow-500/40 bg-yellow-500/5 p-3 text-sm text-yellow-700 dark:text-yellow-400">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                <span>
+              <Alert
+                variant="warning"
+                role="status"
+                className="text-sm leading-relaxed"
+              >
+                <AlertTriangle className="size-4" aria-hidden />
+                <span className="block text-muted-foreground [&_strong]:font-semibold [&_strong]:text-foreground">
                   LNCurl wallets cost <strong>1 sat every 4 hours</strong> to
                   stay alive — your <strong>first hour is free</strong>. If the
                   balance runs out and hits{' '}
                   <strong>0 sats, the wallet is permanently destroyed</strong>.
                   Don’t store large amounts.
                 </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
+              </Alert>
+              <p className="text-xs leading-relaxed text-subtle">
                 Create an empty disposable wallet first, then fund it before
                 use.
               </p>
               {!onlyWallet && (
-                <div className="flex items-center justify-between rounded-md border p-3">
-                  <div className="flex flex-col gap-0.5">
+                <div className="lw-inset flex items-center justify-between gap-4 rounded-xl px-4 py-3.5">
+                  <div className="flex flex-col gap-1.5">
                     <Label
                       htmlFor="wallet-default-lncurl"
                       className="cursor-pointer"
                     >
                       Use for primary address
                     </Label>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
                       If you have a primary address, it will be linked to this
                       wallet.
                     </p>
@@ -503,13 +497,16 @@ export function CreateRemoteWalletDialog({
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               disabled={creating}
-              onClick={() => setDialogOpen(false)}
+              onClick={() => {
+                setDialogOpen(false)
+                resetForm()
+              }}
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={!canSubmit} className="gap-2">
+            <Button type="submit" disabled={!canSubmit}>
               {creating && <Spinner className="size-4" />}
               {method === 'lncurl' ? 'Create wallet' : 'Add wallet'}
             </Button>
@@ -517,6 +514,58 @@ export function CreateRemoteWalletDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * One connection method, as the kit's radio card: a lit tile, the tone when
+ * selected. A <button> with `aria-pressed` so its accessible name stays the
+ * method's label.
+ */
+function MethodTile({
+  label,
+  hint,
+  icon,
+  selected,
+  disabled,
+  onSelect
+}: {
+  label: string
+  hint: string
+  icon: React.ReactNode
+  selected: boolean
+  disabled: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      className={cn(
+        'flex flex-col items-start gap-3 rounded-2xl p-4 text-left transition-[transform,translate,scale,rotate,background-color,opacity] active:scale-[0.97] active:duration-80 disabled:pointer-events-none disabled:opacity-36',
+        selected ? 'lw-tint' : 'lw-card hover:-translate-y-px'
+      )}
+    >
+      <span
+        className={cn(
+          'flex size-9 items-center justify-center rounded-lg transition-colors [&_svg]:size-4',
+          selected
+            ? 'bg-primary/24 text-tone-light'
+            : 'bg-white/8 text-muted-foreground'
+        )}
+      >
+        {icon}
+      </span>
+      <span className="flex flex-col gap-1">
+        <span className="text-sm font-semibold leading-tight">{label}</span>
+        <span className="text-xs leading-snug text-muted-foreground">
+          {hint}
+        </span>
+      </span>
+    </button>
   )
 }
 
@@ -535,7 +584,7 @@ function CapabilitiesPanel({
 }) {
   if (probe.status === 'checking') {
     return (
-      <div className="flex h-10 items-center gap-2 rounded-md border px-3 text-sm text-muted-foreground">
+      <div className="lw-inset flex min-h-[50px] items-center gap-2.5 rounded-xl px-4 text-sm text-muted-foreground">
         <Spinner className="size-4" />
         Detecting wallet capabilities…
       </div>
@@ -543,9 +592,9 @@ function CapabilitiesPanel({
   }
   if (probe.status === 'error') {
     return (
-      <div className="flex h-10 items-center gap-2 rounded-md border border-yellow-500/40 bg-yellow-500/5 px-3 text-sm text-yellow-600 dark:text-yellow-400">
-        <AlertTriangle className="size-4 shrink-0" />
-        <span className="line-clamp-1">
+      <div className="lw-tint lw-tint-warning flex min-h-[50px] animate-fade items-center gap-2.5 rounded-xl px-4 py-2 text-sm">
+        <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden />
+        <span className="line-clamp-2">
           {probe.message}. Wallet will be saved as receive-only.
         </span>
       </div>
@@ -558,19 +607,25 @@ function CapabilitiesPanel({
   const { capabilities } = probe
   const kind = nwcCapabilityKind(capabilities)
   const alias = capabilities.alias ? (
-    <span className="text-muted-foreground">· {capabilities.alias}</span>
+    <span className="truncate font-normal text-muted-foreground">
+      {' '}
+      · {capabilities.alias}
+    </span>
   ) : null
 
   if (kind === 'VIEW_ONLY' || kind === 'SEND_ONLY') {
     return (
-      <div className="flex items-start gap-2 rounded-md border border-yellow-500/40 bg-yellow-500/5 px-3 py-2 text-sm text-yellow-700 dark:text-yellow-400">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="font-medium">
+      <div className="lw-tint lw-tint-warning flex animate-fade items-start gap-2.5 rounded-xl px-4 py-3 text-sm">
+        <AlertTriangle
+          className="mt-0.5 size-4 shrink-0 text-warning"
+          aria-hidden
+        />
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="font-semibold">
             {kind === 'SEND_ONLY' ? 'Send only' : 'View-only'}
             {alias}
           </span>
-          <span className="text-xs text-yellow-700/90 dark:text-yellow-400/90">
+          <span className="text-xs leading-relaxed text-muted-foreground">
             This wallet cannot receive payments. It cannot be used for your
             primary Lightning Address.
           </span>
@@ -582,15 +637,15 @@ function CapabilitiesPanel({
   const isSendReceive = kind === 'SEND_RECEIVE'
   const Icon = isSendReceive ? ArrowLeftRight : ArrowDownToLine
   return (
-    <div className="flex h-10 items-center justify-between rounded-md border border-green-500/40 bg-green-500/5 px-3 text-sm">
-      <div className="flex items-center gap-2">
-        <Icon className="size-4 text-green-600 dark:text-green-400" />
-        <span className="font-medium">
+    <div className="lw-tint lw-tint-success flex min-h-[50px] animate-fade items-center justify-between gap-3 rounded-xl px-4 text-sm">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <Icon className="size-4 shrink-0 text-success" aria-hidden />
+        <span className="font-semibold">
           {isSendReceive ? 'Send and receive' : 'Receive only'}
         </span>
         {alias}
       </div>
-      <Check className="size-4 text-green-600 dark:text-green-400" />
+      <Check className="size-4 shrink-0 text-success" aria-hidden />
     </div>
   )
 }

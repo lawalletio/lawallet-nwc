@@ -170,6 +170,7 @@ function noiseBurst(
   const length = Math.max(1, Math.floor(audio.sampleRate * dur))
   const buffer = audio.createBuffer(1, length, audio.sampleRate)
   const data = buffer.getChannelData(0)
+  // nosemgrep: node_insecure_random_generator -- white-noise audio samples
   for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1
   const source = audio.createBufferSource()
   source.buffer = buffer

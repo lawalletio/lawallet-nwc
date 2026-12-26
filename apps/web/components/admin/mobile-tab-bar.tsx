@@ -41,13 +41,14 @@ const tabs: Tab[] = [
     title: 'Activity',
     href: '/admin/activity',
     icon: Activity,
-    permission: Permission.SETTINGS_READ
+    permission: Permission.ACTIVITY_READ
   },
   {
     title: 'Settings',
     href: '/admin/settings',
     icon: Settings,
-    permission: Permission.SETTINGS_READ
+    // ADMIN only, as in the sidebar: a viewer reads settings through the API.
+    permission: Permission.SETTINGS_WRITE
   }
 ]
 
@@ -75,41 +76,49 @@ export function MobileTabBar({ disabled = false }: { disabled?: boolean }) {
   )
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background lg:hidden">
-      <div className="flex items-center justify-around h-14">
-        {visibleTabs.map(tab => {
-          const active = isActive(tab.href)
-          const className = cn(
-            'flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-xs transition-colors',
-            disabled
-              ? 'cursor-not-allowed text-muted-foreground/50'
-              : active
-                ? 'text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-          )
+    // The kit's app bar: a floating glass pill. One of the two surfaces that
+    // may cast a shadow, and small enough to blur what scrolls under it.
+    <nav
+      aria-label="Admin"
+      className="fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 mx-auto flex h-16 max-w-md items-center gap-1 rounded-pill lw-bar p-1.5 lg:hidden"
+    >
+      {visibleTabs.map(tab => {
+        const active = isActive(tab.href)
+        const className = cn(
+          'group flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-pill text-[11px] font-medium leading-none transition-[background-color,color,transform,translate,scale,rotate] active:scale-[0.96] active:duration-80',
+          disabled
+            ? 'cursor-not-allowed text-muted-foreground opacity-36'
+            : active
+              ? 'bg-white/10 text-foreground'
+              : 'text-muted-foreground hover:text-foreground'
+        )
+        const icon = (
+          <tab.icon
+            className={cn('size-5', active && !disabled && 'text-tone-light')}
+          />
+        )
 
-          if (disabled) {
-            return (
-              <button
-                key={tab.href}
-                className={className}
-                disabled
-                type="button"
-              >
-                <tab.icon className="size-5" />
-                <span>{tab.title}</span>
-              </button>
-            )
-          }
-
+        if (disabled) {
           return (
-            <Link key={tab.href} href={tab.href} className={className}>
-              <tab.icon className="size-5" />
-              <span>{tab.title}</span>
-            </Link>
+            <button key={tab.href} className={className} disabled type="button">
+              {icon}
+              <span className="truncate">{tab.title}</span>
+            </button>
           )
-        })}
-      </div>
+        }
+
+        return (
+          <Link
+            key={tab.href}
+            href={tab.href}
+            aria-current={active ? 'page' : undefined}
+            className={className}
+          >
+            {icon}
+            <span className="truncate">{tab.title}</span>
+          </Link>
+        )
+      })}
     </nav>
   )
 }

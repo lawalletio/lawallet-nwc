@@ -51,7 +51,7 @@ import {
 
 /**
  * Sign-in with an identity held in another app's stored-mode passkey,
- * see docs/JWT_USAGE.md "Passkey Handles". The user unlocks a passkey of the
+ * see the passkeys guide, "Passkey handles". The user unlocks a passkey of the
  * source RP (which must list this origin in its /.well-known/webauthn), the
  * key is decrypted here and the user confirms its public key. Then the user
  * chooses: keep signing in with that passkey (this device remembers only

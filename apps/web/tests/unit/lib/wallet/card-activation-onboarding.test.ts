@@ -27,6 +27,11 @@ import { getSettings } from '@/lib/settings'
 import { createLncurlRemoteWallet } from '@/lib/wallet/lncurl-wallet'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import {
+  PaymentOutcomeUnknownError,
+  PaymentRejectedError
+} from '@/lib/wallet/drivers/errors'
+import { logger } from '@/lib/logger'
+import {
   deliverReservedSatsBonus,
   evaluateActivationBonuses,
   hasReservedFreeAddress,
@@ -55,7 +60,7 @@ describe('resolveClaimWallet', () => {
     ).resolves.toBe('w1')
   })
 
-  it('rejects an explicit wallet that is not the claimer\'s ACTIVE wallet', async () => {
+  it("rejects an explicit wallet that is not the claimer's ACTIVE wallet", async () => {
     vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
       id: 'w2',
       userId: 'other',
@@ -391,156 +396,232 @@ describe('reserveActivationBonuses', () => {
 })
 
 describe('deliverReservedSatsBonus', () => {
-  it('pays the reserved grant and marks it redeemed', async () => {
-    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue({
+  /** A grant row whose claim/release updates are atomic, like the real table. */
+  function storedGrant(overrides: Record<string, unknown> = {}) {
+    const grant = {
       id: 'sats-1',
       status: 'RESERVED',
       amountSats: 21,
-      sourceWalletId: 'treasury-1'
-    } as any)
+      sourceWalletId: 'treasury-1',
+      ...overrides
+    }
+    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockImplementation(
+      (async () => ({ ...grant })) as any
+    )
+    vi.mocked(prismaMock.cardActivationBonus.updateMany).mockImplementation(
+      (async ({ where, data }: any) => {
+        if (grant.status !== where.status) return { count: 0 }
+        grant.status = data.status
+        return { count: 1 }
+      }) as any
+    )
+    return grant
+  }
+
+  function activeWallets(inactiveId?: string) {
     ;(prismaMock.remoteWallet.findUnique as any).mockImplementation(
       async ({ where }: any) =>
-        ({ id: where.id, status: 'ACTIVE', type: 'NWC', config: {} }) as any
+        ({
+          id: where.id,
+          status: where.id === inactiveId ? 'DISABLED' : 'ACTIVE',
+          type: 'NWC',
+          config: {}
+        }) as any
     )
+  }
+
+  function drivers(payInvoice: ReturnType<typeof vi.fn>) {
     const makeInvoice = vi.fn().mockResolvedValue({ bolt11: 'lnbc21' })
-    const payInvoice = vi.fn().mockResolvedValue({ preimage: 'ff' })
     vi.mocked(driverForWallet).mockReturnValue({
       driver: { makeInvoice, payInvoice },
       config: { connectionString: 'nostr+walletconnect://x' }
     } as any)
+    return makeInvoice
+  }
 
-    const result = await deliverReservedSatsBonus({
-      cardId: 'card1',
-      userWalletId: 'user-w1'
-    })
+  const deliver = () =>
+    deliverReservedSatsBonus({ cardId: 'card1', userWalletId: 'user-w1' })
 
-    expect(result).toEqual({ granted: true, amountSats: 21 })
-    expect(prismaMock.cardActivationBonus.update).toHaveBeenCalledWith({
-      where: { id: 'sats-1' },
-      data: { status: 'REDEEMED' }
+  it('claims the reserved grant before paying it', async () => {
+    const grant = storedGrant()
+    activeWallets()
+    const payInvoice = vi.fn(async () => {
+      expect(grant.status).toBe('REDEEMED')
+      return { preimage: 'ff' }
     })
+    drivers(payInvoice)
+
+    await expect(deliver()).resolves.toEqual({ granted: true, amountSats: 21 })
+    expect(payInvoice).toHaveBeenCalledOnce()
+    expect(grant.status).toBe('REDEEMED')
   })
 
+  it('pays once when two activations deliver the same grant concurrently', async () => {
+    storedGrant()
+    activeWallets()
+    const payInvoice = vi.fn().mockResolvedValue({ preimage: 'ff' })
+    drivers(payInvoice)
+
+    const results = await Promise.all([deliver(), deliver()])
+
+    expect(payInvoice).toHaveBeenCalledOnce()
+    expect(results.filter(result => result.granted)).toHaveLength(1)
+  })
+
+  it('keeps the grant redeemed when the payment outcome is unknown', async () => {
+    const grant = storedGrant()
+    activeWallets()
+    const payInvoice = vi
+      .fn()
+      .mockRejectedValue(
+        new PaymentOutcomeUnknownError(
+          'Direct NWC payment outcome is unknown',
+          'DIRECT'
+        )
+      )
+    drivers(payInvoice)
+
+    await expect(deliver()).resolves.toEqual({ granted: false, amountSats: 21 })
+    expect(grant.status).toBe('REDEEMED')
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ cardId: 'card1' }),
+      expect.stringContaining('outcome unknown')
+    )
+
+    // The payment may still settle, so a later activation must not pay again.
+    await expect(deliver()).resolves.toEqual({ granted: false })
+    expect(payInvoice).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the grant redeemed when the wallet reports a failure after dispatch', async () => {
+    const grant = storedGrant()
+    activeWallets()
+    drivers(
+      vi.fn().mockRejectedValue(
+        new PaymentRejectedError('NWC wallet rejected payment', {
+          code: 'PAYMENT_FAILED'
+        })
+      )
+    )
+
+    await deliver()
+
+    expect(grant.status).toBe('REDEEMED')
+  })
+
+  it.each(['INSUFFICIENT_BALANCE', 'NOT_SENT'])(
+    'releases the grant for a retry when the payment never left (%s)',
+    async code => {
+      const grant = storedGrant()
+      activeWallets()
+      const payInvoice = vi
+        .fn()
+        .mockRejectedValueOnce(
+          new PaymentRejectedError('NWC wallet rejected payment', {
+            code
+          })
+        )
+        .mockResolvedValueOnce({ preimage: 'ff' })
+      drivers(payInvoice)
+
+      await expect(deliver()).resolves.toEqual({
+        granted: false,
+        amountSats: 21
+      })
+      expect(grant.status).toBe('RESERVED')
+
+      await expect(deliver()).resolves.toEqual({
+        granted: true,
+        amountSats: 21
+      })
+      expect(payInvoice).toHaveBeenCalledTimes(2)
+      expect(grant.status).toBe('REDEEMED')
+    }
+  )
+
   it('does not pay a redeemed grant again', async () => {
-    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue({
-      id: 'sats-1',
-      status: 'REDEEMED',
-      amountSats: 21
-    } as any)
+    storedGrant({ status: 'REDEEMED' })
 
-    const result = await deliverReservedSatsBonus({
-      cardId: 'card1',
-      userWalletId: 'user-w1'
-    })
-
-    expect(result).toEqual({ granted: false })
+    await expect(deliver()).resolves.toEqual({ granted: false })
     expect(driverForWallet).not.toHaveBeenCalled()
   })
 
   it('does not pay when there is no grant or destination wallet', async () => {
     vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue(null)
 
-    await expect(
-      deliverReservedSatsBonus({ cardId: 'card1', userWalletId: 'user-w1' })
-    ).resolves.toEqual({ granted: false })
+    await expect(deliver()).resolves.toEqual({ granted: false })
 
-    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue({
-      id: 'sats-1',
-      status: 'RESERVED',
-      amountSats: 21,
-      sourceWalletId: 'treasury-1'
-    } as any)
+    const grant = storedGrant()
 
     await expect(
       deliverReservedSatsBonus({ cardId: 'card1', userWalletId: null })
     ).resolves.toEqual({ granted: false, amountSats: 21 })
     expect(driverForWallet).not.toHaveBeenCalled()
+    expect(grant.status).toBe('RESERVED')
   })
 
   it('does not pay when the grant has no amount or source wallet', async () => {
-    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue({
-      id: 'sats-1',
-      status: 'RESERVED',
-      amountSats: 0,
-      sourceWalletId: 'treasury-1'
-    } as any)
+    const grant = storedGrant({ amountSats: 0 })
 
-    await expect(
-      deliverReservedSatsBonus({ cardId: 'card1', userWalletId: 'user-w1' })
-    ).resolves.toEqual({ granted: false, amountSats: 0 })
+    await expect(deliver()).resolves.toEqual({ granted: false, amountSats: 0 })
     expect(driverForWallet).not.toHaveBeenCalled()
+    expect(grant.status).toBe('RESERVED')
   })
 
-  it('leaves the grant reserved when the user wallet is inactive', async () => {
-    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue({
-      id: 'sats-1',
-      status: 'RESERVED',
-      amountSats: 21,
-      sourceWalletId: 'treasury-1'
-    } as any)
-    ;(prismaMock.remoteWallet.findUnique as any).mockImplementation(
-      async ({ where }: any) =>
-        ({
-          id: where.id,
-          status: where.id === 'user-w1' ? 'DISABLED' : 'ACTIVE'
-        }) as any
-    )
+  it.each(['user-w1', 'treasury-1'])(
+    'leaves the grant reserved when wallet %s is inactive',
+    async inactiveId => {
+      const grant = storedGrant()
+      activeWallets(inactiveId)
 
-    const result = await deliverReservedSatsBonus({
-      cardId: 'card1',
-      userWalletId: 'user-w1'
-    })
+      await expect(deliver()).resolves.toEqual({
+        granted: false,
+        amountSats: 21
+      })
+      expect(driverForWallet).not.toHaveBeenCalled()
+      expect(grant.status).toBe('RESERVED')
+    }
+  )
 
-    expect(result).toEqual({ granted: false, amountSats: 21 })
-    expect(prismaMock.cardActivationBonus.update).not.toHaveBeenCalled()
+  it('leaves the grant reserved when the invoice cannot be created', async () => {
+    const grant = storedGrant()
+    activeWallets()
+    const payInvoice = vi.fn()
+    drivers(payInvoice).mockRejectedValue(new Error('wallet offline'))
+
+    await expect(deliver()).resolves.toEqual({ granted: false, amountSats: 21 })
+    expect(payInvoice).not.toHaveBeenCalled()
+    expect(grant.status).toBe('RESERVED')
   })
 
-  it('leaves the grant reserved when the treasury or user wallet is inactive', async () => {
-    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue({
-      id: 'sats-1',
-      status: 'RESERVED',
-      amountSats: 21,
-      sourceWalletId: 'treasury-1'
-    } as any)
-    ;(prismaMock.remoteWallet.findUnique as any).mockImplementation(
-      async ({ where }: any) =>
-        ({
-          id: where.id,
-          status: where.id === 'treasury-1' ? 'DISABLED' : 'ACTIVE'
-        }) as any
+  it('does not pay when the claim itself fails', async () => {
+    const grant = storedGrant()
+    activeWallets()
+    const payInvoice = vi.fn()
+    drivers(payInvoice)
+    vi.mocked(prismaMock.cardActivationBonus.updateMany).mockRejectedValueOnce(
+      new Error('db unavailable')
     )
 
-    const result = await deliverReservedSatsBonus({
-      cardId: 'card1',
-      userWalletId: 'user-w1'
-    })
-
-    expect(result).toEqual({ granted: false, amountSats: 21 })
-    expect(prismaMock.cardActivationBonus.update).not.toHaveBeenCalled()
+    await expect(deliver()).resolves.toEqual({ granted: false, amountSats: 21 })
+    expect(payInvoice).not.toHaveBeenCalled()
+    // Nothing was claimed, so there is nothing to release either.
+    expect(prismaMock.cardActivationBonus.updateMany).toHaveBeenCalledOnce()
+    expect(grant.status).toBe('RESERVED')
   })
 
-  it('leaves the grant reserved when the payment fails', async () => {
-    vi.mocked(prismaMock.cardActivationBonus.findUnique).mockResolvedValue({
-      id: 'sats-1',
-      status: 'RESERVED',
-      amountSats: 21,
-      sourceWalletId: 'treasury-1'
-    } as any)
-    ;(prismaMock.remoteWallet.findUnique as any).mockImplementation(
-      async ({ where }: any) =>
-        ({ id: where.id, status: 'ACTIVE', type: 'NWC', config: {} }) as any
-    )
-    vi.mocked(driverForWallet).mockImplementation(() => {
-      throw new Error('treasury empty')
-    })
+  it('still resolves when the grant cannot be released', async () => {
+    const grant = storedGrant()
+    activeWallets()
+    drivers(vi.fn()).mockRejectedValue(new Error('wallet offline'))
+    vi.mocked(prismaMock.cardActivationBonus.updateMany)
+      .mockImplementationOnce((async () => {
+        grant.status = 'REDEEMED'
+        return { count: 1 }
+      }) as any)
+      .mockRejectedValueOnce(new Error('db unavailable'))
 
-    const result = await deliverReservedSatsBonus({
-      cardId: 'card1',
-      userWalletId: 'user-w1'
-    })
-
-    expect(result).toEqual({ granted: false, amountSats: 21 })
-    expect(prismaMock.cardActivationBonus.update).not.toHaveBeenCalled()
+    await expect(deliver()).resolves.toEqual({ granted: false, amountSats: 21 })
   })
 })
 

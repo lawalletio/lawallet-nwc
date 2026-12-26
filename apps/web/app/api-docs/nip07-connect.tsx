@@ -1,7 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { NostrSigner } from '@nostrify/nostrify'
+import { CircleAlert, Loader2, Plug } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { createBrowserSigner } from '@/lib/client/nostr-signer'
 import { createNip98Token } from '@/lib/nip98-client'
 
@@ -24,17 +27,25 @@ interface Props {
 export function Nip07Connect({ serverUrl, connection, onChange }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The page mounts one instance per server, so leaving a server stops its
+  // sign-in: nothing more is signed or sent, and a late answer is dropped.
+  const signInRef = useRef<AbortController | null>(null)
+  useEffect(() => () => signInRef.current?.abort(), [])
 
   async function connect() {
     if (!serverUrl) return
     setError(null)
     setBusy(true)
+    const { signal } = (signInRef.current = new AbortController())
     try {
       const signer = createBrowserSigner()
       const pubkey = await signer.getPublicKey()
-      const jwt = await mintJwt(serverUrl, signer)
+      signal.throwIfAborted()
+      const jwt = await mintJwt(serverUrl, signer, signal)
+      signal.throwIfAborted()
       onChange({ signer, pubkey, jwt, jwtServerUrl: serverUrl })
     } catch (e) {
+      if (signal.aborted) return
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
@@ -47,92 +58,54 @@ export function Nip07Connect({ serverUrl, connection, onChange }: Props) {
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        position: 'relative'
-      }}
-    >
+    <div className="relative flex w-full items-center gap-2 min-[1001px]:w-auto">
       {connection ? (
         <>
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '4px 10px',
-              border:
-                '1px solid color-mix(in srgb, var(--scalar-color-green) 35%, transparent)',
-              background:
-                'color-mix(in srgb, var(--scalar-color-green) 14%, transparent)',
-              color: 'var(--scalar-color-green)',
-              borderRadius: 6,
-              fontSize: 12,
-              fontFamily:
-                'var(--scalar-font-code, ui-monospace, SFMono-Regular, Menlo, monospace)',
-              fontWeight: 600,
-              maxWidth: 220,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
-            }}
+          <Badge
+            variant="success"
+            className="h-[34px] max-w-[220px] px-3.5 font-mono"
             title={`Connected as ${connection.pubkey}`}
           >
             <span
               aria-hidden
-              style={{
-                display: 'inline-block',
-                width: 7,
-                height: 7,
-                borderRadius: '50%',
-                background: 'var(--scalar-color-green)'
-              }}
+              className="size-[7px] shrink-0 rounded-full bg-current"
             />
-            {connection.pubkey.slice(0, 8)}…{connection.pubkey.slice(-4)}
-          </span>
-          <button
+            <span className="truncate">
+              {connection.pubkey.slice(0, 8)}…{connection.pubkey.slice(-4)}
+            </span>
+          </Badge>
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={disconnect}
-            style={ghostBtn()}
+            className="relative text-muted-foreground before:absolute before:-inset-y-[5px] before:inset-x-0 hover:text-foreground"
             aria-label="Disconnect Nostr extension"
             title="Disconnect"
           >
             Disconnect
-          </button>
+          </Button>
         </>
       ) : (
-        <button
+        <Button
           type="button"
+          variant="secondary"
+          className="flex-1 min-[1001px]:flex-none"
           onClick={connect}
           disabled={busy || !serverUrl}
-          style={primaryBtn()}
           title="Connect a Nostr browser extension (NIP-07) to auto-sign NIP-98 and mint a JWT"
         >
+          {busy ? <Loader2 className="animate-spin" /> : <Plug />}
           {busy ? 'Connecting…' : 'Connect with extension (NIP-07)'}
-        </button>
+        </Button>
       )}
       {error && (
         <span
           role="alert"
-          style={{
-            position: 'absolute',
-            top: '100%',
-            left: 0,
-            marginTop: 4,
-            padding: '4px 8px',
-            background:
-              'color-mix(in srgb, var(--scalar-color-red, #ef4444) 14%, transparent)',
-            border:
-              '1px solid color-mix(in srgb, var(--scalar-color-red, #ef4444) 35%, transparent)',
-            color: 'var(--scalar-color-red, #ef4444)',
-            borderRadius: 6,
-            fontSize: 11,
-            whiteSpace: 'nowrap'
-          }}
+          className="absolute right-0 top-full z-10 mt-2 flex w-max max-w-[min(420px,calc(100vw-32px))] animate-drop items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs text-danger lw-float"
         >
-          {error}
+          <CircleAlert className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0 break-words">{error}</span>
         </span>
       )}
     </div>
@@ -141,7 +114,8 @@ export function Nip07Connect({ serverUrl, connection, onChange }: Props) {
 
 async function mintJwt(
   serverUrl: string,
-  signer: NostrSigner
+  signer: NostrSigner,
+  signal: AbortSignal
 ): Promise<string> {
   const url = `${serverUrl.replace(/\/$/, '')}/api/jwt`
   const body = JSON.stringify({ expiresIn: '24h' })
@@ -150,6 +124,7 @@ async function mintJwt(
     { method: 'POST', body },
     signer
   )
+  signal.throwIfAborted()
   const res = await fetch(url, {
     method: 'POST',
     headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
@@ -162,33 +137,4 @@ async function mintJwt(
   const data = (await res.json()) as { token?: string }
   if (!data.token) throw new Error('JWT response missing `token`')
   return data.token
-}
-
-function primaryBtn(): React.CSSProperties {
-  return {
-    padding: '4px 10px',
-    border:
-      '1px solid color-mix(in srgb, var(--scalar-color-accent) 60%, transparent)',
-    borderRadius: 6,
-    background:
-      'color-mix(in srgb, var(--scalar-color-accent) 14%, transparent)',
-    color: 'var(--scalar-color-accent)',
-    cursor: 'pointer',
-    fontSize: 12,
-    fontWeight: 600,
-    whiteSpace: 'nowrap'
-  }
-}
-
-function ghostBtn(): React.CSSProperties {
-  return {
-    padding: '4px 10px',
-    border: '1px solid var(--scalar-border-color)',
-    borderRadius: 6,
-    background: 'transparent',
-    color: 'var(--scalar-color-2)',
-    cursor: 'pointer',
-    fontSize: 12,
-    fontWeight: 500
-  }
 }

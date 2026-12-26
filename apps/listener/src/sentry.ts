@@ -1,5 +1,5 @@
-// Optional, DSN-gated Sentry error reporting. With no SENTRY_DSN set every
-// export is a no-op. Errors-only: no tracing, no PII.
+// Optional, DSN-gated Sentry reporting: errors, pino logs, sampled traces.
+// With no SENTRY_DSN set every export is a no-op. No PII.
 import * as Sentry from '@sentry/node'
 import type { ListenerEnv } from './env'
 import { createLogThrottle } from './process-errors'
@@ -14,14 +14,20 @@ const PII_PATTERNS: RegExp[] = [
   /npub1[a-z0-9]+/gi,
   /lnbc[a-z0-9]+/gi,
   /lnurl[a-z0-9]+/gi,
-  /\b[0-9a-f]{64}\b/gi,
-  /[\w.+-]+@[\w-]+\.[\w.-]+/g
+  /\b[0-9a-f]{64}\b/gi
 ]
+
+// A run of address characters, with its domain when it is an address. Matching
+// plain runs too makes the search resume after them: one that only matched
+// addresses would retry from every character of a long run.
+export const EMAIL_OR_RUN = /[\w.+-]+(@[\w-]+\.[\w.-]+)?/g
 
 function scrub(text: string): string {
   return PII_PATTERNS.reduce(
     (acc, pattern) => acc.replace(pattern, '[redacted]'),
     text
+  ).replace(EMAIL_OR_RUN, (run, domain?: string) =>
+    domain ? '[redacted]' : run
   )
 }
 
@@ -36,15 +42,62 @@ function scrubEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
   return event
 }
 
+function scrubLog(log: Sentry.Log): Sentry.Log {
+  if (typeof log.message === 'string') log.message = scrub(log.message)
+  const attributes = log.attributes ?? {}
+  for (const [key, value] of Object.entries(attributes)) {
+    if (typeof value === 'string') attributes[key] = scrub(value)
+    // Nested objects (a serialized `err`) go out as scrubbed JSON.
+    else if (value && typeof value === 'object')
+      attributes[key] = scrub(JSON.stringify(value))
+  }
+  return log
+}
+
+// Health probes are hit every few seconds, and the payment-status poll is a
+// tight loop; neither is worth a trace on its own.
+const UNTRACED = /^GET \/(health|ready|status|v1\/nwc\/payments\/)/
+
+/**
+ * Inbound requests from web carry its sampling decision, so a payment trace
+ * links web → listener. Everything else is sampled at a low base rate.
+ */
+export function sampleTrace({
+  name,
+  inheritOrSampleWith
+}: {
+  name: string
+  inheritOrSampleWith: (fallbackSampleRate: number) => number
+}): number {
+  if (UNTRACED.test(name)) return 0
+  return inheritOrSampleWith(0.05)
+}
+
 export function initSentry(env: ListenerEnv): void {
   if (!env.SENTRY_DSN) return
   Sentry.init({
     dsn: env.SENTRY_DSN,
     environment: env.SENTRY_ENVIRONMENT ?? process.env.NODE_ENV ?? 'production',
     release: env.SENTRY_RELEASE,
-    tracesSampleRate: 0,
+    tracesSampler: sampleTrace,
+    // Every call this daemon makes to web starts from a timer or a relay event,
+    // never inside a request worth linking — and outside a span the SDK
+    // propagates the ONE trace id created at boot. That stitched every tick,
+    // webhook and sweep since the last restart into a single trace (31k+ spans).
+    // Inbound web → listener linking is unaffected (that's continuation, not
+    // propagation).
+    tracePropagationTargets: [],
+    // pino → Sentry Logs (v11 has no `enableLogs` gate; the integration is the
+    // switch). Logs only: warn/error are NOT turned into error events — the
+    // pool logs every retry at warn and reports to Sentry itself, throttled.
+    integrations: [
+      Sentry.pinoIntegration({
+        log: { levels: ['info', 'warn', 'error', 'fatal'] }
+      })
+    ],
+    beforeSendLog: scrubLog,
     // Sentry v11 removed `sendDefaultPii`; an unset `dataCollection` now
-    // collects everything. Errors-only, so turn every category off.
+    // collects everything. Turn every category off.
     dataCollection: {
       userInfo: false,
       cookies: false,
@@ -93,7 +146,14 @@ const TRANSPORT_FAILURES: [kind: string, pattern: RegExp][] = [
   ['relay_connect', /^Failed to connect to (\S+)/],
   ['no_info_event', /no info event \(kind 13194\)/],
   ['reply_timeout', /^reply timeout:/],
-  ['publish_failed', /^failed to publish:/]
+  ['publish_failed', /^failed to publish:/],
+  // @getalby/sdk 9: a relay that never acks within 5s.
+  ['publish_timeout', /^publish timeout:/],
+  // Our own check (private-relay.ts): nothing was dialled.
+  [
+    'relay_refused',
+    /^NWC (?:relay \S+ (?:is on a private network|does not resolve)|relay lookup is busy|connection string names more than)/
+  ]
 ]
 
 /** Sentry fingerprint for a known transport failure, or null for anything else. */

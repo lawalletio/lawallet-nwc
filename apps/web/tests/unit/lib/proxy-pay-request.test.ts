@@ -9,6 +9,7 @@ const { makeInvoice, fetchDestinationMetadata, requestDestinationInvoice } =
   }))
 
 vi.mock('@/lib/proxy/config', () => ({
+  holdProxyConfig: async () => true,
   getActiveProxyConfig: vi.fn(async () => ({
     row: { id: 'default', feeBps: 50 },
     connectionString:
@@ -120,21 +121,43 @@ describe('createProxyPayRequest', () => {
   })
 
   it('returns ValidationError for amount 0 instead of a TypeError', async () => {
-    await expect(createProxyPayRequest(proxyPayInput(0))).rejects.toMatchObject({
-      name: 'ValidationError',
-      statusCode: 400,
-      message: 'Invalid payment amount'
-    })
+    await expect(createProxyPayRequest(proxyPayInput(0))).rejects.toMatchObject(
+      {
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Invalid payment amount'
+      }
+    )
     expect(fetchDestinationMetadata).not.toHaveBeenCalled()
     expect(makeInvoice).not.toHaveBeenCalled()
   })
 
+  // Net of the 0.5% fee the destination takes 1_000…1_000_000 msats, which is
+  // the gross range the LUD-16 metadata route advertises for this address.
+  it.each([1_005, 1_005_027])(
+    'rejects gross amount %d outside the destination range before minting',
+    async amountMsats => {
+      await expect(
+        createProxyPayRequest(proxyPayInput(amountMsats))
+      ).rejects.toMatchObject({
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Amount is outside the destination range'
+      })
+      expect(prismaMock.proxyInvoiceIntent.create).not.toHaveBeenCalled()
+      expect(makeInvoice).not.toHaveBeenCalled()
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    }
+  )
+
   it('returns ValidationError when the proxy fee leaves no destination amount', async () => {
-    await expect(createProxyPayRequest(proxyPayInput(1))).rejects.toMatchObject({
-      name: 'ValidationError',
-      statusCode: 400,
-      message: 'Amount is too small after proxy fee'
-    })
+    await expect(createProxyPayRequest(proxyPayInput(1))).rejects.toMatchObject(
+      {
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Amount is too small after proxy fee'
+      }
+    )
     expect(fetchDestinationMetadata).not.toHaveBeenCalled()
     expect(makeInvoice).not.toHaveBeenCalled()
   })

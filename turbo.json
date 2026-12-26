@@ -14,9 +14,10 @@
       "outputs": ["lib/generated/prisma/**"]
     },
     "build": {
-      "dependsOn": ["^build", "db:generate"],
+      "dependsOn": ["^topo", "db:generate"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/changelogs/**",
         "!tests/**",
         "!**/*.test.*",
         "!**/*.spec.*",
@@ -55,23 +56,13 @@
       "dependsOn": ["^topo", "db:generate"],
       "outputs": ["*.tsbuildinfo", "dist/**/*.tsbuildinfo"]
     },
-    "@lawallet-nwc/react#typecheck": {
-      "dependsOn": ["^build", "db:generate"]
-    },
-    "lawallet-example-onboarding#typecheck": {
-      "dependsOn": ["^build", "db:generate"]
-    },
-    "lawallet-example-admin-provisioning#typecheck": {
-      "dependsOn": ["^build", "db:generate"]
-    },
-    "lawallet-example-admin-provisioning#test": {
-      "dependsOn": ["^build"]
-    },
     "test": {
-      "dependsOn": ["^build", "^topo", "db:generate"]
+      "dependsOn": ["^topo", "db:generate"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/changelogs/**"]
     },
     "test:coverage": {
-      "dependsOn": ["^build", "^topo", "db:generate"],
+      "dependsOn": ["^topo", "db:generate"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/changelogs/**"],
       "outputs": ["coverage/**"]
     },
     "e2e": {

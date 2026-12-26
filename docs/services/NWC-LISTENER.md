@@ -75,14 +75,24 @@ cadence. A web build that answers only `{ accepted: true }` (or an error)
 reads as "unknown" and keeps the fixed `ZAP_SETTLE_INTERVAL_MS` cadence, so
 mixed versions behave exactly as before.
 
+A third scheduler is the **cash-out swap cron**: it HMAC-signs
+`POST /api/internal/swaps/reconcile`, and web asks each provider (Wapu /
+Bull Bitcoin) for the status of every swap still in flight, persists it
+(paid, transfer done, expired, failed) and pushes `swaps:updated` over SSE.
+It uses the same adaptive scheduler and ack shape (`SwapReconcileAck`, an alias of `ZapSettleAck`):
+every `SWAP_RECONCILE_INTERVAL_MS` (default 1 min, `0` disables) while web
+reports a swap in flight, doubling up to `SWAP_RECONCILE_MAX_INTERVAL_MS`
+(default 5 min) while none is. The 10-minute proxy tick still runs the same
+pass as a safety net for listeners that predate this timer.
+
 The proxy reconcile tick also carries web's housekeeping, since web has no
 scheduler of its own on serverless: ordinary (non-proxy) invoices still
 `PENDING` an hour past `expiresAt` are moved to `EXPIRED` in `LIMIT`ed batches
 (`lib/maintenance/expire-invoices.ts`), and at most once an hour
-`lib/maintenance/retention.ts` prunes the activity log, forwarding-hop markers
-and finished notification deliveries older than `DATA_RETENTION_DAYS` (web env,
-default 90, `0` disables). A late `payment_received` webhook still settles an
-`EXPIRED` invoice.
+`lib/maintenance/retention.ts` prunes the activity log, forwarding-hop markers,
+finished notification deliveries and non-proxy invoices that expired unpaid,
+once older than `DATA_RETENTION_DAYS` (web env, default 90, `0` disables). Until
+then a late `payment_received` webhook still settles an `EXPIRED` invoice.
 
 A Prisma migration in `apps/web` installs a trigger on `"RemoteWallet"`:
 every INSERT/UPDATE/DELETE fires `pg_notify('remote_wallet_changed',
@@ -175,6 +185,25 @@ still proves the transport is alive. Relay loss changes the state to
 backoff. Startup warm-ups are concurrency-limited, while a targeted reconcile
 for a newly requested wallet is prioritized.
 
+All pooled clients share **one WebSocket per relay URL** (`src/nwc/shared-relays.ts`
+swaps each `NWCClient`'s private `ReconnectingPool` for a shared-socket one),
+so 94 wallets on one relay hold one socket, and a dropped socket is redialed
+once rather than once per wallet. A client's teardown only closes its own
+subscriptions; the socket closes when its last client leaves. Past
+`RELAY_MAX_SUBS_PER_SOCKET` REQs on one socket, another socket to the same
+relay is opened (relay-nwc.rizful.com allows 100 per connection).
+
+Connect failures that look like relay throttling (`Failed to connect`, 429,
+`rate-limited`) open a cooldown on the relay **host**, shared by every wallet
+on it: no wallet dials that host until it expires, then exactly one connect
+probes it. Success clears it; failure doubles it (`RELAY_COOLDOWN_BASE_MS` →
+`RELAY_COOLDOWN_MAX_MS`). While a host cools, `/nwc/request` fails fast with
+`relay_error` (card payments with `wallet_not_connected`) so web falls back to
+direct NWC, catch-up and dead-wallet probes skip it, and disconnected clients
+on it are dropped so the SDK's own per-wallet reconnect loop stops. Connect
+starts are also spaced by `CONNECT_STAGGER_MS`, so boot doesn't open every
+socket at once.
+
 Foreground card payments take priority: catch-up and dead-wallet maintenance
 probes are deferred for that wallet until the payment completes.
 
@@ -207,8 +236,21 @@ the store, the `/status` feed and the webhook payload. Rules:
 - Window: `from = max(cursor − CATCHUP_OVERLAP_SECONDS, now −
 CATCHUP_MAX_WINDOW_HOURS)`, `until = now` (after the live subscription is
   re-established, so the overlap is dedup-covered).
-- The cursor only advances after a successful run — failures retry the same
-  window next time. Live events also advance it (`GREATEST`, never backward).
+- The cursor only advances after a run that covered its whole window —
+  failures retry the same window next time. Nothing else moves it: a live
+  event says nothing about the events before it, so letting it advance the
+  cursor would put an event the relay dropped out of reach of every later run.
+- A window with more settled transactions than one run pages through (20 pages
+  of 50) does not advance the cursor either. What was read is delivered, and
+  the next run reads the newest 1000 again (dedup absorbs them). That only
+  helps a wallet that drops back under the cap: the window never starts
+  earlier than `now − CATCHUP_MAX_WINDOW_HOURS`, so a wallet that stays above
+  1000 settled transactions per window never has its oldest ones read, and
+  they are lost once they age out. Each such run logs
+  `catchup.pagination_capped`.
+- A page ends the scan when the wallet's `total_count` says everything was
+  read, or, for a wallet that sends no total, when the page is shorter than
+  the 50 asked for. An empty page always ends it.
 
 ## Auto-archival (dead and idle wallets)
 
@@ -273,6 +315,19 @@ archival (issue #279, LAWALLET-LISTENER-1/2).
   Wallets in `connecting` / `negotiating` are never archived — a queued startup
   warm-up looks exactly like that.
 
+A wallet this service does not connect to (`src/nwc/private-relay.ts`: more than
+five relays, or every one of them on a private network or without an answer) is
+never reported on this path. Its silence is ours, so the sweep skips it and
+restarts its idle clock; once a relay can be used it has a fresh window. One
+relay that cannot be used is not enough: the others are used. After a refusal
+the wallet is reported only once its relays resolve and a connection has failed
+since, so an outage that ends just before a sweep archives nothing.
+
+So a wallet whose relay domain is gone for good stays in the list. Its owner
+sees it as unreachable, with `reason: 'relay_unresolved'` on the balance
+endpoint, and the operator gets one `NWC listener error` activity entry per
+listener start.
+
 ### Report → archive → reconcile
 
 The listener POSTs a `wallet_dead` webhook (`{ walletId, unresponsiveSeconds,
@@ -327,12 +382,17 @@ Disable the whole feature per deployment with
 
 | Endpoint                          | Auth   | Description                                                                                                                               |
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`                     | none   | Liveness (+ informational `db` flag)                                                                                                      |
-| `GET /ready`                      | none   | Readiness, `nwc_payments_v1` capability, and ready/not-ready wallet counts                                                                |
+| `GET /health`                     | none   | `200` while the service can do its job, `503` once Postgres has gone unanswered for 45s or no full reconcile has run for 3 intervals      |
+| `GET /ready`                      | none   | Readiness, `nwc_payments_v1` capability, and ready/not-ready wallet counts. `503` under the same conditions as `/health`                  |
 | `GET /status`                     | Bearer | Relays, connections, counters, recent events. **Never 5xx** — each part degrades independently and a failed part is named in `degraded[]` |
 | `POST /v1/nwc/payments`           | Bearer | Start or join an idempotent wallet-ID-routed card payment                                                                                 |
 | `GET /v1/nwc/payments/:requestId` | Bearer | Read/reconcile a durable payment outcome without publishing                                                                               |
 | `POST /nwc/request`               | Bearer | Proxy an NWC call over the pooled connection                                                                                              |
+
+All request and response shapes are Zod schemas in
+`packages/shared/src/listener.ts`, imported by both services. `GET /status`
+answers `listenerStatusResponseSchema`; web proxies it to the dashboard through
+`GET /api/admin/listener/status`.
 
 ### Resilience
 
@@ -361,8 +421,20 @@ probes:
 }
 ```
 
+Both endpoints answer `503` (`status: "unhealthy"` / `"not_ready"`) when the
+service is cut off from its database or its reconcile loop has stopped:
+Postgres unanswered for 45 seconds, or no full reconcile for three
+`RECONCILE_INTERVAL_MS` (15 minutes by default). `/health` also returns `db`
+(this probe's result) and `reconcileAgeSeconds`. Any answer from Postgres
+resets the 45 seconds: the probe's own `SELECT 1` (stamped when it arrives,
+even after the probe's 750 ms deadline), the `LISTEN` heartbeat every 30
+seconds, and a reconcile read. So a database that is slow but answering stays
+`200`, and so does a single failed probe. Web reads a non-2xx `/ready` as
+"pay direct".
+
 The HTTP server starts only after database/schema bootstrap and the initial
-wallet reconcile. An individual wallet can still be negotiating or errored;
+wallet reconcile, so a slow start shows up as a refused connection, never as a
+`503`. An individual wallet can still be negotiating or errored;
 that is reflected in the counts and does not make the optional service itself
 unready.
 
@@ -410,10 +482,33 @@ Responses use one flat contract:
 | ------------------------- | ---- | ---------------------------------------------------- | --------------------- |
 | `succeeded`               | 200  | Verified preimage, terminal success                  | no                    |
 | `pending` / `unknown`     | 202  | NWC publication may have happened; reconcile this ID | **no**                |
-| `rejected`                | 422  | Wallet rejection, terminal                           | **no**                |
+| `rejected`                | 422  | The wallet answered an error; the journal keeps it   | **no**                |
 | `not_started`             | 503  | Listener definitively did not invoke NWC             | **yes**               |
 | `request_conflict`        | 409  | ID belongs to another payload                        | **no**                |
 | `request_not_found` (GET) | 404  | No durable journal row                               | n/a                   |
+
+`rejected` says what the wallet answered. An ambiguous error is not proof of
+failure, so for a card web closes the attempt only when `walletErrorCode` is one
+that proves nothing was sent (`PRE_FLIGHT_REJECTIONS` in
+`apps/web/lib/wallet/payment-outcome.ts`). Any other error leaves it `UNKNOWN`
+with `errorCode` `WALLET_ERROR_UNPROVEN`, and the card pays nothing else. From
+then on web does not ask the listener about that attempt, because its journal
+row is pruned after 30 days and has nothing to add. Web asks the wallet itself
+with `lookup_invoice`, over its own connection: once in the background right
+after the error, and again when the same payment is retried or the card is
+tapped. The attempt is settled by that lookup or by a `payment_sent` event with
+the preimage, also while the listener is down.
+
+An unresolved attempt whose invoice has expired is never posted again. If the
+listener has no final answer for it, web asks the wallet, unless the journal
+still says `pending`: the listener may be waiting for the wallet's reply.
+
+The journal row is written before anything is sent, so for such an attempt a
+`request_not_found` about that request id proves nothing went out. Web then
+closes it as `NOT_STARTED` when the invoice expired at least five minutes ago,
+the attempt is younger than the journal's retention
+(`NWC_REQUEST_RETENTION_DAYS`, with a day to spare) and the wallet has no record
+of the payment. An unreachable listener or any other `404` closes nothing.
 
 Network timeout/reset after POST, an unparseable response, and any unexpected
 listener response are ambiguous from web's perspective: it must keep the
@@ -487,12 +582,36 @@ it is an internal machine-to-machine contract.
 
 Delivery: up to `WEBHOOK_MAX_ATTEMPTS` (default 5) inline attempts with
 backoff (1s→2min); 2xx = delivered, 4xx≠429 = failed-for-now, 5xx/429/network
-= retry. **Payment webhooks are never dropped.** Anything not delivered inline
+= retry. Anything not delivered inline
 is persisted `failed` with a `webhook_next_attempt_at` gate and picked up by a
-sweep every 5 minutes — one attempt per event per sweep, with exponential
+sweep every 5 minutes — one attempt per event per round, with exponential
 backoff (2min→1h cap) per event. There is **no attempt cap**: a payment
-webhook keeps retrying until apps/web accepts it, so an arbitrarily long web
-outage heals with zero data loss and no DLQ.
+webhook keeps retrying until apps/web accepts it or the event is pruned.
+`pruneEvents()` (`store.ts`) deletes events older than `EVENT_RETENTION_DAYS`
+(30 by default) whatever their delivery status, so a web outage shorter than
+that heals with no data loss and no DLQ, and a longer one loses the events
+that aged out.
+
+The backoff only paces retries against a web app that is down. The first 2xx
+of a sweep lifts it for the whole backlog, and the sweep keeps taking rounds
+(50 events, 8 at a time) until nothing is left or a whole round is refused. A
+backlog that is entirely backed off is probed on every sweep, oldest event
+first, so recovery starts within five minutes of web coming back. A probe that
+web answers with a 4xx says something about that event only, so the next one
+is tried (up to 8); any other failure means web is still down and ends the
+probe.
+
+A live event always starts its inline delivery. A recovered (catch-up) event
+that arrives while 32 deliveries are already in flight is shed: it stays
+`pending` and the sweep delivers it. Each shed event logs `webhook.shed` and
+counts in `/status` `counters.webhooksShed`.
+
+If Postgres rejects a write for an incoming event (a stall, a failover), it is
+retried three times (after 1 s, 5 s and 15 s) before it is given up with a
+`notification.store_failed` error naming the event key and the write: `event`
+(the insert) or `request` (the journal row that a `payment_sent` preimage
+settles). The event is stored and sent to web before the journal row is tried.
+Catch-up reads it again later for wallets that support `list_transactions`.
 
 Observability: `/status` `counters.webhooksPending` is a live gauge of
 currently-undelivered webhooks (0 = fully caught up). When the oldest
@@ -523,8 +642,13 @@ Upgrading into a release that adds one never means editing a deployment —
 | `ZAP_SETTLE_INTERVAL_MS`        | Zap settlement poll tick — covers wallets with no NIP-47 notifications (0 disables)            | `20000`                              |
 | `ZAP_SETTLE_MAX_INTERVAL_MS`    | Longest zap tick gap while web reports no open zap invoice (exponential backoff ceiling)       | `300000`                             |
 | `NWC_REQUEST_TIMEOUT_MS`        | Default /nwc/request timeout                                                                   | `30000`                              |
+| `RELAY_COOLDOWN_BASE_MS`        | First per-relay-host pause after a 429 / failed connect (doubles per failed probe)             | `5000`                               |
+| `RELAY_COOLDOWN_MAX_MS`         | Per-relay-host cooldown ceiling                                                                | `300000`                             |
+| `RELAY_MAX_SUBS_PER_SOCKET`     | REQs per shared relay socket before another socket to that relay is opened                     | `100`                                |
+| `CONNECT_STAGGER_MS`            | Minimum gap between wallet connect starts (0 disables)                                         | `200`                                |
+| `NWC_ALLOW_PRIVATE_RELAYS`      | Connect to relays on a private network (loopback, RFC 1918, link-local); web reads it too      | `false`                              |
 | `WEBHOOK_MAX_ATTEMPTS`          | Inline delivery attempts                                                                       | `5`                                  |
-| `EVENT_RETENTION_DAYS`          | Dedup/feed retention                                                                           | `30`                                 |
+| `EVENT_RETENTION_DAYS`          | Dedup/feed retention (values below 2 are raised to 2)                                          | `30`                                 |
 | `CATCHUP_ENABLED`               | Missed-event recovery on/off                                                                   | `true`                               |
 | `CATCHUP_MAX_WINDOW_HOURS`      | Furthest back a catch-up looks                                                                 | `24`                                 |
 | `CATCHUP_OVERLAP_SECONDS`       | Overlap subtracted from the cursor                                                             | `300`                                |
@@ -552,9 +676,11 @@ resolves the EFFECTIVE config on every use:
 - URL/secret: the DB value wins when set (empty = unset), else the
   `LISTENER_*` env var.
 - The stored secret remains a compatibility shared credential for both
-  directions. When no stored secret overrides it, env-managed deployments may
-  use `LISTENER_REQUEST_AUTH_SECRET` for web→listener HTTP while retaining
-  `LISTENER_AUTH_SECRET` for listener→web webhook HMAC.
+  directions, with one exception to "the DB value wins": when
+  `LISTENER_REQUEST_AUTH_SECRET` is set in the environment, web→listener HTTP
+  uses it even if a secret is stored (`lib/listener-config.ts`). The
+  listener→web webhook HMAC still uses the stored secret, else
+  `LISTENER_AUTH_SECRET`.
 - `listener_enabled` row `'true'` → on (iff url+secret resolve); `'false'`
   → force-off even over env; **no row** → _env-auto_: on iff both env vars
   exist. Docker Compose supplies them only when the optional listener profile
@@ -567,7 +693,10 @@ fast-path bridge, the status proxy, and the "NWC Listener" admin menu item.
 `POST /api/settings/listener-probe` (settings-write gated) implements the
 tab's **Test connection** button — it calls the listener's authenticated
 `/status` and distinguishes `unauthorized` (secret mismatch) from
-`unreachable` (network). When the form leaves the secret blank, the stored/env
+`unreachable` (network). The request is `{ url, secret? }` and the answer is
+`{ ok: true, uptimeSeconds, connections, relays }` or
+`{ ok: false, code, error }` with `code` one of `unreachable`, `unauthorized`,
+`invalid_response` or `no_secret` (`listenerProbeResponseSchema`). When the form leaves the secret blank, the stored/env
 secret is used only if the probed URL is the configured listener URL (same
 origin); for any other URL the secret must be typed in, so the stored one is
 never sent to a server that merely got pasted into the field.
@@ -607,7 +736,12 @@ Three constraints bite on managed platforms:
   mode poolers (PgBouncer, Neon's `-pooler` host, Supabase's `:6543`) silently
   drop `LISTEN/NOTIFY`. Use the unpooled host — Neon exposes it as
   `DATABASE_URL_UNPOOLED`. Symptom: wallets only reconcile on the 5-minute
-  `RECONCILE_INTERVAL_MS` safety net instead of instantly.
+  `RECONCILE_INTERVAL_MS` safety net instead of instantly. The listener
+  refuses to boot on an endpoint that looks pooled: a host whose first label
+  ends in `-pooler` (Neon), or port `6543` on any host (Supabase's transaction
+  pooler; `pnpm deploy:fly` refuses both as well). Neither tells a transaction
+  pooler from a session one, so a session-mode pooler behind such a name is
+  let through with `LISTENER_ALLOW_POOLED_DATABASE_URL=true`.
 - **On Vercel, add the shared secrets with `--no-sensitive`.** `vercel env add`
   defaults Production variables to sensitive/write-only: `vercel env pull`
   returns them empty and the value is unrecoverable. `NWC_VAULT_SECRET` added
@@ -639,7 +773,8 @@ Three constraints bite on managed platforms:
   together and the schema doesn't exist yet (`waitForSchema` in `src/db.ts`).
 - **Dev**: `pnpm dev:setup` provisions `apps/listener/.env.local` per
   worktree; `pnpm dev:listener` runs it (tsx watch). The admin dashboard at
-  `/admin/listener` shows live state (SSE-refreshed).
+  `/admin/listener` shows live state (it polls the status proxy every 6 seconds
+  while the tab is visible).
 - **Compose**: plain `docker compose up` is web-only. Opt in with
   `LISTENER_URL=http://listener:4100`, an operator-generated
   `LISTENER_AUTH_SECRET`, and `docker compose --profile listener up`. The

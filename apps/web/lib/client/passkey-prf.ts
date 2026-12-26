@@ -37,6 +37,12 @@ export async function derivePrfNsecHex(
   prfOutput: ArrayBuffer | Uint8Array,
   parameters: DerivedParameterSet = LAWALLET_PASSKEY_PARAMETERS
 ): Promise<string> {
+  // WebAuthn defines a PRF output as 32 bytes. Anything else is no secret.
+  if (prfOutput.byteLength !== 32) {
+    const err = new Error('This passkey returned an unusable PRF result')
+    err.name = 'PrfUnsupportedError'
+    throw err
+  }
   const { secret } = deriveNostrKey(
     prfOutput instanceof Uint8Array ? prfOutput : new Uint8Array(prfOutput),
     parameters

@@ -14,6 +14,12 @@ export interface WalletAddressDto {
   isPrimary: boolean
   /** Server-derived effective capability for this address. */
   nwcMode: EffectiveNwcMode
+  /** BIP-352 address published via BIP-353 DNS, or null. */
+  silentPaymentAddress: string | null
+  /** BOLT12 offer published via BIP-353 DNS, or null. */
+  bolt12Offer: string | null
+  /** Polygon address taking USDT paid to this address, or null. */
+  usdtPolygonAddress: string | null
   createdAt: string
   updatedAt: string
 }
@@ -62,8 +68,7 @@ export function deriveEffectiveNwcMode(address: {
 }
 
 export function toWalletAddressDto(
-  address: AddressWithWallet,
-  defaultWallet: RemoteWallet | null
+  address: AddressWithWallet
 ): WalletAddressDto {
   return {
     username: address.username,
@@ -73,6 +78,9 @@ export function toWalletAddressDto(
     remoteWalletName: address.remoteWallet?.name ?? null,
     isPrimary: address.isPrimary,
     nwcMode: deriveEffectiveNwcMode(address),
+    silentPaymentAddress: address.silentPaymentAddress ?? null,
+    bolt12Offer: address.bolt12Offer ?? null,
+    usdtPolygonAddress: address.usdtPolygonAddress ?? null,
     createdAt: address.createdAt.toISOString(),
     updatedAt: address.updatedAt.toISOString()
   }

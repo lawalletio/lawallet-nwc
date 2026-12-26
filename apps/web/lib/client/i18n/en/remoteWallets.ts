@@ -22,7 +22,8 @@ export const remoteWallets = {
   },
   detail: {
     title: 'Remote wallet',
-    notFound: 'Wallet not found.'
+    notFound: 'Wallet not found.',
+    loadFailed: 'Wallet unavailable'
   },
   protocols: {
     label: 'Receive protocols',
@@ -46,7 +47,7 @@ export const remoteWallets = {
     attemptRunning: 'A forwarding attempt is already in progress',
     forwardNow: 'Forward all currently pending funds now',
     forwardingBusy: 'Forwarding…',
-    forceForward: 'Force Forward',
+    forceForward: 'Force forward',
     editPlan: 'Edit plan',
     configure: 'Configure',
     tabOverview: 'Overview',
@@ -56,7 +57,7 @@ export const remoteWallets = {
     retryFailed: 'Could not retry',
     noPlan: 'No forwarding plan yet',
     noPlanBody:
-      'Add one or more Lightning Addresses and choose how the net amount is split.',
+      'Add one or more Lightning addresses and choose how the net amount is split.',
     pendingBalance: 'Pending balance',
     openReceipts: 'Open receipts',
     entryFee: 'Entry fee',

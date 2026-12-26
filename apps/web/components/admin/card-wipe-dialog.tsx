@@ -1,8 +1,7 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
-  ArrowRight,
   ChevronLeft,
   Copy,
   Eraser,
@@ -10,7 +9,7 @@ import {
   ShieldAlert,
   Trash2
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -22,6 +21,8 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { useAuth } from '@/components/admin/auth-context'
+import { copyText } from '@/components/ui/copy-text'
 
 type WipeData = {
   k0: string
@@ -36,7 +37,8 @@ type WipeData = {
  * Two-step reset-and-remove dialog.
  *
  * Step 1 (reset) renders a BoltCard-spec QR pointing at this card's `/wipe`
- * endpoint. The BoltCard NFC Card Creator app scans it, fetches the
+ * endpoint with a single-use token (minted on open, like the programming QR
+ * in `boltcard-qr-dialog.tsx`). The BoltCard NFC Card Creator app scans it, fetches the
  * `{ action: 'wipe', k0..k4, uid }` payload, and resets the NTAG424 to factory
  * defaults so the card can be reused. The keys are NOT loaded up-front (they
  * never travel in the normal card responses any more) — the operator can
@@ -50,9 +52,8 @@ type WipeData = {
  * "Confirm removal" button deletes the DB record. Reset the physical card
  * first — once deleted, the reset payload is gone.
  *
- * The endpoint must be absolute so the phone app can reach the server from
- * outside the admin's browser; we derive `window.location.origin` after mount
- * to avoid an SSR hydration mismatch.
+ * The QR URL is absolute (the instance's API URL, built server-side) so the
+ * phone app can reach the server from outside the admin's browser.
  */
 export function CardWipeDialog({
   cardId,
@@ -69,43 +70,64 @@ export function CardWipeDialog({
   onConfirmDelete: () => void
   deleting: boolean
 }) {
-  const [origin, setOrigin] = useState<string | null>(null)
+  const { apiClient } = useAuth()
+  const [url, setUrl] = useState('')
   const [step, setStep] = useState<'reset' | 'confirm'>('reset')
   const [wipeData, setWipeData] = useState<WipeData | null>(null)
   const [revealing, setRevealing] = useState(false)
 
+  // Mint a fresh single-use reset link every time the dialog opens; the
+  // server replaces the outstanding token, so an old QR stops working.
   useEffect(() => {
-    setOrigin(window.location.origin)
-  }, [])
-
-  const url = origin ? `${origin}/api/cards/${cardId}/wipe` : ''
+    if (!open) return
+    let cancelled = false
+    apiClient
+      .post<{ url: string }>(
+        `/api/cards/${cardId}/write-token?purpose=wipe`,
+        {}
+      )
+      .then(res => {
+        if (!cancelled) setUrl(res.url)
+      })
+      .catch(err => {
+        if (cancelled) return
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : 'Could not generate the reset link'
+        )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, cardId, apiClient])
 
   function handleOpenChange(next: boolean) {
-    // Restart at the reset step and drop any revealed keys when reopened.
+    // Restart at the reset step and drop any revealed keys (and the spent
+    // reset link) when reopened.
     if (!next) {
       setStep('reset')
       setWipeData(null)
+      setUrl('')
     }
     onOpenChange(next)
   }
 
   async function copy(text: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(text)
+    if (await copyText(text)) {
       toast.success(`${label} copied`)
-    } catch {
+    } else {
       toast.error('Could not copy')
     }
   }
 
   // Fetch the reset payload for manual entry. This call unpairs the card
   // server-side (it exports the keys), same as the phone app scanning the QR.
+  // It goes out with the admin's own credentials, so the QR's token survives.
   async function revealKeys() {
     setRevealing(true)
     try {
-      const res = await fetch(`/api/cards/${cardId}/wipe`)
-      if (!res.ok) throw new Error(`Failed to load reset keys (${res.status})`)
-      setWipeData(await res.json())
+      setWipeData(await apiClient.get<WipeData>(`/api/cards/${cardId}/wipe`))
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Failed to load reset keys'
@@ -149,15 +171,19 @@ export function CardWipeDialog({
         {step === 'reset' ? (
           <>
             <DialogHeader className="items-center text-center">
-              <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-muted">
-                <Eraser className="size-5 text-muted-foreground" aria-hidden />
+              <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-primary/12 text-tone-light">
+                <Eraser className="size-5" aria-hidden />
               </div>
               <DialogTitle>Reset the card</DialogTitle>
               <DialogDescription>
                 Scan with the BoltCard NFC Card Creator app (or any
                 BoltCard-compatible tool) to reset the NTAG424 keys to factory
                 defaults so the card can be reused. Scanning the QR or revealing
-                the keys <strong>unpairs the card from its user</strong>.
+                the keys{' '}
+                <strong className="font-semibold text-foreground">
+                  unpairs the card from its user
+                </strong>
+                .
               </DialogDescription>
             </DialogHeader>
 
@@ -165,15 +191,15 @@ export function CardWipeDialog({
                 items below their natural size on short viewports (clipping the
                 URL text vertically) instead of letting this area scroll. */}
             <div className="flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto py-3">
-              <div className="shrink-0 rounded-lg bg-white p-3">
+              <div className="shrink-0 rounded-3xl bg-white p-4">
                 {url ? (
                   <QRCodeSVG value={url} size={208} />
                 ) : (
-                  <div className="size-52 animate-pulse bg-muted/40" />
+                  <div className="size-52 rounded-xl bg-black/5" />
                 )}
               </div>
 
-              <div className="w-full shrink-0 overflow-hidden rounded-md border bg-muted/40 px-3 py-2">
+              <div className="lw-inset w-full shrink-0 overflow-hidden rounded-xl px-4 py-3">
                 <p
                   className="truncate font-mono text-xs text-muted-foreground"
                   title={url}
@@ -184,28 +210,22 @@ export function CardWipeDialog({
 
               {/* Keys are revealed on demand (the fetch unpairs the card). */}
               {wipeData ? (
-                <div className="w-full shrink-0 rounded-md border">
-                  <div className="flex items-center justify-between border-b px-3 py-2">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      NTAG424 keys
-                    </span>
+                <div className="lw-inset w-full shrink-0 animate-fade overflow-hidden rounded-2xl">
+                  <div className="flex items-center justify-between border-b py-1.5 pl-4 pr-1.5">
+                    <span className="lw-label">NTAG424 keys</span>
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-7 px-2"
                       onClick={() => copy(keyJson, 'Keys')}
                     >
-                      <Copy className="mr-1.5 size-3.5" />
+                      <Copy />
                       Copy JSON
                     </Button>
                   </div>
-                  <div className="flex flex-col divide-y">
+                  <div className="flex flex-col divide-y divide-border">
                     {keyRows.map(([label, value]) => (
-                      <div
-                        key={label}
-                        className="flex items-center gap-2 px-3 py-1.5"
-                      >
-                        <span className="w-9 shrink-0 text-xs font-medium text-muted-foreground">
+                      <div key={label} className="flex items-center gap-2 pl-4">
+                        <span className="w-9 shrink-0 font-mono text-xs font-medium text-subtle">
                           {label}
                         </span>
                         <code
@@ -217,7 +237,7 @@ export function CardWipeDialog({
                         <button
                           type="button"
                           onClick={() => copy(value, label)}
-                          className="shrink-0 text-muted-foreground hover:text-foreground"
+                          className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
                           aria-label={`Copy ${label}`}
                         >
                           <Copy className="size-3.5" />
@@ -228,16 +248,12 @@ export function CardWipeDialog({
                 </div>
               ) : (
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   className="w-full shrink-0"
                   onClick={revealKeys}
                   disabled={revealing}
                 >
-                  {revealing ? (
-                    <Spinner size={16} />
-                  ) : (
-                    <Eye className="mr-2 size-4" />
-                  )}
+                  {revealing ? <Spinner size={16} /> : <Eye />}
                   Reveal reset keys (unpairs the card)
                 </Button>
               )}
@@ -251,17 +267,14 @@ export function CardWipeDialog({
               >
                 Cancel
               </Button>
-              <Button variant="theme" onClick={() => setStep('confirm')}>
-                Continue
-                <ArrowRight className="ml-1 size-4" />
-              </Button>
+              <Button onClick={() => setStep('confirm')}>Continue</Button>
             </DialogFooter>
           </>
         ) : (
           <>
             <DialogHeader className="items-center text-center">
-              <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-destructive/10">
-                <ShieldAlert className="size-5 text-destructive" aria-hidden />
+              <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-danger/14 text-danger">
+                <ShieldAlert className="size-5" aria-hidden />
               </div>
               <DialogTitle>Remove this card?</DialogTitle>
               <DialogDescription>
@@ -272,8 +285,8 @@ export function CardWipeDialog({
             </DialogHeader>
 
             <div className="py-4">
-              <div className="rounded-md border bg-muted/40 px-3 py-2 text-center">
-                <span className="text-xs text-muted-foreground">Card UID</span>
+              <div className="lw-inset flex flex-col items-center gap-2 rounded-xl px-4 py-3.5 text-center">
+                <span className="lw-label">Card UID</span>
                 <p className="font-mono text-sm">{uid}</p>
               </div>
             </div>
@@ -284,7 +297,7 @@ export function CardWipeDialog({
                 onClick={() => setStep('reset')}
                 disabled={deleting}
               >
-                <ChevronLeft className="mr-1 size-4" />
+                <ChevronLeft />
                 Back
               </Button>
               <Button
@@ -292,11 +305,7 @@ export function CardWipeDialog({
                 onClick={onConfirmDelete}
                 disabled={deleting}
               >
-                {deleting ? (
-                  <Spinner size={16} />
-                ) : (
-                  <Trash2 className="mr-1 size-4" />
-                )}
+                {deleting ? <Spinner size={16} /> : <Trash2 />}
                 Confirm removal
               </Button>
             </DialogFooter>

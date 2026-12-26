@@ -21,13 +21,14 @@ function Reporter({ steps }: { steps: ProgressStep[] }) {
   )
 }
 
-// The bar is the fixed top element; its child div carries the width style.
+// The bar is the fixed top element; its child div is a full-width fill
+// scaled from the left (transform only, never width).
 function barWidth(): number {
   const inner = document.querySelector(
     '[aria-hidden] > div'
   ) as HTMLElement | null
-  const w = inner?.style.width ?? '0%'
-  return parseInt(w, 10) || 0
+  const scale = inner?.style.transform.match(/scaleX\(([\d.]+)\)/)?.[1]
+  return scale ? Math.round(parseFloat(scale) * 100) : 0
 }
 
 describe('FirstLoadProgressProvider', () => {
@@ -57,6 +58,31 @@ describe('FirstLoadProgressProvider', () => {
     })
     expect(barWidth()).toBe(100)
     expect(sessionStorage.getItem('lawallet:first-load-done')).toBe('1')
+  })
+
+  it('hides the bar once full, and leaves nothing waiting when it goes away first', () => {
+    vi.useFakeTimers()
+    try {
+      const bar = (
+        <FirstLoadProgressProvider>
+          <Reporter steps={['auth', 'profile', 'balance']} />
+        </FirstLoadProgressProvider>
+      )
+      const first = render(bar)
+      act(() => screen.getByTestId('report').click())
+      act(() => vi.advanceTimersByTime(600))
+      expect(barWidth()).toBe(0)
+      first.unmount()
+
+      sessionStorage.clear()
+      const second = render(bar)
+      act(() => screen.getByTestId('report').click())
+      expect(barWidth()).toBe(100)
+      second.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('completes on auth alone for non-home entry routes', () => {

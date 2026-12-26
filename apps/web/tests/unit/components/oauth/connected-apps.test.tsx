@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ApiClientError } from '@/lib/client/api-client'
 import { clearApiCache } from '@/lib/client/hooks/use-api'
 
 const mocks = vi.hoisted(() => ({
@@ -32,6 +33,7 @@ const GRANTS = [
     clientName: 'Claude',
     scopes: ['read', 'write'],
     spendLimitSats: null,
+    wallets: null,
     createdAt: new Date(Date.now() - 48 * HOUR).toISOString(),
     lastUsedAt: new Date(Date.now() - 2 * HOUR).toISOString()
   },
@@ -40,6 +42,7 @@ const GRANTS = [
     clientName: 'Cursor',
     scopes: ['read', 'spend'],
     spendLimitSats: 5000,
+    wallets: [{ id: 'w1', name: 'Spending' }],
     createdAt: new Date(Date.now() - 24 * HOUR).toISOString(),
     lastUsedAt: null
   }
@@ -86,6 +89,9 @@ describe('ConnectedApps', () => {
     expect(
       screen.getByText(`Spend · ${(5000).toLocaleString()} sats/day`)
     ).toBeInTheDocument()
+    // Wallets are listed only for apps that can send payments.
+    expect(screen.queryByText('All wallets')).not.toBeInTheDocument()
+    expect(screen.getByText('Spending')).toBeInTheDocument()
     expect(screen.getByText(/Last used/)).toHaveTextContent(
       'Connected 2d ago · Last used 2h ago'
     )
@@ -99,6 +105,21 @@ describe('ConnectedApps', () => {
     )
   })
 
+  it('keeps the apps on screen when a later read fails', async () => {
+    get.mockResolvedValueOnce({ grants: GRANTS })
+    render(<ConnectedApps />)
+    const app = await screen.findByText('Claude')
+
+    get.mockRejectedValue(new ApiClientError(500, 'Down'))
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+    })
+
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(app).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('shows the canonical MCP URL from the protected-resource metadata', async () => {
     get.mockResolvedValue({ grants: [] })
     render(<ConnectedApps />)
@@ -109,6 +130,17 @@ describe('ConnectedApps', () => {
     expect(await screen.findByText(CANONICAL_MCP_URL)).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith(METADATA_PATH)
     expect(screen.queryByText(originMcpUrl())).not.toBeInTheDocument()
+    // Client snippets carry the canonical URL too.
+    expect(
+      screen.getByText(
+        `claude mcp add --transport http --scope user lawallet ${CANONICAL_MCP_URL}`
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(content =>
+        content.includes(`"url": "${CANONICAL_MCP_URL}"`)
+      )
+    ).toBeInTheDocument()
   })
 
   it.each([

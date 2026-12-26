@@ -7,10 +7,7 @@ import {
 } from '@/lib/client/hooks/use-api'
 
 export type LightningAddressMode =
-  | 'IDLE'
-  | 'ALIAS'
-  | 'PROXY_ALIAS'
-  | 'CUSTOM_NWC'
+  'IDLE' | 'ALIAS' | 'PROXY_ALIAS' | 'CUSTOM_NWC'
 export type EffectiveNwcMode = 'NONE' | 'RECEIVE' | 'SEND_RECEIVE'
 
 export interface WalletAddress {
@@ -24,6 +21,12 @@ export interface WalletAddress {
   isPrimary: boolean
   /** Effective NWC mode derived server-side; mirrors what users actually get. */
   nwcMode: EffectiveNwcMode
+  /** BIP-352 silent payment address published via BIP-353, or null. */
+  silentPaymentAddress?: string | null
+  /** BOLT12 offer published via BIP-353 (`lno=`), or null. */
+  bolt12Offer?: string | null
+  /** Polygon address taking USDT paid to this address, or null. */
+  usdtPolygonAddress?: string | null
   createdAt: string
   updatedAt: string
   /** Protocols this address exposes to a payer. */
@@ -60,6 +63,10 @@ export interface WalletAddressDetail {
   effectiveConnectionString: string | null
   /** Whether operators currently allow deferred Lightning Address forwarding. */
   deferredProxyEnabled: boolean
+  /** Server can publish BIP-353 records (feature on + DNS provider ready). */
+  silentPaymentsEnabled?: boolean
+  /** Server can publish BOLT12 offers in the BIP-353 record. */
+  bolt12OffersEnabled?: boolean
   /**
    * Whether the authenticated caller owns this address. `false` when an admin
    * (ADDRESSES_READ) is viewing another user's address — the detail page then
@@ -161,8 +168,7 @@ export interface ProxyPendingForwardResult {
 }
 
 export type ProxyForwardingCommand =
-  | { action: 'retry' }
-  | { action: 'change_destination'; destination: string }
+  { action: 'retry' } | { action: 'change_destination'; destination: string }
 
 export interface ProxyForwardingCommandResult {
   success: boolean
@@ -311,6 +317,18 @@ export function useAddressMutations() {
     undefined,
     { success: boolean; username: string }
   >()
+  const silentPayment = useMutation<
+    { address: string } | undefined,
+    { username: string; silentPaymentAddress: string | null }
+  >()
+  const bolt12Offer = useMutation<
+    { address: string } | undefined,
+    { username: string; bolt12Offer: string | null }
+  >()
+  const usdtPolygon = useMutation<
+    { address: string } | undefined,
+    { username: string; usdtPolygonAddress: string | null }
+  >()
 
   function invalidateAddressState(detailUsername?: string) {
     invalidateApiPath('/api/wallet/addresses')
@@ -365,6 +383,36 @@ export function useAddressMutations() {
       invalidateAddressState(username)
       return result
     },
+    /** Set/replace (address) or remove (null) the BIP-353 record. */
+    setSilentPayment: async (username: string, address: string | null) => {
+      const path = `/api/wallet/addresses/${encodeURIComponent(username)}/silent-payment`
+      const result = address
+        ? await silentPayment.mutate('put', path, { address })
+        : await silentPayment.mutate('del', path, undefined)
+      invalidateAddressState(username)
+      return result
+    },
+    savingSilentPayment: silentPayment.loading,
+    /** Set/replace (offer) or remove (null) the BIP-353 `lno=` entry. */
+    setBolt12Offer: async (username: string, offer: string | null) => {
+      const path = `/api/wallet/addresses/${encodeURIComponent(username)}/bolt12-offer`
+      const result = offer
+        ? await bolt12Offer.mutate('put', path, { address: offer })
+        : await bolt12Offer.mutate('del', path, undefined)
+      invalidateAddressState(username)
+      return result
+    },
+    savingBolt12Offer: bolt12Offer.loading,
+    /** Set/replace (address) or remove (null) the USDT-on-Polygon address. */
+    setUsdtPolygon: async (username: string, address: string | null) => {
+      const path = `/api/wallet/addresses/${encodeURIComponent(username)}/usdt-polygon`
+      const result = address
+        ? await usdtPolygon.mutate('put', path, { address })
+        : await usdtPolygon.mutate('del', path, undefined)
+      invalidateAddressState(username)
+      return result
+    },
+    savingUsdtPolygon: usdtPolygon.loading,
     creating: create.loading,
     updating: update.loading,
     probingAlias: probe.loading,
@@ -375,6 +423,9 @@ export function useAddressMutations() {
       update.error ??
       probe.error ??
       setPrimary.error ??
-      remove.error
+      remove.error ??
+      silentPayment.error ??
+      bolt12Offer.error ??
+      usdtPolygon.error
   }
 }

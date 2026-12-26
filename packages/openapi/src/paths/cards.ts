@@ -46,11 +46,76 @@ const cardSchema = z
           'it holds the designation, a sibling’s when another does, null ' +
           'when the holder has none or the card is unpaired.'
       }),
+    otc: z.string().optional().openapi({
+      description:
+        'Activation code. Present only for callers with `cards:write`.'
+    }),
     createdAt: z.string().datetime()
   })
   .openapi({
     description: 'Card resource as returned by /api/cards endpoints.'
   })
+
+// One row of GET /api/cards, as its route builds it. Optional fields are left
+// out of the row (not sent as null) when the card has no value for them.
+const cardListRowSchema = z
+  .object({
+    id: z.string(),
+    design: z.object({
+      id: z.string(),
+      imageUrl: z.string(),
+      description: z.string(),
+      createdAt: z.string().datetime()
+    }),
+    ntag424: z
+      .object({
+        cid: z.string(),
+        ctr: z.number().int(),
+        createdAt: z.string().datetime()
+      })
+      .optional()
+      .openapi({ description: 'Chip UID and tap counter; never the keys.' }),
+    createdAt: z.string().datetime(),
+    title: z.string().optional(),
+    lastUsedAt: z.string().datetime().optional(),
+    pubkey: z
+      .string()
+      .optional()
+      .openapi({ description: 'Owner pubkey; absent on an unpaired card.' }),
+    username: z.string().optional().openapi({
+      description: 'Owner’s primary lightning address, when they have one.'
+    }),
+    otc: z.string().optional().openapi({
+      description:
+        'Activation code. Present only for callers with `cards:write`.'
+    }),
+    remoteWalletId: z.string().nullable().openapi({
+      description: 'Wallet the card spends from; null when unbound.'
+    }),
+    kind: z.enum(['SIMPLE', 'MASTER']).openapi({
+      description:
+        'MASTER designates the holder’s account-recovery card. At most ' +
+        'one per holder.'
+    }),
+    masterCardId: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'Id of the holder’s current MASTER card — this card’s own id when ' +
+          'it holds the designation, a sibling’s when another does, null ' +
+          'when the holder has none or the card is unpaired.'
+      }),
+    blocked: z.boolean().openapi({
+      description:
+        'True once the card’s reset (wipe) keys were exported — ' +
+        'decommissioned and pending delete; can no longer be re-used.'
+    }),
+    disabled: z.boolean().openapi({
+      description: 'True while the owner has paused tap-to-pay.'
+    })
+  })
+  .openapi({ description: 'Card as listed by GET /api/cards.' })
 
 registry.registerPath({
   ...withRole('VIEWER'),
@@ -59,12 +124,32 @@ registry.registerPath({
   tags: [TAG],
   summary: 'List cards.',
   operationId: 'cards.list',
+  description:
+    'Without `limit` the whole list is returned as an array. With `limit` the ' +
+    'response is one page, `{ items, nextCursor }`: pass `nextCursor` back as ' +
+    '`cursor` for the next page; `null` means there is none. The cursor is ' +
+    'opaque and holds a position in the order (newest first), not a row: the ' +
+    'next page is right whether or not the last row still exists or still ' +
+    'matches the filters. A `cursor` without `limit`, or one this list did ' +
+    'not issue, is a 400. It is not signed and grants nothing: the same ' +
+    'permission check and filters apply whatever it holds. Cards are never ' +
+    'reordered, so a walk neither repeats nor skips a card that exists and ' +
+    'matches throughout it; a card created during it is not shown. `q` ' +
+    'searches the card id, the owner pubkey and the owner’s primary ' +
+    'lightning address, case-insensitively and literally (`%` and `_` are ' +
+    'not wildcards). `paired`, `used` and `designId` filter either shape.',
   security: protectedSecurity,
   request: { query: schemas.CardListQuery },
   responses: {
     200: inlineJsonResponse(
-      'Paginated list of cards.',
-      z.object({ data: z.array(cardSchema) })
+      'Cards: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(cardListRowSchema),
+        z.object({
+          items: z.array(cardListRowSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
     ),
     ...commonErrorResponses
   }
@@ -300,10 +385,22 @@ registry.registerPath({
     'admin BoltCard QR. Allowed only while the card is still fresh (never tapped); a ' +
     'card already in use returns **409** and cannot be re-programmed. Each call ' +
     'replaces any outstanding token, so re-opening the modal invalidates the previous ' +
-    'QR. Gated to `CARDS_WRITE`.',
+    'QR. Gated to `CARDS_WRITE`. With `?purpose=wipe` it mints the token for ' +
+    '`GET /api/cards/{id}/wipe?token=…` instead (the reset QR), which is allowed for ' +
+    'any card with NTAG424 data — tapped or blocked included.',
   operationId: 'cards.writeToken',
   security: protectedSecurity,
-  request: { params: schemas.IdParam },
+  request: {
+    params: schemas.IdParam,
+    query: z
+      .object({
+        purpose: z.enum(['write', 'wipe']).optional().openapi({
+          description:
+            'Which key-export endpoint the token is for. Defaults to `write`.'
+        })
+      })
+      .openapi('CardWriteTokenQuery')
+  },
   responses: {
     200: inlineJsonResponse(
       'Tokenized programming URL.',
@@ -367,14 +464,36 @@ registry.registerPath({
   summary: 'Get NTAG424 reset payload for an admin programming device.',
   description:
     'Returns the card keys so a programming device can reset the NTAG424 to factory ' +
-    'defaults. **Side effect:** exporting the keys unpairs the card from any user ' +
-    '(holder, lightning address, and bound wallet are cleared). Idempotent.',
+    'defaults. **Requires a single-use `token`** minted by ' +
+    '`POST /api/cards/{id}/write-token?purpose=wipe` (consumed by this request), or ' +
+    'a `CARDS_WRITE` credential in `Authorization` — the card id alone is not a ' +
+    'secret (it is in the `lnurlw://` URL on the chip). **Side effect:** exporting ' +
+    'the keys unpairs the card from any user (holder, lightning address, and bound ' +
+    'wallet are cleared) and blocks it.',
   operationId: 'cards.wipe',
   security: publicSecurity,
-  request: { params: schemas.IdParam },
+  request: {
+    params: schemas.IdParam,
+    query: z
+      .object({
+        token: z
+          .string()
+          .optional()
+          .openapi({
+            description:
+              'Single-use reset token from /write-token?purpose=wipe. Omit only ' +
+              'when authenticating with a `CARDS_WRITE` credential.'
+          })
+      })
+      .openapi('CardWipeQuery')
+  },
   responses: {
     200: cardWipeResponse,
     ...publicErrorResponses,
+    401: responses.unauthenticated,
+    403: errorResponse(
+      'Missing, invalid, expired, or already-consumed reset token.'
+    ),
     404: responses.notFound
   }
 })
@@ -401,7 +520,10 @@ registry.registerPath({
     'Server-side SUN signing for the admin card emulator. Returns the public `p`/`c` ' +
     'params for the card’s next counter so a tap can be replayed through the scan flow ' +
     '— the NTAG424 keys never leave the server. Does not export keys, so it does not ' +
-    'unpair the card.',
+    'unpair the card. `CARDS_WRITE` alone is not enough: the caller must be an ADMIN ' +
+    'session, or the one person who is both the card’s holder and the owner of its ' +
+    'bound wallet. Anything else returns **403**, including a card nobody owns yet ' +
+    '(its tap would stay valid after someone claims it) and any device token.',
   operationId: 'cards.emulateTap',
   security: protectedSecurity,
   request: { params: schemas.IdParam },
@@ -630,6 +752,11 @@ registry.registerPath({
   path: '/api/cards/otc/{otc}/activate',
   tags: [TAG],
   summary: 'Activate a card by OTC.',
+  description:
+    'Pairs the card to the caller and consumes the OTC (single-use). **409** when ' +
+    'the card is blocked, already belongs to another user, or another request ' +
+    'consumed the code first. **404** when no card has that code, which includes a ' +
+    'code consumed earlier; nothing is created for the caller in that case.',
   operationId: 'cards.otc.activate',
   security: protectedSecurity,
   request: { params: schemas.OtcParam },

@@ -6,6 +6,7 @@ import { shared } from './shared'
 import { send } from './send'
 import { scan } from './scan'
 import { withdraw } from './withdraw'
+import { cashOut } from './cashOut'
 import { receive } from './receive'
 import { claim } from './claim'
 import { addresses } from './addresses'
@@ -14,6 +15,7 @@ import { onboarding } from './onboarding'
 import { activate } from './activate'
 import { auth } from './auth'
 import { errors } from './errors'
+import { withdrawLink } from './withdrawLink'
 
 const en = {
   common,
@@ -24,6 +26,7 @@ const en = {
   send,
   scan,
   withdraw,
+  cashOut,
   receive,
   claim,
   addresses,
@@ -31,7 +34,8 @@ const en = {
   onboarding,
   activate,
   auth,
-  errors
+  errors,
+  withdrawLink
 }
 
 /** Every locale must match this shape — `tsc` flags missing or extra keys. */

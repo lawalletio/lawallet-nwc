@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { CreditCard, Wallet, Zap } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/components/admin/auth-context'
+import type { RemoteWalletBalance } from '@/lib/client/hooks/use-remote-wallets'
 import { formatSatsAmount } from '@/lib/client/format-sats'
 import { useT } from '@/lib/client/i18n'
 
@@ -54,10 +56,8 @@ export function RecoveredDialog({
     let cancelled = false
     for (const wallet of recovery.remoteWallets) {
       apiClient
-        .get<{ balanceSats: number }>(
-          `/api/remote-wallets/${wallet.id}/balance`
-        )
-        .then(res => res.balanceSats)
+        .get<RemoteWalletBalance>(`/api/remote-wallets/${wallet.id}/balance`)
+        .then(res => (res.reachable === false ? null : res.balanceSats))
         .catch(() => null)
         .then(balance => {
           if (!cancelled) {
@@ -91,21 +91,20 @@ export function RecoveredDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-2xl bg-card p-4 text-center">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t.totalBalance}
-          </p>
+        {/* The balance is the largest thing in the dialog, lit in the tone. */}
+        <div className="lw-tint rounded-2xl px-4 py-5 text-center">
+          <p className="lw-label">{t.totalBalance}</p>
           {loading && known.length === 0 ? (
-            <Skeleton className="mx-auto mt-2 h-8 w-32" />
+            <Skeleton className="mx-auto mt-3 h-10 w-36" />
           ) : known.length > 0 ? (
-            <p className="mt-1 text-2xl font-semibold text-foreground">
+            <p className="lw-balance mt-3 text-[40px] text-foreground">
               {formatSatsAmount(total, 'SAT', null)}{' '}
-              <span className="text-base font-normal text-muted-foreground">
+              <span className="text-base font-normal tracking-normal text-muted-foreground">
                 sats
               </span>
             </p>
           ) : (
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="mt-3 text-[15px] text-muted-foreground">
               {recovery.remoteWallets.length > 0 ? t.unavailable : t.none}
             </p>
           )}
@@ -132,7 +131,7 @@ export function RecoveredDialog({
                     <img
                       src={card.designImageUrl}
                       alt=""
-                      className="h-6 w-10 rounded object-cover"
+                      className="lw-card-art w-10 shrink-0 object-cover"
                     />
                   ) : undefined
                 }
@@ -159,16 +158,12 @@ export function RecoveredDialog({
         </Section>
 
         {recovery.vouchers > 0 && (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-[15px] text-muted-foreground">
             {t.vouchers(recovery.vouchers)}
           </p>
         )}
 
-        <Button
-          variant="theme"
-          className="h-12 w-full text-base font-semibold"
-          onClick={onContinue}
-        >
+        <Button size="lg" className="w-full" onClick={onContinue}>
           {claimAddress ? t.claimAddress : t.openWallet}
         </Button>
       </DialogContent>
@@ -180,9 +175,13 @@ function WalletBalance({ balance }: { balance: Balance }) {
   const t = useT().activate.recover.done
   if (balance === undefined) return <Skeleton className="h-4 w-16" />
   if (balance === null) {
-    return <span className="text-muted-foreground">{t.unavailable}</span>
+    return <span className="text-subtle">{t.unavailable}</span>
   }
-  return <span>{formatSatsAmount(balance, 'SAT', null)} sats</span>
+  return (
+    <span className="font-semibold tabular-nums text-foreground">
+      {formatSatsAmount(balance, 'SAT', null)} sats
+    </span>
+  )
 }
 
 function Section({
@@ -195,12 +194,12 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section className="space-y-1.5">
-      <h3 className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+    <section className="space-y-2.5">
+      <h3 className="lw-label flex items-center gap-2 px-1 [&>svg]:size-3.5">
         {icon}
         {title}
       </h3>
-      <div className="divide-y divide-border overflow-hidden rounded-2xl bg-card">
+      <div className="lw-inset divide-y divide-white/6 overflow-hidden rounded-2xl">
         {children}
       </div>
     </section>
@@ -221,7 +220,7 @@ function Row({
   muted?: boolean
 }) {
   return (
-    <div className="flex items-center gap-3 px-4 py-2.5 text-sm">
+    <div className="flex min-h-12 items-center gap-3 px-4 py-2.5 text-[15px]">
       {leading}
       <span
         className={
@@ -232,11 +231,7 @@ function Row({
       >
         {label}
       </span>
-      {badge && (
-        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
-          {badge}
-        </span>
-      )}
+      {badge && <Badge variant="tone">{badge}</Badge>}
       {value && <span className="shrink-0 text-sm">{value}</span>}
     </div>
   )

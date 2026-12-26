@@ -3,7 +3,7 @@ import type { AnalyticsEventName } from './events'
 // Patterns for values we never want to send to a third party. Defense in
 // depth — call sites should already pass categorical params only, but if a
 // pubkey, npub, ln address, or NWC URI sneaks in, drop it here.
-import { PII_PATTERNS } from '@/lib/observability/pii'
+import { PII_PATTERNS, redactPathBearerTokens } from '@/lib/observability/pii'
 
 declare global {
   interface Window {
@@ -26,7 +26,6 @@ function sanitize(params: EventParams | undefined): EventParams | undefined {
     if (value === undefined) continue
     if (looksLikePII(value)) {
       if (process.env.NODE_ENV !== 'production') {
-        // eslint-disable-next-line no-console
         console.warn(`[analytics] dropped PII-shaped value for param "${key}"`)
       }
       continue
@@ -63,18 +62,22 @@ const SENSITIVE_QUERY_KEYS = new Set([
   'token',
   'secret',
   'pubkey',
-  'npub'
+  'npub',
+  // LUD-01 fallback on withdraw-link share URLs: the LNURL encodes the token.
+  'lightning'
 ])
 
 /**
- * Build a sanitized `page_path` for `page_view` events. Strips known
- * sensitive query parameters so things like LNURL strings never end up in
- * GA. Keeps the pathname plus the remaining query string.
+ * Build a sanitized `page_path` for `page_view` events. Redacts bearer
+ * credentials in the path (`/w/<token>` → `/w/[token]`, see
+ * `BEARER_TOKEN_PATH_PATTERNS`) and strips known sensitive query parameters
+ * so things like LNURL strings never end up in GA.
  */
 export function sanitizePagePath(
   pathname: string,
   searchParams?: URLSearchParams | null
 ): string {
+  pathname = redactPathBearerTokens(pathname)
   if (!searchParams) return pathname
   const sp = new URLSearchParams(searchParams)
   for (const key of SENSITIVE_QUERY_KEYS) {
@@ -82,4 +85,29 @@ export function sanitizePagePath(
   }
   const qs = sp.toString()
   return qs ? `${pathname}?${qs}` : pathname
+}
+
+/** A full URL with `sanitizePagePath` applied; '' when it doesn't parse. */
+export function sanitizeUrl(href: string): string {
+  try {
+    const url = new URL(href)
+    return url.origin + sanitizePagePath(url.pathname, url.searchParams)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * gtag.js stamps every hit (its own engagement events included) with the
+ * page's full URL and referrer. Pin sanitized ones so a bearer URL never
+ * leaves the browser. Call before any hit and after every navigation.
+ */
+export function pinSanitizedLocation(): void {
+  if (typeof window === 'undefined' || typeof window.gtag !== 'function') {
+    return
+  }
+  window.gtag('set', {
+    page_location: sanitizeUrl(window.location.href),
+    page_referrer: sanitizeUrl(document.referrer)
+  })
 }

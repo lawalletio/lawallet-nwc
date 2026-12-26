@@ -1,3 +1,4 @@
+import { Resolver } from 'node:dns/promises'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
@@ -129,7 +130,7 @@ describe('GET /api/remote-wallets/[id]/balance', () => {
     expect(getBalanceMock).not.toHaveBeenCalled()
   })
 
-  it('returns 0 for a DEAD wallet without dialing it', async () => {
+  it('dials a DEAD wallet so a restore can see what it still holds', async () => {
     mockAuth()
     const user = createUserFixture({ pubkey: USER_PUBKEY })
     vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
@@ -140,14 +141,37 @@ describe('GET /api/remote-wallets/[id]/balance', () => {
         status: 'DEAD'
       }) as never
     )
+    getBalanceMock.mockResolvedValue({ balance: 177_676_000 })
 
     const res = await balanceHandler(
       createNextRequest('/api/remote-wallets/w1/balance'),
       createParamsPromise({ id: 'w1' })
     )
-    const body = (await assertResponse(res, 200)) as { balanceSats: number }
-    expect(body.balanceSats).toBe(0)
-    expect(getBalanceMock).not.toHaveBeenCalled()
+    const body = await assertResponse(res, 200)
+    expect(body).toEqual({ balanceSats: 177_676, reachable: true })
+    // Remembered as the last balance — the archive guard reads it.
+    expect(prismaMock.$executeRaw).toHaveBeenCalled()
+  })
+
+  it('reports an unreachable wallet as 0 and not reachable', async () => {
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'DEAD'
+      }) as never
+    )
+    getBalanceMock.mockRejectedValue(new Error('relay down'))
+
+    const res = await balanceHandler(
+      createNextRequest('/api/remote-wallets/w1/balance'),
+      createParamsPromise({ id: 'w1' })
+    )
+    const body = await assertResponse(res, 200)
+    expect(body).toEqual({ balanceSats: 0, reachable: false })
   })
 
   it('returns 404 when the wallet does not exist', async () => {
@@ -184,6 +208,70 @@ describe('GET /api/remote-wallets/[id]/balance', () => {
     )
     const body = (await assertResponse(res, 200)) as { balanceSats: number }
     expect(body.balanceSats).toBe(0)
+  })
+
+  it('says so when this server refuses the relays', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'ACTIVE',
+        config: {
+          connectionString: `nostr+walletconnect://${'a'.repeat(64)}?relay=ws%3A%2F%2F10.0.0.5&secret=${'b'.repeat(64)}`,
+          mode: 'RECEIVE'
+        }
+      }) as never
+    )
+
+    const res = await balanceHandler(
+      createNextRequest('/api/remote-wallets/w1/balance'),
+      createParamsPromise({ id: 'w1' })
+    )
+    vi.unstubAllEnvs()
+
+    expect(await assertResponse(res, 200)).toEqual({
+      balanceSats: 0,
+      reachable: false,
+      reason: 'relay_refused'
+    })
+    expect(getBalanceMock).not.toHaveBeenCalled()
+  })
+
+  it('says so when no relay name of the wallet has an address', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    vi.spyOn(Resolver.prototype, 'resolve4').mockRejectedValue(new Error('x'))
+    vi.spyOn(Resolver.prototype, 'resolve6').mockRejectedValue(new Error('x'))
+    mockAuth()
+    const user = createUserFixture({ pubkey: USER_PUBKEY })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as never)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue(
+      createRemoteWalletFixture({
+        id: 'w1',
+        userId: user.id,
+        status: 'ACTIVE',
+        config: {
+          connectionString: `nostr+walletconnect://${'a'.repeat(64)}?relay=wss%3A%2F%2Fgone.example&secret=${'b'.repeat(64)}`,
+          mode: 'RECEIVE'
+        }
+      }) as never
+    )
+
+    const res = await balanceHandler(
+      createNextRequest('/api/remote-wallets/w1/balance'),
+      createParamsPromise({ id: 'w1' })
+    )
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+
+    expect(await assertResponse(res, 200)).toEqual({
+      balanceSats: 0,
+      reachable: false,
+      reason: 'relay_unresolved'
+    })
   })
 
   it('returns 0 when the stored vault envelope cannot be decrypted', async () => {

@@ -1,7 +1,14 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Fingerprint, KeyRound, Plus, Trash2 } from 'lucide-react'
+import {
+  ChevronRight,
+  Cloud,
+  Fingerprint,
+  KeyRound,
+  Plus,
+  Trash2
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -43,6 +50,13 @@ import {
 import { truncateNpub } from '@/lib/client/format'
 import { useLocale, useT } from '@/lib/client/i18n'
 import { errorText } from '@/lib/client/i18n/errors'
+import {
+  IconDisc,
+  SettingsGroup,
+  settingsRowClass,
+  settingsRowInteractiveClass
+} from '@/components/wallet/settings/settings-ui'
+import { cn } from '@/lib/utils'
 
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['year', 31_536_000],
@@ -193,15 +207,17 @@ export function PasskeysSection({
 
   return (
     <>
-      <div className="flex flex-col rounded-2xl bg-card">
+      <SettingsGroup>
         {loading && credentials.length === 0 && (
-          <div className="flex min-h-14 items-center justify-center">
+          <div className="flex min-h-16 items-center justify-center">
             <Spinner size={16} />
           </div>
         )}
 
         {!loading && credentials.length === 0 && (
-          <p className="px-4 py-4 text-sm text-muted-foreground">{p.empty}</p>
+          <p className="px-5 py-5 text-sm leading-relaxed text-muted-foreground">
+            {p.empty}
+          </p>
         )}
 
         {credentials.map(credential => (
@@ -209,34 +225,40 @@ export function PasskeysSection({
             key={credential.id}
             type="button"
             onClick={() => openCredential(credential)}
-            className="flex min-h-14 w-full items-center justify-between gap-3 border-b border-border/40 px-4 text-left transition-colors hover:bg-accent/40 active:bg-accent/60 last:border-b-0"
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
-                <Fingerprint className="size-5" />
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-base font-medium text-foreground">
-                  {credentialName(credential)}
-                </p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {credential.lastUsedAt
-                    ? p.lastUsed(relativeTime(credential.lastUsedAt, locale))
-                    : p.addedAgo(relativeTime(credential.createdAt, locale))}
-                </p>
-                {credential.pubkey && (
-                  <p className="truncate font-mono text-[11px] text-muted-foreground/80">
-                    {truncateNpub(credential.pubkey)}
-                  </p>
-                )}
-              </div>
-            </div>
-            {credential.deviceType === 'multiDevice' && credential.backedUp && (
-              <Badge variant="secondary">{p.synced}</Badge>
+            className={cn(
+              'group',
+              settingsRowClass,
+              settingsRowInteractiveClass
             )}
+          >
+            <IconDisc>
+              <Fingerprint />
+            </IconDisc>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="truncate text-base font-medium text-foreground">
+                {credentialName(credential)}
+              </span>
+              <span className="truncate text-[13px] text-muted-foreground">
+                {credential.lastUsedAt
+                  ? p.lastUsed(relativeTime(credential.lastUsedAt, locale))
+                  : p.addedAgo(relativeTime(credential.createdAt, locale))}
+              </span>
+              {credential.pubkey && (
+                <span className="truncate font-mono text-xs text-subtle">
+                  {truncateNpub(credential.pubkey)}
+                </span>
+              )}
+            </span>
+            {credential.deviceType === 'multiDevice' && credential.backedUp && (
+              <Badge variant="secondary">
+                <Cloud className="size-3" />
+                {p.synced}
+              </Badge>
+            )}
+            <ChevronRight className="size-5 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5" />
           </button>
         ))}
-      </div>
+      </SettingsGroup>
 
       {remembered && (
         <div className="space-y-3 rounded-2xl bg-card p-4">
@@ -288,11 +310,11 @@ export function PasskeysSection({
         <Button
           type="button"
           variant="secondary"
-          className="h-12 w-full"
+          className="w-full"
           onClick={() => void handleAdd()}
           disabled={adding}
         >
-          {adding ? <Spinner size={16} /> : <Plus data-icon="inline-start" />}
+          {adding ? <Spinner size={16} /> : <Plus />}
           {adding ? p.waiting : p.add}
         </Button>
       )}
@@ -346,9 +368,14 @@ export function PasskeysSection({
               {selected ? credentialName(selected) : ''}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="passkey-label">{p.name}</Label>
+          <div className="space-y-3">
+            <div className="space-y-2 pb-1">
+              <Label
+                htmlFor="passkey-label"
+                className="text-[13px] text-muted-foreground"
+              >
+                {p.name}
+              </Label>
               <Input
                 id="passkey-label"
                 value={label}
@@ -366,14 +393,15 @@ export function PasskeysSection({
               {renaming ? <Spinner size={16} /> : null}
               {p.saveName}
             </Button>
+            {/* Quiet here: the confirmation that follows carries the fill. */}
             <Button
               type="button"
-              variant="destructive"
-              className="w-full"
+              variant="ghost"
+              className="w-full text-danger"
               onClick={() => setConfirmingDelete(true)}
               disabled={deleting}
             >
-              <Trash2 className="size-4" />
+              <Trash2 />
               {p.delete}
             </Button>
           </div>

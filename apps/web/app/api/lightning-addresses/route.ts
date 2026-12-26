@@ -9,14 +9,52 @@ import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { createNewUser } from '@/lib/user'
-import { validateBody } from '@/lib/validation/middleware'
+import { validateBody, validateQuery } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
-import { provisionLightningAddressSchema } from '@/lib/validation/schemas'
+import {
+  listPageQuerySchema,
+  provisionLightningAddressSchema
+} from '@/lib/validation/schemas'
 import { createLightningAddressForUser } from '@/lib/wallet/create-address'
 import { deriveEffectiveNwcMode } from '@/lib/wallet/wallet-address-dto'
+import { defineKeyset, escapeLike } from '@/lib/validation/keyset'
+import { normalizeNostrPubkey } from '@/lib/nostr/profile'
+import type { Prisma } from '@/lib/generated/prisma'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
+
+// `isPrimary` can change between two requests, so the cursor carries it:
+// the next page is the rows after the position, wherever its row went.
+// `username` breaks ties so a page boundary never repeats or skips a row.
+const keyset = defineKeyset('addresses', [
+  { field: 'isPrimary', dir: 'desc', type: 'boolean' },
+  { field: 'createdAt', dir: 'desc', type: 'date' },
+  { field: 'username', dir: 'desc', type: 'string' }
+])
+
+/**
+ * The list's search, literal. It also takes back what the admin list shows
+ * and copies: `name@domain` searches the username by `name` (the domain is
+ * this instance's own), and a whole `npub1…` searches the pubkey by its hex.
+ */
+function searchFilter(q?: string): Prisma.LightningAddressWhereInput {
+  if (!q) return {}
+  const username = (text: string): Prisma.LightningAddressWhereInput => ({
+    username: { contains: escapeLike(text), mode: 'insensitive' }
+  })
+  const pubkey = (text: string): Prisma.LightningAddressWhereInput => ({
+    user: { pubkey: { contains: escapeLike(text), mode: 'insensitive' } }
+  })
+
+  // No username holds an `@`: with nothing before it, `q` matches nothing.
+  const name = q.includes('@') && q.split('@')[0]
+  if (name) return username(name)
+  // An `npub1…` that does not decode is plain text like any other.
+  const npub = q.startsWith('npub1') ? normalizeNostrPubkey(q) : null
+  if (npub) return pubkey(npub.pubkey)
+  return { OR: [username(q), pubkey(q)] }
+}
 
 /**
  * GET /api/lightning-addresses
@@ -25,11 +63,22 @@ export const revalidate = 0
  * across all users. Each row carries the per-address fields plus the
  * effective `nwcMode` (derived from the bound or default RemoteWallet) so
  * the admin UI doesn't have to re-derive it.
+ *
+ * Without `limit` the whole list comes back as an array (the original
+ * contract, kept for existing clients). With `limit` it is one keyset page,
+ * `{ items, nextCursor }`; `q` searches the username and the owner's pubkey
+ * (see `searchFilter`).
  */
 export const GET = withErrorHandling(async (request: Request) => {
   await authenticateWithPermission(request, Permission.ADDRESSES_READ)
 
-  const addresses = await prisma.lightningAddress.findMany({
+  const { limit, cursor, q } = validateQuery(request.url, listPageQuerySchema)
+
+  const page = keyset.page<Prisma.LightningAddressWhereInput>({ limit, cursor })
+  const search = searchFilter(q)
+
+  const rows = await prisma.lightningAddress.findMany({
+    where: page.after ? { AND: [search, page.after] } : search,
     // Only what the row below reads — never the wallet's encrypted config
     // beyond the `mode` the capability needs.
     select: {
@@ -39,6 +88,8 @@ export const GET = withErrorHandling(async (request: Request) => {
       remoteWalletId: true,
       isPrimary: true,
       aliasProtocols: true,
+      silentPaymentAddress: true,
+      bolt12Offer: true,
       createdAt: true,
       updatedAt: true,
       remoteWallet: { select: { name: true, status: true, config: true } },
@@ -54,8 +105,13 @@ export const GET = withErrorHandling(async (request: Request) => {
         }
       }
     },
-    orderBy: [{ isPrimary: 'desc' }, { createdAt: 'desc' }]
+    orderBy: page.orderBy,
+    take: page.take
   })
+  // Cut the look-ahead row first: protocols are resolved per row.
+  const { items: addresses, nextCursor } = limit
+    ? keyset.cut(rows, limit)
+    : { items: rows, nextCursor: null }
 
   const protocolContext = createAddressProtocolContext()
   const transformed = await Promise.all(
@@ -68,6 +124,8 @@ export const GET = withErrorHandling(async (request: Request) => {
       remoteWalletName: address.remoteWallet?.name ?? null,
       isPrimary: address.isPrimary,
       nwcMode: deriveEffectiveNwcMode(address),
+      // Publishes BIP-353 DNS payment instructions (silent payment / BOLT12).
+      bip353: !!(address.silentPaymentAddress || address.bolt12Offer),
       createdAt: address.createdAt.toISOString(),
       updatedAt: address.updatedAt.toISOString(),
       protocols: await resolveAddressProtocols(
@@ -83,7 +141,9 @@ export const GET = withErrorHandling(async (request: Request) => {
     }))
   )
 
-  return NextResponse.json(transformed)
+  if (!limit) return NextResponse.json(transformed)
+
+  return NextResponse.json({ items: transformed, nextCursor })
 })
 
 /**

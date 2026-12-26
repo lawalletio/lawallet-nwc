@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { getCurrentReqId } from '@/lib/logger'
 
 /**
@@ -16,12 +17,32 @@ export function reportError(
 ): void {
   if (!process.env.SENTRY_DSN) return
   const error = typeof err === 'string' ? new Error(err) : err
-  import('@sentry/nextjs')
-    .then(Sentry =>
+  keepAlive(
+    import('@sentry/nextjs').then(Sentry => {
       Sentry.captureException(error, {
         level,
         tags: { area, reqId: getCurrentReqId() }
       })
-    )
-    .catch(() => {})
+      return Sentry.flush(SENTRY_FLUSH_MS)
+    })
+  )
+}
+
+const SENTRY_FLUSH_MS = 2000
+
+/**
+ * Lets work started after the response finish. A serverless instance can
+ * freeze as soon as the response is out, so the promise is handed to
+ * `after()`. For a Sentry send that means flushing too, since
+ * `captureException` only queues the event. Outside a request scope `after`
+ * throws and the work simply runs untracked. Shared with the error handler's
+ * own capture and with best-effort cleanups that must not block a response.
+ */
+export function keepAlive(send: Promise<unknown>): void {
+  const settled = send.catch(() => {})
+  try {
+    after(settled)
+  } catch {
+    // Not in a request scope — the send is already running.
+  }
 }

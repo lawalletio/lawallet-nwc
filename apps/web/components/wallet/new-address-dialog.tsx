@@ -1,10 +1,9 @@
 'use client'
 
 import React, { useEffect, useRef, useCallback } from 'react'
-import Image from 'next/image'
 import { useRouter } from 'next/navigation'
-import { Check, Copy, RefreshCw, Wallet } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { ArrowRight, Check, Copy, RefreshCw, Wallet, X } from 'lucide-react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import {
   Dialog,
   DialogContent,
@@ -13,8 +12,9 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { BrandSymbol } from '@/components/ui/brand-symbol'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { useNewAddressFlow } from '@/components/wallet/claim/use-new-address-flow'
@@ -37,11 +37,10 @@ interface NewAddressDialogProps {
 }
 
 /**
- * Visual "hero" card shown on the success step after a new address is
- * registered. Mirrors the Figma composition (LaWallet v2.2 node 3305:5163):
- * a dark card with a blurred ellipse glow at the top, a lightning-bolt
- * silhouette decoration overflowing the frame, a pill with the claimed
- * lightning address, and a tagline beneath.
+ * The claimed address, shown on the success step. The brand's hero in small:
+ * the page tone as a dome of light from the top of the card, the `@` symbol
+ * as a tilted watermark, and the address in a tinted pill that pops in last.
+ * Everything plays once; nothing loops.
  */
 export function SuccessHeroCard({ address }: { address: string }) {
   const [name, domainPart] = address.includes('@')
@@ -49,50 +48,23 @@ export function SuccessHeroCard({ address }: { address: string }) {
     : [address, '']
 
   return (
-    <div className="relative w-full overflow-hidden rounded-lg border border-border bg-card animate-in fade-in-0 zoom-in-95 duration-500 ease-out">
-      {/* Maintain a consistent aspect so the composition renders
-          predictably regardless of the dialog's content width. */}
-      <div className="relative aspect-video w-full">
-        {/* Blurred radial glow — centered at the top. Pulses softly to
-            give the card a live "on-air" feel, and fades in slightly
-            delayed so the sequence reads as card → glow → bolt → pill. */}
-        <div className="pointer-events-none absolute left-1/2 top-0 h-[60%] w-[70%] -translate-x-1/2 -translate-y-1/4 opacity-40 animate-in fade-in-0 duration-700 delay-150 fill-mode-backwards motion-safe:[animation-iteration-count:1]">
-          <div className="size-full motion-safe:animate-[pulse_3s_ease-in-out_infinite]">
-            <Image
-              src="/register/success-ellipse.svg"
-              alt=""
-              fill
-              sizes="(max-width: 520px) 80vw, 420px"
-              className="object-contain"
-              priority
-            />
-          </div>
-        </div>
-
-        {/* Lightning silhouette decoration — centered behind the pill.
-            Drops in with a slight scale-up on arrival. */}
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center animate-in fade-in-0 zoom-in-90 duration-700 delay-200 fill-mode-backwards">
-          <div className="relative size-full">
-            <Image
-              src="/register/success-frame.svg"
-              alt=""
-              fill
-              sizes="(max-width: 520px) 80vw, 420px"
-              className="object-contain"
-              priority
-            />
-          </div>
-        </div>
-
-        {/* Address pill — fully centered. Slides up from below with a
-            subtle scale + fade so it lands last, like a confirmation. */}
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-4 py-2 text-lg font-medium leading-7 shadow-[0_25px_50px_-12px_rgba(0,0,0,0.4)] animate-in fade-in-0 slide-in-from-bottom-3 zoom-in-95 duration-500 delay-300 fill-mode-backwards ease-out">
-            <span className="text-muted-foreground">{name}</span>
-            {domainPart && (
-              <span className="text-foreground">{domainPart}</span>
-            )}
-          </div>
+    <div className="lw-card relative w-full animate-fade overflow-hidden rounded-2xl">
+      {/* A fixed aspect so the composition renders predictably regardless of
+          the dialog's content width. */}
+      <div className="relative grid aspect-video w-full place-items-center">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_95%_at_50%_0%,rgb(var(--lw-tone-rgb)/0.32),transparent_70%)]"
+        />
+        <BrandSymbol
+          name="address"
+          className="pointer-events-none absolute size-[82%] -rotate-10 text-tone-light opacity-10"
+        />
+        <div className="lw-tint relative inline-flex max-w-[88%] animate-pop items-center rounded-pill px-5 py-2.5 text-lg font-semibold [animation-delay:140ms]">
+          <span className="truncate text-foreground">{name}</span>
+          {domainPart && (
+            <span className="shrink-0 text-tone-light">{domainPart}</span>
+          )}
         </div>
       </div>
     </div>
@@ -126,6 +98,7 @@ export function NewAddressDialog({
     formatError,
     submitting,
     submitDisabled,
+    alreadyPaid,
     domain,
     handleSubmit,
     invoice,
@@ -201,40 +174,75 @@ export function NewAddressDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent onKeyDown={handleDialogKeyDown}>
         {step === 'username' && (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <DialogHeader>
-              <DialogTitle>{tc.dialog.title}</DialogTitle>
+          <form onSubmit={handleSubmit} className="relative space-y-6">
+            {/* The page tone as light, from the top of the dialog. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -inset-x-[26px] -top-[26px] h-44 bg-[radial-gradient(ellipse_70%_100%_at_50%_0%,rgb(var(--lw-tone-rgb)/0.24),transparent_70%)]"
+            />
+
+            <DialogHeader className="relative items-center space-y-4 text-center sm:text-center">
+              <span className="lw-tint grid size-14 animate-pop place-items-center rounded-lg text-tone-light">
+                <BrandSymbol name="address" className="size-7" />
+              </span>
+              <div className="space-y-2">
+                <DialogTitle className="text-[22px] font-extrabold tracking-tight">
+                  {tc.dialog.title}
+                </DialogTitle>
+                <DialogDescription>
+                  {alreadyPaid ? tc.introPaid : tc.dialog.subtitle}
+                </DialogDescription>
+              </div>
             </DialogHeader>
 
-            <div className="space-y-2">
-              <Label htmlFor="username">{tc.username}</Label>
-              <div className="flex items-center rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
-                <Input
+            <div className="relative space-y-2">
+              <Label htmlFor="username" className="sr-only">
+                {tc.username}
+              </Label>
+              {/* One field for the name and its domain: the wrapper carries
+                  the brand's focus line and halo, the input inside is bare. */}
+              <div className="lw-field flex h-14 items-center rounded-xl pl-4 pr-3 has-[input[aria-invalid=true]]:inset-ring-[1.5px] has-[input[aria-invalid=true]]:inset-ring-danger">
+                <input
                   id="username"
                   autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
                   value={username}
                   onChange={e => setUsername(e.target.value.toLowerCase())}
                   placeholder="satoshi"
                   maxLength={16}
-                  className="flex-1 border-0 shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
+                  aria-invalid={
+                    Boolean(formatError) || available === false || undefined
+                  }
+                  className="h-full min-w-0 flex-1 bg-transparent text-lg font-medium text-foreground outline-none placeholder:font-normal placeholder:text-subtle"
                 />
-                <span className="px-3 text-sm text-muted-foreground">
+                <span className="max-w-[55%] shrink truncate text-lg text-muted-foreground">
                   @{domain}
                 </span>
+                <span className="ml-2 grid size-6 shrink-0 place-items-center">
+                  {checking ? (
+                    <Spinner size={16} />
+                  ) : formatError || available === false ? (
+                    <X className="size-4 text-danger" aria-hidden />
+                  ) : available === true ? (
+                    <Check
+                      className="size-4 animate-pop text-success"
+                      aria-hidden
+                    />
+                  ) : null}
+                </span>
               </div>
-              <p className="min-h-4 text-xs">
+              <p className="min-h-5 px-1 text-[13px]">
                 {formatError ? (
-                  <span className="text-destructive">{formatError}</span>
+                  <span className="text-danger">{formatError}</span>
                 ) : checking ? (
                   <span className="text-muted-foreground">
                     {tc.checkingAvailability}
                   </span>
                 ) : available === false ? (
-                  <span className="text-destructive">{tc.taken}</span>
+                  <span className="text-danger">{tc.taken}</span>
                 ) : available === true ? (
-                  <span className="text-green-600 dark:text-green-500">
-                    {tc.available}
-                  </span>
+                  <span className="text-success">{tc.available}</span>
                 ) : (
                   <span className="text-muted-foreground">
                     {tc.usernameHint}
@@ -243,26 +251,30 @@ export function NewAddressDialog({
               </p>
             </div>
 
-            <DialogFooter className="flex-row justify-end space-x-2">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => onOpenChange(false)}
-                disabled={submitting}
-              >
-                {t.common.cancel}
-              </Button>
-              <Button type="submit" variant="theme" disabled={submitDisabled}>
-                {submitting && <Spinner size={16} className="mr-2" />}
-                {submitting ? tc.dialog.creating : tc.dialog.create}
-              </Button>
-            </DialogFooter>
+            <Button
+              type="submit"
+              size="lg"
+              className="group relative w-full"
+              disabled={submitDisabled}
+            >
+              {submitting ? (
+                <>
+                  <Spinner size={16} />
+                  {tc.dialog.creating}
+                </>
+              ) : (
+                <>
+                  {tc.dialog.create}
+                  <ArrowRight className="transition-transform group-hover:translate-x-0.5" />
+                </>
+              )}
+            </Button>
           </form>
         )}
 
         {step === 'payment' && !invoice && (
-          <div className="space-y-5">
-            <DialogHeader className="space-y-1 text-center sm:text-center">
+          <div className="space-y-6">
+            <DialogHeader className="space-y-2 text-center sm:text-center">
               <DialogTitle className="text-center">
                 {mintError ? tc.paymentFailedTitle : tc.dialog.preparingPayment}
               </DialogTitle>
@@ -274,23 +286,25 @@ export function NewAddressDialog({
             </DialogHeader>
 
             {mintError ? (
-              <div className="flex flex-col items-center gap-3 text-center">
-                <p className="text-sm text-muted-foreground">{mintError}</p>
-                <div className="flex gap-2">
+              <div className="flex flex-col items-center gap-5 text-center">
+                <Alert variant="destructive" className="text-left">
+                  <X className="size-4" aria-hidden />
+                  <AlertDescription className="wrap-break-word text-foreground">
+                    {mintError}
+                  </AlertDescription>
+                </Alert>
+                <div className="flex flex-wrap justify-center gap-2">
                   <Button variant="secondary" onClick={backFromPayment}>
                     {t.common.back}
                   </Button>
-                  <Button
-                    variant="theme"
-                    onClick={() => mintInvoiceAndShowQr()}
-                  >
-                    <RefreshCw className="mr-1.5 size-3.5" />
+                  <Button onClick={() => mintInvoiceAndShowQr()}>
+                    <RefreshCw />
                     {tc.tryAgain}
                   </Button>
                 </div>
               </div>
             ) : (
-              <div className="flex justify-center py-6">
+              <div className="flex justify-center py-8">
                 <Spinner size={24} />
               </div>
             )}
@@ -298,9 +312,9 @@ export function NewAddressDialog({
         )}
 
         {step === 'payment' && invoice && (
-          <div className="space-y-5">
-            <DialogHeader className="space-y-1 text-center sm:text-center">
-              <DialogTitle className="text-center">
+          <div className="space-y-6">
+            <DialogHeader className="space-y-2 text-center sm:text-center">
+              <DialogTitle className="text-center tabular-nums">
                 {tc.payAmount(invoice.amountSats)}
               </DialogTitle>
               <DialogDescription className="text-center">
@@ -314,12 +328,12 @@ export function NewAddressDialog({
             {paymentStatus === 'expired' ? (
               // Invoice ran out its clock without settling. Drop the QR so a
               // stale code can't be paid into a void, and offer a fresh one.
-              <div className="flex flex-col items-center gap-3 py-2 text-center">
+              <div className="flex flex-col items-center gap-5 py-2 text-center">
                 <p className="text-sm text-muted-foreground">
                   {tc.invoiceExpired}
                 </p>
-                <Button variant="theme" onClick={() => mintInvoiceAndShowQr()}>
-                  <RefreshCw className="mr-1.5 size-3.5" />
+                <Button onClick={() => mintInvoiceAndShowQr()}>
+                  <RefreshCw />
                   {tc.newInvoice}
                 </Button>
               </div>
@@ -328,7 +342,7 @@ export function NewAddressDialog({
                 {/* QR centered in a fixed-width frame so the layout stays
                     stable regardless of the dialog's content width. */}
                 <div className="flex justify-center">
-                  <div className="rounded-xl bg-white p-4 shadow-xs">
+                  <div className="animate-pop rounded-2xl bg-white p-4">
                     <QRCodeSVG
                       value={invoice.bolt11}
                       size={224}
@@ -342,28 +356,23 @@ export function NewAddressDialog({
                   {hasWebLn && (
                     <Button
                       type="button"
-                      variant="theme"
                       className="w-full"
                       onClick={handleWebLnPay}
                       disabled={
                         payingWithWallet || paymentStatus === 'detected'
                       }
                     >
-                      {payingWithWallet ? (
-                        <Spinner size={16} className="mr-2" />
-                      ) : (
-                        <Wallet className="mr-2 size-4" />
-                      )}
+                      {payingWithWallet ? <Spinner size={16} /> : <Wallet />}
                       {payingWithWallet ? tc.confirmInWallet : tc.payWithWallet}
                     </Button>
                   )}
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                     className="w-full"
                     onClick={handleCopy}
                   >
-                    <Copy className="mr-2 size-4" />
+                    {copied ? <Check /> : <Copy />}
                     {copied ? tc.copied : tc.copyInvoice}
                   </Button>
                 </div>
@@ -371,29 +380,26 @@ export function NewAddressDialog({
                 <div className="flex min-h-5 flex-col items-center gap-2">
                   {paymentStatus === 'waiting' && (
                     <>
-                      <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+                      <div className="flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
                         <Spinner size={12} />
                         {tc.waitingPayment}
                       </div>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
                         onClick={handleManualCheck}
                         disabled={manualChecking}
                       >
-                        {manualChecking ? (
-                          <Spinner size={12} className="mr-1.5" />
-                        ) : (
-                          <RefreshCw className="mr-1.5 size-3.5" />
-                        )}
+                        {/* The waiting line above already turns: this one
+                            swaps its label, not a second spinner. */}
+                        <RefreshCw />
                         {manualChecking ? tc.checking : tc.checkNow}
                       </Button>
                     </>
                   )}
                   {paymentStatus === 'detected' && (
-                    <div className="flex items-center justify-center gap-2 text-xs text-green-500">
-                      <Check className="size-3.5" />
+                    <div className="flex animate-pop items-center justify-center gap-2 text-sm font-medium text-success">
+                      <Check className="size-4" aria-hidden />
                       {tc.detected}
                     </div>
                   )}
@@ -404,7 +410,7 @@ export function NewAddressDialog({
         )}
 
         {step === 'success' && claimedAddress && (
-          <div className="space-y-4">
+          <div className="space-y-5">
             <DialogHeader>
               <DialogTitle>{tc.dialog.registeredTitle}</DialogTitle>
               <DialogDescription>{tc.dialog.registeredBody}</DialogDescription>
@@ -413,7 +419,7 @@ export function NewAddressDialog({
             <SuccessHeroCard address={claimedAddress} />
 
             {successAutoAdvanceMs ? (
-              <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <div className="flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
                 <Spinner size={12} />
                 {tc.dialog.redirecting}
               </div>
@@ -422,7 +428,6 @@ export function NewAddressDialog({
                 <Button
                   ref={configureButtonRef}
                   type="button"
-                  variant="theme"
                   onClick={handleConfigureSuccess}
                 >
                   {tc.dialog.configure}

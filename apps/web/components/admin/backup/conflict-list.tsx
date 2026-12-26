@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import { CheckCircle2 } from 'lucide-react'
 import {
   Accordion,
   AccordionContent,
@@ -9,6 +10,7 @@ import {
 } from '@/components/ui/accordion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Alert } from '@/components/ui/alert'
 import {
   Select,
   SelectContent,
@@ -58,16 +60,21 @@ export function ConflictList({
 
   if (conflicts.length === 0) {
     return (
-      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm text-emerald-700 dark:text-emerald-300">
-        No conflicts — everything in this backup can be restored cleanly.
-      </div>
+      <Alert
+        variant="success"
+        role="status"
+        className="text-sm leading-relaxed"
+      >
+        <CheckCircle2 aria-hidden className="size-4" />
+        <p>No conflicts — everything in this backup can be restored cleanly.</p>
+      </Alert>
     )
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2">
+      <div className="lw-inset flex flex-col gap-3 rounded-xl p-3 pl-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span className="text-sm text-muted-foreground">
             When conflicts occur, default to
           </span>
@@ -77,7 +84,7 @@ export function ConflictList({
               onDefaultStrategyChange(value as DefaultStrategy)
             }
           >
-            <SelectTrigger className="h-8 w-36">
+            <SelectTrigger className="h-11 w-40 text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -86,7 +93,7 @@ export function ConflictList({
             </SelectContent>
           </Select>
         </div>
-        <Button variant="outline" size="sm" onClick={onApplyDefaultToAll}>
+        <Button variant="secondary" size="sm" onClick={onApplyDefaultToAll}>
           Apply to all
         </Button>
       </div>
@@ -94,26 +101,24 @@ export function ConflictList({
       <Accordion
         type="multiple"
         defaultValue={[groups[0]?.[0] ?? '']}
-        className="space-y-2"
+        className="space-y-2.5"
       >
         {groups.map(([table, tableConflicts]) => (
           <AccordionItem
             key={table}
             value={table}
-            className="rounded-lg border px-3"
+            className="lw-card rounded-2xl border-0 px-5"
           >
-            <AccordionTrigger className="hover:no-underline">
-              <span className="flex items-center gap-2">
+            <AccordionTrigger>
+              <span className="flex items-center gap-2.5 font-semibold">
                 {tableLabel(table)}
-                <Badge
-                  variant="secondary"
-                  className="bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                >
+                <Badge variant="warning" className="tabular-nums">
                   {tableConflicts.length}
+                  <span className="sr-only"> conflicts</span>
                 </Badge>
               </span>
             </AccordionTrigger>
-            <AccordionContent className="space-y-2 pb-3">
+            <AccordionContent className="space-y-2.5 pb-5">
               {tableConflicts.map(conflict => (
                 <ConflictRow
                   key={conflict.id}

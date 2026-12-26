@@ -98,10 +98,42 @@ export function createRemoteWalletFixture(
       connectionString: `nostr+walletconnect://${walletPubkey}?relay=${encodeURIComponent('wss://relay.test')}&secret=${secret}`,
       mode: 'RECEIVE' as const
     },
+    custody: 'BOTH' as const,
     status: 'ACTIVE' as const,
     isDefault: false,
     createdAt: faker.date.past(),
     updatedAt: faker.date.recent(),
+    ...overrides
+  }
+}
+
+// ── Withdraw Link Fixtures ──────────────────────────────────────────────────
+
+export function createWithdrawLinkFixture(
+  overrides: Record<string, unknown> = {}
+) {
+  return {
+    id: faker.string.uuid(),
+    userId: faker.string.uuid(),
+    walletId: faker.string.uuid(),
+    amountSats: 1000,
+    description: null,
+    expiresAt: new Date(Date.now() + 3_600_000),
+    tokenHash: faker.string.hexadecimal({ length: 64, prefix: '' }),
+    tokenEnc: 'sealed',
+    status: 'ACTIVE' as const,
+    attempt: 0,
+    paymentHash: null,
+    bolt11: null,
+    claimedAt: null,
+    paidAt: null,
+    preimage: null,
+    feesPaidSats: null,
+    lastError: null,
+    nextReconcileAt: null,
+    revokedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
     ...overrides
   }
 }

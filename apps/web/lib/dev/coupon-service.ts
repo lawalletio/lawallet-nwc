@@ -285,6 +285,7 @@ const CATALOG: Array<{
 
 /** Mint a random plausible coupon. Merchant differs per call, as in real life. */
 export function devMintRandom(): DevMintResponse {
+  // nosemgrep: node_insecure_random_generator -- dev-only mock catalog pick
   const pick = CATALOG[Math.floor(Math.random() * CATALOG.length)]
   return devMint({
     merchantPubkey: getPublicKey(generateSecretKey()),

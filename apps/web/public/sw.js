@@ -2,15 +2,21 @@
  * LaWallet PWA service worker.
  *
  * Strategy:
- *  - Navigations (HTML): network-first, fall back to the last cached page for
- *    the same URL, then to a generic offline shell. Keeps the wallet openable
- *    offline with its last-known state. A network that hasn't answered within
+ *  - Wallet navigations (HTML under `/wallet`, the manifest scope):
+ *    network-first, fall back to the last cached page for the same URL, then
+ *    to a generic offline shell. Keeps the wallet openable offline with its
+ *    last-known state. A network that hasn't answered within
  *    NAVIGATION_TIMEOUT_MS loses to the cached page (a flaky connection must
  *    not hang the launch); its response still refreshes the cache.
- *  - Static assets (Next `/_next/static`, icons, images): cache-first — these
- *    are content-hashed / immutable so a stale hit is always correct. Only
- *    successful responses are stored, and the cache is capped at
- *    STATIC_CACHE_MAX_ENTRIES (oldest first) so it doesn't grow per deploy.
+ *  - Every other navigation: not intercepted. The worker controls the whole
+ *    origin, but `/admin`, the landing and `/w/<token>` (whose URL is a
+ *    bearer secret) must neither be stored nor answered with the wallet shell.
+ *  - Static assets (Next `/_next/static`, icons, images): cache-first. Next's
+ *    chunks are content-hashed, but `/logos/`, `/icons/` and `/brand/` keep
+ *    their URLs when `pnpm brand:sync` rewrites them, so that sync bumps
+ *    CACHE_VERSION itself. Only successful responses are stored, and the cache
+ *    is capped at STATIC_CACHE_MAX_ENTRIES (oldest first) so it doesn't grow
+ *    per deploy.
  *  - APIs: not intercepted. The page owns API caching (`useApi` persists
  *    wallet reads to localStorage and revalidates on every mount), so a
  *    request that fails offline reaches it as a failure and the wallet can
@@ -19,8 +25,10 @@
  *
  * Bump CACHE_VERSION to invalidate old caches on deploy.
  */
+// v6: drops the pages earlier workers cached outside `/wallet`.
+// v5: drops the v2 brand kit's logos and app icons, which kept their URLs.
 // v4: drops any 404 static chunk a v3 worker cached mid-deploy.
-const CACHE_VERSION = 'v4'
+const CACHE_VERSION = 'v6'
 const STATIC_CACHE = `lawallet-static-${CACHE_VERSION}`
 const PAGE_CACHE = `lawallet-pages-${CACHE_VERSION}`
 const OFFLINE_URL = '/wallet'
@@ -110,6 +118,11 @@ function isStaticAsset(url) {
   )
 }
 
+// `/wallet` and everything below it, not a lookalike such as `/walletx`.
+function isWalletPath(url) {
+  return url.pathname === '/wallet' || url.pathname.startsWith('/wallet/')
+}
+
 function cachedPage(request) {
   return caches
     .match(request)
@@ -139,8 +152,20 @@ self.addEventListener('fetch', event => {
   // the page cache by one entry per authorization.
   if (url.pathname.startsWith('/oauth/')) return
 
-  // HTML navigations — network-first with a timed cache fallback.
+  // Pages whose URL is a credential: the activation token in the path, the
+  // email sign-in token in the fragment (which the cache key keeps). Neither
+  // works offline, so they are never written to the page cache.
+  if (
+    url.pathname.startsWith('/wallet/activate/') ||
+    url.pathname.startsWith('/wallet/auth/')
+  ) {
+    return
+  }
+
+  // Wallet navigations — network-first with a timed cache fallback. Any other
+  // page goes straight to the network.
   if (request.mode === 'navigate') {
+    if (!isWalletPath(url)) return
     let cacheWrite
     const network = fetch(request).then(response => {
       if (response.ok) {

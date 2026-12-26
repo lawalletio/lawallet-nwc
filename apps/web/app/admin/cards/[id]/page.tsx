@@ -5,24 +5,29 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
+  Ban,
   Check,
   Copy,
+  CreditCard,
   Eye,
+  KeyRound,
   QrCode,
   Receipt,
   Settings,
   Ticket,
-  Trash2
+  Trash2,
+  TriangleAlert,
+  X as XIcon
 } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
-import { Card3D } from '@/components/activate/card-3d'
+import { DesignImage } from '@/components/admin/design-image'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { BoltcardQrDialog } from '@/components/admin/boltcard-qr-dialog'
 import { CardActivationDialog } from '@/components/admin/card-activation-dialog'
 import { CardWipeDialog } from '@/components/admin/card-wipe-dialog'
 import { PermissionGuard } from '@/components/admin/permission-guard'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -57,12 +62,15 @@ import {
   useCardTransactions,
   type CardTransaction
 } from '@/lib/client/hooks/use-cards'
+import { isNotFound } from '@/lib/client/api-client'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { truncateNpub, formatRelativeTime } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { MasterCardToggle } from '@/components/admin/master-card-toggle'
+import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 export default function CardDetailPage({
   params
@@ -71,7 +79,7 @@ export default function CardDetailPage({
 }) {
   const { id } = use(params)
   const router = useRouter()
-  const { data: card, loading } = useCard(id)
+  const { data: card, error, refetch } = useCard(id)
   const { deleteCard, setCardKind, loading: deleteLoading } = useCardMutations()
   const [qrOpen, setQrOpen] = useState(false)
   const [activationOpen, setActivationOpen] = useState(false)
@@ -102,7 +110,7 @@ export default function CardDetailPage({
   return (
     <div className="flex flex-col">
       <AdminTopbar
-        title={card?.design?.description || 'Single Card'}
+        title={card?.design?.description || 'Single card'}
         type="subpage"
         onBack={() => router.push('/admin/cards')}
       />
@@ -140,7 +148,10 @@ export default function CardDetailPage({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleDelete}>
+              <AlertDialogAction
+                onClick={handleDelete}
+                className={buttonVariants({ variant: 'destructive' })}
+              >
                 Delete
               </AlertDialogAction>
             </AlertDialogFooter>
@@ -149,33 +160,70 @@ export default function CardDetailPage({
       )}
 
       <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
-        {loading ? (
+        {!card && !error ? (
           <div className="flex flex-col gap-4">
-            <Skeleton className="h-40 w-full rounded-lg" />
-            <Skeleton className="h-40 w-full rounded-lg" />
+            <Skeleton className="h-64 w-full rounded-3xl" />
+            <Skeleton className="h-40 w-full rounded-3xl" />
           </div>
+        ) : !card && !isNotFound(error) ? (
+          <EndpointError
+            error={error}
+            label="Could not load the card"
+            onRetry={() => void refetch()}
+          />
         ) : !card ? (
-          <div className="py-12 text-center">
-            <p className="text-muted-foreground">Card not found</p>
+          <div className="flex animate-fade flex-col items-center gap-3 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
+            <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+              <CreditCard className="size-5" aria-hidden />
+            </span>
+            <p className="text-sm text-muted-foreground">Card not found</p>
           </div>
         ) : (
           <>
-            {/* Card Information — hero (always visible above the tabs) */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Card Information</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {/* Design preview — a floating 3D card (perspective + bob +
-                    sway, always front-facing) reused from the activation flow.
-                    Rendered only when the card has an associated design so
-                    unassigned cards don't show an empty stage. */}
-                {card.design && (
-                  <div className="flex justify-center py-4">
-                    <Card3D imageUrl={card.design.image} />
+            {/* Card information — hero (always visible above the tabs). The
+                artwork is the physical card, flat: its own ratio and corner, a
+                rim, no glow. Rendered only when the card has a design so
+                unassigned cards don't show an empty stage. */}
+            <section className="lw-card flex animate-fade flex-col gap-6 rounded-3xl p-5 sm:p-7 lg:flex-row lg:items-center lg:gap-10">
+              {card.design && (
+                <DesignImage
+                  src={card.design.image}
+                  alt={card.design.description || 'Card design'}
+                  className="mx-auto w-full max-w-[340px] shrink-0 lg:mx-0"
+                />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col gap-5">
+                <div className="flex flex-col gap-3">
+                  <span className="lw-label lw-label-slashes">
+                    Card information
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge
+                      variant={
+                        card?.blocked
+                          ? 'destructive'
+                          : isPaired
+                            ? 'tone'
+                            : 'secondary'
+                      }
+                    >
+                      {card?.blocked && <Ban className="size-3" aria-hidden />}
+                      {card?.blocked
+                        ? 'Blocked'
+                        : isPaired
+                          ? 'Paired'
+                          : 'Unpaired'}
+                    </Badge>
+                    {isUsed && <Badge variant="outline">Used</Badge>}
+                    {card.kind === 'MASTER' && (
+                      <Badge variant="outline">
+                        <KeyRound className="size-3" aria-hidden />
+                        Master
+                      </Badge>
+                    )}
                   </div>
-                )}
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                </div>
+                <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
                   <InfoField label="Card ID" value={card.id} mono />
                   <InfoField
                     label="Design"
@@ -183,39 +231,13 @@ export default function CardDetailPage({
                       card.design ? (
                         <Link
                           href={`/admin/card-designs/${card.design.id}`}
-                          className="text-primary hover:underline"
+                          className="text-tone-light underline-offset-4 hover:underline"
                         >
                           {card.design.description || 'Untitled'}
                         </Link>
                       ) : (
                         'None'
                       )
-                    }
-                  />
-                  <InfoField
-                    label="Status"
-                    value={
-                      <div className="flex gap-1.5">
-                        <Badge
-                          variant={
-                            card?.blocked
-                              ? 'destructive'
-                              : isPaired
-                                ? 'default'
-                                : 'secondary'
-                          }
-                        >
-                          {card?.blocked
-                            ? 'Blocked'
-                            : isPaired
-                              ? 'Paired'
-                              : 'Unpaired'}
-                        </Badge>
-                        {isUsed && <Badge variant="outline">Used</Badge>}
-                        {card.kind === 'MASTER' && (
-                          <Badge variant="outline">Master</Badge>
-                        )}
-                      </div>
                     }
                   />
                   <InfoField
@@ -236,8 +258,8 @@ export default function CardDetailPage({
                     value={new Date(card.updatedAt).toLocaleString()}
                   />
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
 
             <Tabs defaultValue="settings">
               <TabsList>
@@ -250,56 +272,50 @@ export default function CardDetailPage({
               </TabsList>
 
               {/* ── Settings ─────────────────────────────────────────────── */}
-              <TabsContent value="settings" className="space-y-6">
+              <TabsContent value="settings" className="space-y-4">
                 {/* Activation. Mints a one-time activation link/QR the
                     cardholder scans to claim the card. Operator-only;
                     unavailable once the card is blocked (the mint route 409s). */}
                 <PermissionGuard permission={Permission.CARDS_WRITE}>
-                  <Card>
-                    <CardHeader className="flex flex-row items-center justify-between gap-2">
-                      <CardTitle className="text-base">Activation</CardTitle>
+                  <SettingPanel
+                    title="Activation"
+                    action={
                       <Button
-                        variant="outline"
+                        variant="secondary"
                         size="sm"
                         disabled={card.blocked}
                         onClick={() => setActivationOpen(true)}
                       >
-                        <Ticket className="mr-2 size-4" />
+                        <Ticket />
                         Activation URL
                       </Button>
-                    </CardHeader>
-                    <CardContent>
-                      <p className="text-xs text-muted-foreground">
-                        {card.blocked
-                          ? 'This card is blocked and can no longer be activated.'
-                          : 'Generate a one-time link or QR. The cardholder scans it with their wallet to claim this card and link it to their account.'}
-                      </p>
-                    </CardContent>
-                  </Card>
+                    }
+                  >
+                    {card.blocked
+                      ? 'This card is blocked and can no longer be activated.'
+                      : 'Generate a one-time link or QR. The cardholder scans it with their wallet to claim this card and link it to their account.'}
+                  </SettingPanel>
                 </PermissionGuard>
 
                 {/* Master card. The holder's account-recovery card — exactly
                     one per user, so promoting this card demotes whichever
                     sibling held the designation (confirmed in the toggle). */}
                 <PermissionGuard permission={Permission.CARDS_WRITE}>
-                  <Card>
-                    <CardHeader className="flex flex-row items-center justify-between gap-2">
-                      <CardTitle className="text-base">Master card</CardTitle>
+                  <SettingPanel
+                    title="Master card"
+                    action={
                       <MasterCardToggle
                         card={card}
                         onSetKind={kind => setCardKind(card.id, kind)}
                       />
-                    </CardHeader>
-                    <CardContent>
-                      <p className="text-xs text-muted-foreground">
-                        {card.blocked
-                          ? 'This card is blocked and cannot be the master card.'
-                          : !isPaired
-                            ? 'Pair this card to a user before making it their master card.'
-                            : 'The master card is the one that can recover this user’s whole account. Each user has at most one — turning this on takes the designation away from any other card they hold.'}
-                      </p>
-                    </CardContent>
-                  </Card>
+                    }
+                  >
+                    {card.blocked
+                      ? 'This card is blocked and cannot be the master card.'
+                      : !isPaired
+                        ? 'Pair this card to a user before making it their master card.'
+                        : 'The master card is the one that can recover this user’s whole account. Each user has at most one — turning this on takes the designation away from any other card they hold.'}
+                  </SettingPanel>
                 </PermissionGuard>
 
                 {/* Card chip (NTAG424). Keys are never shown here — they only
@@ -307,28 +323,15 @@ export default function CardDetailPage({
                     reset, via the BoltCard QR (`/write`) or Delete → Reset
                     (`/wipe`), both of which unpair the card. */}
                 {card.ntag424 && (
-                  <Card>
-                    <CardHeader className="flex flex-row items-center justify-between gap-2">
-                      <CardTitle className="text-base">
-                        Card chip (NTAG424)
-                      </CardTitle>
-                      <PermissionGuard permission={Permission.CARDS_WRITE}>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setQrOpen(true)}
-                        >
-                          <QrCode className="mr-2 size-4" />
-                          BoltCard QR
-                        </Button>
-                      </PermissionGuard>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <SettingPanel
+                    title="Card chip (NTAG424)"
+                    footer={
+                      <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-3">
                         <InfoField label="UID" value={card.ntag424.cid} mono />
                         <InfoField
                           label="Counter"
                           value={String(card.ntag424.ctr)}
+                          mono
                         />
                         {card.ntag424.otc && (
                           <InfoField
@@ -338,56 +341,59 @@ export default function CardDetailPage({
                           />
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        Keys are never displayed. Programming the card (BoltCard
-                        QR) or resetting it (Delete → Reset) exports the keys
-                        and unpairs the card from its user.
-                      </p>
-                    </CardContent>
-                  </Card>
+                    }
+                    action={
+                      <PermissionGuard permission={Permission.CARDS_WRITE}>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setQrOpen(true)}
+                        >
+                          <QrCode />
+                          BoltCard QR
+                        </Button>
+                      </PermissionGuard>
+                    }
+                  >
+                    Keys are never displayed. Programming the card (BoltCard QR)
+                    or resetting it (Delete → Reset) exports the keys and
+                    unpairs the card from its user.
+                  </SettingPanel>
                 )}
 
                 {/* Danger zone — destructive, irreversible actions, isolated
-                    behind a destructive-tinted card and a confirm dialog. */}
+                    behind a danger-tinted panel and a confirm dialog. */}
                 <PermissionGuard permission={Permission.CARDS_WRITE}>
-                  <Card className="border-destructive/50">
-                    <CardHeader>
-                      <CardTitle className="text-base text-destructive">
+                  <section className="flex flex-col gap-4 lw-tint lw-tint-danger rounded-3xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                    <div className="flex flex-col gap-1.5">
+                      <h3 className="flex items-center gap-2 text-base font-semibold text-danger">
+                        <TriangleAlert className="size-4" aria-hidden />
                         Danger zone
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-xs text-muted-foreground">
+                      </h3>
+                      <p className="max-w-xl text-sm text-muted-foreground">
                         Permanently delete this card. This action cannot be
                         undone.
                         {card.ntag424 &&
                           ' Reset the physical card first to export its keys and unpair it from its user.'}
                       </p>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={deleteLoading}
-                        onClick={() => setDeleteOpen(true)}
-                        className="shrink-0"
-                      >
-                        <Trash2 className="mr-2 size-4" />
-                        Delete card
-                      </Button>
-                    </CardContent>
-                  </Card>
+                    </div>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={deleteLoading}
+                      onClick={() => setDeleteOpen(true)}
+                      className="shrink-0"
+                    >
+                      <Trash2 />
+                      Delete card
+                    </Button>
+                  </section>
                 </PermissionGuard>
               </TabsContent>
 
               {/* ── Transactions ─────────────────────────────────────────── */}
               <TabsContent value="transactions">
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-base">Transactions</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <CardTransactions id={id} />
-                  </CardContent>
-                </Card>
+                <CardTransactions id={id} />
               </TabsContent>
             </Tabs>
           </>
@@ -398,39 +404,81 @@ export default function CardDetailPage({
 }
 
 /**
+ * One setting: a title and its explanation on the left, the control on the
+ * right, and optionally its facts under a hairline.
+ */
+function SettingPanel({
+  title,
+  action,
+  footer,
+  children
+}: {
+  title: string
+  action?: React.ReactNode
+  footer?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <section className="lw-card rounded-3xl p-5 sm:p-6">
+      <div className="flex items-center justify-between gap-4">
+        <h3 className="text-base font-semibold tracking-tight">{title}</h3>
+        {action}
+      </div>
+      <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{children}</p>
+      {footer && <div className="mt-5 border-t pt-5 lw-hairline">{footer}</div>}
+    </section>
+  )
+}
+
+/**
  * The card's spend history (LNURL-withdraw payments), newest first. Only
  * payments made after this feature shipped are recorded, so older cards start
  * with an empty list.
  */
 function CardTransactions({ id }: { id: string }) {
-  const { data, loading } = useCardTransactions(id)
+  const { data, loading, error, refetch } = useCardTransactions(id)
   const items = data?.items ?? []
   const [detail, setDetail] = useState<CardTransaction | null>(null)
 
   if (loading) {
     return (
-      <div className="space-y-2">
+      <div className="lw-card space-y-2 rounded-3xl p-4">
         {Array.from({ length: 3 }).map((_, i) => (
-          <Skeleton key={i} className="h-10 w-full rounded" />
+          <Skeleton key={i} className="h-11 w-full rounded-md" />
         ))}
       </div>
     )
   }
 
+  if (error && !data) {
+    return (
+      <EndpointError
+        error={error}
+        label="Could not load the transactions"
+        onRetry={() => void refetch()}
+      />
+    )
+  }
+
   if (items.length === 0) {
     return (
-      <div className="py-10 text-center">
-        <p className="text-sm text-muted-foreground">No transactions yet.</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Payments made by tapping this card will appear here.
-        </p>
+      <div className="flex animate-fade flex-col items-center gap-3 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
+        <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
+          <Receipt className="size-5" aria-hidden />
+        </span>
+        <div>
+          <p className="text-sm font-medium">No transactions yet.</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Payments made by tapping this card will appear here.
+          </p>
+        </div>
       </div>
     )
   }
 
   return (
     <>
-      <div className="overflow-x-auto rounded-md border">
+      <div className="lw-card overflow-hidden rounded-3xl">
         <Table>
           <TableHeader>
             <TableRow>
@@ -449,32 +497,22 @@ function CardTransactions({ id }: { id: string }) {
                 >
                   {formatRelativeTime(tx.createdAt)}
                 </TableCell>
-                <TableCell className="text-sm font-medium">
-                  {tx.amountSats != null
-                    ? `${tx.amountSats.toLocaleString()} sats`
-                    : '—'}
+                <TableCell className="text-sm font-semibold tabular-nums">
+                  <Sats amount={tx.amountSats} />
                 </TableCell>
                 <TableCell>
-                  <Badge
-                    variant={transactionBadgeVariant(tx)}
-                    className={cn(
-                      (tx.paymentStatus === 'SUCCEEDED' ||
-                        (!tx.paymentStatus && tx.status === 'success')) &&
-                        'border-green-500/30 bg-green-500/15 text-green-600 hover:bg-green-500/20 dark:text-green-400'
-                    )}
+                  <TransactionBadge
+                    transaction={tx}
                     title={tx.error ?? undefined}
-                  >
-                    {transactionStatusLabel(tx)}
-                  </Badge>
+                  />
                 </TableCell>
                 <TableCell className="text-right">
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="gap-1.5"
                     onClick={() => setDetail(tx)}
                   >
-                    <Eye className="size-4" />
+                    <Eye />
                     Details
                   </Button>
                 </TableCell>
@@ -493,26 +531,15 @@ function CardTransactions({ id }: { id: string }) {
             </DialogDescription>
           </DialogHeader>
           {detail && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <div className="flex items-center justify-between gap-3">
-                <span className="text-2xl font-semibold">
-                  {detail.amountSats != null
-                    ? `${detail.amountSats.toLocaleString()} sats`
-                    : '—'}
+                <span className="lw-balance text-4xl">
+                  <Sats amount={detail.amountSats} />
                 </span>
-                <Badge
-                  variant={transactionBadgeVariant(detail)}
-                  className={cn(
-                    (detail.paymentStatus === 'SUCCEEDED' ||
-                      (!detail.paymentStatus && detail.status === 'success')) &&
-                      'border-green-500/30 bg-green-500/15 text-green-600 dark:text-green-400'
-                  )}
-                >
-                  {transactionStatusLabel(detail)}
-                </Badge>
+                <TransactionBadge transaction={detail} />
               </div>
 
-              <dl className="space-y-3">
+              <dl className="space-y-4 border-t pt-5 lw-hairline">
                 <DetailRow
                   label="When"
                   value={new Date(detail.createdAt).toLocaleString()}
@@ -569,7 +596,7 @@ function transactionStatusLabel(transaction: CardTransaction): string {
 
 function transactionBadgeVariant(
   transaction: CardTransaction
-): 'default' | 'destructive' | 'outline' | 'secondary' {
+): 'success' | 'destructive' | 'outline' | 'secondary' {
   if (transaction.paymentStatus === 'PENDING') return 'secondary'
   if (transaction.paymentStatus === 'UNKNOWN') return 'outline'
   if (
@@ -578,7 +605,38 @@ function transactionBadgeVariant(
   ) {
     return 'destructive'
   }
-  return 'default'
+  return 'success'
+}
+
+/** Status pill: the colour never stands alone, so paid and failed get a sign. */
+function TransactionBadge({
+  transaction,
+  title
+}: {
+  transaction: CardTransaction
+  title?: string
+}) {
+  const variant = transactionBadgeVariant(transaction)
+  return (
+    <Badge variant={variant} title={title}>
+      {variant === 'success' && <Check className="size-3" aria-hidden />}
+      {variant === 'destructive' && <XIcon className="size-3" aria-hidden />}
+      {transactionStatusLabel(transaction)}
+    </Badge>
+  )
+}
+
+/** An amount in tabular figures with its unit set quieter beside it. */
+function Sats({ amount }: { amount: number | null | undefined }) {
+  if (amount == null) return <>—</>
+  return (
+    <>
+      {amount.toLocaleString()}{' '}
+      <span className="text-[0.6em] font-medium tracking-normal text-muted-foreground">
+        sats
+      </span>
+    </>
+  )
 }
 
 function DetailRow({
@@ -598,16 +656,14 @@ function DetailRow({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <dt className="text-xs uppercase tracking-wide text-muted-foreground">
-        {label}
-      </dt>
+      <dt className="text-xs text-subtle">{label}</dt>
       <dd className="flex items-start gap-2">
         <span
           className={cn(
             'min-w-0 flex-1 text-sm',
-            mono && 'font-mono text-xs',
+            mono && 'font-mono text-xs text-muted-foreground',
             multiline ? 'break-all' : 'truncate',
-            destructive && 'text-destructive'
+            destructive && 'text-danger'
           )}
         >
           {value}
@@ -620,23 +676,24 @@ function DetailRow({
 
 function CopyBtn({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   return (
     <button
       type="button"
-      className="shrink-0 text-muted-foreground hover:text-foreground"
+      className="-my-3 -mr-3 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
       title="Copy"
+      aria-label="Copy"
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value)
+        if (await copyText(value)) {
           setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
-        } catch {
+          resetLater(() => setCopied(false), 1500)
+        } else {
           toast.error('Copy failed')
         }
       }}
     >
       {copied ? (
-        <Check className="size-4 text-green-500" />
+        <Check className="size-4 text-success" />
       ) : (
         <Copy className="size-4" />
       )}
@@ -655,8 +712,13 @@ function InfoField({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <div className={mono ? 'break-all font-mono text-sm' : 'text-sm'}>
+      <span className="text-xs text-subtle">{label}</span>
+      <div
+        className={cn(
+          'text-sm font-medium text-foreground',
+          mono && 'break-all font-mono font-normal'
+        )}
+      >
         {value}
       </div>
     </div>

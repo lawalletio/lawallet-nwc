@@ -1,92 +1,32 @@
 import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountId } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
+import { toRemoteWalletDto } from '@/lib/remote-wallets/dto'
+import { fromWireCustody } from '@/lib/remote-wallets/custody'
 import { withErrorHandling } from '@/types/server/error-handler'
-import {
-  ConflictError,
-  NotFoundError,
-  ValidationError
-} from '@/types/server/errors'
+import { ConflictError, ValidationError } from '@/types/server/errors'
 import {
   createRemoteWalletSchema,
   remoteWalletListQuerySchema
 } from '@/lib/validation/schemas'
 import { validateBody, validateQuery } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
+import { assertSavableRelays, noteRelayOwner } from '@/lib/wallet/relay-guard'
 import { resolveNwcModeForCreate } from '@/lib/wallet/nwc-send-capability'
 import { getDriver } from '@/lib/wallet/drivers'
 import { eventBus } from '@/lib/events/event-bus'
-import type {
-  Prisma,
-  RemoteWallet,
-  RemoteWalletStatus
-} from '@/lib/generated/prisma'
+import type { Prisma, RemoteWalletStatus } from '@/lib/generated/prisma'
 import {
   bindPrimaryAddressToWallet,
   syncPrimaryRemoteWalletFlag
 } from '@/lib/wallet/primary-wallet'
 import { encryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
 
+const HIDDEN_STATUSES: RemoteWalletStatus[] = ['REVOKED', 'DEAD']
+
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
-
-/**
- * Wire shape returned to the UI. Deliberately **omits** `config` and
- * `userId` — `config` carries secrets (NWC URI) and `userId` is implicit
- * from the authenticated caller. Reveal endpoints live separately.
- */
-interface RemoteWalletDto {
-  id: string
-  name: string
-  type: RemoteWallet['type']
-  status: RemoteWalletStatus
-  isDefault: boolean
-  createdAt: string
-  updatedAt: string
-  /** Set only for archived (DEAD) wallets — when the wallet was detected dead. */
-  diedAt: string | null
-  /** Why it was archived: `unresponsive`, `idle` or `warmup_failed`. Null unless DEAD. */
-  diedReason: string | null
-  /** `'lncurl'` for a disposable LNCurl-provisioned wallet, else null. Drives the UI tag + countdown. */
-  provider: 'lncurl' | null
-  /** For LNCurl wallets, the server that minted THIS wallet (stored per-wallet, so a later settings change doesn't move it). Null otherwise. */
-  lncurlServerUrl: string | null
-}
-
-function toDto(w: RemoteWallet): RemoteWalletDto {
-  const cfg = w.config as {
-    provider?: unknown
-    lncurlServerUrl?: unknown
-  } | null
-  const isLncurl = cfg?.provider === 'lncurl'
-  return {
-    id: w.id,
-    name: w.name,
-    type: w.type,
-    status: w.status,
-    isDefault: w.isDefault,
-    createdAt: w.createdAt.toISOString(),
-    updatedAt: w.updatedAt.toISOString(),
-    diedAt: w.diedAt ? w.diedAt.toISOString() : null,
-    diedReason: w.diedReason,
-    provider: isLncurl ? 'lncurl' : null,
-    lncurlServerUrl:
-      isLncurl && typeof cfg?.lncurlServerUrl === 'string'
-        ? cfg.lncurlServerUrl
-        : null
-  }
-}
-
-async function resolveUserId(pubkey: string): Promise<string> {
-  const userId = await resolveAccountId(pubkey)
-  // The unified-auth flow upserts a User row before we get here, so a miss
-  // would mean someone deleted the row mid-request. Surface as a 404 rather
-  // than crashing with a Prisma `userId` violation downstream.
-  if (!userId) throw new NotFoundError('User not found')
-  return userId
-}
 
 /**
  * `GET /api/remote-wallets` — list the caller's wallets.
@@ -100,43 +40,30 @@ async function resolveUserId(pubkey: string): Promise<string> {
  * Ordering: synchronized primary wallet first, then by creation date desc.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  const auth = await authenticate(request)
-  const userId = await resolveUserId(auth.pubkey)
+  const userId = await requireUserId(request)
 
   const query = validateQuery(request.url, remoteWalletListQuerySchema)
 
-  const where: {
-    userId: string
-    status?: RemoteWalletStatus
-    type?: RemoteWallet['type']
-  } = {
-    userId
-  }
-  if (query.status) {
-    where.status = query.status
-  } else {
-    // Default: anything except the terminal/hidden states (REVOKED manual
-    // soft-delete, DEAD archived disposable wallet) so the UI shows ACTIVE +
-    // DISABLED. The archived "graveyard" is fetched explicitly via
-    // `?status=DEAD`. Prisma doesn't let us inline `NOT IN (...)` cleanly
-    // without a typed workaround, so we fall through and filter in memory.
-  }
-  if (query.type) where.type = query.type
-
   const rows = await prisma.remoteWallet.findMany({
-    where,
+    where: {
+      userId,
+      // Default: anything except the terminal/hidden states (REVOKED manual
+      // soft-delete, DEAD archived disposable wallet) so the UI shows ACTIVE +
+      // DISABLED. The archived "graveyard" is fetched via `?status=DEAD`.
+      status: query.status ?? { notIn: HIDDEN_STATUSES },
+      ...(query.type ? { type: query.type } : {})
+    },
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }]
   })
 
-  const filtered = query.status
-    ? rows
-    : rows.filter(r => r.status !== 'REVOKED' && r.status !== 'DEAD')
-
-  return NextResponse.json(filtered.map(toDto))
+  return NextResponse.json(rows.map(toRemoteWalletDto))
 })
 
 /**
  * `POST /api/remote-wallets` — create a new wallet for the caller.
+ *
+ * `custody` (default `both`) says whether the credentials may be handed back
+ * to the client later; `backend` means never.
  *
  * Validates the body envelope here, then hands `config` to the driver
  * registry's per-type schema so each driver owns its own shape. The whole
@@ -149,8 +76,7 @@ export const GET = withErrorHandling(async (request: Request) => {
 export const POST = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
 
-  const auth = await authenticate(request)
-  const userId = await resolveUserId(auth.pubkey)
+  const userId = await requireUserId(request)
 
   const body = await validateBody(request, createRemoteWalletSchema)
 
@@ -175,6 +101,8 @@ export const POST = withErrorHandling(async (request: Request) => {
       connectionString: string
       mode: 'RECEIVE' | 'SEND_RECEIVE'
     }
+    noteRelayOwner(nwcConfig.connectionString, { userId })
+    await assertSavableRelays(nwcConfig.connectionString)
     configToStore = {
       ...nwcConfig,
       mode: await resolveNwcModeForCreate(
@@ -205,6 +133,9 @@ export const POST = withErrorHandling(async (request: Request) => {
             // JSON-serialisable shapes for our drivers.
             config: storedConfig as Prisma.InputJsonValue,
             nwcConfigEncryptedAt: body.type === 'NWC' ? new Date() : undefined,
+            // `backend` keeps the credentials on the instance for good: no
+            // endpoint will hand the connection string back out.
+            custody: fromWireCustody(body.custody),
             isDefault: false
           }
         })
@@ -230,7 +161,10 @@ export const POST = withErrorHandling(async (request: Request) => {
     }
 
     return NextResponse.json(
-      toDto({ ...created, isDefault: Boolean(boundPrimaryAddress) }),
+      toRemoteWalletDto({
+        ...created,
+        isDefault: Boolean(boundPrimaryAddress)
+      }),
       { status: 201 }
     )
   } catch (err) {

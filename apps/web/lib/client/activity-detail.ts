@@ -1,7 +1,4 @@
-import type {
-  NwcTransaction,
-  NwcTransactionState
-} from '@/lib/client/nwc/transactions'
+import type { NwcTransaction } from '@/lib/client/nwc/transactions'
 
 export function isActivityPreviewRequested(): boolean {
   if (process.env.NODE_ENV === 'production') return false
@@ -24,15 +21,6 @@ export function activityDetailHref(
 export function activityDetailBackHref(from?: string | null): string {
   const path = from === 'home' ? '/wallet' : '/wallet/activity'
   return isActivityPreviewRequested() ? `${path}?preview=1` : path
-}
-
-export function activityDetailTitle(
-  type: 'incoming' | 'outgoing',
-  status: NwcTransactionState
-): string {
-  if (status === 'pending') return 'Payment pending'
-  if (status === 'failed') return 'Payment failed'
-  return type === 'incoming' ? 'Payment received' : 'Payment sent'
 }
 
 const DEMO_SETTLED_AT = Date.parse('2026-09-19T12:53:00-03:00')
@@ -108,6 +96,7 @@ export function seedPreviewActivityTx(
   if (!isActivityPreviewRequested()) return null
   const hash = paymentHash.trim()
   return (
+    // nosemgrep: node_timing_attack -- demo-data lookup by public payment hash
     DEMO_ACTIVITY.find(tx => tx.paymentHash === hash) ?? {
       ...DEMO_ACTIVITY_INCOMING,
       paymentHash: hash || DEMO_ACTIVITY_INCOMING.paymentHash

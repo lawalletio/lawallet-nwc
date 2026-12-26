@@ -6,6 +6,7 @@ import { shared } from './shared'
 import { send } from './send'
 import { scan } from './scan'
 import { withdraw } from './withdraw'
+import { cashOut } from './cashOut'
 import { receive } from './receive'
 import { claim } from './claim'
 import { addresses } from './addresses'
@@ -14,6 +15,7 @@ import { onboarding } from './onboarding'
 import { activate } from './activate'
 import { auth } from './auth'
 import { errors } from './errors'
+import { withdrawLink } from './withdrawLink'
 
 import type { Dict } from '../en'
 
@@ -26,6 +28,7 @@ const es: Dict = {
   send,
   scan,
   withdraw,
+  cashOut,
   receive,
   claim,
   addresses,
@@ -33,7 +36,8 @@ const es: Dict = {
   onboarding,
   activate,
   auth,
-  errors
+  errors,
+  withdrawLink
 }
 
 export default es

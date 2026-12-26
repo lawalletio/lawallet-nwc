@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Plus, Star, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -34,9 +35,11 @@ import {
   useRemoteWallets,
   useRemoteWalletBalance,
   useRemoteWalletMutations,
+  unreachableLabel,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { EmptyStateHero } from '@/components/admin/empty-state'
 
 /**
  * `/admin/remote-wallets` — the signed-in user's external wallets.
@@ -64,28 +67,40 @@ export default function RemoteWalletsPage() {
 
   return (
     <div className="flex flex-col">
-      <AdminTopbar title="Remote Wallets" />
+      <AdminTopbar title="Remote wallets" />
 
-      <div className="flex flex-col gap-8 px-4 py-6 sm:px-6">
+      <div className="flex flex-col gap-10 px-4 py-6 sm:px-6">
         <div className="flex flex-col gap-6">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold">Your wallets</h2>
-              <p className="text-sm text-muted-foreground">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex flex-col gap-2">
+              <span className="lw-label lw-label-slashes">Connections</span>
+              <h2 className="text-3xl font-extrabold tracking-tight">
+                Your wallets
+              </h2>
+              <p className="max-w-xl text-sm text-muted-foreground">
                 External wallets your Lightning addresses and Cards can route
                 payments through.
               </p>
             </div>
-            <CreateRemoteWalletDialog onCreated={refetchAll} />
+            <div className="shrink-0">
+              <CreateRemoteWalletDialog onCreated={refetchAll} />
+            </div>
           </div>
 
-          {error ? (
-            <div className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
-              Couldn’t load your wallets: {error.message}
-            </div>
-          ) : loading ? (
+          {/* Above whatever rows are still on screen, never instead of them. */}
+          <EndpointError
+            error={error}
+            label={
+              wallets?.length
+                ? 'Couldn’t load your wallets. These are the last ones that loaded.'
+                : 'Couldn’t load your wallets'
+            }
+            onRetry={refetch}
+          />
+          {loading && !wallets ? (
             <TableSkeleton rows={3} columns={6} />
-          ) : !wallets || wallets.length === 0 ? (
+          ) : error && !wallets?.length ? null : !wallets ||
+            wallets.length === 0 ? (
             <EmptyState onCreated={refetchAll} />
           ) : (
             <WalletsTable wallets={wallets} onChanged={refetchAll} />
@@ -119,40 +134,40 @@ function EmptyState({ onCreated }: { onCreated: () => void }) {
   }
 
   return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-md border border-dashed py-16 text-center">
-      <div className="rounded-full bg-muted p-3">
-        <Wallet className="size-6 text-muted-foreground" />
-      </div>
-      <div>
-        <p className="font-medium">No wallets yet</p>
-        <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-          {lncurlEnabled
-            ? 'Spin up a free disposable LNCurl wallet to start receiving — it becomes your primary wallet and binds to your Lightning address and cards automatically. Or add your own NWC wallet above.'
-            : 'Add an NWC wallet to start routing payments through your Lightning addresses and Cards.'}
-        </p>
-      </div>
+    <EmptyStateHero
+      icon={<Wallet className="size-6" aria-hidden />}
+      title="No wallets yet."
+      body={
+        lncurlEnabled
+          ? 'Spin up a free disposable LNCurl wallet to start receiving — it becomes your primary wallet and binds to your Lightning address and cards automatically. Or add your own NWC wallet above.'
+          : 'Add an NWC wallet to start routing payments through your Lightning addresses and Cards.'
+      }
+    >
       {lncurlEnabled && (
-        <Button className="gap-2" onClick={handleCreate} disabled={loading}>
-          {loading ? (
-            <Spinner className="size-4" />
-          ) : (
-            <Plus className="size-4" />
-          )}
+        <Button variant="secondary" onClick={handleCreate} disabled={loading}>
+          {loading ? <Spinner className="size-4" /> : <Plus />}
           Create LNCurl wallet
         </Button>
       )}
-    </div>
+    </EmptyStateHero>
   )
 }
 
 const STATUS_VARIANT: Record<
   RemoteWalletData['status'],
-  'default' | 'secondary' | 'destructive' | 'outline'
+  'success' | 'secondary' | 'destructive' | 'outline'
 > = {
-  ACTIVE: 'default',
+  ACTIVE: 'success',
   DISABLED: 'secondary',
   REVOKED: 'outline',
   DEAD: 'destructive'
+}
+
+const STATUS_LABEL: Record<RemoteWalletData['status'], string> = {
+  ACTIVE: 'Active',
+  DISABLED: 'Disabled',
+  REVOKED: 'Revoked',
+  DEAD: 'Dead'
 }
 
 const WALLETS_PAGE_SIZE = 10
@@ -166,15 +181,15 @@ function WalletsTable({
 }) {
   const pagination = useLocalPagination(wallets, WALLETS_PAGE_SIZE)
   return (
-    <div className="rounded-md border">
+    <div className="lw-card overflow-hidden rounded-2xl">
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead>Name</TableHead>
-            <TableHead>Type</TableHead>
+            <TableHead className="hidden sm:table-cell">Type</TableHead>
             <TableHead>Status</TableHead>
             <TableHead className="text-right">Balance</TableHead>
-            <TableHead>Created</TableHead>
+            <TableHead className="hidden md:table-cell">Created</TableHead>
             {/* `w-0` keeps the actions cell snug against the right edge —
                 the icon button is fixed width, so no need to claim more. */}
             <TableHead className="w-0 text-right">
@@ -187,13 +202,13 @@ function WalletsTable({
             <TableRow
               key={w.id}
               id={`wallet-${w.id}`}
-              className="scroll-mt-24 transition-colors target:bg-primary/10 target:ring-1 target:ring-primary/40"
+              className="scroll-mt-24 target:bg-primary/12"
             >
               <TableCell className="font-medium">
                 <span className="flex items-center gap-1.5">
                   <Link
                     href={`/admin/remote-wallets/${w.id}`}
-                    className="hover:text-primary hover:underline"
+                    className="-my-3 inline-block max-w-[9.5rem] truncate py-3 align-middle underline-offset-4 transition-colors hover:text-tone-light hover:underline sm:max-w-none"
                   >
                     {w.name}
                   </Link>
@@ -202,7 +217,7 @@ function WalletsTable({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Star
-                            className="size-3.5 shrink-0 fill-current text-amber-400"
+                            className="size-3.5 shrink-0 fill-current text-tone-light"
                             aria-label="Primary wallet"
                           />
                         </TooltipTrigger>
@@ -212,16 +227,18 @@ function WalletsTable({
                   )}
                 </span>
               </TableCell>
-              <TableCell>
+              <TableCell className="hidden sm:table-cell">
                 <Badge variant="outline">{w.type}</Badge>
               </TableCell>
               <TableCell>
-                <Badge variant={STATUS_VARIANT[w.status]}>{w.status}</Badge>
+                <Badge variant={STATUS_VARIANT[w.status]}>
+                  {STATUS_LABEL[w.status]}
+                </Badge>
               </TableCell>
-              <TableCell className="text-right tabular-nums">
+              <TableCell className="whitespace-nowrap text-right">
                 <WalletBalanceCell wallet={w} />
               </TableCell>
-              <TableCell className="text-muted-foreground">
+              <TableCell className="hidden whitespace-nowrap text-muted-foreground md:table-cell">
                 {formatDate(w.createdAt)}
               </TableCell>
               <TableCell className="text-right">
@@ -254,17 +271,22 @@ function WalletBalanceCell({ wallet }: { wallet: RemoteWalletData }) {
     skip ? null : wallet.id
   )
 
-  if (skip) return <span className="text-muted-foreground">—</span>
+  if (skip) return <span className="text-subtle">—</span>
   if (loading)
     return <Spinner className="ml-auto size-3.5 text-muted-foreground" />
   if (error || !data) {
-    return <span className="text-xs text-muted-foreground">Unavailable</span>
+    return <span className="text-xs text-subtle">Unavailable</span>
   }
-  return <span>{formatSats(data.balanceSats)}</span>
-}
-
-function formatSats(sats: number): string {
-  return `${sats.toLocaleString()} sats`
+  const unreachable = unreachableLabel(data)
+  if (unreachable) {
+    return <span className="text-xs text-subtle">{unreachable}</span>
+  }
+  return (
+    <span className="font-semibold">
+      {data.balanceSats.toLocaleString()}{' '}
+      <span className="font-normal text-muted-foreground">sats</span>
+    </span>
+  )
 }
 
 function formatDate(iso: string): string {

@@ -9,6 +9,14 @@ import {
 } from '@/tests/helpers/fixtures'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 
+const noteRelayOwnerMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/wallet/relay-guard', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@/lib/wallet/relay-guard')>()
+  noteRelayOwnerMock.mockImplementation(actual.noteRelayOwner)
+  return { ...actual, noteRelayOwner: noteRelayOwnerMock }
+})
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
 }))
@@ -138,6 +146,7 @@ describe('GET /api/cards/[id]/scan', () => {
     // refused the tap with "not enabled for outgoing payments".
     const card = {
       ...createCardFixture(),
+      userId: 'owner-1',
       design: createCardDesignFixture(),
       user: createUserFixture(),
       remoteWallet: {
@@ -166,6 +175,10 @@ describe('GET /api/cards/[id]/scan', () => {
     // Receive-only cannot spend, but LUD-19 still exposes a top-up link.
     expect(body.payLink).toBe(`lnurlp://app/api/cards/${card.id}/lnurlp`)
     expect(probeBalanceMock).not.toHaveBeenCalled()
+    expect(noteRelayOwnerMock).toHaveBeenCalledWith(
+      'nostr+walletconnect://x',
+      expect.objectContaining({ userId: 'owner-1' })
+    )
   })
 
   it('returns public card status JSON when x-request-action: info', async () => {
@@ -320,6 +333,13 @@ describe('GET /api/cards/[id]/scan', () => {
     const res = await ScanGet(req, createParamsPromise({ id: 'nonexistent' }))
 
     expect(res.status).toBe(404)
+    // A wallet reads the LNURL pair; our own clients read the envelope.
+    expect(await res.json()).toMatchObject({
+      status: 'ERROR',
+      reason: 'Card not found',
+      success: false,
+      error: { message: 'Card not found' }
+    })
   })
 
   it('rejects missing query params', async () => {

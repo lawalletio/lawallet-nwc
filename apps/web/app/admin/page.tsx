@@ -1,35 +1,14 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import {
-  Monitor,
-  CreditCard,
-  AtSign,
-  Zap
-} from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { StatCard } from '@/components/admin/stat-card'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/components/ui/table'
-import {
-  useTotalUsers,
-  useVolume,
-  useSystemStatus,
-  useRecentOnboarding,
-  useRecentTransactions
-} from '@/lib/client/hooks/use-home-stats'
+import { useAddressCounts } from '@/lib/client/hooks/use-addresses'
 import { useAuth } from '@/components/admin/auth-context'
 import { Permission } from '@/lib/auth/permissions'
 import { RegisterAddressBanner } from '@/components/admin/register-address-banner'
+import { ClaimAddressEmptyState } from '@/components/admin/claim-address-empty-state'
 import { EndpointError } from '@/components/admin/endpoint-error'
 import { IdentityCircles } from '@/components/admin/identity-circles'
 import { LightningAddressHero } from '@/components/admin/lightning-address-hero'
@@ -40,14 +19,8 @@ import {
 } from '@/components/admin/address-routing-shortcuts'
 import { useApi } from '@/lib/client/hooks/use-api'
 
-const sourceIcons = {
-  App: Monitor,
-  Card: CreditCard,
-  Address: AtSign
-} as const
-
 export default function AdminDashboardPage() {
-  const { isAuthorized, role, status } = useAuth()
+  const { isAuthorized, status } = useAuth()
   const router = useRouter()
 
   // Track loading + error too. If `/api/users/me` (our core identity call)
@@ -64,22 +37,13 @@ export default function AdminDashboardPage() {
     lightningAddress: string | null
     // The primary address's configured mode drives which card renders
     // below. Null when the user has no primary address yet.
-    primaryAddressMode:
-      | 'IDLE'
-      | 'ALIAS'
-      | 'PROXY_ALIAS'
-      | 'CUSTOM_NWC'
-      | null
+    primaryAddressMode: 'IDLE' | 'ALIAS' | 'PROXY_ALIAS' | 'CUSTOM_NWC' | null
     primaryUsername: string | null
     primaryRedirect: string | null
   }>(status === 'authenticated' ? '/api/users/me' : null)
   const canViewStats = isAuthorized(Permission.ADDRESSES_READ)
 
-  const { data: userCounts, loading: usersLoading } = useTotalUsers()
-  const { data: volume, loading: volumeLoading } = useVolume()
-  const { data: systemStatus, loading: systemLoading } = useSystemStatus()
-  const { data: onboarding } = useRecentOnboarding()
-  const { data: transactions } = useRecentTransactions()
+  const { data: userCounts, loading: usersLoading } = useAddressCounts()
 
   return (
     <div className="flex flex-col">
@@ -87,13 +51,14 @@ export default function AdminDashboardPage() {
           so a redundant "Home" heading is omitted (chromeless topbar). */}
       <AdminTopbar />
 
-      <div className="px-4 py-6 sm:px-6 flex flex-col gap-6">
-        {/* Hard gate: render nothing downstream until `/api/users/me`
-            resolves successfully. Prevents flashing wrong empty states and
-            stat cards full of `null` when the API / DB is unreachable. The
-            error and loading branches live in their own short-circuit so
-            the happy-path markup below can keep assuming `me` is available. */}
-        {meError ? (
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-4 sm:px-6 sm:py-6 lg:p-8">
+        {/* Hard gate: render nothing downstream until `/api/users/me` has
+            been read once; a later read that fails keeps the page. Prevents
+            flashing wrong empty states and stat cards full of `null` when
+            the API / DB is unreachable. The error and loading branches live
+            in their own short-circuit so the happy-path markup below can
+            keep assuming `me` is available. */}
+        {meError && !me ? (
           <EndpointError
             error={meError}
             label="Couldn't load your account"
@@ -110,7 +75,7 @@ export default function AdminDashboardPage() {
             />
 
             {me?.lightningAddress && (
-              <div className="flex flex-col items-center gap-4 py-2">
+              <section className="flex animate-fade flex-col items-center gap-5 py-6 sm:py-8">
                 <IdentityCircles />
                 <LightningAddressHero
                   address={me.lightningAddress}
@@ -118,7 +83,7 @@ export default function AdminDashboardPage() {
                     me.lightningAddress.split('@')[0]
                   )}`}
                 />
-              </div>
+              </section>
             )}
 
             {/* IDLE / ALIAS primary addresses don't use NWC — swap the
@@ -148,164 +113,20 @@ export default function AdminDashboardPage() {
             )}
 
             {!canViewStats ? (
-              // Only promote the "register your address" empty state when we
-              // actually got a response back and it said the user has none.
-              // An endpoint error (DB down, network, 5xx) is handled by the
-              // EndpointError banner above; showing this below it would
-              // contradict the true problem.
-              !meError && !me?.lightningAddress ? (
-                <div className="flex flex-col items-center justify-center py-24 text-center gap-4">
-                  <div className="flex size-16 items-center justify-center rounded-full bg-yellow-500/10">
-                    <Zap className="size-8 text-yellow-500" />
-                  </div>
-                  <div className="space-y-1">
-                    <h2 className="text-lg font-semibold">
-                      Set up your Lightning Address
-                    </h2>
-                    <p className="text-sm text-muted-foreground max-w-sm">
-                      You need to configure a Lightning Address to get started
-                      receiving payments on this platform.
-                    </p>
-                  </div>
-                  <Button
-                    variant="theme"
-                    onClick={() => router.push('/admin/addresses/register')}
-                  >
-                    Register now
-                  </Button>
-                </div>
+              // `me` has been read here, so no address means the user has none.
+              !me?.lightningAddress ? (
+                <ClaimAddressEmptyState
+                  onClaim={() => router.push('/admin/addresses/register')}
+                />
               ) : null
             ) : (
-              <>
-                <div className="grid grid-cols-3 gap-2 sm:gap-4">
-                  <StatCard
-                    title="Total users"
-                    value={userCounts?.total}
-                    description="The number of registered users."
-                    loading={usersLoading}
-                    href="/admin/users"
-                  />
-                  <StatCard
-                    title="Volume"
-                    value={volume?.total?.toLocaleString()}
-                    unit="SATs"
-                    badge={{ label: 'Estimated' }}
-                    description="Economic activity, not confirmed."
-                    loading={volumeLoading}
-                  />
-                  <StatCard
-                    title="System"
-                    value={systemStatus?.status}
-                    badge={{ label: 'Stable' }}
-                    description={systemStatus?.lastIncident}
-                    loading={systemLoading}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                  <div className="flex flex-col gap-2">
-                    <h3 className="text-lg font-semibold">Recent Onboarding</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Latest user registrations and card pairings.
-                    </p>
-                    <div className="rounded-md border">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Identity</TableHead>
-                            <TableHead>Method</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {onboarding.length === 0 ? (
-                            <TableRow>
-                              <TableCell
-                                colSpan={2}
-                                className="text-center text-muted-foreground py-8"
-                              >
-                                No data available
-                              </TableCell>
-                            </TableRow>
-                          ) : (
-                            onboarding.map((item, i) => (
-                              <TableRow key={i}>
-                                <TableCell className="text-sm">
-                                  {item.identity}
-                                </TableCell>
-                                <TableCell>
-                                  <Badge variant="secondary">
-                                    {item.method}
-                                  </Badge>
-                                </TableCell>
-                              </TableRow>
-                            ))
-                          )}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-2">
-                    <h3 className="text-lg font-semibold">
-                      Recent Transactions
-                    </h3>
-                    <p className="text-sm text-muted-foreground">
-                      Latest economic activity across the platform.
-                    </p>
-                    <div className="rounded-md border">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Source</TableHead>
-                            <TableHead>Identity</TableHead>
-                            <TableHead>Method</TableHead>
-                            <TableHead className="text-right">Amount</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {transactions.length === 0 ? (
-                            <TableRow>
-                              <TableCell
-                                colSpan={4}
-                                className="text-center text-muted-foreground py-8"
-                              >
-                                No data available
-                              </TableCell>
-                            </TableRow>
-                          ) : (
-                            transactions.map((tx, i) => {
-                              const SourceIcon = sourceIcons[tx.source]
-                              return (
-                                <TableRow key={i}>
-                                  <TableCell>
-                                    <div className="flex items-center gap-2">
-                                      <SourceIcon className="size-4 text-muted-foreground" />
-                                      <span className="text-sm">
-                                        {tx.source}
-                                      </span>
-                                    </div>
-                                  </TableCell>
-                                  <TableCell className="text-sm">
-                                    {tx.identity}
-                                  </TableCell>
-                                  <TableCell>
-                                    <Badge variant="secondary">
-                                      {tx.method}
-                                    </Badge>
-                                  </TableCell>
-                                  <TableCell className="text-right text-sm">
-                                    {tx.amount.toLocaleString()} SATs
-                                  </TableCell>
-                                </TableRow>
-                              )
-                            })
-                          )}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  </div>
-                </div>
-              </>
+              <StatCard
+                title="Total users"
+                value={userCounts?.total}
+                description="The number of registered users."
+                loading={usersLoading}
+                href="/admin/users"
+              />
             )}
           </>
         )}

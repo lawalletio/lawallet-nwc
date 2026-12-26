@@ -19,9 +19,8 @@ vi.mock('@/lib/middleware/maintenance', () => ({
 vi.mock('@/lib/middleware/request-limits', () => ({
   checkRequestLimits: vi.fn()
 }))
-vi.mock('@/lib/settings-auth', () => ({
-  authenticateSettingsReadRequest: vi.fn(),
-  authenticateSettingsWriteRequest: vi.fn()
+vi.mock('@/lib/auth/unified-auth', () => ({
+  authenticateWithPermission: vi.fn()
 }))
 vi.mock('@/lib/listener-config', () => ({
   getListenerConfig: vi.fn(async () => ({
@@ -47,6 +46,8 @@ vi.mock('@/lib/wallet/drivers/nwc-client-cache', () => ({
 }))
 
 import { GET, PUT } from '@/app/api/settings/lud16-proxy/route'
+import { authenticateWithPermission } from '@/lib/auth/unified-auth'
+import { Permission } from '@/lib/auth/permissions'
 import { decryptProxySecret, encryptProxySecret } from '@/lib/proxy/vault'
 import { closeServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
 import { DEFAULT_PROXY_FEE_BPS, PROXY_WALLET_ID } from '@/lib/proxy/constants'
@@ -95,6 +96,10 @@ describe('admin LUD-16 proxy settings', () => {
     expect(body).not.toHaveProperty('nwcUri')
     expect(body).not.toHaveProperty('receiptNsec')
     expect(JSON.stringify(body)).not.toContain('old-nwc-uri')
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_READ
+    )
   })
 
   it('answers with the defaults before a proxy has ever been configured', async () => {
@@ -151,8 +156,67 @@ describe('admin LUD-16 proxy settings', () => {
       })
     )
 
+    // It also says what to do about it.
+    expect(await response.json()).toMatchObject({
+      error: { message: expect.stringMatching(/Turn the proxy off, wait/) }
+    })
     expect(response.status).toBe(409)
     expect(prismaMock.proxyServiceConfig.upsert).not.toHaveBeenCalled()
+    expect(authenticateWithPermission).toHaveBeenCalledWith(
+      expect.anything(),
+      Permission.SETTINGS_WRITE
+    )
+  })
+
+  it('takes a credential when none is stored, whatever is outstanding', async () => {
+    vi.mocked(prismaMock.proxyServiceConfig.findUnique).mockResolvedValue({
+      ...config,
+      nwcCiphertext: null
+    } as never)
+    vi.mocked(prismaMock.proxyServiceConfig.upsert).mockResolvedValue(
+      config as never
+    )
+    vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(1)
+
+    const response = await PUT(
+      createNextRequest('/api/settings/lud16-proxy', {
+        method: 'PUT',
+        body: { nwcUri: 'nostr+walletconnect://new' }
+      })
+    )
+
+    expect(response.status).toBe(200)
+    expect(prismaMock.proxyServiceConfig.upsert).toHaveBeenCalledOnce()
+  })
+
+  it('does not hold the credential for a payment its wallet does not confirm', async () => {
+    await GET(createNextRequest('/api/settings/lud16-proxy'))
+
+    expect(prismaMock.proxyPayment.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        NOT: expect.objectContaining({
+          sourcePaidAt: null,
+          invoice: { status: 'PAID' }
+        })
+      })
+    })
+  })
+
+  it('answers 400 for a proxy wallet whose relay is on a private network', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    const response = await PUT(
+      createNextRequest('/api/settings/lud16-proxy', {
+        method: 'PUT',
+        body: { nwcUri: 'nostr+walletconnect://new?relay=ws://10.0.0.5' }
+      })
+    )
+    vi.unstubAllEnvs()
+
+    expect(response.status).toBe(400)
+    expect(JSON.stringify(await response.json())).toContain('private network')
+    expect(prismaMock.proxyServiceConfig.upsert).not.toHaveBeenCalled()
+    // The names are looked up before the lock that holds back new invoices.
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
   })
 
   it('lets the operator rotate the auto-generated receipt signer', async () => {

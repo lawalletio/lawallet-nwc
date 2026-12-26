@@ -21,16 +21,6 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@/components/ui/alert-dialog'
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -38,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import { RemoveWalletDialog } from '@/components/admin/remove-wallet-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import {
   useRemoteWalletMutations,
@@ -65,12 +56,7 @@ interface RemoteWalletRowActionsProps {
  *    A disabled wallet stays in the list (re-enableable) but shouldn't
  *    be picked for new routes. Not shown for REVOKED (terminal).
  *  - **Delete** — DELETE → soft delete (status flips to REVOKED).
- *    Always behind an `AlertDialog` confirmation because the wallet
- *    may be wired up to lightning addresses or cards via
- *    `Card.remoteWalletId` / `LightningAddress.remoteWalletId`, and
- *    revoking it leaves those resources unconfigured or routed through the
- *    primary-address wallet when they are implicit bindings
- *    (or unconfigured, if none).
+ *    Always behind {@link RemoveWalletDialog}.
  */
 export function RemoteWalletRowActions({
   wallet,
@@ -79,7 +65,7 @@ export function RemoteWalletRowActions({
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState(wallet.name)
-  const { setPrimary, renameWallet, setStatus, deleteWallet, loading } =
+  const { setPrimary, renameWallet, setStatus, loading } =
     useRemoteWalletMutations()
 
   const isRevoked = wallet.status === 'REVOKED'
@@ -130,39 +116,24 @@ export function RemoteWalletRowActions({
     }
   }
 
-  async function handleDelete() {
-    try {
-      await deleteWallet(wallet.id)
-      toast.success(`“${wallet.name}” deleted`)
-      setConfirmOpen(false)
-      onChanged?.()
-    } catch (err) {
-      toast.error(messageFor(err, 'Couldn’t delete wallet'))
-    }
-  }
-
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
-            size="icon"
-            className="size-8"
+            size="icon-sm"
+            className="relative text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
             aria-label={`Actions for ${wallet.name}`}
             disabled={loading}
           >
-            {loading ? (
-              <Spinner className="size-4" />
-            ) : (
-              <MoreHorizontal className="size-4" />
-            )}
+            {loading ? <Spinner className="size-4" /> : <MoreHorizontal />}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuContent align="end" className="w-56">
           {canSetPrimary && (
             <DropdownMenuItem onSelect={handleSetPrimary}>
-              <Star className="mr-2 size-4" />
+              <Star />
               Use for primary address
             </DropdownMenuItem>
           )}
@@ -173,7 +144,7 @@ export function RemoteWalletRowActions({
                 setRenameOpen(true)
               }}
             >
-              <Pencil className="mr-2 size-4" />
+              <Pencil />
               Rename…
             </DropdownMenuItem>
           )}
@@ -181,12 +152,12 @@ export function RemoteWalletRowActions({
             <DropdownMenuItem onSelect={handleToggleStatus}>
               {wallet.status === 'ACTIVE' ? (
                 <>
-                  <Ban className="mr-2 size-4" />
+                  <Ban />
                   Disable
                 </>
               ) : (
                 <>
-                  <CircleCheck className="mr-2 size-4" />
+                  <CircleCheck />
                   Enable
                 </>
               )}
@@ -195,9 +166,9 @@ export function RemoteWalletRowActions({
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => setConfirmOpen(true)}
-            className="text-destructive focus:text-destructive"
+            className="text-danger focus:text-danger"
           >
-            <Trash2 className="mr-2 size-4" />
+            <Trash2 />
             Delete…
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -231,7 +202,7 @@ export function RemoteWalletRowActions({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!canRename} className="gap-2">
+              <Button type="submit" disabled={!canRename}>
                 {loading && <Spinner className="size-4" />}
                 Save
               </Button>
@@ -240,35 +211,12 @@ export function RemoteWalletRowActions({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{wallet.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The wallet is soft-deleted: it disappears from this list and any
-              Lightning addresses or Cards bound to it will fall back to your
-              primary wallet (or become unconfigured if you have none). The
-              underlying record is kept for audit and cannot be re-enabled.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={loading}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={e => {
-                // Prevent the default close-on-click so we control it
-                // ourselves after the network round-trip resolves.
-                e.preventDefault()
-                handleDelete()
-              }}
-              disabled={loading}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {loading && <Spinner className="mr-2 size-4" />}
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RemoveWalletDialog
+        wallet={wallet}
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        onRemoved={onChanged}
+      />
     </>
   )
 }

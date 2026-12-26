@@ -5,7 +5,8 @@ import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { prisma } from '@/lib/prisma'
 import { toCredentialSummary } from '@/lib/auth/passkey'
-import { decryptNsec, isVaultConfigured } from '@/lib/auth/key-vault'
+import { isVaultConfigured } from '@/lib/auth/key-vault'
+import { openManagedKey } from '@/lib/auth/managed-key'
 import { getPublicKeyFromPrivate } from '@/lib/nostr'
 import { logger } from '@/lib/logger'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
@@ -40,6 +41,10 @@ export const GET = withErrorHandling(async (request: Request) => {
         orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }]
       },
       passkeyCredentials: { orderBy: { createdAt: 'asc' } },
+      emailIdentities: {
+        select: { email: true, createdAt: true },
+        orderBy: { createdAt: 'asc' }
+      },
       managedNostrKey: { select: { exportedAt: true, ciphertext: true } }
     }
   })
@@ -53,7 +58,7 @@ export const GET = withErrorHandling(async (request: Request) => {
   let custodiedPubkey: string | null = null
   if (user.managedNostrKey && isVaultConfigured()) {
     try {
-      const hex = decryptNsec(user.managedNostrKey.ciphertext, user.id)
+      const hex = await openManagedKey(user.id, user.managedNostrKey.ciphertext)
       custodiedPubkey = getPublicKeyFromPrivate(hex)
     } catch (err) {
       logger.error(
@@ -76,6 +81,10 @@ export const GET = withErrorHandling(async (request: Request) => {
       custodied: i.pubkey === custodiedPubkey
     })),
     credentials: user.passkeyCredentials.map(toCredentialSummary),
+    emails: user.emailIdentities.map(e => ({
+      email: e.email,
+      createdAt: e.createdAt.toISOString()
+    })),
     hasManagedKey: !!user.managedNostrKey,
     managedKeyExported: !!user.managedNostrKey?.exportedAt
   })

@@ -2,8 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
-import { Check } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Check, Upload, Zap } from 'lucide-react'
 import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Spinner } from '@/components/ui/spinner'
@@ -12,6 +13,7 @@ import {
   type ThemePreset,
   type RoundingOption
 } from '@/lib/client/theme-context'
+import { onTone } from '@/lib/client/theme-presets'
 import { cn } from '@/lib/utils'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import {
@@ -19,6 +21,11 @@ import {
   SettingTextInput,
   SettingInputGroup
 } from '@/components/admin/settings/auto-save-controls'
+import {
+  Field,
+  SettingsPage,
+  SettingsSection
+} from '@/components/admin/settings/settings-layout'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import {
   DEFAULT_ISOTYPO_SRC,
@@ -228,236 +235,166 @@ export function BrandingTab() {
   }
 
   return (
-    <div className="flex flex-col gap-6 px-4 pt-10 pb-8 w-full max-w-[1024px] mx-auto">
-      {/* Customization */}
-      <div className="flex flex-col lg:flex-row gap-6 pb-8 border-b border-border">
-        <div className="w-full lg:w-[420px] lg:shrink-0">
-          <h3 className="text-lg font-medium">Customization</h3>
-          <p className="text-sm text-muted-foreground">
-            Customize your branding
-          </p>
-        </div>
+    <SettingsPage>
+      <SettingsSection
+        title="Identity"
+        description="Your community's name and marks, shown across the wallet, the dashboard and emails."
+      >
+        <AssetUploader
+          label="Logotype"
+          hint={`${ACCEPTED_HINT}. 400 × 100 px, 2 MB at most.`}
+          tileClassName="h-16 w-44 px-4 py-3"
+          uploading={logo.uploading}
+          progress={logo.progress}
+          canRemove={Boolean(logotypePreview)}
+          inputRef={logotypeInputRef}
+          onFileChange={handleLogotypeChange}
+          onRemove={handleLogotypeRemove}
+        >
+          <img
+            src={logotypeSrc}
+            alt={logotypePreview ? 'Logotype' : 'Default LaWallet logotype'}
+            className="h-full w-full object-contain"
+            onError={() => {
+              if (logotypePreview) setLogotypePreview(null)
+            }}
+          />
+        </AssetUploader>
 
-        <div className="flex flex-col gap-6 flex-1 min-w-0">
-          {/* Logotype */}
-          <div className="flex flex-col gap-4">
-            <p className="text-sm text-foreground">Logotype</p>
-            <div className="flex items-center gap-4 max-w-[360px]">
-              <div className="relative flex h-12 w-40 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/60 bg-black/40 px-3 py-2">
-                <img
-                  src={logotypeSrc}
-                  alt={
-                    logotypePreview ? 'Logotype' : 'Default LaWallet logotype'
-                  }
-                  className="h-full w-full object-contain"
-                  onError={() => {
-                    if (logotypePreview) setLogotypePreview(null)
-                  }}
-                />
-                {logo.uploading && (
-                  <>
-                    <div className="absolute inset-0 bg-background/60 flex items-center justify-center">
-                      <Spinner size={16} />
-                    </div>
-                    <Progress
-                      value={logo.progress}
-                      className="absolute bottom-0 left-0 right-0 h-1 rounded-none"
-                    />
-                  </>
-                )}
-              </div>
-              <div className="flex flex-col gap-2 items-start">
-                <input
-                  ref={logotypeInputRef}
-                  type="file"
-                  accept={ACCEPT_ATTR}
-                  className="hidden"
-                  onChange={handleLogotypeChange}
-                />
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="text-xs w-auto"
-                    disabled={logo.uploading}
-                    onClick={() => logotypeInputRef.current?.click()}
-                  >
-                    {logo.uploading ? `Uploading… ${logo.progress}%` : 'Change'}
-                  </Button>
-                  {logotypePreview && !logo.uploading && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs w-auto text-muted-foreground"
-                      onClick={handleLogotypeRemove}
-                    >
-                      Remove
-                    </Button>
-                  )}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {ACCEPTED_HINT}. 400x100px. Max 2mb.
-                </p>
-              </div>
-            </div>
+        <AssetUploader
+          label="Isotypo"
+          hint={`${ACCEPTED_HINT}. 200 × 200 px, 2 MB at most.`}
+          tileClassName="size-16"
+          uploading={iso.uploading}
+          progress={iso.progress}
+          canRemove={Boolean(isotypoPreview)}
+          inputRef={isotypoInputRef}
+          onFileChange={handleIsotypoChange}
+          onRemove={handleIsotypoRemove}
+        >
+          <Image
+            src={isotypoSrc}
+            alt={isotypoPreview ? 'Isotypo' : 'Default LaWallet isotypo'}
+            fill
+            unoptimized
+            className="object-contain p-2.5"
+          />
+        </AssetUploader>
+
+        <Field
+          label="Community name"
+          htmlFor="brand-community-name"
+          className="max-w-sm"
+        >
+          <SettingTextInput
+            id="brand-community-name"
+            placeholder="eg: My Community"
+            value={communityName}
+            onValueChange={setCommunityName}
+            save={v => saveSetting({ community_name: v.trim() })}
+          />
+        </Field>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Look"
+        description="One colour lights every page and fills the main action. Rounding shapes every control. Both apply as you pick them."
+      >
+        <div className="flex flex-col gap-3">
+          <div className="flex min-h-5 items-center gap-2">
+            <p id="brand-colour-label" className="text-sm font-medium">
+              Brand colour
+            </p>
+            <span className="text-sm text-muted-foreground">
+              {activePreset.name}
+            </span>
+            {themeSaving && (
+              <Spinner size={16} className="text-muted-foreground" />
+            )}
           </div>
-
-          {/* Isotypo */}
-          <div className="flex flex-col gap-4">
-            <p className="text-sm text-foreground">Isotypo</p>
-            <div className="flex items-center gap-4 max-w-[320px]">
-              <div className="size-16 shrink-0 rounded-md bg-muted relative overflow-hidden">
-                <Image
-                  src={isotypoSrc}
-                  alt={isotypoPreview ? 'Isotypo' : 'Default LaWallet isotypo'}
-                  fill
-                  unoptimized
-                  className="object-contain p-2"
-                />
-                {iso.uploading && (
-                  <>
-                    <div className="absolute inset-0 bg-background/60 flex items-center justify-center">
-                      <Spinner size={16} />
-                    </div>
-                    <Progress
-                      value={iso.progress}
-                      className="absolute bottom-0 left-0 right-0 h-1 rounded-none"
-                    />
-                  </>
-                )}
-              </div>
-              <div className="flex flex-col gap-2 items-start">
-                <input
-                  ref={isotypoInputRef}
-                  type="file"
-                  accept={ACCEPT_ATTR}
-                  className="hidden"
-                  onChange={handleIsotypoChange}
-                />
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="text-xs w-auto"
-                    disabled={iso.uploading}
-                    onClick={() => isotypoInputRef.current?.click()}
-                  >
-                    {iso.uploading ? `Uploading… ${iso.progress}%` : 'Change'}
-                  </Button>
-                  {isotypoPreview && !iso.uploading && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs w-auto text-muted-foreground"
-                      onClick={handleIsotypoRemove}
-                    >
-                      Remove
-                    </Button>
-                  )}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {ACCEPTED_HINT}. 200x200px. Max 2mb.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Community Name */}
-          <div className="flex flex-col gap-4 max-w-[320px]">
-            <p className="text-sm text-foreground">Community Name</p>
-            <SettingTextInput
-              placeholder="eg: My Community"
-              value={communityName}
-              onValueChange={setCommunityName}
-              save={v => saveSetting({ community_name: v.trim() })}
-            />
-          </div>
-
-          {/* Rounded */}
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-2">
-              <p className="text-sm text-foreground">Rounded</p>
-              {roundingSaving && (
-                <Spinner size={16} className="text-muted-foreground" />
-              )}
-            </div>
-            <div className="inline-flex items-center gap-1 bg-card border border-border rounded-lg p-1 w-fit">
-              {roundingOptions.map(opt => (
+          <div
+            role="radiogroup"
+            aria-labelledby="brand-colour-label"
+            className="-m-1 flex flex-wrap gap-1"
+          >
+            {presets.map(preset => {
+              const isActive = activePreset.hex === preset.hex
+              return (
                 <button
-                  key={opt}
-                  disabled={roundingSaving}
-                  onClick={() => handleRoundingChange(opt)}
+                  key={preset.hex}
+                  type="button"
+                  role="radio"
+                  aria-checked={isActive}
+                  aria-label={preset.name}
+                  title={preset.name}
+                  disabled={themeSaving}
+                  onClick={() => handleThemeChange(preset)}
                   className={cn(
-                    'px-3 py-2.5 text-xs font-semibold rounded-md transition-colors shadow-xs disabled:opacity-50',
-                    rounding === opt
-                      ? 'bg-secondary text-secondary-foreground'
-                      : 'text-foreground hover:bg-secondary/50'
+                    'group grid size-11 place-items-center rounded-full p-1 transition-opacity disabled:opacity-50',
+                    isActive && 'inset-ring-2 inset-ring-white'
                   )}
                 >
-                  {opt}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Theme */}
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-2">
-              <p className="text-sm text-foreground">Theme</p>
-              {themeSaving && (
-                <Spinner size={16} className="text-muted-foreground" />
-              )}
-            </div>
-            <div className="inline-flex items-center gap-1 bg-card border border-border rounded-lg p-1 w-fit">
-              {presets.map(preset => {
-                const isActive = activePreset.hex === preset.hex
-                return (
-                  <button
-                    key={preset.hex}
-                    disabled={themeSaving}
-                    onClick={() => handleThemeChange(preset)}
-                    className={cn(
-                      'flex items-center justify-center p-2 rounded-md shadow-xs transition-colors disabled:opacity-50',
-                      isActive ? 'bg-secondary' : 'hover:bg-secondary/50'
-                    )}
-                    title={preset.name}
+                  {/* The swatch IS the colour, so the hex is set inline. */}
+                  <span
+                    className="grid size-full place-items-center rounded-full bg-linear-to-b from-white/25 to-transparent to-55% inset-shadow-[0_1px_0_rgb(255_255_255/0.4)] transition-transform ease-pop group-hover:scale-108 group-active:scale-92 group-active:duration-80"
+                    style={{
+                      backgroundColor: preset.hex,
+                      color: onTone(preset.hex)
+                    }}
                   >
-                    <div
-                      className="relative size-4 rounded-full overflow-hidden"
-                      style={{ backgroundColor: preset.hex }}
-                    >
-                      {isActive && (
-                        <Check
-                          className="absolute inset-0 m-auto size-2.5"
-                          style={{
-                            color:
-                              preset.name === 'Yellow' ||
-                              preset.name === 'Neutral'
-                                ? '#0a0a0a'
-                                : '#ffffff'
-                          }}
-                          strokeWidth={3}
-                        />
-                      )}
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
+                    {isActive && (
+                      <Check className="size-4 animate-pop" strokeWidth={3} />
+                    )}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
-      </div>
 
-      {/* Social Media */}
-      <div className="flex flex-col lg:flex-row gap-6 pb-8">
-        <div className="w-full lg:w-[420px] lg:shrink-0">
-          <h3 className="text-lg font-medium">Social Media</h3>
-          <p className="text-sm text-muted-foreground">
-            Lorem ipsum dolor sit amet.
-          </p>
+        <div className="flex flex-col gap-3">
+          <div className="flex min-h-5 items-center gap-2">
+            <p id="brand-rounding-label" className="text-sm font-medium">
+              Rounding
+            </p>
+            {roundingSaving && (
+              <Spinner size={16} className="text-muted-foreground" />
+            )}
+          </div>
+          <div
+            role="radiogroup"
+            aria-labelledby="brand-rounding-label"
+            className="inline-flex w-fit max-w-full gap-1 rounded-pill bg-white/6 p-1 inset-ring inset-ring-white/10"
+          >
+            {roundingOptions.map(opt => (
+              <button
+                key={opt}
+                type="button"
+                role="radio"
+                aria-checked={rounding === opt}
+                disabled={roundingSaving}
+                onClick={() => handleRoundingChange(opt)}
+                className={cn(
+                  'h-9 rounded-pill px-4 text-[13.5px] font-semibold transition-[color,background-color,opacity,transform,translate,scale,rotate] active:scale-96 active:duration-80 disabled:opacity-50',
+                  rounding === opt
+                    ? 'lw-fill'
+                    : 'text-muted-foreground hover:bg-white/8 hover:text-foreground'
+                )}
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex flex-col gap-6 flex-1 min-w-0">
+        <BrandPreview domain={settings?.domain?.trim() || 'lawallet.io'} />
+      </SettingsSection>
+
+      <SettingsSection
+        title="Social media"
+        description="Where members can find and reach your community. Leave a field empty to hide it."
+      >
+        <div className="grid gap-5 sm:grid-cols-2">
           <SocialField
             label="WhatsApp"
             prefix="wa.me/"
@@ -499,29 +436,163 @@ export function BrandingTab() {
             save={v => saveSetting({ social_website: v.trim() })}
           />
 
-          <div className="flex flex-col gap-4 max-w-[320px]">
-            <p className="text-sm text-foreground">Nostr</p>
+          <Field label="Nostr" htmlFor="social-nostr">
             <SettingTextInput
+              id="social-nostr"
               placeholder="npub..."
               value={nostr}
               onValueChange={setNostr}
               save={v => saveSetting({ social_nostr: v.trim() })}
             />
-          </div>
+          </Field>
 
-          <div className="flex flex-col gap-4 max-w-[320px]">
-            <p className="text-sm text-foreground">Email</p>
+          <Field label="Email" htmlFor="social-email">
             <SettingTextInput
+              id="social-email"
               type="email"
               placeholder="you@email.com"
               value={email}
               onValueChange={setEmail}
               save={v => saveSetting({ social_email: v.trim() })}
             />
+          </Field>
+        </div>
+      </SettingsSection>
+    </SettingsPage>
+  )
+}
+
+/** A logo slot: the current mark on a Night tile, with change and remove. */
+function AssetUploader({
+  label,
+  hint,
+  tileClassName,
+  uploading,
+  progress,
+  canRemove,
+  inputRef,
+  onFileChange,
+  onRemove,
+  children
+}: {
+  label: string
+  hint: string
+  tileClassName: string
+  uploading: boolean
+  progress: number
+  canRemove: boolean
+  inputRef: React.RefObject<HTMLInputElement | null>
+  onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void
+  onRemove: () => void
+  /** The image itself. */
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm font-medium">{label}</p>
+      <div className="flex flex-wrap items-center gap-4">
+        <div
+          className={cn(
+            'relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-lw-night inset-ring inset-ring-white/10',
+            tileClassName
+          )}
+        >
+          {children}
+          {uploading && (
+            <>
+              <div className="absolute inset-0 flex animate-fade items-center justify-center bg-black/60">
+                <Spinner size={16} />
+              </div>
+              <Progress
+                value={progress}
+                className="absolute bottom-0 left-0 right-0 h-1 rounded-none"
+              />
+            </>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-col items-start gap-2">
+          <input
+            ref={inputRef}
+            type="file"
+            accept={ACCEPT_ATTR}
+            className="hidden"
+            onChange={onFileChange}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={uploading}
+              onClick={() => inputRef.current?.click()}
+            >
+              {uploading ? (
+                `Uploading… ${progress}%`
+              ) : (
+                <>
+                  <Upload />
+                  Change
+                </>
+              )}
+            </Button>
+            {canRemove && !uploading && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground"
+                onClick={onRemove}
+              >
+                Remove
+              </Button>
+            )}
           </div>
+          <p className="text-[13px] text-muted-foreground">{hint}</p>
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * The selection, live: the ThemeProvider has already applied the colour and
+ * rounding to the page, so the real primitives show it. Inert — it is a
+ * picture of a screen, not controls.
+ */
+function BrandPreview({ domain }: { domain: string }) {
+  return (
+    <figure className="flex flex-col gap-3">
+      <figcaption className="text-sm font-medium">Preview</figcaption>
+      <div
+        inert
+        className="relative flex flex-col items-center gap-5 overflow-hidden rounded-2xl bg-lw-night bg-[radial-gradient(120%_90%_at_50%_0%,rgb(var(--lw-tone-rgb)/0.3),transparent_70%)] px-5 py-7 inset-ring inset-ring-white/8"
+      >
+        <span className="lw-tint inline-flex flex-col items-center gap-1.5 rounded-lg px-3.5 pb-2.5 pt-2">
+          <span className="lw-label text-[9px]">Lightning address</span>
+          <span className="text-sm font-medium">ana@{domain}</span>
+        </span>
+        <div className="text-center">
+          <p className="lw-balance text-4xl">
+            21,000 <span className="text-xl text-muted-foreground">sats</span>
+          </p>
+          <div className="mt-3 flex justify-center gap-2">
+            <Badge variant="tone">
+              <Zap className="size-3" />
+              Lightning
+            </Badge>
+            <Badge variant="secondary">Member</Badge>
+          </div>
+        </div>
+        <div className="flex flex-wrap justify-center gap-2.5">
+          <Button variant="secondary">
+            <ArrowDownLeft />
+            Receive
+          </Button>
+          <Button>
+            <ArrowUpRight />
+            Send
+          </Button>
+        </div>
+      </div>
+    </figure>
   )
 }
 
@@ -540,16 +611,17 @@ function SocialField({
   onValueChange: (value: string) => void
   save: (value: string) => Promise<void>
 }) {
+  const id = `social-${label.toLowerCase().replace(/[^a-z]+/g, '-')}`
   return (
-    <div className="flex flex-col gap-4 max-w-[320px]">
-      <p className="text-sm text-foreground">{label}</p>
+    <Field label={label} htmlFor={id}>
       <SettingInputGroup
+        id={id}
         prefix={prefix}
         placeholder={placeholder}
         value={value}
         onValueChange={onValueChange}
         save={save}
       />
-    </div>
+    </Field>
   )
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { bech32 } from 'bech32'
 import {
+  isWithdrawAnswerLost,
   lnurlToHttpUrl,
   looksLikeLnurl,
   resolveLnurl,
@@ -80,6 +81,34 @@ describe('looksLikeLnurl', () => {
     expect(looksLikeLnurl('satoshi@example.com')).toBe(false)
     expect(looksLikeLnurl('lnbc1abcdef')).toBe(false)
     expect(looksLikeLnurl('not a url')).toBe(false)
+  })
+})
+
+describe('merchant-terminal URL with a lightning query param', () => {
+  const lnurl =
+    'LNURL1DP68GURN8GHJ7CNVD9HXKTNNWCHJUAM9D3KZ66MWDAMKUTMVDE6HYMRS9AKKZUMF0FJSZUVQG3'
+  const blink = `https://terminal.blinkbtc.com/MASIZE?LIGHTNING=${lnurl}`
+  const decoded = lnurlToHttpUrl(lnurl)
+
+  it('unwraps the uppercase LIGHTNING param (Blink terminal)', () => {
+    expect(decoded).toMatch(/^https:\/\//)
+    expect(looksLikeLnurl(blink)).toBe(true)
+    expect(lnurlToHttpUrl(blink)).toBe(decoded)
+  })
+
+  it('unwraps a lowercase lightning param', () => {
+    const url = `https://pos.example.com/x?foo=1&lightning=${lnurl.toLowerCase()}`
+    expect(looksLikeLnurl(url)).toBe(true)
+    expect(lnurlToHttpUrl(url)).toBe(decoded)
+  })
+
+  it('leaves URLs without an LNURL lightning param unchanged', () => {
+    const plain = 'https://terminal.blinkbtc.com/MASIZE'
+    expect(looksLikeLnurl(plain)).toBe(false)
+    expect(lnurlToHttpUrl(plain)).toBe(plain)
+    const notLnurl = 'https://x.com/a?lightning=hello'
+    expect(looksLikeLnurl(notLnurl)).toBe(false)
+    expect(lnurlToHttpUrl(notLnurl)).toBe(notLnurl)
   })
 })
 
@@ -191,6 +220,58 @@ describe('submitLnurlWithdraw', () => {
     await expect(
       submitLnurlWithdraw('https://example.com/cb', 'k', 'lnbc1')
     ).rejects.toBeInstanceOf(LnurlError)
+  })
+
+  // Whether the service refused the invoice, or may have taken it.
+  it.each([
+    ['a gateway page', 502, null, true],
+    ['a 500 with a message', 500, { error: { message: 'boom' } }, true],
+    ['a timeout (408)', 408, { error: { message: 'Request timeout' } }, true],
+    ['a 200 that is neither OK nor ERROR', 200, {}, true],
+    ['a refusal', 200, { status: 'ERROR', reason: 'Used' }, false],
+    [
+      'a refusal sent as a 500',
+      500,
+      { status: 'ERROR', reason: 'Used' },
+      false
+    ],
+    ['a 4xx', 404, null, false]
+  ])(
+    'tells a lost answer from a refusal: %s',
+    async (_case, code, body, lost) => {
+      mockFetchOnce(body, code < 400, code)
+      const err = await submitLnurlWithdraw(
+        'https://example.com/cb',
+        'k',
+        'lnbc1'
+      ).catch(e => e)
+      expect(err).toBeInstanceOf(LnurlError)
+      expect(isWithdrawAnswerLost(err)).toBe(lost)
+    }
+  )
+
+  it('gives up on a service that never answers, and does not call it a refusal', async () => {
+    const clock = new AbortController()
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(clock.signal)
+    stubFetch(
+      (_url: string, { signal }: RequestInit) =>
+        new Promise((_, reject) =>
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        )
+    )
+    const sent = submitLnurlWithdraw(
+      'https://example.com/cb',
+      'k',
+      'lnbc1'
+    ).catch(e => e)
+
+    clock.abort()
+
+    expect(isWithdrawAnswerLost(await sent)).toBe(true)
+    expect(timeout).toHaveBeenCalledWith(60_000)
+    timeout.mockRestore()
   })
 
   it('surfaces an API error message from a non-ok callback', async () => {

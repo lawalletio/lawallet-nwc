@@ -3,12 +3,7 @@
 import { useApi, useMutation, withQuery } from '@/lib/client/hooks/use-api'
 
 export type ForwardReceiptStatus =
-  | 'RECEIVED'
-  | 'FORWARDING'
-  | 'PARTIAL'
-  | 'BLOCKED'
-  | 'COMPLETED'
-  | 'RETAINED'
+  'RECEIVED' | 'FORWARDING' | 'PARTIAL' | 'BLOCKED' | 'COMPLETED' | 'RETAINED'
 
 export interface ReceiveActionDestination {
   address: string
@@ -183,17 +178,6 @@ export function useRemoteWalletForwardActivity(
           cursor: options.cursor ?? undefined,
           limit: options.limit
         })
-      : null
-  )
-}
-
-export function useRemoteWalletForwardReceipt(
-  walletId: string | null,
-  receiptId: string | null
-) {
-  return useApi<ForwardReceiptData>(
-    walletId && receiptId
-      ? `/api/remote-wallets/${walletId}/forwarding-receipts/${receiptId}`
       : null
   )
 }

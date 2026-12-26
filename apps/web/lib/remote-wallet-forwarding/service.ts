@@ -1,4 +1,4 @@
-import type { RemoteWallet } from '@/lib/generated/prisma'
+import type { Prisma, RemoteWallet } from '@/lib/generated/prisma'
 import { eventBus } from '@/lib/events/event-bus'
 import { parseExactPaymentInvoice } from '@/lib/invoice-utils'
 import { prisma } from '@/lib/prisma'
@@ -11,6 +11,8 @@ import {
   assertNoForwardingCycle,
   forwardingGraphNodes
 } from '@/lib/proxy/forwarding-graph'
+import { isRuledOut } from '@/lib/wallet/outgoing-payment-lookup'
+import { FINISHED, loadAttempts } from './coverage'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import {
   ConflictError,
@@ -245,30 +247,47 @@ export async function putReceiveAction(
     if (!currentEligibility.eligible) {
       throw new ValidationError(currentEligibility.reason!)
     }
+    // Row lock: the reconciler claims actions with SKIP LOCKED, so it cannot
+    // start on this one between the lease check below and our commit.
+    await tx.$queryRaw`
+      SELECT 1 FROM "RemoteWalletReceiveAction"
+       WHERE "remoteWalletId" = ${walletId} FOR UPDATE
+    `
     const existingAction = await tx.remoteWalletReceiveAction.findUnique({
       where: { remoteWalletId: walletId },
-      select: { id: true, enabled: true, enabledAt: true }
+      select: { id: true, enabled: true, enabledAt: true, leaseExpiresAt: true }
     })
     const nextEnabled = input.enabled ?? existingAction?.enabled ?? false
     let actionId = existingAction?.id
     let nextRevision = 1
     if (existingAction) {
       actionId = existingAction.id
-      const uncertain = await tx.remoteWalletForwardAttempt.count({
+      // While the reconciler holds the action it may be asking the wallet
+      // about a rejected payment, and that attempt reads REJECTED until the
+      // answer is in.
+      const reconciling =
+        !!existingAction.leaseExpiresAt &&
+        existingAction.leaseExpiresAt > new Date()
+      const open = await tx.remoteWalletForwardLeg.findMany({
         where: {
-          leg: { receipt: { actionId } },
-          OR: [
-            { status: { in: ['PENDING', 'UNKNOWN'] } },
-            // A settled attempt whose batch has not been credited yet would
-            // lose its payment if we superseded those legs now.
-            {
-              status: 'SUCCEEDED',
-              leg: { status: { notIn: ['SUCCEEDED', 'SUPERSEDED'] } }
-            }
-          ]
+          receipt: { actionId },
+          // A carried reserve is not re-pointed.
+          residual: false,
+          status: { notIn: FINISHED }
         }
       })
-      if (uncertain > 0) {
+      // Only what may have paid for a leg that would be replaced: an attempt
+      // whose legs are all over is still followed, and holds nothing back.
+      const attempts = await loadAttempts(open, tx)
+      // One that is closed but not ruled out may still settle, and one that
+      // settled and is not credited yet would lose its payment.
+      if (
+        attempts.some(
+          attempt =>
+            !isRuledOut(attempt) ||
+            (reconciling && attempt.status === 'REJECTED')
+        )
+      ) {
         throw new ConflictError(
           'A forwarding payment still has an unknown outcome; wait for it to resolve'
         )
@@ -313,23 +332,13 @@ export async function putReceiveAction(
         (sum, leg) => sum + (leg.forwardedAmountMsats ?? BigInt(0)),
         BigInt(0)
       )
+      // Residual legs carry the unused routing reserve of a leg that already
+      // counts in full here. They stay live across config edits so the
+      // reconciler can pay them; only non-residual open legs are superseded.
       const fulfilled = succeededLegs.reduce(
-        (sum, leg) => sum + leg.requestedAmountMsats,
+        (sum, leg) => (leg.residual ? sum : sum + leg.requestedAmountMsats),
         BigInt(0)
       )
-      // Residual legs carry unused routing reserve still owed to a
-      // destination. They stay live across config edits so the reconciler
-      // can pay them; only non-residual open legs are superseded.
-      const residualHeld = receipt.legs.reduce((sum, leg) => {
-        if (
-          !leg.residual ||
-          leg.status === 'SUCCEEDED' ||
-          leg.status === 'SUPERSEDED'
-        ) {
-          return sum
-        }
-        return sum + leg.requestedAmountMsats
-      }, BigInt(0))
       if (receipt.grossAmountMsats === BigInt(0)) {
         await tx.remoteWalletForwardLeg.updateMany({
           where: {
@@ -358,8 +367,7 @@ export async function putReceiveAction(
         feeBps,
         baseFeeMsats
       )
-      const committed = fulfilled + residualHeld
-      if (amounts.targetAmountMsats < committed) {
+      if (amounts.targetAmountMsats < fulfilled) {
         throw new ConflictError(
           'The new fee would make an existing receipt owe less than its completed legs'
         )
@@ -374,8 +382,7 @@ export async function putReceiveAction(
       })
       // A destination shortfall (up to 10 sats) is retained and audited; it
       // has already fulfilled that leg and must not be redistributed.
-      // Residual requestedAmountMsats stays parked on those legs.
-      const remaining = amounts.targetAmountMsats - committed
+      const remaining = amounts.targetAmountMsats - fulfilled
       const nextPosition =
         receipt.legs.reduce((max, leg) => Math.max(max, leg.position), -1) + 1
       const allocations = allocateForwardingAmounts(
@@ -408,21 +415,16 @@ export async function putReceiveAction(
             BigInt(0)
           ),
           status:
-            remaining === BigInt(0) && residualHeld === BigInt(0)
+            remaining === BigInt(0)
               ? 'COMPLETED'
-              : remaining === BigInt(0)
+              : paid > BigInt(0)
                 ? 'PARTIAL'
-                : paid > BigInt(0)
-                  ? 'PARTIAL'
-                  : 'RECEIVED',
+                : 'RECEIVED',
           lastError: null,
           nextRetryAt: new Date(),
           leaseOwner: null,
           leaseExpiresAt: null,
-          completedAt:
-            remaining === BigInt(0) && residualHeld === BigInt(0)
-              ? new Date()
-              : null
+          completedAt: remaining === BigInt(0) ? new Date() : null
         }
       })
     }

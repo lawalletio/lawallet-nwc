@@ -6,6 +6,10 @@ import { createRemoteWalletFixture } from '@/tests/helpers/fixtures'
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },
+    lncurl: {
+      apiKey: 'k'.repeat(32),
+      apiKeyOrigin: 'https://lncurl.example.com'
+    },
     nwcVault: {
       secret: 'test-nwc-vault-secret-0123456789abcdef',
       enabled: true
@@ -29,6 +33,8 @@ vi.mock('@/lib/events/event-bus', () => ({
   eventBus: { emit: vi.fn() }
 }))
 
+vi.mock('@/lib/observability/report', () => ({ reportError: vi.fn() }))
+
 vi.mock('@/lib/lncurl', () => ({
   createLncurlWallet: vi.fn(async () => ({
     connectionString: LNCURL_URI,
@@ -44,15 +50,21 @@ import {
   isLncurlWalletConfig,
   lncurlHealTarget,
   mintCourtesyLncurlWallet,
+  mintLncurlWallet,
   reviveDeadCourtesyWallet
 } from '@/lib/wallet/lncurl-wallet'
 import { createLncurlWallet } from '@/lib/lncurl'
+import { reportError } from '@/lib/observability/report'
 import { getSettings } from '@/lib/settings'
 
 const USER_ID = 'user-1'
 
 beforeEach(() => {
   resetPrismaMock()
+  // No payments received: the archive balance guard sees an empty wallet.
+  vi.mocked(prismaMock.invoice.aggregate).mockResolvedValue({
+    _sum: { amountSats: null }
+  } as never)
   vi.clearAllMocks()
   // No existing wallet names by default → the default name is free.
   vi.mocked(prismaMock.remoteWallet.findMany).mockResolvedValue([] as never)
@@ -106,7 +118,10 @@ describe('createLncurlRemoteWallet', () => {
       serverUrl: 'https://my.lncurl.example'
     })
 
-    expect(createLncurlWallet).toHaveBeenCalledWith('https://my.lncurl.example')
+    expect(createLncurlWallet).toHaveBeenCalledWith(
+      'https://my.lncurl.example',
+      undefined
+    )
     expect(prismaMock.remoteWallet.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -168,21 +183,69 @@ describe('createLncurlRemoteWallet', () => {
   })
 
   it('archives the previous wallet as DEAD (with diedAt) when revokePrevious is true', async () => {
+    vi.mocked(prismaMock.remoteWallet.findFirst).mockResolvedValueOnce({
+      id: 'dead-wallet',
+      name: 'LNCurl wallet',
+      status: 'ACTIVE',
+      lastBalanceSats: 3,
+      lastBalanceAt: new Date()
+    } as never)
+
     await createLncurlRemoteWallet({
       userId: USER_ID,
       previousWalletId: 'dead-wallet',
       revokePrevious: true
     })
 
-    expect(prismaMock.remoteWallet.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'dead-wallet', userId: USER_ID },
-        data: expect.objectContaining({
-          status: 'DEAD',
-          diedAt: expect.any(Date)
-        })
+    expect(prismaMock.remoteWallet.update).toHaveBeenCalledWith({
+      where: { id: 'dead-wallet' },
+      data: expect.objectContaining({
+        status: 'DEAD',
+        diedAt: expect.any(Date),
+        diedReason: 'replaced'
       })
-    )
+    })
+  })
+
+  it('refuses to replace a wallet whose last balance was above 5 sats', async () => {
+    vi.mocked(prismaMock.remoteWallet.findFirst).mockResolvedValueOnce({
+      id: 'dead-wallet',
+      name: 'LNCurl wallet 3',
+      status: 'ACTIVE',
+      lastBalanceSats: 177_676,
+      lastBalanceAt: new Date()
+    } as never)
+
+    await expect(
+      createLncurlRemoteWallet({
+        userId: USER_ID,
+        previousWalletId: 'dead-wallet',
+        revokePrevious: true
+      })
+    ).rejects.toThrow(/may still hold funds/)
+    expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
+  })
+
+  it('refuses to replace a never-checked wallet that received payments', async () => {
+    vi.mocked(prismaMock.remoteWallet.findFirst).mockResolvedValueOnce({
+      id: 'dead-wallet',
+      name: 'LNCurl wallet 3',
+      status: 'ACTIVE',
+      lastBalanceSats: null,
+      lastBalanceAt: null
+    } as never)
+    vi.mocked(prismaMock.invoice.aggregate).mockResolvedValueOnce({
+      _sum: { amountSats: 12_140 }
+    } as never)
+
+    await expect(
+      createLncurlRemoteWallet({
+        userId: USER_ID,
+        previousWalletId: 'dead-wallet',
+        revokePrevious: true
+      })
+    ).rejects.toThrow(/may still hold funds/)
+    expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
   })
 
   it('does NOT archive the previous wallet when revokePrevious is false', async () => {
@@ -304,7 +367,10 @@ describe('mintCourtesyLncurlWallet', () => {
     const created = await mintCourtesyLncurlWallet(USER_ID)
 
     expect(created?.id).toBe('new-wallet')
-    expect(createLncurlWallet).toHaveBeenCalledWith('https://lncurl.example')
+    expect(createLncurlWallet).toHaveBeenCalledWith(
+      'https://lncurl.example',
+      undefined
+    )
     // The caller inserts the first address and stores the binding itself.
     expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
   })
@@ -318,7 +384,10 @@ describe('mintCourtesyLncurlWallet', () => {
 
     await mintCourtesyLncurlWallet(USER_ID)
 
-    expect(createLncurlWallet).toHaveBeenCalledWith('https://lncurl.lol/')
+    expect(createLncurlWallet).toHaveBeenCalledWith(
+      'https://lncurl.lol/',
+      undefined
+    )
   })
 })
 
@@ -597,7 +666,10 @@ describe('reviveDeadCourtesyWallet', () => {
     const created = await reviveDeadCourtesyWallet(USER_ID)
 
     expect(created?.id).toBe('new-wallet')
-    expect(createLncurlWallet).toHaveBeenCalledWith('https://my.lncurl.example')
+    expect(createLncurlWallet).toHaveBeenCalledWith(
+      'https://my.lncurl.example',
+      undefined
+    )
     expect(prismaMock.lightningAddress.updateMany).toHaveBeenCalledWith({
       where: { userId: USER_ID, remoteWalletId: 'dead-wallet' },
       data: { remoteWalletId: 'new-wallet' }
@@ -610,12 +682,22 @@ describe('reviveDeadCourtesyWallet', () => {
         remoteWalletId: 'new-wallet'
       }
     })
-    expect(prismaMock.remoteWallet.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'dead-wallet', userId: USER_ID },
-        data: expect.objectContaining({ status: 'DEAD' })
+    // Already a DEAD tombstone: its death record is left as the listener wrote it.
+    expect(prismaMock.remoteWallet.update).not.toHaveBeenCalled()
+  })
+
+  it('uses a primary address the caller already loaded instead of re-reading it', async () => {
+    await expect(
+      findCourtesyReviveTarget(USER_ID, {
+        mode: 'CUSTOM_NWC',
+        remoteWallet: deadWallet
       })
-    )
+    ).resolves.toEqual({
+      previousWalletId: 'dead-wallet',
+      serverUrl: 'https://my.lncurl.example'
+    })
+    await expect(findCourtesyReviveTarget(USER_ID, null)).resolves.toBeNull()
+    expect(prismaMock.lightningAddress.findFirst).not.toHaveBeenCalled()
   })
 
   it('replaces a courtesy wallet after archival left the primary address IDLE', async () => {
@@ -687,5 +769,29 @@ describe('reviveDeadCourtesyWallet', () => {
 
     await expect(reviveDeadCourtesyWallet(USER_ID)).resolves.toBeNull()
     expect(prismaMock.lightningAddress.findFirst).not.toHaveBeenCalled()
+  })
+})
+
+describe('mintLncurlWallet', () => {
+  it('reports a failed mint to Sentry and rethrows it', async () => {
+    const err = new Error('LNCurl server returned 429')
+    vi.mocked(createLncurlWallet).mockRejectedValueOnce(err)
+
+    await expect(mintLncurlWallet()).rejects.toBe(err)
+    expect(reportError).toHaveBeenCalledWith(err, 'lncurl')
+  })
+
+  it('sends the trusted-caller key only to the origin that issued it', async () => {
+    await mintLncurlWallet('https://lncurl.example.com/')
+    expect(createLncurlWallet).toHaveBeenLastCalledWith(
+      'https://lncurl.example.com/',
+      'k'.repeat(32)
+    )
+
+    await mintLncurlWallet('https://lncurl.lol/')
+    expect(createLncurlWallet).toHaveBeenLastCalledWith(
+      'https://lncurl.lol/',
+      undefined
+    )
   })
 })

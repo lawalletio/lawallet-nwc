@@ -25,11 +25,27 @@ export interface SettingsData {
   isotypo_url?: string
   /** Absolute URL to the Blossom-hosted community profile cover image. */
   community_cover_url?: string
+  /** Email: which provider `sendEmail()` uses — 'smtp' | 'ses' | 'resend'. */
+  email_default_provider?: string
+  email_from_address?: string
+  email_from_name?: string
+  /** 'true' | 'false'. Public GET reports the EFFECTIVE (usable) state. */
+  email_login_enabled?: string
+  /** Computed: default provider + from address configured. */
+  email_configured?: string
+  /** Computed: a vault secret is set (KEY_VAULT_SECRET, or JWT_SECRET fallback). */
+  key_vault_configured?: string
   /** SMTP server hostname (no protocol, e.g. `smtp.example.com`). */
   smtp_host?: string
   smtp_port?: string
   smtp_username?: string
-  smtp_password?: string
+  smtp_secure?: string
+  /** Presence flags — secret values are write-only, never returned. */
+  smtp_password_configured?: string
+  ses_region?: string
+  ses_access_key_id?: string
+  ses_secret_access_key_configured?: string
+  resend_api_key_configured?: string
   /** Social media handles / URLs surfaced on the branding tab. */
   social_whatsapp?: string
   social_telegram?: string
@@ -38,6 +54,18 @@ export interface SettingsData {
   social_website?: string
   social_nostr?: string
   social_email?: string
+  /** 'true' when the integration is enabled + configured (public signal). */
+  integration_bullbitcoin?: string
+  integration_wapu?: string
+  integration_alias?: string
+  integration_vercel_dns?: string
+  integration_cloudflare_dns?: string
+  /** BIP-353 silent payments: 'true' | 'false'. */
+  silent_payments_enabled?: string
+  /** BIP-353: the DNS integration id that publishes records. */
+  silent_payments_dns_provider?: string
+  /** BIP-353 BOLT12 offers (`lno=`): 'true' | 'false'. */
+  bolt12_offers_enabled?: string
   /** Feature toggles persisted as the strings 'true' / 'false'. */
   maintenance_enabled?: string
   /** Whether non-admin users can create Lightning Addresses. Defaults to true when absent. */
@@ -78,6 +106,8 @@ export interface SettingsData {
   listener_secret_source?: 'settings' | 'env' | 'none'
   /** Resolved listener URL (DB or env) — used for probes and placeholders. */
   listener_url_effective?: string
+  /** Computed: the `PUBLIC_URL` env var, in effect while `endpoint` is empty. */
+  public_url?: string
   [key: string]: string | boolean | undefined
 }
 

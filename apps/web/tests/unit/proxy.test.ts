@@ -13,7 +13,7 @@ describe('CORS proxy', () => {
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*')
     expect(res.headers.get('Access-Control-Allow-Methods')).toContain('PATCH')
     expect(res.headers.get('Access-Control-Allow-Headers')).toBe(
-      'Authorization, Content-Type'
+      'Authorization, Content-Type, X-Confirm-Balance, X-Confirm-Unresolved'
     )
     expect(res.headers.get('Access-Control-Max-Age')).toBe('86400')
   })
@@ -28,7 +28,8 @@ describe('CORS proxy', () => {
       const res = proxy(req('/api/jwt', method))
       expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
     }
-    const nested = proxy(req('/api/jwt/protected', 'OPTIONS'))
+    // No route lives under /api/jwt today; one added later is covered too.
+    const nested = proxy(req('/api/jwt/anything', 'OPTIONS'))
     expect(nested.headers.get('Access-Control-Allow-Origin')).toBeNull()
   })
 

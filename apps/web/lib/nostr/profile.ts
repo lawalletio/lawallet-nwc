@@ -2,10 +2,14 @@ import { nip19 } from 'nostr-tools'
 
 export const NOSTR_PROFILE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
+// relay.nostr.band was dropped (unreachable since late 2026) and nos.lol
+// silently ignores writes from fresh keys, so primal + snort keep at least
+// two relays that accept a new user's first kind-0.
 export const DEFAULT_NOSTR_RELAYS = [
   'wss://relay.damus.io',
-  'wss://relay.nostr.band',
+  'wss://relay.primal.net',
   'wss://nos.lol',
+  'wss://relay.snort.social',
   'wss://relay.lawallet.ar'
 ]
 
@@ -20,8 +24,28 @@ export interface NostrProfile {
   nip05?: string
   lud16?: string
   website?: string
+  /** `created_at` of the kind-0 event this was read from, in seconds. */
+  createdAt?: number
   fetchedAt: number
   stale?: boolean
+}
+
+/** The relays could not tell which is the user's current profile. */
+export class ProfileUnreadableError extends Error {
+  constructor() {
+    super(
+      'Could not read the published profile, so it was not changed. Try again later.'
+    )
+  }
+}
+
+/** The signer holds another key than the profile being edited. */
+export class ProfileSignerMismatchError extends Error {
+  constructor() {
+    super(
+      'This profile belongs to another key. Sign in with that key to edit it.'
+    )
+  }
 }
 
 export interface ParsedKind0Profile {
@@ -88,7 +112,7 @@ export function parseKind0Metadata(
 export function parseKind0Content(
   pubkey: string,
   content: string,
-  options?: { fetchedAt?: number }
+  options?: { fetchedAt?: number; createdAt?: number }
 ): NostrProfile | null {
   const parsed = parseKind0ContentWithRaw(pubkey, content, options)
   return parsed?.profile ?? null
@@ -97,7 +121,7 @@ export function parseKind0Content(
 export function parseKind0ContentWithRaw(
   pubkey: string,
   content: string,
-  options?: { fetchedAt?: number }
+  options?: { fetchedAt?: number; createdAt?: number }
 ): ParsedKind0Profile | null {
   const normalized = normalizeNostrPubkey(pubkey)
   if (!normalized) return null
@@ -119,6 +143,7 @@ export function parseKind0ContentWithRaw(
       nip05: optionalString(meta.nip05),
       lud16: optionalString(meta.lud16),
       website: optionalString(meta.website),
+      createdAt: options?.createdAt,
       fetchedAt: options?.fetchedAt ?? Date.now()
     }
   }

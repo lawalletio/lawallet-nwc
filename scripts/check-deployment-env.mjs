@@ -15,6 +15,7 @@ async function read(relativePath) {
 }
 
 function requireMatch(contents, pattern, label) {
+  // nosemgrep: regex_dos -- patterns are script constants, input is a repo file
   if (!pattern.test(contents)) {
     throw new Error(`Deployment environment check failed: ${label}`)
   }
@@ -44,11 +45,11 @@ function requireCondition(condition, label) {
 const UMBREL_RAW_BASE =
   'https://raw.githubusercontent.com/lawalletio/umbrel-app-store/master'
 const UMBREL_PACKAGE_FILES = [
-  'lawallet-nwc/docker-compose.yml',
+  'lawallet-nwc-edge/docker-compose.yml',
   'test/docker-compose.regtest.yml'
 ]
 const UMBREL_PERSISTED_SECRET_CONTRACT = {
-  'lawallet-nwc/docker-compose.yml': [
+  'lawallet-nwc-edge/docker-compose.yml': [
     {
       value: 'NWC_VAULT_SECRET: "${APP_SEED}-nwc-vault-v1"',
       expected: 2,
@@ -64,6 +65,22 @@ const UMBREL_PERSISTED_SECRET_CONTRACT = {
       expected: 2,
       label:
         'must pass the domain-separated request-auth secret to web and listener'
+    },
+    {
+      // Every Umbrel app shares one Docker network, so a bare `postgres` host
+      // also resolves to other apps' databases (BTCPay's) and round-robins.
+      value: '@lawallet-nwc-edge_postgres_1:5432/lawallet"',
+      expected: 2,
+      label:
+        'must reach Postgres by its container name, not the shared `postgres` alias'
+    },
+    {
+      // Without it, Nostr sign-in breaks at umbrel.local:2288 as soon as a
+      // public domain is configured (getumbrel/umbrel-apps#5801) — and, with
+      // no public URL configured at all, it is the only origin web accepts.
+      value: 'NIP98_ALLOW_LAN_ORIGINS: "true"',
+      expected: 1,
+      label: 'must accept the local Umbrel address for NIP-98 sign-in'
     }
   ],
   'test/docker-compose.regtest.yml': [
@@ -131,7 +148,7 @@ const START9_PACKAGES = [
   }
 ]
 
-// Only NWC_VAULT_SECRET is checked here. It is non-optional in
+// Secrets: only NWC_VAULT_SECRET is checked here. It is non-optional in
 // apps/listener/src/env.ts, so a StartOS package that never sets it ships a
 // listener that exits on boot. LISTENER_REQUEST_AUTH_SECRET is deliberately
 // NOT in this contract: it is `.optional()` in both apps/web/lib/config/env.ts
@@ -146,6 +163,14 @@ const START9_SECRET_CONTRACT = [
         value: 'NWC_VAULT_SECRET',
         minimum: 2,
         label: 'must pass NWC_VAULT_SECRET to web and listener'
+      },
+      {
+        // StartOS serves the UI on <name>.local; without this, Nostr sign-in
+        // breaks there once a public endpoint is configured, and before one
+        // is configured it is the only origin web accepts.
+        value: "NIP98_ALLOW_LAN_ORIGINS: 'true'",
+        minimum: 1,
+        label: 'must accept the LAN address for NIP-98 sign-in'
       }
     ]
   },
@@ -248,6 +273,16 @@ for (const [contents, label] of [
     !/\$\{JWT_SECRET:-/.test(contents),
     `${label} must not ship a default JWT_SECRET value`
   )
+  // In production web refuses Nostr sign-in and magic links until it knows
+  // its own address; a Compose file that drops these leaves no way to say it.
+  for (const variable of ['PUBLIC_URL', 'NIP98_ALLOW_LAN_ORIGINS']) {
+    requireOccurrences(
+      contents,
+      `${variable}: \${${variable}:-}`,
+      1,
+      `${label} must pass ${variable} through to web`
+    )
+  }
 }
 
 // The Umbrel package lives in lawalletio/umbrel-app-store and is only ever
@@ -275,6 +310,13 @@ for (const packagePath of UMBREL_PACKAGE_FILES) {
   try {
     contents = await readRemote(packagePath)
   } catch (error) {
+    // A 404 is not an outage: the package moved (the app was renamed to
+    // lawallet-nwc-edge once), so the gate would be checking nothing.
+    if (strictExternalPackages && error.message === 'HTTP 404') {
+      throw new Error(
+        `Deployment environment check failed: Umbrel package ${packagePath} not found in lawalletio/umbrel-app-store`
+      )
+    }
     console.warn(
       `Skipped Umbrel package check for ${packagePath}: ${error.message}`
     )
@@ -406,6 +448,20 @@ requireOccurrences(
   1,
   'CLI state must write the NWC vault key'
 )
+// A fresh install has no `endpoint` setting yet, so the address the installer
+// was given is the only one sign-in is accepted on. Both env files it writes
+// must carry it.
+requireOccurrences(
+  cliState,
+  'PUBLIC_URL=',
+  2,
+  'CLI state must write the address a fresh install is opened at'
+)
+requireMatch(
+  netlify,
+  /^\s*PUBLIC_URL\s*=/m,
+  'Netlify template must prompt for PUBLIC_URL'
+)
 requireMatch(
   devBootstrap,
   /NWC_VAULT_SECRET:\s*[\s\S]*randomBytes\(48\)/,
@@ -425,6 +481,8 @@ for (const variable of [
   'WEB_ORIGIN',
   'LISTENER_AUTH_SECRET',
   'LISTENER_REQUEST_AUTH_SECRET',
+  'PUBLIC_URL',
+  'NIP98_ALLOW_LAN_ORIGINS',
   // Optional tunables — documented so operators can find their defaults.
   'ZAP_SETTLE_MAX_INTERVAL_MS',
   'DATA_RETENTION_DAYS'

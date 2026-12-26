@@ -60,6 +60,12 @@ describe('createLncurlWallet', () => {
     expect(res.connectionString).toBe(VALID_NWC)
   })
 
+  it('finds the URI inside a list, past the entries that are not one', async () => {
+    mockFetch(JSON.stringify([null, 'ready', { wallets: [{}, VALID_NWC] }]))
+
+    expect((await createLncurlWallet()).connectionString).toBe(VALID_NWC)
+  })
+
   it('extracts a URI embedded in free-text prose', async () => {
     mockFetch(`Your wallet is ready: ${VALID_NWC} — keep it secret!`)
 
@@ -88,6 +94,18 @@ describe('createLncurlWallet', () => {
       'https://my.lncurl.example',
       expect.objectContaining({ method: 'POST' })
     )
+  })
+
+  it('sends a trusted-caller key as a bearer token, and nothing without one', async () => {
+    const fetchMock = mockFetch(VALID_NWC)
+
+    await createLncurlWallet('https://my.lncurl.example/', 'secret-key')
+    await createLncurlWallet('https://my.lncurl.example/')
+
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+      Authorization: 'Bearer secret-key'
+    })
+    expect(fetchMock.mock.calls[1][1].headers).toBeUndefined()
   })
 
   it('defaults to the documented LNCurl server', async () => {

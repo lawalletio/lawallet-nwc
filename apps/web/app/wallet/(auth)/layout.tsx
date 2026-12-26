@@ -41,10 +41,11 @@ export default function WalletAuthLayout({
   }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-background">
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-6">
+    // Same light as the signed-in shell, sized to the phone-width column.
+    <div className="lw-backdrop flex min-h-dvh flex-col [--lw-backdrop-w:min(100vw,28rem)] sm:[--lw-tone-pool-x:calc(50%+14rem)]">
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6">
         {children}
-      </div>
+      </main>
     </div>
   )
 }

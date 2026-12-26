@@ -80,9 +80,6 @@ function makeCardRow(overrides: Partial<any> = {}) {
       ctr: 3,
       createdAt: new Date('2026-01-01T00:00:00Z')
     },
-    // Identity resolves from the owner's primary lightning address (via the
-    // userId relation), NOT the dead Card.username column.
-    user: { pubkey: mockPubkey, lightningAddresses: [{ username: 'alice' }] },
     ...overrides
   }
 }
@@ -98,7 +95,10 @@ describe('GET /api/wallet/cards', () => {
     vi.mocked(prismaMock.user.findUnique).mockResolvedValue({
       id: 'user-1',
       pubkey: mockPubkey,
-      remoteWallets: [{ id: 'wallet-default' }]
+      remoteWallets: [{ id: 'wallet-default' }],
+      // Identity resolves from the owner's primary lightning address, NOT
+      // the dead Card.username column.
+      lightningAddresses: [{ username: 'alice' }]
     } as any)
     vi.mocked(prismaMock.card.findMany).mockResolvedValue([
       makeCardRow()
@@ -176,6 +176,24 @@ describe('GET /api/wallet/cards', () => {
 
     expect(res.status).toBe(404)
     expect(prismaMock.card.findMany).not.toHaveBeenCalled()
+  })
+
+  it('404s when the account vanishes between resolution and the owner read', async () => {
+    mockAuth()
+    // The account resolves (by User.pubkey), then the owner row is gone.
+    vi.mocked(prismaMock.user.findUnique)
+      .mockResolvedValueOnce({
+        id: 'user-1',
+        pubkey: mockPubkey,
+        role: 'USER'
+      } as any)
+      .mockResolvedValueOnce(null)
+    vi.mocked(prismaMock.card.findMany).mockResolvedValue([] as any)
+
+    const req = createNextRequest('/api/wallet/cards')
+    const res = await ListGet(req)
+
+    expect(res.status).toBe(404)
   })
 
   it('propagates an authentication failure', async () => {
@@ -266,6 +284,9 @@ describe('PATCH /api/wallet/cards/[id]', () => {
       remoteWalletId: null,
       blockedAt: null,
       disabledAt: null
+    } as any)
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+      status: 'ACTIVE'
     } as any)
     vi.mocked(prismaMock.card.update).mockResolvedValue(
       makeCardRow({ remoteWalletId: 'wallet-default' }) as any
@@ -588,22 +609,19 @@ describe('PATCH /api/wallet/cards/[id] — bind a specific wallet', () => {
     expect(prismaMock.card.update).not.toHaveBeenCalled()
   })
 
-  it.each(['REVOKED', 'DEAD'] as const)(
-    'rejects a %s wallet',
-    async status => {
-      mockOwnerCard()
-      vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
-        id: 'wallet-2',
-        userId: 'user-1',
-        status
-      } as any)
+  it.each(['REVOKED', 'DEAD'] as const)('rejects a %s wallet', async status => {
+    mockOwnerCard()
+    vi.mocked(prismaMock.remoteWallet.findUnique).mockResolvedValue({
+      id: 'wallet-2',
+      userId: 'user-1',
+      status
+    } as any)
 
-      const res = await patchWallet({ remoteWalletId: 'wallet-2' })
+    const res = await patchWallet({ remoteWalletId: 'wallet-2' })
 
-      expect(res.status).toBe(400)
-      expect(prismaMock.card.update).not.toHaveBeenCalled()
-    }
-  )
+    expect(res.status).toBe(400)
+    expect(prismaMock.card.update).not.toHaveBeenCalled()
+  })
 
   it('rejects a wallet owned by someone else', async () => {
     mockOwnerCard()

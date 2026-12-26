@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { z } from 'zod'
 import type { McpPayment, Prisma, RemoteWallet } from '@/lib/generated/prisma'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -25,14 +26,24 @@ import { loadOwnedRemoteWallet } from '@/lib/remote-wallets/owned'
 import { LUD12_MAX_COMMENT_LENGTH } from '@/lib/validation/schemas'
 import {
   DriverError,
-  PaymentRejectedError,
   driverForWallet,
   reconcileDirectNwcPayment
 } from '@/lib/wallet/drivers'
 import { nwcWalletCanSend } from '@/lib/wallet/nwc-send-capability'
+import {
+  preFlightRejectionCode,
+  TIMED_OUT,
+  waitAtMost
+} from '@/lib/wallet/payment-outcome'
 import { getPrimaryRemoteWalletForUser } from '@/lib/wallet/primary-wallet'
 import { parseLightningAddress } from '@/lib/wallet/resolve-payment-route'
 import { NotFoundError } from '@/types/server/errors'
+import { recordWalletBalance } from '@/lib/wallet/last-balance'
+import {
+  canUseWallet,
+  firstAllowedWallet,
+  walletNotFound
+} from '@/lib/mcp/wallet-access'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Sanity cap on amount arguments; the grant budget is the real spend limit. */
@@ -56,21 +67,6 @@ const OUTCOME_UNKNOWN =
   'The payment was handed to the wallet but its outcome is not known yet, so the funds may already have left. Do NOT retry and do NOT pay another invoice for the same purpose. Check wallet_list_payments in a few minutes.'
 const STILL_UNRESOLVED =
   'This invoice is already being paid from this account and was NOT sent again; its outcome is not known yet. Do NOT retry and do NOT pay another invoice for the same purpose. Check wallet_list_payments in a few minutes.'
-
-const TIMED_OUT = Symbol('timed out')
-
-/** Resolves with TIMED_OUT after `ms`; the operation itself keeps running. */
-function waitAtMost<T>(
-  promise: Promise<T>,
-  ms: number
-): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<typeof TIMED_OUT>(resolve => {
-    timer = setTimeout(() => resolve(TIMED_OUT), ms)
-    timer.unref?.()
-  })
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
-}
 
 /** One Zod schema both advertises the tool's input and validates it. */
 function defineTool<S extends z.ZodType>(
@@ -114,7 +110,9 @@ function requireAccount(caller: McpCaller): string {
 
 /**
  * The caller's wallet: the one named by `walletId`, else the account's
- * primary wallet. Another account's wallet reads exactly like a missing one.
+ * primary wallet — or, when the connection was not given that one, the first
+ * wallet it was given. Another account's wallet, and one this connection was
+ * not given, read exactly like a missing one.
  */
 async function resolveWallet(
   caller: McpCaller,
@@ -123,19 +121,21 @@ async function resolveWallet(
   const userId = requireAccount(caller)
   let wallet: RemoteWallet | null
   if (walletId) {
+    if (!canUseWallet(caller, walletId)) throw walletNotFound(walletId)
     try {
       wallet = await loadOwnedRemoteWallet(walletId, userId)
     } catch (err) {
       if (!(err instanceof NotFoundError)) throw err
-      throw new McpToolError(
-        `Wallet ${walletId} not found. Call list_wallets to see this account's wallets.`
-      )
+      throw walletNotFound(walletId)
     }
   } else {
     wallet = await getPrimaryRemoteWalletForUser(userId)
+    if (wallet && !canUseWallet(caller, wallet.id)) {
+      wallet = await firstAllowedWallet(caller, userId)
+    }
     if (!wallet || wallet.userId !== userId) {
       throw new McpToolError(
-        'No walletId was given and this account has no primary wallet. Call list_wallets and pass a walletId.'
+        'No walletId was given and this connection has no primary wallet to use. Call list_wallets and pass a walletId.'
       )
     }
   }
@@ -379,6 +379,20 @@ async function claimPayment(
       })
       if (prior) return { kind: 'existing', payment: prior }
 
+      // The wallet was read before this transaction. The lock makes this and
+      // its removal wait for each other: either the removal sees the payment
+      // recorded below, or this sees the wallet gone.
+      const active = await tx.$queryRaw<unknown[]>`
+        SELECT "id" FROM "RemoteWallet"
+        WHERE "id" = ${walletId} AND "status" = 'ACTIVE'::"RemoteWalletStatus"
+        FOR SHARE
+      `
+      if (active.length === 0) {
+        throw new McpToolError(
+          'This wallet was removed or disabled a moment ago. Nothing was sent. Call list_wallets and pick an active wallet.'
+        )
+      }
+
       const budget = await readSpendBudget(grant.id, locked.spendLimitSats, tx)
       if (
         invoice.amountSats + feeReserveSats(invoice.amountSats) >
@@ -422,28 +436,9 @@ type Outcome =
   | { status: 'SUCCEEDED'; preimage: string; feesPaidSats: number }
   | { status: 'FAILED' | 'UNKNOWN'; error: string }
 
-/**
- * NIP-47 errors a wallet returns before any HTLC leaves it. Only these release
- * the budget. Everything else — PAYMENT_FAILED, INTERNAL, OTHER, no code — may
- * come from a wallet that gave up waiting while the payment was still in
- * flight (a payee can hold an HTLC open on purpose), so it stays UNKNOWN until
- * a lookup proves it failed (see {@link reconcile}).
- */
-const PRE_FLIGHT_REJECTIONS = new Set([
-  'INSUFFICIENT_BALANCE',
-  'QUOTA_EXCEEDED',
-  'RESTRICTED',
-  'UNAUTHORIZED',
-  'NOT_IMPLEMENTED',
-  'RATE_LIMITED'
-])
-
 function outcomeOf(error: unknown): Outcome {
-  if (error instanceof PaymentRejectedError) {
-    const code = (error.code ?? '').toUpperCase().replace(/[^A-Z0-9_]/g, '_')
-    if (PRE_FLIGHT_REJECTIONS.has(code))
-      return { status: 'FAILED', error: code }
-  }
+  const code = preFlightRejectionCode(error)
+  if (code) return { status: 'FAILED', error: code }
   // PaymentOutcomeUnknownError, an ambiguous rejection, or anything else once
   // the driver was invoked: the payment may be out there.
   logger.error({ err: error }, 'mcp.payment_outcome_unknown')
@@ -514,7 +509,7 @@ async function settle(
 function logOutcome(payment: McpPayment, grant: SpendGrant): void {
   const failed = payment.status === 'FAILED'
   const what = failed
-    ? 'rejected by the wallet'
+    ? 'rejected'
     : payment.status === 'SUCCEEDED'
       ? 'sent'
       : 'sent, outcome unknown'
@@ -545,7 +540,7 @@ function logOutcome(payment: McpPayment, grant: SpendGrant): void {
  * Asks the wallet, read-only, what became of an unresolved payment and
  * records a definitive answer. Never dispatches anything.
  */
-async function reconcile(
+export async function reconcile(
   payment: McpPayment,
   grant: SpendGrant
 ): Promise<McpPayment> {
@@ -558,7 +553,7 @@ async function reconcile(
   try {
     const wallet = await prisma.remoteWallet.findUnique({
       where: { id: payment.walletId },
-      select: { id: true, type: true, config: true }
+      select: { id: true, userId: true, type: true, config: true }
     })
     if (wallet?.type !== 'NWC') return payment
     const { config } = driverForWallet(wallet)
@@ -661,7 +656,11 @@ async function payWithinBudget(
   const { driver, config } = walletDriver(wallet)
   if (
     wallet.type === 'NWC' &&
-    !(await nwcWalletCanSend({ walletId: wallet.id, config }))
+    !(await nwcWalletCanSend({
+      walletId: wallet.id,
+      userId: wallet.userId,
+      config
+    }))
   ) {
     throw new McpToolError(
       `Wallet "${wallet.name}" cannot send payments: its connection does not grant pay_invoice, or the wallet could not be reached to confirm it.`
@@ -711,6 +710,17 @@ async function payWithinBudget(
     .catch(outcomeOf)
     .then(result => settle(payment, result, grant))
   const settled = await waitAtMost(outcome, PAY_WAIT_MS)
+  if (settled === TIMED_OUT) {
+    // Inside a request `after()` keeps a serverless function alive past the
+    // response so a late answer is recorded, for as long as the route's
+    // `maxDuration` allows. Past that the row stays UNKNOWN and a lookup
+    // resolves it.
+    try {
+      after(outcome)
+    } catch {
+      // Not in a request scope — the payment is already running.
+    }
+  }
   return reportPayment(
     settled === TIMED_OUT
       ? await settle(payment, { status: 'UNKNOWN', error: 'TIMEOUT' }, grant)
@@ -757,6 +767,7 @@ export const walletTools: NativeTool[] = [
         () => driver.getBalance(config),
         `Could not read the balance of wallet "${wallet.name}": the wallet is unreachable or refused the request.`
       )
+      await recordWalletBalance(wallet.id, balanceSats)
       return { walletId: wallet.id, walletName: wallet.name, balanceSats }
     }
   }),

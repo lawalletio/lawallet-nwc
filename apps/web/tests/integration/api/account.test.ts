@@ -64,8 +64,10 @@ vi.mock('@/lib/account/merge', () => ({
 }))
 
 vi.mock('@/lib/auth/key-vault', () => ({
-  isVaultConfigured: vi.fn(() => true),
-  decryptNsec: vi.fn(() => 'f'.repeat(64))
+  isVaultConfigured: vi.fn(() => true)
+}))
+vi.mock('@/lib/auth/managed-key', () => ({
+  openManagedKey: vi.fn(async () => 'f'.repeat(64))
 }))
 
 vi.mock('@/lib/nostr', () => ({
@@ -88,6 +90,7 @@ import {
   unlinkIdentity
 } from '@/lib/account/merge'
 import { mintMergeTicket, LINK_PROOF_EVENT_KIND } from '@/lib/account/proof'
+import { proofContent } from '@/lib/account/proof-format'
 import { Role } from '@/lib/auth/permissions'
 
 const PK_A = 'a'.repeat(64)
@@ -129,6 +132,9 @@ describe('GET /api/account', () => {
         }
       ],
       passkeyCredentials: [],
+      emailIdentities: [
+        { email: 'alice@example.com', createdAt: new Date('2026-01-02') }
+      ],
       // ciphertext decrypts (mocked) to a key deriving PK_A → custodied.
       managedNostrKey: { exportedAt: null, ciphertext: Buffer.from('x') }
     } as any)
@@ -141,6 +147,9 @@ describe('GET /api/account', () => {
     expect(body.identities[0].isPrimary).toBe(true)
     expect(body.hasManagedKey).toBe(true)
     expect(body.managedKeyExported).toBe(false)
+    expect(body.emails).toEqual([
+      { email: 'alice@example.com', createdAt: '2026-01-02T00:00:00.000Z' }
+    ])
     // Only the identity whose derived pubkey matches the managed key is custodied.
     expect(body.identities.find((i: any) => i.pubkey === PK_A).custodied).toBe(
       true
@@ -159,6 +168,7 @@ describe('GET /api/account', () => {
         { pubkey: PK_A, isPrimary: true, label: null, createdAt: new Date() }
       ],
       passkeyCredentials: [],
+      emailIdentities: [],
       managedNostrKey: null
     } as any)
 
@@ -197,7 +207,7 @@ describe('POST /api/account/identities/link — nostr proof', () => {
             kind: LINK_PROOF_EVENT_KIND,
             created_at: Math.floor(Date.now() / 1000),
             tags: [['challenge', nonce]],
-            content: ''
+            content: proofContent('link')
           },
           sk
         )

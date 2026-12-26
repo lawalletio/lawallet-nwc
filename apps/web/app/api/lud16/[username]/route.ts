@@ -9,8 +9,16 @@ import {
   LUD12_MAX_COMMENT_LENGTH
 } from '@/lib/validation/schemas'
 import { validateParams } from '@/lib/validation/middleware'
+import { withSelfCallDepth } from '@/lib/proxy/self-call'
+import { loadLud16Address } from './load-address'
+import {
+  LUD16_MAX_SENDABLE_MSATS,
+  LUD16_MIN_SENDABLE_MSATS,
+  MAX_INVOICE_AMOUNT_MSATS
+} from '@/lib/lud16-limits'
 import {
   resolvePublicEndpoint,
+  publicUrlCacheHeaders,
   resolveApiUrl,
   resolveAddressDomain
 } from '@/lib/public-url'
@@ -37,6 +45,10 @@ import {
 import { resolveLocalDestination } from '@/lib/proxy/local-destination'
 import { grossRangeForDestination } from '@/lib/proxy/money'
 import { getAdvertisedZapReceiptCapability } from '@/lib/nostr/zap-receipts'
+import {
+  settlementAddress,
+  settlementOptions
+} from '@/lib/wallet/usdt-settlement'
 import {
   PUBLIC_READ_CORS_HEADERS,
   publicReadOptions,
@@ -72,9 +84,7 @@ const MAX_ALIAS_HOPS = 16
  * The alias pass-through is left uncached: the remote may embed per-request
  * state in its callback.
  */
-const PAY_REQUEST_CACHE_HEADERS = {
-  'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300'
-}
+const PAY_REQUEST_CACHE = 'public, s-maxage=60, stale-while-revalidate=300'
 
 async function followLocalAliases(
   redirect: string,
@@ -108,12 +118,19 @@ async function followLocalAliases(
 
 export const OPTIONS = publicReadOptions
 
-export const GET = withErrorHandling(
+const handleGet = withErrorHandling(
   withPublicReadCors(
     async (
       req: NextRequest,
       { params }: { params: Promise<{ username: string }> }
     ) => {
+      // Deliberately not rate limited per IP: communities proxy
+      // `/.well-known/lnurlp/*` from their own domain (the snippets in
+      // `lib/domain-onboarding.ts`), so every payer of that domain arrives from
+      // the proxy's one address and a per-IP budget would let a single client
+      // close it for all of them. A lookup never mints a wallet or an invoice;
+      // the callback, which wallets call directly, is where the limit is.
+
       const { username: _username } = validateParams(
         await params,
         lud16UsernameParam
@@ -138,30 +155,30 @@ export const GET = withErrorHandling(
         } as LUD06Response & { status: 'OK' })
       }
 
-      // Load the address along with its bound RemoteWallet (CUSTOM_NWC). The
-      // DEFAULT_NWC wallet is derived from the user's primary address below.
-      // Must stay in lockstep with the /cb route's query so metadata and
-      // callback can't disagree.
-      const lightningAddress = await prisma.lightningAddress.findUnique({
-        where: { username },
-        include: {
-          remoteWallet: {
-            select: { id: true, type: true, config: true, status: true }
-          },
-          user: {
-            select: {
-              id: true,
-              // pubkey drives the cached-Nostr-avatar embed in the payRequest
-              // metadata below.
-              pubkey: true,
-              allowVouchers: true
-            }
-          }
-        }
-      })
+      // The address with its bound RemoteWallet (CUSTOM_NWC) and its owner.
+      // The /cb route reads through the same loader, so metadata and callback
+      // can't disagree.
+      const lightningAddress = await loadLud16Address(username)
 
       if (!lightningAddress) {
         throw new NotFoundError('Lightning address not found')
+      }
+
+      // UMA settlement (how Tether Wallet pays `user@tether.me`): the payer asks
+      // this same URL for the on-chain address of an advertised layer/asset and
+      // reads it from `pr`. Answered before the lightning route checks, so an
+      // address takes USDT whatever its lightning setup. Never cached: a changed
+      // address must not keep serving the old one.
+      const layer = req.nextUrl.searchParams.get('settlementLayer')
+      if (layer) {
+        const pr = settlementAddress(
+          lightningAddress,
+          layer,
+          req.nextUrl.searchParams.get('settlementAsset')
+        )
+        if (!pr) throw new NotFoundError('Settlement option not offered')
+        logger.info({ username, layer }, 'LUD16 settlement address served')
+        return NextResponse.json({ pr, routes: [] })
       }
 
       const route = resolveWalletRoute({
@@ -177,7 +194,10 @@ export const GET = withErrorHandling(
       if (route.kind === 'idle') {
         const revivable =
           lightningAddress.isPrimary &&
-          (await findCourtesyReviveTarget(lightningAddress.user.id))
+          (await findCourtesyReviveTarget(
+            lightningAddress.user.id,
+            lightningAddress
+          ))
         if (revivable) {
           logger.info(
             { username, mode: lightningAddress.mode },
@@ -326,6 +346,8 @@ export const GET = withErrorHandling(
             tag: 'payRequest',
             callback,
             ...range,
+            // `Invoice.amountSats` is an int4; /cb rejects anything above it.
+            maxSendable: Math.min(range.maxSendable, MAX_INVOICE_AMOUNT_MSATS),
             metadata: JSON.stringify(metadata),
             commentAllowed: Math.min(
               LUD12_MAX_COMMENT_LENGTH,
@@ -336,9 +358,10 @@ export const GET = withErrorHandling(
                   allowsNostr: true,
                   nostrPubkey: proxy.row.receiptPubkey
                 }
-              : {})
+              : {}),
+            ...settlementOptions(lightningAddress)
           } as LUD06Response,
-          { headers: PAY_REQUEST_CACHE_HEADERS }
+          { headers: await publicUrlCacheHeaders(PAY_REQUEST_CACHE) }
         )
       }
 
@@ -380,8 +403,8 @@ export const GET = withErrorHandling(
           status: 'OK',
           tag: 'payRequest',
           callback,
-          minSendable: 1000, // 1 satoshi in msats
-          maxSendable: 1000000000, // 1,000,000 sats in msats
+          minSendable: LUD16_MIN_SENDABLE_MSATS,
+          maxSendable: LUD16_MAX_SENDABLE_MSATS,
           metadata: JSON.stringify(metadata),
           // LUD-12: declare the max comment length we accept on the callback.
           // See: https://github.com/lnurl/luds/blob/luds/12.md
@@ -401,11 +424,14 @@ export const GET = withErrorHandling(
           // surface — see the `allowVouchers` column comment.
           ...(lightningAddress.user.allowVouchers
             ? { allowVouchers: true }
-            : {})
+            : {}),
+          ...settlementOptions(lightningAddress)
         } as LUD06Response,
-        { headers: PAY_REQUEST_CACHE_HEADERS }
+        { headers: await publicUrlCacheHeaders(PAY_REQUEST_CACHE) }
       )
     }
   ),
   { headers: PUBLIC_READ_CORS_HEADERS }
 )
+
+export const GET = withSelfCallDepth(handleGet)

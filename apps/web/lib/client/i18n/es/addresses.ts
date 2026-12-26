@@ -91,14 +91,9 @@ export const addresses: typeof En = {
       `Anunciado${served} · ese proveedor firma los recibos.`,
     nip57Yes: 'Las facturas de zap liquidadas publican un recibo firmado.',
     nip57Unavailable:
-      'No disponible hasta que la detección de liquidación y un firmante de recibos estén listos.'
-  },
-  workspace: {
-    sections: 'Secciones de la dirección proxy',
-    overview: 'Resumen',
-    paymentsReceived: 'Pagos recibidos',
-    payments: 'Pagos',
-    activity: 'Actividad'
+      'No disponible hasta que la detección de liquidación y un firmante de recibos estén listos.',
+    bip353Yes: (name: string) => `${name} resuelve por DNS.`,
+    bolt12Yes: (name: string) => `${name} resuelve a una oferta BOLT12 por DNS.`
   },
   forwardingActivity: {
     title: 'Actividad de reenvío',

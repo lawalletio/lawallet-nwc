@@ -1,4 +1,3 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=1201-1030
 import * as React from 'react'
 import Link from 'next/link'
 import { cva, type VariantProps } from 'class-variance-authority'
@@ -6,13 +5,16 @@ import { ChevronRight, ExternalLink } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
+// A row that goes somewhere. Hover lifts the rim to white 14% by fading a
+// brighter rim in over the resting one (opacity, not box-shadow), and nudges
+// the chevron along.
 const linkCardVariants = cva(
-  'flex items-center justify-between p-4 gap-4 rounded-md transition-colors hover:bg-accent',
+  'group relative flex min-h-16 items-center justify-between gap-4 rounded-2xl p-4 transition-[scale,background-color] after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:inset-ring after:inset-ring-input after:transition-opacity hover:after:opacity-100 active:scale-[0.985] active:duration-80',
   {
     variants: {
       type: {
-        default: '',
-        outline: 'border border-border'
+        default: 'lw-card',
+        outline: 'inset-ring inset-ring-border hover:bg-white/5'
       }
     },
     defaultVariants: {
@@ -51,7 +53,7 @@ const LinkCard = React.forwardRef<HTMLAnchorElement, LinkCardProps>(
             </>
           )}
         </div>
-        <Icon className="size-4 shrink-0 text-muted-foreground" />
+        <Icon className="size-4 shrink-0 text-subtle transition-[translate,color] group-hover:translate-x-0.5 group-hover:text-foreground" />
       </Link>
     )
   }
@@ -63,7 +65,13 @@ function LinkCardTitle({
   ...props
 }: React.HTMLAttributes<HTMLSpanElement>) {
   return (
-    <span className={cn('text-sm text-foreground', className)} {...props} />
+    <span
+      className={cn(
+        'text-[15px] font-semibold leading-snug text-foreground',
+        className
+      )}
+      {...props}
+    />
   )
 }
 LinkCardTitle.displayName = 'LinkCardTitle'
@@ -74,7 +82,10 @@ function LinkCardDescription({
 }: React.HTMLAttributes<HTMLSpanElement>) {
   return (
     <span
-      className={cn('text-sm text-muted-foreground', className)}
+      className={cn(
+        'text-[13px] leading-snug text-muted-foreground',
+        className
+      )}
       {...props}
     />
   )

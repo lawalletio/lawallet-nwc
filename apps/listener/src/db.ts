@@ -20,8 +20,30 @@ export interface DesiredWallet {
 const hexKey = /^[0-9a-f]{64}$/i
 const bech32NostrKey = /^(?:npub|nsec)1[023456789acdefghjklmnpqrstuvwxyz]{58}$/i
 
+/**
+ * Socket settings shared by the pool and the LISTEN client. TCP keepalive lets
+ * the kernel notice a peer that vanished without a FIN (a NAT or load balancer
+ * dropping an idle flow); the timeouts turn a connection that still looks open
+ * but no longer answers into an error instead of a query that never settles.
+ */
+const PG_SOCKET_OPTIONS = {
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
+  connectionTimeoutMillis: 10_000
+}
+/** Client-side ceiling for one pool query; pg discards the client after it. */
+const POOL_QUERY_TIMEOUT_MS = 30_000
+/** How often the LISTEN connection is asked to prove it still answers. */
+export const LISTEN_HEARTBEAT_INTERVAL_MS = 30_000
+const LISTEN_QUERY_TIMEOUT_MS = 10_000
+
 export function createPgPool(env: ListenerEnv, log: Logger): pg.Pool {
-  const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 5 })
+  const pool = new pg.Pool({
+    connectionString: env.DATABASE_URL,
+    max: 5,
+    query_timeout: POOL_QUERY_TIMEOUT_MS,
+    ...PG_SOCKET_OPTIONS
+  })
   // node-postgres emits 'error' on the Pool when an IDLE backend connection
   // drops (server restart, TCP reset, idle timeout). With no listener, that
   // 'error' event throws → uncaughtException → the whole daemon exits. Log and
@@ -253,17 +275,24 @@ export interface WalletChangeListener {
  * Dedicated LISTEN connection (never a pool client — those get recycled).
  * Reconnects with capped backoff; every (re)connect triggers a full
  * reconcile via `onChange(null)` to cover NOTIFYs missed while down.
+ *
+ * A LISTEN connection only ever reads, so a peer that went away silently
+ * raises no error on its own: a heartbeat query makes the silence observable
+ * and drives the same reconnect path as a socket error.
  */
 export function startWalletChangeListener(opts: {
   env: ListenerEnv
   log: Logger
   onChange: (payload: { id: string; op: string } | null) => void
+  /** Called whenever Postgres answers the heartbeat: proof it is reachable. */
+  onHeartbeat?: () => void
 }): WalletChangeListener {
   const { env, log, onChange } = opts
   let client: pg.Client | null = null
   let stopped = false
   let retryDelay = 1000
   let retryTimer: NodeJS.Timeout | null = null
+  let heartbeat: NodeJS.Timeout | null = null
 
   const scheduleReconnect = () => {
     if (stopped || retryTimer) return
@@ -278,7 +307,12 @@ export function startWalletChangeListener(opts: {
 
   const connect = async () => {
     if (stopped) return
-    client = new pg.Client({ connectionString: env.DATABASE_URL })
+    const c = new pg.Client({
+      connectionString: env.DATABASE_URL,
+      query_timeout: LISTEN_QUERY_TIMEOUT_MS,
+      ...PG_SOCKET_OPTIONS
+    })
+    client = c
 
     client.on('notification', msg => {
       if (msg.channel !== REMOTE_WALLET_CHANGED_CHANNEL) return
@@ -305,6 +339,19 @@ export function startWalletChangeListener(opts: {
       await client.query(`LISTEN ${REMOTE_WALLET_CHANGED_CHANNEL}`)
       retryDelay = 1000
       log.info('listen.established')
+      heartbeat = setInterval(() => {
+        c.query('SELECT 1').then(
+          () => opts.onHeartbeat?.(),
+          err => {
+            // A stale beat from a connection already replaced is not news.
+            if (client !== c) return
+            log.warn({ err }, 'listen.heartbeat_failed')
+            teardown()
+            scheduleReconnect()
+          }
+        )
+      }, LISTEN_HEARTBEAT_INTERVAL_MS)
+      heartbeat.unref()
       // Full reconcile after every (re)connect — the pipe may have been down.
       onChange(null)
     } catch (err) {
@@ -315,6 +362,8 @@ export function startWalletChangeListener(opts: {
   }
 
   const teardown = () => {
+    if (heartbeat) clearInterval(heartbeat)
+    heartbeat = null
     const c = client
     client = null
     if (!c) return
@@ -328,6 +377,7 @@ export function startWalletChangeListener(opts: {
     async stop() {
       stopped = true
       if (retryTimer) clearTimeout(retryTimer)
+      if (heartbeat) clearInterval(heartbeat)
       const c = client
       client = null
       if (c) {

@@ -15,7 +15,7 @@
 //      tag v0.10.1 vs package.json 0.10.0).
 //   2. Bumps the lockstep packages: root, @lawallet-nwc/web, @lawallet-nwc/cli,
 //      @lawallet-nwc/listener.
-//      (shared/openapi/sdk are versioned independently and untouched.)
+//      (shared/openapi are versioned independently and untouched.)
 //   3. Scaffolds docs/changelogs/v<new>.md in the house format, pre-filled
 //      with the merged PRs since the last tag as raw material for the
 //      narrative Summary/Highlights sections.
@@ -203,6 +203,25 @@ for (const rel of LOCKSTEP_PACKAGES) {
   console.log(`bumped ${rel}`)
 }
 
+// install.sh pins the release it installs. It is fetched from main, so the
+// pin has to move with the version or the hosted installer keeps installing
+// the previous release.
+const installerPath = path.join(root, 'install.sh')
+const installerPin = /^LAWALLET_VERSION="\$\{LAWALLET_VERSION:-[^}]*\}"$/m
+const installer = readFileSync(installerPath, 'utf8')
+if (!installerPin.test(installer)) {
+  console.error('install.sh: LAWALLET_VERSION pin not found')
+  process.exit(1)
+}
+writeFileSync(
+  installerPath,
+  installer.replace(
+    installerPin,
+    `LAWALLET_VERSION="\${LAWALLET_VERSION:-${nextVersion}}"`
+  )
+)
+console.log('bumped install.sh')
+
 const changelogPath = path.join(
   root,
   'docs',
@@ -240,7 +259,7 @@ ${prLines.join('\n') || '- (no merged PRs found since the last tag)'}
 if (process.env.GITHUB_OUTPUT) {
   writeFileSync(
     process.env.GITHUB_OUTPUT,
-    `version=${nextVersion}\nfiles=${LOCKSTEP_PACKAGES.join(' ')}\n`,
+    `version=${nextVersion}\nfiles=${[...LOCKSTEP_PACKAGES, 'install.sh'].join(' ')}\n`,
     { flag: 'a' }
   )
 }

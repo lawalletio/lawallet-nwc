@@ -16,18 +16,21 @@ import {
   X,
   Zap
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
+import { AmountHint, SATS_UNCLEAR } from '@/components/shared/amount-hint'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import { formatRelativeTime } from '@/lib/client/format'
+import { parseSats } from '@/lib/client/parse-amount'
 import {
   useLiveRemoteWalletBalance,
   useRemoteWalletConnectionString,
+  type RemoteWalletBalance,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import { useAnimatedNumber } from '@/lib/client/hooks/use-animated-number'
@@ -42,14 +45,21 @@ import {
   type MakeInvoiceResult,
   type ParsedDestination
 } from '@/lib/client/nwc'
+import { destinationKey } from '@/lib/client/nwc/pay'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
+import en from '@/lib/client/i18n/en'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import { useAuth } from '@/components/admin/auth-context'
 import { toast } from 'sonner'
 
 const delay = (ms: number) =>
   new Promise<void>(resolve => setTimeout(resolve, ms))
-import { AutoHeight } from './auto-height'
+import { AutoHeight } from '@/components/ui/auto-height'
 import { InfoField } from './info-field'
 import { routesThroughPrimaryWallet } from './primary-wallet'
+import { copyText } from '@/components/ui/copy-text'
 
 interface Props {
   wallet: RemoteWalletData
@@ -72,6 +82,11 @@ interface WebLnProvider {
 }
 type WebLnWindow = Window & { webln?: WebLnProvider }
 
+/** The extension may ask its user first; nothing is sent until it answers. */
+const WEBLN_WAIT_MS = 120_000
+/** What payments to the browser extension's own wallet are recorded under. */
+const WEBLN_DESTINATION = 'webln'
+
 /**
  * Remote Wallet detail dialog. Balance is the dominant element with
  * inline Receive + Send sub-flows, wallet-style.
@@ -90,7 +105,7 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
   const [receiving, setReceiving] = useState(false)
 
   const boundLas = addresses.filter(a => {
-    return routesThroughPrimaryWallet(a, wallet.id, addresses)
+    return routesThroughPrimaryWallet(a, wallet.id)
   })
   const boundCards = cards.filter(c => c.remoteWalletId === wallet.id)
 
@@ -121,23 +136,24 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
             used to sit under the balance is gone now (would have been
             redundant).
           */}
-        <DialogTitle className="flex items-center gap-2 min-w-0">
-          <Wallet className="size-4 shrink-0 text-amber-400" />
+        <DialogTitle className="flex min-w-0 items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/8">
+            <Wallet className="size-4" />
+          </span>
           <span className="truncate">{wallet.name}</span>
           {wallet.isDefault && (
-            <Badge variant="secondary" className="gap-1">
-              <Star className="size-3 fill-amber-400 text-amber-400" />
+            <Badge variant="tone">
+              <Star className="size-3 fill-current" />
               Primary
             </Badge>
           )}
         </DialogTitle>
       </DialogHeader>
 
-      <div className="space-y-4">
-        {/* HERO — balance card. */}
-        <div className="relative overflow-hidden rounded-lg border border-border bg-linear-to-br from-card to-card/40 p-5">
-          <div className="pointer-events-none absolute -right-16 -top-16 size-56 rounded-full bg-amber-400/10 blur-3xl" />
-
+      <div className="space-y-5">
+        {/* HERO — balance card. Depth is the card's own gradient and rim;
+            no glow behind it. */}
+        <div className="lw-card relative rounded-2xl p-5">
           {/*
               Connection-state indicator — pinned to the top-right of
               the hero card. Status is a meta-signal about the data, not
@@ -147,55 +163,53 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
               the live link state at a glance.
             */}
           <div
-            className="absolute right-3 top-3 z-10 flex items-center gap-1.5 text-xs text-muted-foreground"
+            className="absolute right-4 top-4 z-10 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
             aria-label={`Balance ${state}`}
           >
             <span
               className={cn(
                 'inline-block size-1.5 shrink-0 rounded-full',
-                state === 'connected' && 'bg-emerald-400',
-                state === 'searching' && 'animate-pulse bg-amber-400',
-                state === 'error' && 'bg-destructive',
-                state === 'disabled' && 'bg-muted-foreground'
+                state === 'connected' && 'bg-success',
+                state === 'searching' && 'bg-warning',
+                state === 'error' && 'bg-danger',
+                state === 'disabled' && 'bg-white/40'
               )}
             />
             {stateLabel}
           </div>
 
-          <div className="relative space-y-1 text-center">
-            <div className="text-xs uppercase tracking-wider text-muted-foreground">
-              Balance
-            </div>
+          <div className="relative">
+            <div className="lw-label">Balance</div>
             <div
-              className="flex items-baseline justify-center gap-2 tabular-nums"
+              className="mt-4 flex items-baseline gap-2"
               aria-label={`Balance ${state}`}
             >
+              {/* The incoming state is the colour plus the spinner line
+                  below: one moving thing, not a pulsing number too. */}
               <span
                 className={cn(
-                  'text-4xl font-semibold leading-none transition-colors',
-                  receiving && 'animate-pulse text-emerald-500'
+                  'lw-balance text-5xl transition-colors',
+                  !hasBalance && 'text-subtle',
+                  receiving && 'text-success'
                 )}
               >
                 {hasBalance ? animatedSats.toLocaleString() : '—'}
               </span>
-              <span className="text-base text-muted-foreground">sats</span>
+              <span className="text-base font-medium text-muted-foreground">
+                sats
+              </span>
             </div>
             {receiving && (
-              <div className="flex items-center justify-center gap-1.5 pt-1 text-xs font-medium text-emerald-500 animate-in fade-in-0 duration-200">
+              <div className="flex animate-fade items-center gap-1.5 pt-2 text-xs font-medium text-success">
                 <Spinner className="size-3" />
                 Incoming payment…
               </div>
             )}
           </div>
 
-          {/* `AutoHeight` smooths the dialog as WalletActions swaps
-                between idle / amount / destination / invoice / amount-alby
-                — each state has a different natural height and without
-                a measured transition the surrounding Radix box would
-                jump abruptly. `mt-6` (was `mt-4`) gives more breathing
-                room since the wallet-identity row that used to sit
-                between balance and actions moved up to the dialog
-                title. */}
+          {/* WalletActions swaps between idle / amount / destination /
+                invoice / amount-alby; each step fades in on its own
+                (opacity only, see `AutoHeight`). */}
           <div className="relative mt-6">
             <AutoHeight>
               <WalletActions
@@ -209,14 +223,31 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="lw-inset grid grid-cols-2 gap-x-4 gap-y-5 rounded-2xl p-4">
           <InfoField
             label="Type"
-            value={<Badge variant="outline">{wallet.type}</Badge>}
+            value={
+              <Badge variant="outline" className="font-mono font-medium">
+                {wallet.type}
+              </Badge>
+            }
           />
           <InfoField
             label="Status"
-            value={<Badge variant="outline">{wallet.status}</Badge>}
+            value={
+              <Badge
+                variant={
+                  wallet.status === 'ACTIVE'
+                    ? 'success'
+                    : wallet.status === 'REVOKED'
+                      ? 'destructive'
+                      : 'secondary'
+                }
+                className="font-mono font-medium"
+              >
+                {wallet.status}
+              </Badge>
+            }
           />
 
           <InfoField
@@ -225,7 +256,7 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
               boundLas.length === 0 ? (
                 <span className="text-muted-foreground">None</span>
               ) : (
-                <span>{boundLas.length}</span>
+                <span className="tabular-nums">{boundLas.length}</span>
               )
             }
           />
@@ -235,7 +266,7 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
               boundCards.length === 0 ? (
                 <span className="text-muted-foreground">None</span>
               ) : (
-                <span>{boundCards.length}</span>
+                <span className="tabular-nums">{boundCards.length}</span>
               )
             }
           />
@@ -254,8 +285,8 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
       <DialogFooter>
         <Button variant="secondary" asChild>
           <Link href={`/admin/remote-wallets/${wallet.id}`}>
+            <ExternalLink />
             Open wallet
-            <ExternalLink className="ml-1 size-3" />
           </Link>
         </Button>
       </DialogFooter>
@@ -264,6 +295,42 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
 }
 
 // ── Receive + Send inline actions ────────────────────────────────────────
+
+/**
+ * First line of an inline step: what the step is (arrow + a few words) and,
+ * on the right, the way out. Keeping Cancel up here leaves the row below
+ * to the field and its one action, so the field gets the full width.
+ * 34px to the eye, 44px to the finger.
+ */
+function StepHeader({
+  icon,
+  children,
+  onCancel,
+  disabled
+}: {
+  icon: React.ReactNode
+  children: React.ReactNode
+  onCancel: () => void
+  disabled: boolean
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-muted-foreground">
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="relative -mr-2 shrink-0 text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
+        onClick={onCancel}
+        disabled={disabled}
+        aria-label="Cancel"
+      >
+        <X />
+      </Button>
+    </div>
+  )
+}
 
 type ReceiveStep = 'idle' | 'amount' | 'invoice' | 'paid'
 type SendStep =
@@ -335,6 +402,23 @@ export function WalletActions({
   // Amount of the just-settled send, shown on the success screen.
   const [sentAmount, setSentAmount] = useState<number | null>(null)
   const [paying, setPaying] = useState(false)
+  // Where the user chose to pay although earlier payments there have no
+  // outcome, and the attempts they were warned of.
+  const [again, setAgain] = useState<{
+    to: string | null
+    attempts: string[]
+  } | null>(null)
+  const { account, to, check, dismiss } = useUnresolvedPayments()
+  const sendingTo =
+    sendStep === 'amount-alby'
+      ? WEBLN_DESTINATION
+      : sendStep !== 'idle' && destination
+        ? destinationKey(destination)
+        : null
+  const unresolved =
+    paying || (again && again.to === sendingTo)
+      ? null
+      : to(sendingTo, sendingTo)
 
   // Shared
   const [hasWebLn, setHasWebLn] = useState(false)
@@ -351,9 +435,11 @@ export function WalletActions({
 
   const fetchServerBalance = useCallback(async (): Promise<number | null> => {
     try {
-      const r = await apiClient.get<{ balanceSats: number }>(
+      const r = await apiClient.get<RemoteWalletBalance>(
         `/api/remote-wallets/${walletId}/balance`
       )
+      // An unreachable wallet reads as 0, which would look like the money left.
+      if (r?.reachable === false) return null
       return typeof r?.balanceSats === 'number' ? r.balanceSats : null
     } catch {
       return null
@@ -370,8 +456,9 @@ export function WalletActions({
       // Require the balance to fall by ~the sent amount (not just any sat) so a
       // stray 1-sat LNCurl maintenance tick can't be mistaken for the send.
       const threshold = Math.max(1, Math.floor(amountSats))
-      const deadline = Date.now() + 120_000
-      while (Date.now() < deadline) {
+      // No deadline of its own: the payment call always ends, and giving up
+      // before it does would offer to pay again while it is in flight.
+      while (true) {
         if (isPayOk()) return true
         if (baseline != null) {
           const now = await fetchServerBalance()
@@ -388,7 +475,6 @@ export function WalletActions({
         }
         await delay(2500)
       }
-      return isPayOk()
     },
     [fetchServerBalance]
   )
@@ -460,6 +546,7 @@ export function WalletActions({
     setSendAmount('')
     setSentAmount(null)
     setPaying(false)
+    setAgain(null)
   }, [])
 
   // Mutual exclusion: when opening one flow, ensure the other is idle.
@@ -477,8 +564,8 @@ export function WalletActions({
   const handleReceiveSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      const sats = Number(receiveAmount)
-      if (!Number.isFinite(sats) || sats <= 0) {
+      const sats = parseSats(receiveAmount)
+      if (!sats) {
         toast.error('Enter a positive amount')
         return
       }
@@ -505,10 +592,9 @@ export function WalletActions({
 
   const handleCopyInvoice = useCallback(async () => {
     if (!invoice) return
-    try {
-      await navigator.clipboard.writeText(invoice.bolt11)
+    if (await copyText(invoice.bolt11)) {
       toast.success('Invoice copied')
-    } catch {
+    } else {
       toast.error('Copy failed')
     }
   }, [invoice])
@@ -551,15 +637,22 @@ export function WalletActions({
       const baseline = await fetchServerBalance()
       let payOk = false
       let payError: unknown = null
+      const options = {
+        account,
+        destination: destinationKey(dest),
+        walletId,
+        again: again?.to === destinationKey(dest) ? again.attempts : []
+      }
       void (
         dest.kind === 'invoice'
           ? payInvoice(
               nwc,
               dest.bolt11,
-              dest.amountSats ? undefined : amountSats
+              dest.amountSats ? undefined : amountSats,
+              options
             )
           : dest.kind === 'lnurl-pay'
-            ? payLnurl(nwc, dest, amountSats)
+            ? payLnurl(nwc, dest, amountSats, undefined, options)
             : Promise.reject(new Error('Unsupported destination'))
       )
         .then(() => {
@@ -576,6 +669,7 @@ export function WalletActions({
         () => payError
       )
       setPaying(false)
+      setAgain(null)
       if (settled) {
         setSentAmount(amountSats)
         setSendStep('sent')
@@ -586,8 +680,24 @@ export function WalletActions({
         )
       }
     },
-    [connection.data, fetchServerBalance, waitForSend]
+    [connection.data, fetchServerBalance, waitForSend, account, walletId, again]
   )
+
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    try {
+      if (await check(payment)) {
+        setSentAmount(payment.amountSats)
+        setSendStep('sent')
+        onPaidRef.current?.()
+      } else {
+        toast.success(en.shared.unresolvedPayment.notPaid)
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not check the payment'
+      )
+    }
+  }
 
   // ── Send: parse destination + dispatch to next step ────────────────
   const handleDestinationSubmit = useCallback(
@@ -623,8 +733,8 @@ export function WalletActions({
   const handleSendAmountSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      const sats = Number(sendAmount)
-      if (!Number.isFinite(sats) || sats <= 0) {
+      const sats = parseSats(sendAmount)
+      if (!sats) {
         toast.error('Enter a positive amount')
         return
       }
@@ -645,15 +755,25 @@ export function WalletActions({
         }
         setPaying(true)
         try {
-          await w.webln.enable()
-          const { paymentRequest } = await w.webln.makeInvoice({
-            amount: sats,
-            defaultMemo: `From ${walletName}`
-          })
+          const noAnswer = 'Your browser extension did not answer'
+          await withTimeout(w.webln.enable(), WEBLN_WAIT_MS, noAnswer)
+          const { paymentRequest } = await withTimeout(
+            w.webln.makeInvoice({
+              amount: sats,
+              defaultMemo: `From ${walletName}`
+            }),
+            WEBLN_WAIT_MS,
+            noAnswer
+          )
           const baseline = await fetchServerBalance()
           let payOk = false
           let payError: unknown = null
-          void payInvoice(nwc, paymentRequest)
+          void payInvoice(nwc, paymentRequest, undefined, {
+            account,
+            destination: WEBLN_DESTINATION,
+            walletId,
+            again: again?.to === WEBLN_DESTINATION ? again.attempts : []
+          })
             .then(() => {
               payOk = true
             })
@@ -679,6 +799,7 @@ export function WalletActions({
           toast.error(err instanceof Error ? err.message : 'Send failed')
         } finally {
           setPaying(false)
+          setAgain(null)
         }
         return
       }
@@ -698,22 +819,29 @@ export function WalletActions({
       walletName,
       payDestination,
       fetchServerBalance,
-      waitForSend
+      waitForSend,
+      account,
+      walletId,
+      again
     ]
   )
 
   // ── Render: Send SENT state — success animation ────────────────────
   if (sendStep === 'sent') {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-5 text-center animate-in fade-in-0 zoom-in-95 duration-300">
+      <div className="lw-tint lw-tint-success flex animate-pop flex-col items-center gap-4 rounded-2xl p-5 text-center">
+        {/* A payment is the one thing that earns a longer animation: the
+            mark pops in and a single ring opens out twice, then rests. */}
         <div className="relative flex items-center justify-center">
-          <span className="absolute inline-flex size-14 animate-ping rounded-full bg-emerald-500/30" />
-          <CheckCircle2 className="relative size-14 text-emerald-500 animate-in zoom-in-50 duration-500" />
+          <span className="absolute inline-flex size-14 animate-ring-once rounded-full bg-success/30" />
+          <CheckCircle2 className="relative size-14 animate-success-pop text-success" />
         </div>
-        <div className="space-y-0.5">
-          <p className="font-semibold">Payment sent</p>
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium text-muted-foreground">
+            Payment sent
+          </p>
           {sentAmount != null && (
-            <p className="text-sm tabular-nums text-muted-foreground">
+            <p className="lw-balance text-2xl">
               −{sentAmount.toLocaleString()} sats
             </p>
           )}
@@ -721,7 +849,7 @@ export function WalletActions({
         <Button
           type="button"
           variant="secondary"
-          className="h-10 w-full"
+          className="w-full"
           onClick={resetSend}
         >
           Done
@@ -733,15 +861,19 @@ export function WalletActions({
   // ── Render: Receive PAID state — success animation ─────────────────
   if (receiveStep === 'paid') {
     return (
-      <div className="flex flex-col items-center gap-3 rounded-md border border-emerald-500/40 bg-emerald-500/5 p-5 text-center animate-in fade-in-0 zoom-in-95 duration-300">
+      <div className="lw-tint lw-tint-success flex animate-pop flex-col items-center gap-4 rounded-2xl p-5 text-center">
+        {/* A payment is the one thing that earns a longer animation: the
+            mark pops in and a single ring opens out twice, then rests. */}
         <div className="relative flex items-center justify-center">
-          <span className="absolute inline-flex size-14 animate-ping rounded-full bg-emerald-500/30" />
-          <CheckCircle2 className="relative size-14 text-emerald-500 animate-in zoom-in-50 duration-500" />
+          <span className="absolute inline-flex size-14 animate-ring-once rounded-full bg-success/30" />
+          <CheckCircle2 className="relative size-14 animate-success-pop text-success" />
         </div>
-        <div className="space-y-0.5">
-          <p className="font-semibold">Payment received</p>
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium text-muted-foreground">
+            Payment received
+          </p>
           {invoice && (
-            <p className="text-sm tabular-nums text-muted-foreground">
+            <p className="lw-balance text-2xl">
               +{invoice.amountSats.toLocaleString()} sats
             </p>
           )}
@@ -749,7 +881,7 @@ export function WalletActions({
         <Button
           type="button"
           variant="secondary"
-          className="h-10 w-full"
+          className="w-full"
           onClick={resetReceive}
         >
           Done
@@ -765,21 +897,20 @@ export function WalletActions({
         ? `${invoice.bolt11.slice(0, 12)}…${invoice.bolt11.slice(-8)}`
         : invoice.bolt11
     return (
-      <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/40 p-3 animate-in fade-in-0 duration-200">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="text-muted-foreground">Invoice</span>
-          <span className="tabular-nums font-medium">
+      <div className="lw-inset flex animate-fade flex-col gap-3 rounded-2xl p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="lw-label text-[10px]">Invoice</span>
+          <span className="text-sm font-semibold tabular-nums">
             {invoice.amountSats.toLocaleString()} sats
           </span>
         </div>
         {/* QR code — toggleable via the QR button below. Rendered on a
-            white tile so it stays scannable under the dark theme. AutoHeight
-            picks up the size change automatically. `uppercase` packs the
+            white tile so it stays scannable on Night. Upper case packs the
             bolt11 into denser modules (bolt11 is base-32, both cases scan
             identically). */}
         {showQr && (
-          <div className="flex justify-center animate-in fade-in-0 duration-200">
-            <div className="rounded-md bg-white p-3">
+          <div className="flex animate-fade justify-center">
+            <div className="rounded-xl bg-white p-3">
               <QRCodeSVG
                 value={invoice.bolt11.toUpperCase()}
                 size={200}
@@ -789,53 +920,52 @@ export function WalletActions({
           </div>
         )}
         <div className="flex items-center gap-2">
-          <code className="flex-1 truncate rounded bg-background px-2 py-1.5 font-mono text-xs">
+          <code className="min-w-0 flex-1 truncate rounded-md bg-black/40 px-3 py-2.5 font-mono text-xs text-muted-foreground">
             {preview}
           </code>
           <Button
             type="button"
             variant="secondary"
             size="icon"
-            className="size-9 shrink-0"
+            className="shrink-0"
             onClick={handleCopyInvoice}
             aria-label="Copy invoice"
           >
-            <Copy className="size-4" />
+            <Copy />
           </Button>
+          {/* A toggle, not a second primary: pressed is a tone tint. */}
           <Button
             type="button"
-            variant={showQr ? 'theme' : 'secondary'}
+            variant={showQr ? 'outline' : 'secondary'}
             size="icon"
-            className="size-9 shrink-0"
+            className={cn(
+              'shrink-0',
+              showQr &&
+                'bg-[rgb(var(--lw-tone-rgb)/0.12)] text-tone-light inset-ring inset-ring-primary/55'
+            )}
             onClick={() => setShowQr(v => !v)}
             aria-label={showQr ? 'Hide QR code' : 'Show QR code'}
             aria-pressed={showQr}
           >
-            <QrCode className="size-4" />
+            <QrCode />
           </Button>
         </div>
         {awaitingReceipt ? (
-          <div className="flex flex-col gap-2 animate-in fade-in-0 duration-200">
-            <div className="flex items-center justify-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 py-2.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">
+          <div className="flex animate-fade flex-col gap-2.5">
+            <div className="lw-tint lw-tint-success flex items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium text-success">
               <Spinner size={16} />
               Waiting for payment to arrive…
             </div>
-            <Button
-              type="button"
-              variant="secondary"
-              className="h-10"
-              onClick={resetReceive}
-            >
+            <Button type="button" variant="secondary" onClick={resetReceive}>
               Dismiss
             </Button>
           </div>
         ) : (
-          <div className="flex gap-2">
+          <div className="flex gap-2.5">
             {hasWebLn && (
               <Button
                 type="button"
-                variant="theme"
-                className="h-10 flex-1"
+                className="flex-1"
                 onClick={handleWebLnPayInvoice}
                 disabled={payingWebLn}
               >
@@ -843,7 +973,7 @@ export function WalletActions({
                   <Spinner size={16} />
                 ) : (
                   <>
-                    <Zap className="size-4" />
+                    <Zap />
                     Pay with WebLN
                   </>
                 )}
@@ -852,7 +982,7 @@ export function WalletActions({
             <Button
               type="button"
               variant="secondary"
-              className={cn('h-10', hasWebLn ? '' : 'flex-1')}
+              className={cn(!hasWebLn && 'flex-1')}
               onClick={resetReceive}
             >
               Done
@@ -873,51 +1003,65 @@ export function WalletActions({
     return (
       <form
         onSubmit={handleReceiveSubmit}
-        className="flex flex-col gap-2 animate-in fade-in-0 duration-200"
+        className="flex animate-fade flex-col gap-3"
       >
         {/* Header — mirrors the "To <target>" line on the send amount
             step so the two flows read symmetrically: arrow + verb,
-            small muted text. */}
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <ArrowDownLeft className="size-3.5" />
-          <span>Deposit</span>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-11 shrink-0"
-            onClick={resetReceive}
-            disabled={busy}
-            aria-label="Cancel"
-          >
-            <X className="size-4" />
-          </Button>
+            small muted text, the way out on the right. */}
+        <StepHeader
+          icon={<ArrowDownLeft className="size-3.5 shrink-0" />}
+          onCancel={resetReceive}
+          disabled={busy}
+        >
+          Deposit
+        </StepHeader>
+        <div className="flex items-center gap-2">
           <Input
-            type="number"
             inputMode="numeric"
-            min={1}
-            step={1}
             autoFocus
             placeholder="sats"
             value={receiveAmount}
             onChange={e => setReceiveAmount(e.target.value)}
             disabled={busy}
-            className="h-11 flex-1 tabular-nums"
+            aria-invalid={
+              receiveAmount.trim() !== '' && !parseSats(receiveAmount)
+            }
+            aria-describedby="receive-amount-hint"
+            className="min-w-0 flex-1 tabular-nums"
           />
           <Button
             type="submit"
-            variant="theme"
             size="icon"
-            className="h-11 shrink-0"
-            disabled={busy || !receiveAmount}
+            className="shrink-0"
+            disabled={busy || !parseSats(receiveAmount)}
             aria-label="Generate invoice"
           >
-            {busy ? <Spinner size={16} /> : <ArrowRight className="size-4" />}
+            {busy ? <Spinner size={16} /> : <ArrowRight />}
           </Button>
         </div>
+        <SatsHint id="receive-amount-hint" text={receiveAmount} />
       </form>
+    )
+  }
+
+  // ── Render: a payment to this destination has no outcome yet ───────
+  if (unresolved) {
+    return (
+      <div className="flex flex-col gap-3">
+        <StepHeader
+          icon={<ArrowUpRight className="size-3.5 shrink-0" />}
+          onCancel={resetSend}
+          disabled={false}
+        >
+          Send
+        </StepHeader>
+        <UnresolvedPaymentNotice
+          payment={unresolved}
+          onCheck={() => checkUnresolved(unresolved)}
+          onPayAgain={attempts => setAgain({ to: sendingTo, attempts })}
+          onDismiss={dismiss}
+        />
+      </div>
     )
   }
 
@@ -940,49 +1084,38 @@ export function WalletActions({
     return (
       <form
         onSubmit={handleSendAmountSubmit}
-        className="flex flex-col gap-2 animate-in fade-in-0 duration-200"
+        className="flex animate-fade flex-col gap-3"
       >
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <ArrowUpRight className="size-3.5" />
-          <span>
-            To <span className="text-foreground truncate">{target}</span>
-          </span>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-11 shrink-0"
-            onClick={resetSend}
-            disabled={busy}
-            aria-label="Cancel"
-          >
-            <X className="size-4" />
-          </Button>
+        <StepHeader
+          icon={<ArrowUpRight className="size-3.5 shrink-0" />}
+          onCancel={resetSend}
+          disabled={busy}
+        >
+          To <span className="text-foreground">{target}</span>
+        </StepHeader>
+        <div className="flex items-center gap-2">
           <Input
-            type="number"
             inputMode="numeric"
-            min={1}
-            step={1}
             autoFocus
             placeholder="sats"
             value={sendAmount}
             onChange={e => setSendAmount(e.target.value)}
             disabled={busy}
-            className="h-11 flex-1 tabular-nums"
+            aria-invalid={sendAmount.trim() !== '' && !parseSats(sendAmount)}
+            aria-describedby="send-amount-hint"
+            className="min-w-0 flex-1 tabular-nums"
           />
           <Button
             type="submit"
-            variant="theme"
             size="icon"
-            className="h-11 shrink-0"
-            disabled={busy || !sendAmount}
+            className="shrink-0"
+            disabled={busy || !parseSats(sendAmount)}
             aria-label="Send"
           >
-            {busy ? <Spinner size={16} /> : <ArrowUpRight className="size-4" />}
+            {busy ? <Spinner size={16} /> : <ArrowUpRight />}
           </Button>
         </div>
+        <SatsHint id="send-amount-hint" text={sendAmount} />
       </form>
     )
   }
@@ -993,19 +1126,18 @@ export function WalletActions({
     // payment immediately on submit (no amount step to render).
     const busy = paying || connection.loading
     return (
-      <div className="flex flex-col gap-2 animate-in fade-in-0 duration-200">
-        <form onSubmit={handleDestinationSubmit} className="flex gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-11 shrink-0"
-            onClick={resetSend}
-            disabled={busy}
-            aria-label="Cancel"
-          >
-            <X className="size-4" />
-          </Button>
+      <div className="flex animate-fade flex-col gap-3">
+        <StepHeader
+          icon={<ArrowUpRight className="size-3.5 shrink-0" />}
+          onCancel={resetSend}
+          disabled={busy}
+        >
+          Send to
+        </StepHeader>
+        <form
+          onSubmit={handleDestinationSubmit}
+          className="flex items-center gap-2"
+        >
           <LightningAddressInput
             autoFocus
             allowNonAddress
@@ -1013,34 +1145,32 @@ export function WalletActions({
             value={destinationInput}
             onChange={setDestinationInput}
             disabled={busy}
-            className="h-11 flex-1 font-mono text-xs"
+            className="min-w-0 flex-1 font-mono text-sm placeholder:font-sans"
           />
           <Button
             type="submit"
-            variant="theme"
             size="icon"
-            className="h-11 shrink-0"
+            className="shrink-0"
             disabled={busy || !destinationInput.trim()}
             aria-label="Continue"
           >
-            {busy ? <Spinner size={16} /> : <ArrowRight className="size-4" />}
+            {busy ? <Spinner size={16} /> : <ArrowRight />}
           </Button>
         </form>
         {hasWebLn && (
           // Shortcut: skip the destination input and use WebLN to mint
           // an invoice the user's Alby wallet receives. The amount step
-          // is the same as the regular LA path. Styled subtler than the
-          // main destination submit — outline border, ghost surface,
-          // small caption — so it reads as "or, alternatively…" rather
-          // than competing with the primary form above.
+          // is the same as the regular LA path. Styled quieter than the
+          // main destination submit (a rim, no fill) so it reads as "or,
+          // alternatively…" rather than competing with the form above.
           <Button
             type="button"
             variant="outline"
-            className="h-9 w-full gap-2 border-dashed text-xs text-muted-foreground hover:text-foreground animate-in fade-in-0 duration-200"
+            className="w-full animate-fade text-muted-foreground hover:text-foreground"
             onClick={() => setSendStep('amount-alby')}
             disabled={busy}
           >
-            <Send className="size-3.5" />
+            <Send />
             Send to Alby
           </Button>
         )}
@@ -1050,27 +1180,38 @@ export function WalletActions({
 
   // ── Render: idle (default) — Receive + Send side by side. ──────────
   return (
-    <div className="flex gap-2">
+    <div className="flex gap-2.5">
       <Button
         type="button"
         variant="secondary"
-        className="h-11 flex-1"
+        className="flex-1"
         disabled={disabled}
         onClick={openReceive}
       >
-        <ArrowDownLeft className="size-4" />
+        <ArrowDownLeft />
         Receive
       </Button>
       <Button
         type="button"
-        variant="theme"
-        className="h-11 flex-1"
+        className="flex-1"
         disabled={disabled}
         onClick={openSend}
       >
-        <ArrowUpRight className="size-4" />
+        <ArrowUpRight />
         Send
       </Button>
     </div>
+  )
+}
+
+function SatsHint({ id, text }: { id: string; text: string }) {
+  const sats = parseSats(text)
+  return (
+    <AmountHint
+      id={id}
+      text={text}
+      understood={sats === null ? null : `${sats.toLocaleString()} sats`}
+      error={SATS_UNCLEAR}
+    />
   )
 }

@@ -1,8 +1,7 @@
 'use client'
 
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Nfc, AlertTriangle } from 'lucide-react'
-import { toast } from 'sonner'
 import {
   Dialog,
   DialogContent,
@@ -19,6 +18,7 @@ import {
   type NDEFReaderLike,
   type NDEFReadingEvent
 } from '@/lib/client/web-nfc'
+import { cn } from '@/lib/utils'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 
@@ -132,14 +132,30 @@ export function NfcScanDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[420px]">
         <DialogHeader className="items-center text-center">
-          <div className="mb-2 flex size-10 items-center justify-center rounded-md bg-muted">
-            {state === 'unsupported' || state === 'error' ? (
-              <AlertTriangle
-                className="size-5 text-muted-foreground"
+          {/* One icon carries the state. While listening, a single ring
+              scales and fades behind it (transform and opacity only). */}
+          <div className="relative mb-3 flex size-16 items-center justify-center">
+            {state === 'scanning' && (
+              <span
                 aria-hidden
+                className="absolute inset-0 animate-ring-expand rounded-full bg-primary/30"
               />
+            )}
+            {state === 'unsupported' || state === 'error' ? (
+              <span
+                className={cn(
+                  'relative flex size-16 animate-pop items-center justify-center rounded-full',
+                  state === 'error'
+                    ? 'bg-danger/14 text-danger'
+                    : 'bg-warning/14 text-warning'
+                )}
+              >
+                <AlertTriangle className="size-7" aria-hidden />
+              </span>
             ) : (
-              <Nfc className="size-5 text-muted-foreground" aria-hidden />
+              <span className="relative flex size-16 items-center justify-center rounded-full bg-primary/16 text-tone-light">
+                <Nfc className="size-7" aria-hidden />
+              </span>
             )}
           </div>
           <DialogTitle>
@@ -159,14 +175,7 @@ export function NfcScanDialog({
         </DialogHeader>
 
         {state === 'scanning' && (
-          <div className="flex flex-col items-center gap-3 py-4">
-            <div className="relative flex size-24 items-center justify-center">
-              <span className="absolute inset-0 animate-ping rounded-full bg-primary/10" />
-              <span className="absolute inset-2 animate-pulse rounded-full bg-primary/10" />
-              <Nfc className="relative size-10 text-primary" aria-hidden />
-            </div>
-            <p className="text-xs text-muted-foreground">Waiting for a card…</p>
-          </div>
+          <p className="lw-label py-3 text-center">Waiting for a card…</p>
         )}
 
         <DialogFooter className="gap-2 sm:gap-2">
@@ -174,9 +183,7 @@ export function NfcScanDialog({
             {state === 'scanning' ? 'Cancel' : 'Close'}
           </Button>
           {state === 'error' && (
-            <Button variant="theme" onClick={handleRetry}>
-              Try again
-            </Button>
+            <Button onClick={handleRetry}>Try again</Button>
           )}
         </DialogFooter>
       </DialogContent>

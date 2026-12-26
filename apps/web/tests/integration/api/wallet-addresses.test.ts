@@ -2,10 +2,30 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
-import { AuthenticationError } from '@/types/server/errors'
+import {
+  AuthenticationError,
+  TooManyRequestsError
+} from '@/types/server/errors'
+
+// The LNURL SSRF guard resolves hosts before fetching; keep tests off real DNS.
+vi.mock('node:dns/promises', () => {
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }]
+  return { lookup, default: { lookup } }
+})
+// The probe's requests leave on a pinned socket; answer them from `fetch`.
+vi.mock('node:https', async importOriginal =>
+  (await import('@/tests/helpers/https-from-fetch')).httpsFromFetchStub(
+    importOriginal
+  )
+)
 
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({ maintenance: { enabled: false } }))
+}))
+
+vi.mock('@/lib/middleware/rate-limit', () => ({
+  rateLimit: vi.fn(),
+  RateLimitPresets: { lnurlProbe: {} }
 }))
 
 vi.mock('@/lib/logger', () => ({
@@ -49,6 +69,23 @@ vi.mock('@/lib/user', () => ({
   createNewUser: vi.fn()
 }))
 
+vi.mock('@/lib/silent-payments', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/silent-payments')>()),
+  unpublishBip353: vi.fn(async () => {})
+}))
+
+vi.mock('@/lib/proxy/config', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/proxy/config')>()
+  return {
+    ...actual,
+    getActiveProxyConfig: vi.fn(actual.getActiveProxyConfig)
+  }
+})
+vi.mock('@/lib/listener-config', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/listener-config')>()
+  return { ...actual, getListenerConfig: vi.fn(actual.getListenerConfig) }
+})
+
 import {
   GET as ListGet,
   POST as ListPost
@@ -62,8 +99,12 @@ import { POST as PrimaryPost } from '@/app/api/wallet/addresses/[username]/prima
 import { GET as InvoicesGet } from '@/app/api/wallet/addresses/[username]/invoices/route'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { eventBus } from '@/lib/events/event-bus'
+import { getListenerConfig } from '@/lib/listener-config'
+import { getActiveProxyConfig } from '@/lib/proxy/config'
 import { getSettings } from '@/lib/settings'
 import { createNewUser } from '@/lib/user'
+import { unpublishBip353 } from '@/lib/silent-payments'
+import { logger } from '@/lib/logger'
 
 const mockPubkey = 'a'.repeat(64)
 const otherPubkey = 'b'.repeat(64)
@@ -756,6 +797,73 @@ describe('GET /api/wallet/addresses/[username]', () => {
     expect(body.wallets[0]).not.toHaveProperty('config')
   })
 
+  it('lists the primary wallet first and the others from the oldest', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue({
+      id: 'user-1'
+    } as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+      makeAddress() as any
+    )
+    const main = makeWallet({
+      id: 'main',
+      createdAt: new Date('2026-03-01T00:00:00Z')
+    })
+    vi.mocked(prismaMock.lightningAddress.findFirst).mockResolvedValue(
+      makeAddress({ remoteWalletId: 'main', remoteWallet: main }) as any
+    )
+    vi.mocked(prismaMock.remoteWallet.findMany).mockResolvedValue([
+      makeWallet({ id: 'new', createdAt: new Date('2026-02-01T00:00:00Z') }),
+      main,
+      makeWallet({ id: 'old', createdAt: new Date('2026-01-01T00:00:00Z') })
+    ] as any)
+
+    const res = await DetailGet(
+      createNextRequest('/api/wallet/addresses/alice'),
+      createParamsPromise({ username: 'alice' })
+    )
+    const { wallets }: any = await assertResponse(res, 200)
+
+    expect(wallets.map((w: any) => [w.id, w.isDefault])).toEqual([
+      ['main', true],
+      ['old', false],
+      ['new', false]
+    ])
+  })
+
+  it('does not show a device token the address of its own owner without addresses:read', async () => {
+    vi.mocked(authenticate).mockResolvedValue({
+      pubkey: mockPubkey,
+      role: 'USER' as any,
+      method: 'jwt',
+      deviceToken: true,
+      scopes: ['cards:write']
+    } as any)
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue({
+      id: 'user-1'
+    } as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+      makeAddress({ user: { pubkey: mockPubkey } }) as any
+    )
+
+    const res = await DetailGet(
+      createNextRequest('/api/wallet/addresses/alice'),
+      createParamsPromise({ username: 'alice' })
+    )
+    expect(res.status).toBe(404)
+  })
+
+  it('answers 404 for an address that does not exist', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(null)
+
+    const res = await DetailGet(
+      createNextRequest('/api/wallet/addresses/nobody'),
+      createParamsPromise({ username: 'nobody' })
+    )
+    expect(res.status).toBe(404)
+  })
+
   it('still 404s a non-privileged user viewing another user’s address', async () => {
     // Plain USER (no ADDRESSES_READ) must not gain read access to others.
     mockAuth(otherPubkey)
@@ -803,6 +911,104 @@ describe('PUT /api/wallet/addresses/[username]', () => {
     const body: any = await assertResponse(res, 200)
     expect(body.mode).toBe('ALIAS')
     expect(body.redirect).toBe('someone@example.com')
+  })
+
+  it('saves an alias without probing once the probe budget is spent', async () => {
+    const { rateLimit } = await import('@/lib/middleware/rate-limit')
+    vi.mocked(rateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Too many requests')
+    )
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+
+    const res = await DetailPut(
+      createNextRequest('/api/wallet/addresses/alice', {
+        method: 'PUT',
+        body: { mode: 'ALIAS', redirect: 'someone@example.com' }
+      }),
+      createParamsPromise({ username: 'alice' })
+    )
+
+    await assertResponse(res, 200)
+    expect(rateLimit).toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+  })
+
+  it.each([
+    [true, ['addresses:updated', 'users:updated']],
+    [false, ['addresses:updated']]
+  ])(
+    'refreshes the account on screen only for its primary address (%s)',
+    async (isPrimary, announced) => {
+      const address = makeAddress({ isPrimary })
+      vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+        address as any
+      )
+      vi.mocked(prismaMock.lightningAddress.update).mockResolvedValue(
+        address as any
+      )
+
+      const res = await DetailPut(
+        createNextRequest('/api/wallet/addresses/alice', {
+          method: 'PUT',
+          body: { mode: 'IDLE' }
+        }),
+        createParamsPromise({ username: 'alice' })
+      )
+
+      expect(res.status).toBe(200)
+      expect(
+        vi.mocked(eventBus.emit).mock.calls.map(([event]) => event.type)
+      ).toEqual(announced)
+    }
+  )
+
+  describe('deferred proxy', () => {
+    const save = (redirect: string) =>
+      DetailPut(
+        createNextRequest('/api/wallet/addresses/alice', {
+          method: 'PUT',
+          body: { mode: 'PROXY_ALIAS', redirect }
+        }),
+        createParamsPromise({ username: 'alice' })
+      )
+    const listener = {
+      enabled: true,
+      url: 'http://listener',
+      secret: 's'.repeat(32)
+    }
+
+    beforeEach(() => {
+      vi.mocked(getActiveProxyConfig).mockResolvedValue({
+        id: 'default'
+      } as any)
+      vi.mocked(getListenerConfig).mockResolvedValue(listener as any)
+    })
+
+    it('is saved while the proxy and the listener are on', async () => {
+      const res = await save('bob@other.example')
+
+      expect(await assertResponse(res, 200)).toMatchObject({
+        mode: 'PROXY_ALIAS',
+        redirect: 'bob@other.example'
+      })
+    })
+
+    it.each(['proxy', 'listener'])(
+      'is refused while the %s is off',
+      async off => {
+        if (off === 'proxy')
+          vi.mocked(getActiveProxyConfig).mockResolvedValue(null)
+        else
+          vi.mocked(getListenerConfig).mockResolvedValue({
+            ...listener,
+            enabled: false
+          } as any)
+
+        expect((await save('bob@other.example')).status).toBe(400)
+        expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+      }
+    )
   })
 
   it('rejects ALIAS without redirect', async () => {
@@ -999,6 +1205,32 @@ describe('DELETE /api/wallet/addresses/[username]', () => {
       expect.objectContaining({ where: { username: 'alice' } })
     )
     expect(prismaMock.lightningAddress.update).not.toHaveBeenCalled()
+  })
+
+  it('removes the BIP-353 record, logging a failed cleanup', async () => {
+    mockAuth()
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue({
+      id: 'user-1'
+    } as any)
+    vi.mocked(prismaMock.lightningAddress.findUnique).mockResolvedValue(
+      makeAddress({
+        isPrimary: false,
+        silentPaymentAddress: 'sp1qexample'
+      }) as any
+    )
+    vi.mocked(unpublishBip353).mockRejectedValueOnce(new Error('dns down'))
+
+    const res = await DetailDelete(
+      createNextRequest('/api/wallet/addresses/alice', { method: 'DELETE' }),
+      createParamsPromise({ username: 'alice' })
+    )
+    await new Promise(r => setTimeout(r, 0))
+    await assertResponse(res, 200)
+    expect(unpublishBip353).toHaveBeenCalledWith('alice')
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ username: 'alice' }),
+      'BIP-353 record cleanup failed'
+    )
   })
 
   it('returns 404 when the address is not owned by caller', async () => {

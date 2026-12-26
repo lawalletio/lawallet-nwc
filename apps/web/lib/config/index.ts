@@ -88,6 +88,12 @@ export interface AppConfig {
     sources: PasskeyImportSource[]
   }
 
+  // LNCurl trusted-caller key, sent only to `apiKeyOrigin`
+  lncurl: {
+    apiKey: string | undefined
+    apiKeyOrigin: string | undefined
+  }
+
   // Sentry error monitoring (server-side DSN)
   sentry: {
     dsn: string | undefined
@@ -100,11 +106,37 @@ export interface AppConfig {
     windowMs: number
     maxRequests: number
     maxRequestsAuth: number
+    /** Proxies appending to X-Forwarded-For (`TRUSTED_PROXY_HOPS`). */
+    trustedProxyHops: number
     upstash: {
       url: string | undefined
       token: string | undefined
       enabled: boolean
     }
+  }
+}
+
+/**
+ * Picks the Upstash URL + token as a PAIR: `UPSTASH_REDIS_*` when both are
+ * set, else the `KV_REST_API_*` names the Vercel Marketplace integration
+ * injects. Mixing one name from each set would pair a URL with another
+ * database's token, so a half-set pair only surfaces as "half configured"
+ * (the limiter warns and stays in-memory).
+ */
+function upstashCredentials(env: {
+  UPSTASH_REDIS_URL?: string
+  UPSTASH_REDIS_TOKEN?: string
+  KV_REST_API_URL?: string
+  KV_REST_API_TOKEN?: string
+}): AppConfig['rateLimit']['upstash'] {
+  const own = { url: env.UPSTASH_REDIS_URL, token: env.UPSTASH_REDIS_TOKEN }
+  const kv = { url: env.KV_REST_API_URL, token: env.KV_REST_API_TOKEN }
+  if (own.url && own.token) return { ...own, enabled: true }
+  if (kv.url && kv.token) return { ...kv, enabled: true }
+  return {
+    url: own.url ?? kv.url,
+    token: own.token ?? kv.token,
+    enabled: false
   }
 }
 
@@ -195,6 +227,13 @@ export function getConfig(strict: boolean = true): AppConfig {
       sources: env.PASSKEY_IMPORT_SOURCES
     },
 
+    lncurl: {
+      apiKey: env.LNCURL_API_KEY,
+      apiKeyOrigin: env.LNCURL_API_KEY_ORIGIN
+        ? new URL(env.LNCURL_API_KEY_ORIGIN).origin
+        : undefined
+    },
+
     sentry: {
       dsn: env.SENTRY_DSN,
       enabled: !!env.SENTRY_DSN
@@ -205,11 +244,8 @@ export function getConfig(strict: boolean = true): AppConfig {
       windowMs: env.RATE_LIMIT_WINDOW_MS,
       maxRequests: env.RATE_LIMIT_MAX_REQUESTS,
       maxRequestsAuth: env.RATE_LIMIT_MAX_REQUESTS_AUTH,
-      upstash: {
-        url: env.UPSTASH_REDIS_URL,
-        token: env.UPSTASH_REDIS_TOKEN,
-        enabled: !!(env.UPSTASH_REDIS_URL && env.UPSTASH_REDIS_TOKEN)
-      }
+      trustedProxyHops: env.TRUSTED_PROXY_HOPS,
+      upstash: upstashCredentials(env)
     }
   }
 

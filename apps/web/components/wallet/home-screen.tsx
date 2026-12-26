@@ -10,12 +10,17 @@ import {
 import Link from 'next/link'
 import Image from 'next/image'
 import {
+  AtSign,
+  ChevronRight,
+  CircleAlert,
   Eye,
   EyeOff,
+  Gift,
+  Landmark,
   LayoutDashboard,
   LogOut,
   QrCode,
-  Sparkles,
+  Settings,
   X
 } from 'lucide-react'
 import { useApi } from '@/lib/client/hooks/use-api'
@@ -45,8 +50,7 @@ import {
 import {
   currenciesActions,
   useActiveCurrencies,
-  useSelectedCurrencyCode,
-  type Currency as CurrencyDef
+  useSelectedCurrencyCode
 } from '@/lib/client/currencies-store'
 import { Button } from '@/components/ui/button'
 import {
@@ -58,9 +62,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Spinner } from '@/components/ui/spinner'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CurrencyToggle } from '@/components/wallet/shared/currency-toggle'
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
 import { RelayErrorBadge } from '@/components/wallet/shared/relay-error-badge'
 import { TransactionRow } from '@/components/wallet/shared/transaction-row'
+import { Nip05ClaimDialog } from '@/components/wallet/home/nip05-claim-dialog'
+import { VerifiedBadge } from '@/components/shared/verified-badge'
+import { useVerifiedNip05 } from '@/lib/client/nip05-claim-status'
 import {
   activityDetailHref,
   demoActivityTransactions
@@ -88,6 +96,7 @@ export function HomeScreen() {
   const { logout, pubkey, role } = useAuth()
   const { isotypo, logotype } = useBrandLogotypes()
   const { profile } = useNostrProfile(pubkey)
+  const verifiedNip05 = useVerifiedNip05()
   const { rates } = useYadioRates()
   const activeCurrencies = useActiveCurrencies()
   const { data: me, loading: meLoading } =
@@ -129,6 +138,9 @@ export function HomeScreen() {
   // "unconnected" — receiving mints an LNCurl wallet on demand. So we surface a
   // friendly message instead of the dead-end empty state and let them receive.
   const autoCreate = settings?.lncurl_auto_create === 'true'
+  const canCashOut =
+    settings?.integration_bullbitcoin === 'true' ||
+    settings?.integration_wapu === 'true'
 
   const hasAddress = Boolean(me?.lightningAddress)
   const hasNwc = Boolean(effectiveNwc)
@@ -155,7 +167,14 @@ export function HomeScreen() {
     null
   )
 
-  const avatarSrc = profile?.picture || isotypo
+  // A Nostr picture can 404 or be blocked; fall back to the community mark
+  // instead of a broken-image icon.
+  const [badPicture, setBadPicture] = useState<string>()
+  const picture =
+    profile?.picture && profile.picture !== badPicture
+      ? profile.picture
+      : undefined
+  const avatarSrc = picture || isotypo
 
   // Refetch once so a payment that settled during claim is not stuck at the
   // pre-credit number. No note is shown when the instance bonus is off.
@@ -194,88 +213,172 @@ export function HomeScreen() {
     setPendingAction(action)
   }
 
+  // The line under the balance: the same amount in the next active currency.
+  const secondaryCode =
+    activeCurrencies.find(c => c.code !== activeCode)?.code ?? null
+  const secondaryAmount =
+    sats !== null && secondaryCode
+      ? formatAmount(sats, secondaryCode, rates)
+      : null
+  const balanceUnavailable = sats === null && Boolean(error)
+
   return (
-    <div className="flex flex-1 flex-col">
-      <header className="flex items-center justify-between gap-3 px-4 pt-4">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={
-                pubkey
-                  ? t.home.accountWithKey(
-                      `${pubkey.slice(0, 8)}…${pubkey.slice(-4)}`
-                    )
-                  : t.home.account
-              }
-              className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-card transition-colors hover:opacity-90"
-            >
-              <Image
-                src={avatarSrc}
-                alt=""
-                fill
-                sizes="44px"
-                className={cn(
-                  profile?.picture ? 'object-cover' : 'object-contain p-1.5'
-                )}
-                unoptimized
-              />
-            </button>
-          </DropdownMenuTrigger>
-          {/* Tapping the avatar used to log the user straight out. Now it opens
+    <main className="flex flex-1 flex-col">
+      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 pt-3">
+        <div className="relative size-11 shrink-0 justify-self-start">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={
+                  pubkey
+                    ? t.home.accountWithKey(
+                        `${pubkey.slice(0, 8)}…${pubkey.slice(-4)}`
+                      )
+                    : t.home.account
+                }
+                className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/8 inset-ring inset-ring-white/14 transition-transform active:scale-[0.96] active:duration-80"
+              >
+                <Image
+                  src={avatarSrc}
+                  alt=""
+                  fill
+                  sizes="44px"
+                  className={cn(
+                    picture ? 'object-cover' : 'object-contain p-2'
+                  )}
+                  onError={() => picture && setBadPicture(picture)}
+                  unoptimized
+                />
+              </button>
+            </DropdownMenuTrigger>
+            {/* Tapping the avatar used to log the user straight out. Now it opens
               a small menu with a jump to the admin dashboard
               (all signed-in roles); logout stays available but
               is no longer a one-tap accident. */}
-          <DropdownMenuContent align="start" className="w-52">
-            {role && (
-              <>
-                <DropdownMenuItem asChild>
-                  <Link href="/admin">
-                    <LayoutDashboard className="size-4" />
-                    {t.home.adminDashboard}
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuItem onClick={logout}>
-              <LogOut className="size-4" />
-              {t.home.logOut}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <div className="relative flex h-11 flex-1 items-center justify-center rounded-2xl bg-card px-4">
-          <Image
-            src={logotype}
-            alt={t.home.communityLogoAlt}
-            width={88}
-            height={20}
-            className="h-5 w-auto object-contain"
-            unoptimized
-          />
+            <DropdownMenuContent align="start" className="w-52">
+              {role && (
+                <>
+                  <DropdownMenuItem asChild>
+                    <Link href="/admin">
+                      <LayoutDashboard className="size-4" />
+                      {t.home.adminDashboard}
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem onClick={logout}>
+                <LogOut className="size-4" />
+                {t.home.logOut}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {verifiedNip05 && (
+            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 grid place-items-center rounded-full bg-background p-px">
+              <VerifiedBadge
+                label={t.home.nip05Claim.verifiedAs(verifiedNip05)}
+              />
+            </span>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setBalanceHidden(v => !v)}
-          aria-label={balanceHidden ? t.home.showBalance : t.home.hideBalance}
-          aria-pressed={balanceHidden}
-          className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-card text-foreground transition-colors hover:bg-accent"
-        >
-          {balanceHidden ? (
-            <EyeOff className="size-5" />
-          ) : (
-            <Eye className="size-5" />
-          )}
-        </button>
+        <Image
+          src={logotype}
+          alt={t.home.communityLogoAlt}
+          width={110}
+          height={24}
+          className="h-6 w-auto max-w-36 object-contain"
+          unoptimized
+        />
+
+        <div className="flex items-center justify-self-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setBalanceHidden(v => !v)}
+            aria-label={balanceHidden ? t.home.showBalance : t.home.hideBalance}
+            aria-pressed={balanceHidden}
+            className="text-lg"
+          >
+            {balanceHidden ? <EyeOff /> : <Eye />}
+          </Button>
+          <Button asChild variant="ghost" size="icon" className="text-lg">
+            <Link href="/wallet/settings" aria-label={t.shared.nav.settings}>
+              <Settings />
+            </Link>
+          </Button>
+        </div>
       </header>
 
-      <section className="relative flex flex-col items-center gap-3 px-4 pb-4 pt-8">
-        <div className="flex items-center gap-2">
-          <span className="text-xs uppercase tracking-wider text-muted-foreground">
-            {t.home.yourBalance}
+      {hasAddress && me?.lightningAddress ? (
+        <Link
+          href="/wallet/receive"
+          className="lw-tint mx-auto mt-5 flex min-h-[52px] max-w-[calc(100%-2rem)] animate-fade-in flex-col items-center justify-center gap-1.5 rounded-pill px-6 py-2 transition-[transform,translate,scale,rotate,background-color] hover:bg-primary/20 active:scale-[0.96] active:duration-80"
+        >
+          <span className="lw-label">{t.home.address}</span>
+          <span className="flex max-w-full items-center gap-2 text-base font-semibold leading-tight">
+            <span className="truncate">{me.lightningAddress}</span>
+            <QrCode
+              className="size-3.5 shrink-0 text-muted-foreground"
+              aria-hidden
+            />
           </span>
+        </Link>
+      ) : meLoading ? (
+        // Holds the pill's place so the balance doesn't jump when it lands.
+        <div
+          aria-hidden
+          className="mx-auto mt-5 h-[52px] w-56 rounded-pill bg-white/6"
+        />
+      ) : null}
+
+      <section className="flex animate-fade-in flex-col items-center px-4 pt-10 [animation-delay:70ms]">
+        <h1 className="sr-only">{t.home.yourBalance}</h1>
+
+        <div className="flex min-h-[72px] max-w-full items-baseline justify-center gap-2">
+          {showSpinner ? (
+            <Skeleton className="h-14 w-52 self-center rounded-2xl" />
+          ) : balanceUnavailable ? (
+            <span
+              aria-hidden
+              className="self-center text-[56px] font-light leading-none text-subtle"
+            >
+              —
+            </span>
+          ) : (
+            <>
+              <BalanceText
+                key={nwcKey ?? 'idle'}
+                hidden={balanceHidden}
+                sats={sats}
+                code={activeCode}
+                rates={rates}
+                pulse={pulseBalance}
+                motion={cue?.type ?? null}
+              />
+              <span className="text-lg font-medium text-muted-foreground">
+                {activeCode === 'SAT' ? 'sats' : activeCode}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="mt-2 flex min-h-7 items-center justify-center gap-2 text-base text-muted-foreground">
+          {balanceUnavailable ? (
+            <span>{t.shared.balance.unavailable}</span>
+          ) : balanceHidden ? (
+            secondaryCode && <span>•••</span>
+          ) : (
+            secondaryAmount &&
+            secondaryAmount !== '—' && (
+              <span className="tabular-nums">
+                ≈ {secondaryAmount}{' '}
+                {secondaryCode === 'SAT' ? 'sats' : secondaryCode}
+              </span>
+            )
+          )}
           <RelayErrorBadge
             status={status}
             error={error}
@@ -284,208 +387,119 @@ export function HomeScreen() {
           />
         </div>
 
-        <div className="relative flex min-h-14 w-full flex-col items-center justify-center">
-          <div className="relative flex items-baseline gap-2 tabular-nums">
-            {cue ? (
-              <span
-                aria-hidden
-                className={cn(
-                  'pointer-events-none absolute left-1/2 top-1/2 size-28 -translate-x-1/2 -translate-y-1/2 rounded-full blur-2xl motion-reduce:opacity-40',
-                  cue.type === 'incoming'
-                    ? 'bg-green-500/25'
-                    : 'bg-orange-500/25'
-                )}
-              />
-            ) : null}
-            {showSpinner ? (
-              <Skeleton className="h-9 w-40" />
-            ) : sats === null && error ? (
-              <span className="text-base text-destructive">
-                {t.shared.balance.unavailable}
-              </span>
-            ) : (
-              <>
-                <BalanceText
-                  key={nwcKey ?? 'idle'}
-                  hidden={balanceHidden}
-                  sats={sats}
-                  code={activeCode}
-                  rates={rates}
-                  pulse={pulseBalance}
-                  motion={cue?.type ?? null}
-                />
-                <span className="text-base font-normal text-muted-foreground">
-                  {activeCode === 'SAT' ? 'sats' : activeCode}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
+        <CurrencyToggle
+          currencies={activeCurrencies}
+          value={activeCode}
+          onChange={currenciesActions.select}
+          className="mt-5"
+        />
 
         {bonusSats != null && (
-          <p className="flex max-w-xs items-start gap-2 text-center text-xs text-muted-foreground">
-            <span>{t.home.bonusNote(bonusSats.toLocaleString('en-US'))}</span>
+          <p className="mt-5 flex max-w-xs items-center gap-2.5 lw-inset rounded-xl py-1 pl-3.5 pr-1 text-xs text-muted-foreground">
+            <Gift className="size-4 shrink-0 text-tone-light" aria-hidden />
+            <span className="flex-1">
+              {t.home.bonusNote(bonusSats.toLocaleString('en-US'))}
+            </span>
             <button
               type="button"
               onClick={dismissActivationBonus}
               aria-label={t.home.dismissBonus}
-              className="mt-0.5 shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+              className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
             >
-              <X className="size-3.5" />
+              <X className="size-4" />
             </button>
           </p>
         )}
-
-        <CurrencyChips
-          currencies={activeCurrencies}
-          value={activeCode}
-          onChange={currenciesActions.select}
-        />
       </section>
 
-      <div className="flex gap-3 px-4">
-        <Button
-          asChild={canReceive}
-          variant="secondary"
-          className="h-12 flex-1 overflow-hidden"
-          disabled={!canReceive}
-        >
-          {canReceive ? (
-            <ActionNavLink
-              href="/wallet/receive"
-              label={t.home.receive}
-              loading={pendingAction === 'receive'}
-              onClick={event => handleActionClick('receive', event)}
-            />
+      <div className="flex animate-fade-in flex-col gap-3 px-4 pt-8 [animation-delay:140ms] empty:hidden">
+        {hasNwc && canCashOut && (
+          <Link href="/wallet/cash-out" className={cn(HOME_ROW, 'lw-card')}>
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/8">
+              <Landmark className="size-5" aria-hidden />
+            </span>
+            <span className="flex-1">{t.cashOut.homeCta}</span>
+            <ChevronRight className="size-5 text-subtle" aria-hidden />
+          </Link>
+        )}
+
+        {!hasAddress && !meLoading && (
+          <Link
+            href="/wallet/claim-username"
+            className={cn(HOME_ROW, 'lw-tint hover:bg-primary/20')}
+          >
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/16 text-tone-light">
+              <AtSign className="size-5" aria-hidden />
+            </span>
+            <span className="flex-1">{t.home.claimAddress}</span>
+            <ChevronRight className="size-5 text-tone-light" aria-hidden />
+          </Link>
+        )}
+
+        {!hasNwc &&
+          !meLoading &&
+          (autoCreate ? (
+            // Auto-create on: receiving mints a wallet on demand, so this is an
+            // invitation, not a dead end.
+            <div className="lw-tint rounded-2xl p-4">
+              <p className="text-[15px] font-semibold text-foreground">
+                {t.home.autoCreateTitle}
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t.home.autoCreateBody}
+              </p>
+            </div>
           ) : (
-            <span>{t.home.receive}</span>
-          )}
-        </Button>
-        <Button
-          asChild={hasNwc}
-          variant="theme"
-          className="h-12 flex-1 overflow-hidden"
-          disabled={!hasNwc}
-        >
-          {hasNwc ? (
-            <ActionNavLink
-              href="/wallet/send"
-              label={t.home.send}
-              loading={pendingAction === 'send'}
-              onClick={event => handleActionClick('send', event)}
-            />
-          ) : (
-            <span>{t.home.send}</span>
-          )}
-        </Button>
+            <div className="lw-card rounded-2xl p-4">
+              <p className="text-[15px] font-semibold text-foreground">
+                {t.home.noWalletTitle}
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t.home.noWalletBody}
+              </p>
+              <Button asChild variant="secondary" size="sm" className="mt-4">
+                <Link href="/wallet/settings/remote-wallets">
+                  {t.home.connectWallet}
+                </Link>
+              </Button>
+            </div>
+          ))}
       </div>
-
-      {hasAddress && me?.lightningAddress && (
-        <Link
-          href="/wallet/receive"
-          className="mx-4 mt-4 flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-accent/40"
-        >
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="text-xs text-muted-foreground">
-              {t.home.address}
-            </span>
-            <span className="truncate text-base font-semibold text-foreground">
-              {me.lightningAddress}
-            </span>
-          </div>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground">
-            <QrCode className="size-5" />
-          </span>
-        </Link>
-      )}
-
-      {!hasAddress && !meLoading && (
-        <Link
-          href="/wallet/claim-username"
-          className="mx-4 mt-4 flex items-center gap-3 rounded-xl border border-dashed border-nwc-purple/40 bg-nwc-purple/5 px-4 py-3 text-sm text-foreground transition-colors hover:bg-nwc-purple/10"
-        >
-          <Sparkles className="size-4 text-nwc-purple" />
-          <span className="flex-1">{t.home.claimAddress}</span>
-          <span className="text-xs text-muted-foreground">→</span>
-        </Link>
-      )}
-
-      {!hasNwc &&
-        !meLoading &&
-        (autoCreate ? (
-          // Auto-create on: receiving mints a wallet on demand, so this is an
-          // invitation, not a dead end.
-          <div className="mx-4 mt-4 rounded-xl border border-dashed border-nwc-purple/40 bg-nwc-purple/5 p-4 text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">
-              {t.home.autoCreateTitle}
-            </p>
-            <p className="mt-1 text-xs">{t.home.autoCreateBody}</p>
-          </div>
-        ) : (
-          <div className="mx-4 mt-4 rounded-xl border border-border bg-card/60 p-4 text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">
-              {t.home.noWalletTitle}
-            </p>
-            <p className="mt-1 text-xs">{t.home.noWalletBody}</p>
-            <Button asChild variant="secondary" size="sm" className="mt-3">
-              <Link href="/wallet/settings/remote-wallets">
-                {t.home.connectWallet}
-              </Link>
-            </Button>
-          </div>
-        ))}
 
       <ActivityPreview
         nwcString={effectiveNwc}
         refreshKey={txTick}
         liveTx={liveTx && nwcKey && liveTx.nwcKey === nwcKey ? liveTx.tx : null}
+        quietLoading={showSpinner}
       />
 
-      <NavTabbar />
-    </div>
+      {/* Home swaps the bar's tabs for the two money actions. */}
+      <NavTabbar
+        homeActions={{
+          receive: {
+            href: '/wallet/receive',
+            label: t.home.receive,
+            disabled: !canReceive,
+            loading: pendingAction === 'receive',
+            onClick: event => handleActionClick('receive', event)
+          },
+          send: {
+            href: '/wallet/send',
+            label: t.home.send,
+            disabled: !hasNwc,
+            loading: pendingAction === 'send',
+            onClick: event => handleActionClick('send', event)
+          }
+        }}
+      />
+      <Nip05ClaimDialog />
+    </main>
   )
 }
 
-function ActionNavLink({
-  className,
-  href,
-  label,
-  loading,
-  onClick
-}: {
-  className?: string
-  href: string
-  label: string
-  loading: boolean
-  onClick: (event: MouseEvent<HTMLAnchorElement>) => void
-}) {
-  return (
-    <Link
-      href={href}
-      onClick={onClick}
-      aria-busy={loading}
-      className={cn('relative', className)}
-    >
-      <span
-        className={cn(
-          'inline-flex transition-[opacity,transform] duration-200 ease-out',
-          loading ? 'translate-y-1 opacity-0' : 'translate-y-0 opacity-100'
-        )}
-      >
-        {label}
-      </span>
-      <span
-        aria-hidden
-        className={cn(
-          'absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-200 ease-out',
-          loading ? 'scale-100 opacity-100' : 'scale-90 opacity-0'
-        )}
-      >
-        <Spinner size={16} />
-      </span>
-    </Link>
-  )
-}
+// A tappable row on home: a 40px disc, a label, a chevron.
+const HOME_ROW =
+  'flex min-h-14 items-center gap-3 rounded-2xl p-2 pr-3 text-[15px] font-medium text-foreground transition-[transform,translate,scale,rotate,background-color] active:scale-[0.98] active:duration-80'
 
 /**
  * Formats a sats amount for the requested display currency. Returns `—`
@@ -537,9 +551,9 @@ function BalanceText({
   code: string
   rates: BtcRates | null
   /**
-   * Apply a Tailwind `animate-pulse` to the digits so a cached value
-   * visibly indicates "refreshing" without dropping the number out for a
-   * spinner. Set by the parent when `loading && fromCache && sats !== null`.
+   * Dim the digits so a cached value visibly indicates "refreshing" without
+   * dropping the number out for a spinner. Set by the parent when
+   * `loading && fromCache && sats !== null`.
    */
   pulse?: boolean
   /** Direction of the live payment cue, used to tint the odometer. */
@@ -552,15 +566,25 @@ function BalanceText({
         ? 'incoming'
         : 'outgoing'
       : motion
-  // The pulse class lives on the outer wrapper so it covers the gray
-  // prefix + white tail in the BTC case. Opacity dip + animation keeps
-  // the digits clearly readable while signalling staleness.
+  // Sized from the settled value, not the rolling one, so the digits don't
+  // change size mid-roll. Long amounts (BTC, large fiat) step down to fit.
+  const length =
+    hidden || sats === null ? 5 : formatAmount(sats, code, rates).length
+  // The dim lives on the outer wrapper so it covers the gray prefix + white
+  // tail in the BTC case: a cached number waits at 60% until the live one
+  // lands. A payment tints the digits while they roll (received = success;
+  // the notice pill carries the sign).
   const wrapClass = cn(
-    'relative text-5xl font-semibold leading-none transition-colors duration-300',
-    pulse && 'animate-pulse opacity-70',
-    rolling === 'incoming' && 'text-green-500',
-    rolling === 'outgoing' && 'text-orange-500',
-    !rolling && 'text-foreground'
+    'lw-balance transition-[color,opacity] duration-300',
+    length <= 7
+      ? 'text-[68px]'
+      : length <= 9
+        ? 'text-[56px]'
+        : length <= 12
+          ? 'text-[44px]'
+          : 'text-4xl',
+    pulse && 'opacity-60',
+    rolling === 'incoming' ? 'text-success' : 'text-foreground'
   )
 
   if (hidden) {
@@ -620,40 +644,6 @@ export function splitBtcForEmphasis(formatted: string): {
   }
 }
 
-function CurrencyChips({
-  currencies,
-  value,
-  onChange
-}: {
-  currencies: CurrencyDef[]
-  value: string
-  onChange: (next: string) => void
-}) {
-  if (currencies.length <= 1) return null
-  return (
-    <div className="flex items-center gap-1 rounded-full bg-card p-1">
-      {currencies.map(currency => {
-        const label = currency.code === 'SAT' ? 'sats' : currency.code
-        return (
-          <button
-            key={currency.code}
-            type="button"
-            onClick={() => onChange(currency.code)}
-            className={cn(
-              'rounded-full px-3 py-1 text-xs font-medium transition-colors',
-              value === currency.code
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {label}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
 /**
  * Compact recent-activity preview at the bottom of the home screen.
  *
@@ -667,11 +657,14 @@ function CurrencyChips({
 function ActivityPreview({
   nwcString,
   refreshKey,
-  liveTx
+  liveTx,
+  quietLoading = false
 }: {
   nwcString: string | null
   refreshKey: number
   liveTx: NwcTransaction | null
+  /** The balance skeleton is already looping: load without a second spinner. */
+  quietLoading?: boolean
 }) {
   const t = useT()
   const [transactions, setTransactions] = useState<NwcTransaction[] | null>(
@@ -679,6 +672,15 @@ function ActivityPreview({
   )
   const [loadingTx, setLoadingTx] = useState(false)
   const [txError, setTxError] = useState<Error | null>(null)
+
+  // Another wallet starts from nothing. Not a `key`: that would replay the
+  // section's fade when the profile lands.
+  const [shownNwc, setShownNwc] = useState(nwcString)
+  if (nwcString !== shownNwc) {
+    setShownNwc(nwcString)
+    setTransactions(null)
+    setTxError(null)
+  }
 
   useEffect(() => {
     if (!nwcString) {
@@ -729,11 +731,9 @@ function ActivityPreview({
   const rows = previewTxs.length > 0 ? previewTxs : merged
 
   return (
-    <section className="mx-4 mt-6 flex flex-col gap-3 pb-32">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-medium text-foreground">
-          {t.home.activityTitle}
-        </h2>
+    <section className="flex animate-fade-in flex-col gap-2 px-4 pb-[calc(8.5rem+env(safe-area-inset-bottom))] pt-8 [animation-delay:210ms]">
+      <div className="flex min-h-11 items-center justify-between pl-2">
+        <h2 className="lw-label">{t.home.activityTitle}</h2>
 
         <Link
           href={
@@ -741,9 +741,10 @@ function ActivityPreview({
               ? '/wallet/activity?preview=1'
               : '/wallet/activity'
           }
-          className="text-xs font-medium text-muted-foreground hover:text-foreground"
+          className="-mr-1 flex min-h-11 items-center gap-0.5 rounded-pill pl-3 pr-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           {t.home.viewAll}
+          <ChevronRight className="size-4" aria-hidden />
         </Link>
       </div>
 
@@ -753,6 +754,7 @@ function ActivityPreview({
         error={txError}
         transactions={rows}
         copy={t.home.list.activity}
+        quietLoading={quietLoading}
       />
     </section>
   )
@@ -804,65 +806,60 @@ function mergeFiveNewerFirst(
     .slice(0, 5)
 }
 
+// Empty, loading and error states share one quiet panel.
+const ACTIVITY_NOTE =
+  'lw-card flex min-h-24 items-center justify-center gap-2 rounded-2xl px-4 py-6 text-center text-sm text-muted-foreground'
+
 function ActivityList({
   nwcString,
   loading,
   error,
   transactions,
-  copy
+  copy,
+  quietLoading
 }: {
   nwcString: string | null
   loading: boolean
   error: Error | null
   transactions: NwcTransaction[]
   copy: Dict['home']['list']['activity']
+  quietLoading: boolean
 }) {
   if (!nwcString && transactions.length === 0) {
-    return (
-      <div className="rounded-xl border border-border bg-card/40 px-4 py-8 text-center text-sm text-muted-foreground">
-        {copy.connect}
-      </div>
-    )
+    return <div className={ACTIVITY_NOTE}>{copy.connect}</div>
   }
   if (loading && transactions.length === 0) {
     return (
-      <div className="flex items-center justify-center rounded-xl border border-border bg-card/40 px-4 py-8 text-sm text-muted-foreground">
-        <Spinner size={16} className="mr-2" />
+      <div className={ACTIVITY_NOTE}>
+        {!quietLoading && <Spinner size={16} />}
         {copy.loading}
       </div>
     )
   }
   if (error && transactions.length === 0) {
     return (
-      <div className="rounded-xl border border-border bg-card/40 px-4 py-8 text-center text-sm text-destructive">
+      <div className={ACTIVITY_NOTE}>
+        <CircleAlert className="size-4 shrink-0 text-danger" aria-hidden />
         {copy.error}
       </div>
     )
   }
   if (transactions.length === 0) {
-    return (
-      <div className="rounded-xl border border-border bg-card/40 px-4 py-8 text-center text-sm text-muted-foreground">
-        {copy.empty}
-      </div>
-    )
+    return <div className={ACTIVITY_NOTE}>{copy.empty}</div>
   }
 
   return (
-    <div className="flex flex-col rounded-xl bg-card/40">
+    <div className="stagger-in -mx-1 flex flex-col">
       {transactions.map((tx, i) => (
-        <div
+        <TransactionRow
           key={tx.paymentHash || i}
-          className={cn('border-b border-border/40 last:border-b-0')}
-        >
-          <TransactionRow
-            tx={tx}
-            href={
-              tx.paymentHash
-                ? activityDetailHref(tx.paymentHash, 'home')
-                : undefined
-            }
-          />
-        </div>
+          tx={tx}
+          href={
+            tx.paymentHash
+              ? activityDetailHref(tx.paymentHash, 'home')
+              : undefined
+          }
+        />
       ))}
     </div>
   )

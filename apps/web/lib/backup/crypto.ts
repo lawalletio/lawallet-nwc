@@ -62,7 +62,9 @@ export function decryptArchive(envelope: Uint8Array, password: string): Buffer {
   const tag = buf.subarray(offset, (offset += TAG_LEN))
   const ciphertext = buf.subarray(offset)
   const key = scryptSync(password, salt, KEY_LEN, SCRYPT_PARAMS)
-  const decipher = createDecipheriv('aes-256-gcm', key, iv)
+  const decipher = createDecipheriv('aes-256-gcm', key, iv, {
+    authTagLength: TAG_LEN
+  })
   decipher.setAuthTag(tag)
   return Buffer.concat([decipher.update(ciphertext), decipher.final()])
 }

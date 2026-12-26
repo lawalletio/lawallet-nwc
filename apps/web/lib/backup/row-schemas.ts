@@ -24,6 +24,7 @@ const lightningAddressMode = z.enum([
 ])
 const remoteWalletType = z.enum(['NWC', 'LND', 'CLN', 'BTCPAY'])
 const remoteWalletStatus = z.enum(['ACTIVE', 'DISABLED', 'REVOKED', 'DEAD'])
+const remoteWalletCustody = z.enum(['BOTH', 'BACKEND', 'LOCAL'])
 const cardKind = z.enum(['SIMPLE', 'MASTER'])
 const activationQrKind = z.enum(['ONE_TIME', 'FOREVER'])
 const activationTokenStatus = z.enum([
@@ -101,6 +102,10 @@ const remoteWalletRow = z.object({
   updatedAt: date,
   // Optional keeps archives from before the vault migration importable.
   nwcConfigEncryptedAt: nullableDate.optional().default(null),
+  // Must survive a restore: dropping it would fall back to the column default
+  // (BOTH) and let a BACKEND wallet's connection string be revealed. Archives
+  // from before custody existed hold only BOTH wallets.
+  custody: remoteWalletCustody.optional().default('BOTH'),
   diedAt: nullableDate
 })
 
@@ -111,6 +116,10 @@ const lightningAddressRow = z.object({
   redirect: z.string().nullable(),
   remoteWalletId: z.string().nullable(),
   isPrimary: z.boolean(),
+  // Optional keeps archives from before BIP-353 support importable.
+  silentPaymentAddress: z.string().nullable().optional().default(null),
+  bolt12Offer: z.string().nullable().optional().default(null),
+  usdtPolygonAddress: z.string().nullable().optional().default(null),
   createdAt: date,
   updatedAt: date
 })
@@ -158,6 +167,8 @@ const invoiceRow = z.object({
   bolt11: z.string(),
   paymentHash: z.string().min(1),
   amountSats: z.number().int(),
+  // BigInt column, exported as a decimal string. Optional for older archives.
+  amountMsats: z.coerce.bigint().nullable().optional().default(null),
   description: z.string(),
   purpose: invoicePurpose,
   metadata: json.nullable(),

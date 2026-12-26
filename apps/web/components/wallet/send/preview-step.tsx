@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, Check, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
-import { resolveFreshUserNwc, resolveUserNwc } from '@/lib/client/wallet-nwc'
+import { resolvePayingWallet, resolveUserNwc } from '@/lib/client/wallet-nwc'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
 import { useAuth } from '@/components/admin/auth-context'
 import {
   useSendFlow,
@@ -19,6 +20,7 @@ import {
 } from '@/lib/client/contacts-store'
 import { getDomainAvatarUrl } from '@/lib/client/lightning-address-suggestions'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { SwipeButton } from '@/components/ui/swipe-button'
@@ -27,12 +29,11 @@ import {
   quotePayment,
   type PaymentQuote
 } from '@/lib/client/nwc'
+import { destinationKey, type PayResult } from '@/lib/client/nwc/pay'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
 import { paymentHashFromBolt11 } from '@/lib/client/payment-receipt'
 import { rememberPaymentDestination } from '@/lib/client/payment-destinations'
-import {
-  useActiveCurrencies,
-  type Currency
-} from '@/lib/client/currencies-store'
+import { useActiveCurrencies } from '@/lib/client/currencies-store'
 import {
   convertSats,
   useYadioRates,
@@ -41,10 +42,13 @@ import {
 import { cn } from '@/lib/utils'
 import { useT, type Dict } from '@/lib/client/i18n'
 import { errorText, nwcErrorText } from '@/lib/client/i18n/errors'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
+import { initialsFor } from '@/components/wallet/shared/lightning-address-input'
 
 interface UserMeResponse {
   effectiveNwcString: string | null
   nwcString: string
+  walletId?: string | null
 }
 
 interface RecipientPreviewDetails {
@@ -73,6 +77,7 @@ export function SendPreviewStep() {
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const effectiveNwc = resolveUserNwc(me)
   const [paying, setPaying] = useState(false)
+  const { account, to, check, dismiss } = useUnresolvedPayments()
   const [hydratedContact, setHydratedContact] = useState<Contact | null>(null)
   const [quoteState, setQuoteState] = useState<QuoteState | null>(null)
   const lightningAddress = getLightningAddress(flow.recipient)
@@ -114,6 +119,16 @@ export function SendPreviewStep() {
     }
     return { status: 'error', message: quoteState.message }
   }, [quoteKey, quoteState])
+
+  // While this screen is paying, the record is its own payment.
+  const unresolved = paying
+    ? null
+    : to(
+        flow.recipient && destinationKey(flow.recipient.destination),
+        currentQuote.status === 'ready'
+          ? paymentHashFromBolt11(currentQuote.quote.paymentRequest)
+          : null
+      )
 
   useEffect(() => {
     if (!flow.recipient || flow.amountSats === null) {
@@ -205,8 +220,54 @@ export function SendPreviewStep() {
         ? t.send.preview.quoteUnavailable
         : t.send.preview.quotingPayment
 
-  async function confirm() {
-    if (paying) return
+  function showReceipt(
+    result: PayResult,
+    paid: {
+      amountSats: number
+      paymentHash: string | null
+      comment: string | null
+      settledAt: number
+    }
+  ) {
+    if (lightningAddress) {
+      rememberPaymentDestination(paid.paymentHash, {
+        address: lightningAddress,
+        name: recipientDetails?.displayName || null,
+        avatarUrl: recipientDetails?.avatarUrl ?? null,
+        comment: paid.comment
+      })
+    }
+    sendActions.setResult({
+      ...result,
+      ...paid,
+      recipient: recipientLabel,
+      destination: destinationForReceipt(flow.recipient)
+    })
+    router.replace('/wallet/send/summary')
+  }
+
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    try {
+      const paid = await check(payment)
+      if (!paid) {
+        sendActions.setError(null)
+        toast.success(t.shared.unresolvedPayment.notPaid)
+        return
+      }
+      // The receipt is of that payment: its note was not kept.
+      showReceipt(paid, {
+        amountSats: payment.amountSats ?? flow.amountSats!,
+        paymentHash: payment.id,
+        comment: null,
+        settledAt: payment.sentAt
+      })
+    } catch (err) {
+      toast.error(nwcErrorText(t, err))
+    }
+  }
+
+  async function confirm(again?: string[]) {
+    if (paying || !flow.recipient) return
     if (currentQuote.status !== 'ready') {
       toast.error(
         currentQuote.status === 'error'
@@ -217,9 +278,9 @@ export function SendPreviewStep() {
     }
     setPaying(true)
     try {
-      const nwc = await resolveFreshUserNwc(
+      const { nwc, walletId } = await resolvePayingWallet(
         () => apiClient.get<UserMeResponse>('/api/users/me'),
-        effectiveNwc
+        me
       )
       invalidateApiPath('/api/users/me')
       if (!nwc) {
@@ -227,29 +288,18 @@ export function SendPreviewStep() {
         setPaying(false)
         return
       }
-      const result = await payQuotedInvoice(nwc, currentQuote.quote)
-      const paymentHash = paymentHashFromBolt11(
-        currentQuote.quote.paymentRequest
-      )
-      if (lightningAddress) {
-        rememberPaymentDestination(paymentHash, {
-          address: lightningAddress,
-          name: recipientDetails?.displayName || null,
-          avatarUrl: recipientDetails?.avatarUrl ?? null,
-          comment: currentQuote.quote.comment
-        })
-      }
-      sendActions.setResult({
-        preimage: result.preimage,
-        feesPaidSats: result.feesPaidSats,
+      const result = await payQuotedInvoice(nwc, currentQuote.quote, {
+        account,
+        destination: destinationKey(flow.recipient.destination),
+        walletId,
+        again
+      })
+      showReceipt(result, {
         amountSats: flow.amountSats!,
-        recipient: recipientLabel,
-        paymentHash,
-        destination: destinationForReceipt(flow.recipient),
+        paymentHash: paymentHashFromBolt11(currentQuote.quote.paymentRequest),
         comment: currentQuote.quote.comment,
         settledAt: Date.now()
       })
-      router.replace('/wallet/send/summary')
     } catch (err) {
       const message = nwcErrorText(t, err, t.send.preview.paymentFailed)
       sendActions.setError(message)
@@ -260,140 +310,151 @@ export function SendPreviewStep() {
 
   useEffect(() => {
     confirmRef.current = () => {
-      if (!canPay) return
+      if (!canPay || unresolved) return
       void confirm()
     }
   })
 
   if (!flow.recipient || flow.amountSats === null) return null
 
+  const quotedSats =
+    currentQuote.status === 'ready'
+      ? currentQuote.quote.amountSats
+      : flow.amountSats
+  const fiatCurrencies = activeCurrencies.filter(
+    currency => currency.code !== 'SAT'
+  )
+  const kindLabel = labelForKind(flow.recipient.destination.kind, t)
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4">
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain pb-4 pt-4 scrollbar-gutter-stable">
-        <section className="relative overflow-hidden rounded-3xl border border-border bg-card shadow-[0_20px_60px_rgba(0,0,0,0.24)]">
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent via-(--theme-300) to-transparent" />
-
-          <div className="flex flex-col items-center gap-2 px-5 pb-7 pt-6 text-center">
-            <span className="text-xs font-medium uppercase tracking-[0.22em] text-muted-foreground">
-              {t.send.preview.sending}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-y-contain pb-4 scrollbar-gutter-stable">
+        <section className="flex flex-col items-center gap-3 px-2 pb-4 pt-6 text-center">
+          <span className="lw-label">{t.send.preview.sending}</span>
+          <div className="flex items-baseline gap-2">
+            <span className="lw-balance text-6xl text-foreground">
+              {flow.amountSats.toLocaleString()}
             </span>
-            <div className="flex items-baseline gap-2 tabular-nums">
-              <span className="text-6xl font-semibold leading-none text-foreground">
-                {flow.amountSats.toLocaleString()}
-              </span>
-              <span className="text-xl font-semibold text-muted-foreground">
-                sats
-              </span>
-            </div>
+            <span className="text-xl font-medium text-muted-foreground">
+              sats
+            </span>
           </div>
-
-          {recipientDetails && (
-            <div className="border-t border-border/70 bg-background/35 p-4">
-              <div className="flex items-center gap-3">
-                <Avatar className="size-16 border border-border/70 bg-background">
-                  {recipientDetails.avatarUrl && (
-                    <AvatarImage
-                      src={recipientDetails.avatarUrl}
-                      alt=""
-                      className="object-cover"
-                    />
-                  )}
-                  <AvatarFallback>
-                    {initialsFor(recipientDetails.displayName)}
-                  </AvatarFallback>
-                </Avatar>
-
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                    {t.send.to}
-                  </p>
-                  <p className="truncate text-xl font-semibold text-foreground">
-                    {recipientDetails.displayName}
-                  </p>
-                  <p className="truncate text-sm text-muted-foreground">
-                    {recipientDetails.subtitle}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-4 rounded-2xl border border-border/70 bg-card/70 p-3">
-                <DetailRow
-                  label={t.send.preview.type}
-                  value={labelForKind(flow.recipient.destination.kind, t)}
-                />
-                <PaymentNote comment={acceptedNote} omitted={noteOmitted} />
-              </div>
-            </div>
+          {fiatCurrencies.length > 0 && (
+            <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[15px] tabular-nums text-muted-foreground">
+              <span className="sr-only">{t.send.preview.equivalents}</span>
+              {fiatCurrencies.map((currency, index) => (
+                <span key={currency.code} className="whitespace-nowrap">
+                  {index === 0 ? '≈ ' : '· '}
+                  {formatEquivalent(quotedSats, currency.code, rates)}{' '}
+                  {currency.code}
+                </span>
+              ))}
+            </p>
           )}
         </section>
 
-        <PaymentQuotePanel
-          amountSats={flow.amountSats}
-          currencies={activeCurrencies}
-          rates={rates}
-          state={currentQuote}
-        />
+        <section className="lw-card rounded-3xl px-4 py-1">
+          {recipientDetails ? (
+            <div className="flex items-center gap-3 py-3">
+              <Avatar className="size-12 bg-white/8">
+                {recipientDetails.avatarUrl && (
+                  <AvatarImage
+                    src={recipientDetails.avatarUrl}
+                    alt=""
+                    className="object-cover"
+                  />
+                )}
+                <AvatarFallback>
+                  {initialsFor(recipientDetails.displayName)}
+                </AvatarFallback>
+              </Avatar>
 
-        {!recipientDetails && (
-          <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="min-w-0 flex-1">
+                <p className="lw-label">{t.send.to}</p>
+                <p className="mt-1.5 truncate text-lg font-semibold leading-tight text-foreground">
+                  {recipientDetails.displayName}
+                </p>
+                <p className="truncate text-[13px] text-subtle">
+                  {recipientDetails.subtitle}
+                </p>
+              </div>
+            </div>
+          ) : (
             <DetailRow label={t.send.to} value={recipientLabel} />
-            <div className="my-3 border-t border-border/60" />
-            <DetailRow
-              label={t.send.preview.type}
-              value={labelForKind(flow.recipient.destination.kind, t)}
-            />
-            <PaymentNote comment={acceptedNote} omitted={noteOmitted} />
-          </div>
-        )}
+          )}
+          <DetailRow label={t.send.preview.type} value={kindLabel} />
+          <PaymentNote comment={acceptedNote} omitted={noteOmitted} />
+        </section>
 
-        {flow.error && (
-          <p className="text-center text-sm text-destructive">{flow.error}</p>
+        <PaymentQuotePanel amountSats={flow.amountSats} state={currentQuote} />
+
+        {flow.error && !unresolved && (
+          <p
+            role="alert"
+            className="flex items-start justify-center gap-2 px-2 text-sm text-danger"
+          >
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>{flow.error}</span>
+          </p>
         )}
       </div>
 
-      <div className="relative z-10 -mx-4 shrink-0 border-t border-border/60 bg-background/90 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:mx-0 sm:border-t-0 sm:bg-transparent sm:px-0 sm:pb-6 sm:pt-4 sm:backdrop-blur-none">
-        <SwipeButton
-          className="sm:hidden"
-          label={
-            currentQuote.status === 'loading'
-              ? t.send.preview.quotingPayment
-              : t.send.preview.swipeToPay
-          }
-          activeLabel={t.send.preview.releaseToConfirm}
-          loadingLabel={t.send.preview.paying}
-          onConfirm={confirm}
-          disabled={!canPay}
-        />
+      <div className="-mx-4 shrink-0 border-t px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 lw-hairline sm:border-t-0">
+        {unresolved ? (
+          <UnresolvedPaymentNotice
+            payment={unresolved}
+            labels={t.shared.unresolvedPayment}
+            onCheck={() => checkUnresolved(unresolved)}
+            onPayAgain={confirm}
+            payAgainDisabled={!canPay}
+            onDismiss={payment => {
+              dismiss(payment)
+              sendActions.setError(null)
+            }}
+          />
+        ) : (
+          <>
+            <SwipeButton
+              className="sm:hidden"
+              label={
+                currentQuote.status === 'loading'
+                  ? t.send.preview.quotingPayment
+                  : t.send.preview.swipeToPay
+              }
+              activeLabel={t.send.preview.releaseToConfirm}
+              loadingLabel={t.send.preview.paying}
+              onConfirm={() => confirm()}
+              disabled={!canPay}
+            />
 
-        <Button
-          type="button"
-          variant="theme"
-          onClick={confirm}
-          disabled={!canPay}
-          className="relative hidden h-14 w-full overflow-hidden rounded-full text-base font-semibold sm:inline-flex"
-        >
-          <span
-            className={cn(
-              'flex items-center gap-2 transition-opacity duration-200',
-              paying ? 'opacity-0' : 'opacity-100'
-            )}
-          >
-            {currentQuote.status === 'loading' && <Spinner size={16} />}
-            {paymentButtonLabel}
-            {currentQuote.status === 'ready' && (
-              <ArrowRight className="size-5" />
-            )}
-          </span>
-          <span
-            className={cn(
-              'absolute inset-0 flex items-center justify-center gap-2 transition-opacity duration-200',
-              paying ? 'opacity-100' : 'opacity-0'
-            )}
-          >
-            <Spinner size={16} />
-            {t.send.preview.paying}
-          </span>
-        </Button>
+            <Button
+              type="button"
+              size="lg"
+              onClick={() => confirm()}
+              disabled={!canPay}
+              className="relative hidden w-full overflow-hidden sm:inline-flex"
+            >
+              <span
+                className={cn(
+                  'flex items-center gap-2 transition-opacity duration-200',
+                  paying ? 'opacity-0' : 'opacity-100'
+                )}
+              >
+                {paymentButtonLabel}
+                {currentQuote.status === 'ready' && <ArrowRight />}
+              </span>
+              <span
+                className={cn(
+                  'absolute inset-0 flex items-center justify-center gap-2 transition-opacity duration-200',
+                  paying ? 'opacity-100' : 'opacity-0'
+                )}
+              >
+                {paying && <Spinner size={16} className="text-current" />}
+                {t.send.preview.paying}
+              </span>
+            </Button>
+          </>
+        )}
       </div>
     </div>
   )
@@ -401,13 +462,9 @@ export function SendPreviewStep() {
 
 function PaymentQuotePanel({
   amountSats,
-  currencies,
-  rates,
   state
 }: {
   amountSats: number
-  currencies: Currency[]
-  rates: BtcRates | null
   state: CurrentQuoteState
 }) {
   const t = useT()
@@ -429,65 +486,42 @@ function PaymentQuotePanel({
       : t.send.preview.plusFee(quotedAmount.toLocaleString())
 
   return (
-    <section className="rounded-3xl border border-border/80 bg-card/85 p-4 shadow-xs">
-      <div className="flex items-center justify-between gap-3">
+    <section className="lw-card rounded-3xl px-4 pb-1 pt-4">
+      <div className="flex items-start justify-between gap-3 pb-2">
         <div>
-          <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-            {t.send.preview.quote}
-          </p>
-          <p className="text-sm font-medium text-foreground">
+          <p className="lw-label">{t.send.preview.quote}</p>
+          <p className="mt-2 text-sm text-muted-foreground">
             {t.send.preview.beforeSending}
           </p>
         </div>
         <QuoteStatus state={state} />
       </div>
 
-      <div className="mt-4 rounded-2xl border border-border/70 bg-background/35 p-3">
-        <QuoteLine
-          label={t.send.preview.amount}
-          value={t.common.sats(quotedAmount.toLocaleString())}
-        />
-        <div className="my-3 border-t border-border/60" />
-        <QuoteLine
-          label={t.send.networkFee}
-          value={feeText}
-          muted={feeSats === null}
-        />
-        <div className="my-3 border-t border-border/60" />
-        <QuoteLine label={t.send.preview.total} value={totalText} strong />
-      </div>
+      <QuoteLine
+        label={t.send.preview.amount}
+        value={t.common.sats(quotedAmount.toLocaleString())}
+      />
+      <QuoteLine
+        label={t.send.networkFee}
+        value={feeText}
+        muted={feeSats === null}
+      />
+      <QuoteLine label={t.send.preview.total} value={totalText} strong />
 
       {state.status === 'ready' && state.quote.feeSats === null && (
-        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+        <p className="border-t py-3 text-xs leading-relaxed text-subtle lw-hairline">
           {t.send.preview.feeQuoteUnavailable}
         </p>
       )}
       {state.status === 'error' && (
-        <p className="mt-2 text-xs leading-relaxed text-destructive">
-          {state.message}
+        <p
+          role="alert"
+          className="flex items-start gap-1.5 border-t py-3 text-[13px] leading-relaxed text-danger lw-hairline"
+        >
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span>{state.message}</span>
         </p>
       )}
-
-      <div className="mt-4">
-        <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
-          {t.send.preview.equivalents}
-        </p>
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          {currencies.map(currency => (
-            <div
-              key={currency.code}
-              className="min-w-0 rounded-xl border border-border/60 bg-background/30 px-2.5 py-2"
-            >
-              <p className="truncate text-[10px] font-semibold uppercase text-muted-foreground">
-                {currency.code === 'SAT' ? 'sats' : currency.code}
-              </p>
-              <p className="mt-0.5 truncate text-sm font-semibold tabular-nums text-foreground">
-                {formatEquivalent(quotedAmount, currency.code, rates)}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
     </section>
   )
 }
@@ -496,25 +530,27 @@ function QuoteStatus({ state }: { state: CurrentQuoteState }) {
   const t = useT()
   if (state.status === 'loading') {
     return (
-      <span className="inline-flex items-center gap-2 rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-muted-foreground">
-        <Spinner size={12} />
+      <Badge variant="secondary">
+        <Spinner size={12} className="text-current" />
         {t.send.preview.statusQuoting}
-      </span>
+      </Badge>
     )
   }
 
   if (state.status === 'error') {
     return (
-      <span className="rounded-full bg-destructive/15 px-3 py-1 text-xs font-semibold text-destructive">
+      <Badge variant="destructive">
+        <CircleAlert className="size-3" aria-hidden />
         {t.send.preview.statusFailed}
-      </span>
+      </Badge>
     )
   }
 
   return (
-    <span className="rounded-full border border-(--theme-300) bg-(--theme-400)/20 px-3 py-1 text-xs font-semibold text-foreground">
+    <Badge variant="success" className="animate-fade">
+      <Check className="size-3" aria-hidden />
       {t.send.preview.statusReady}
-    </span>
+    </Badge>
   )
 }
 
@@ -530,13 +566,13 @@ function QuoteLine({
   value: string
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-sm">
+    <div className="flex items-center justify-between gap-3 border-t py-3 text-[15px] lw-hairline first:border-t-0">
       <span className="text-muted-foreground">{label}</span>
       <span
         className={cn(
-          'max-w-[64%] truncate text-right font-medium',
+          'max-w-[64%] truncate text-right font-medium tabular-nums',
           muted ? 'text-muted-foreground' : 'text-foreground',
-          strong && 'font-semibold'
+          strong && 'text-base font-semibold'
         )}
       >
         {value}
@@ -554,23 +590,18 @@ function PaymentNote({
 }) {
   const t = useT()
   if (!comment && !omitted) return null
-  return (
-    <>
-      <div className="my-3 border-t border-border/60" />
-      {comment ? (
-        <DetailRow label={t.send.note} value={comment} />
-      ) : (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {t.send.preview.noteOmitted}
-        </p>
-      )}
-    </>
+  return comment ? (
+    <DetailRow label={t.send.note} value={comment} />
+  ) : (
+    <p className="border-t py-3 text-xs leading-relaxed text-subtle lw-hairline">
+      {t.send.preview.noteOmitted}
+    </p>
   )
 }
 
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-start justify-between gap-3 text-sm">
+    <div className="flex items-start justify-between gap-3 border-t py-3 text-[15px] lw-hairline first:border-t-0">
       <span className="text-muted-foreground">{label}</span>
       <span className="max-w-[62%] break-all text-right font-medium text-foreground">
         {value}
@@ -670,16 +701,6 @@ function labelForRecipient(recipient: ResolvedRecipient, t: Dict): string {
     default:
       return recipient.raw
   }
-}
-
-function initialsFor(source: string): string {
-  const parts = source
-    .replace(/@.*/, '')
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-  const first = parts[0]?.[0] ?? '?'
-  const second = parts.length > 1 ? parts[1]?.[0] : parts[0]?.[1]
-  return `${first}${second ?? ''}`.toUpperCase()
 }
 
 function labelForKind(kind: string, t: Dict): string {

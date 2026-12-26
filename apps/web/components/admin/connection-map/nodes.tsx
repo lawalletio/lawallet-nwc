@@ -2,7 +2,15 @@
 
 import React from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { AtSign, MapPin, Plus, Star, Wallet, Waypoints } from 'lucide-react'
+import {
+  AtSign,
+  CreditCard,
+  MapPin,
+  Plus,
+  Star,
+  Wallet,
+  Waypoints
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -42,7 +50,7 @@ import { WalletLiveBalance } from './wallet-live-balance'
  * Connectability — both ends of both edge families are now interactive,
  * so the JSX uses xyflow's defaults (`isConnectable` unset = true).
  */
-const NODE_WIDTH = 220
+const NODE_WIDTH = 232
 
 interface LightningAddressNodeData {
   username: string
@@ -83,44 +91,102 @@ function useDimmed(id: string): boolean {
   return !!highlight && !highlight.nodes.has(id)
 }
 
-function shellClasses(dimmed: boolean): string {
-  return cn(
-    'flex w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm shadow-xs transition-opacity duration-150',
-    dimmed && 'opacity-30'
+/**
+ * The shell every node shares: the kit's card surface (diagonal gradient,
+ * white 9% rim) at control radius.
+ *
+ * Hover is two opacity changes and nothing else, so a hover never repaints
+ * the node or touches layout:
+ *  - a node OUTSIDE the hovered chain steps back (opacity);
+ *  - a node INSIDE it lights in the page tone: a `lw-tint` overlay (tone
+ *    rim at 55%, tone fill at 12%) fades in under the content. The overlay
+ *    is always mounted so the rim never transitions a box-shadow.
+ */
+function NodeShell({
+  id,
+  className,
+  children
+}: {
+  id: string
+  className?: string
+  children: React.ReactNode
+}) {
+  const { highlight } = useHover()
+  const lit = !!highlight && highlight.nodes.has(id)
+  const dimmed = !!highlight && !lit
+  return (
+    <div
+      className={cn(
+        'lw-card relative isolate flex w-full items-center gap-3 rounded-xl px-3 py-2.5 transition-opacity',
+        dimmed && 'opacity-60',
+        className
+      )}
+      style={{ width: NODE_WIDTH }}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'lw-tint pointer-events-none absolute inset-0 -z-10 rounded-[inherit] opacity-0 transition-opacity',
+          lit && 'opacity-100'
+        )}
+      />
+      {children}
+    </div>
   )
 }
+
+/** The round icon seat on the left of a node. Neutral glass unless told otherwise. */
+function NodeIcon({
+  className,
+  children
+}: {
+  className?: string
+  children: React.ReactNode
+}) {
+  return (
+    <span
+      className={cn(
+        'grid size-9 shrink-0 place-items-center rounded-full bg-white/8 text-foreground',
+        className
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+/** Second line of a node: a mono tag (mode, type, counts). */
+const TAG = 'lw-label mt-1.5 truncate text-[10px] text-subtle'
 
 /** Lightning Address node — outbound handle on the right (binds to a wallet). */
 export function LightningAddressNode({ id, data }: NodeProps) {
   const d = data as unknown as LightningAddressNodeData
-  const dimmed = useDimmed(id)
   return (
-    <div className={shellClasses(dimmed)} style={{ width: NODE_WIDTH }}>
-      <AtSign className="size-4 shrink-0 text-emerald-400" />
+    <NodeShell id={id} className="cursor-pointer">
+      {/* The address IS Lightning, so its icon (and only its icon) carries
+          the network's own colour. */}
+      <NodeIcon className="bg-lw-lightning/16 text-lw-lightning-light">
+        <AtSign className="size-4" />
+      </NodeIcon>
       <div className="flex min-w-0 flex-col">
-        <span className="flex items-center gap-1 truncate text-xs font-medium">
+        <span className="flex items-center gap-1 text-[13px] font-semibold leading-tight">
           <span className="truncate">
             {d.username}
-            <span className="text-muted-foreground">@{d.domain}</span>
+            <span className="font-normal text-muted-foreground">
+              @{d.domain}
+            </span>
           </span>
           {d.isPrimary && (
             <Star
-              className="size-3 shrink-0 fill-amber-400 text-amber-400"
+              className="size-3 shrink-0 fill-tone-light text-tone-light"
               aria-label="Primary"
             />
           )}
         </span>
-        <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-          {d.mode}
-        </span>
+        <span className={TAG}>{d.mode}</span>
       </div>
-      <Handle
-        id="out"
-        type="source"
-        position={Position.Right}
-        className="size-2! bg-emerald-400!"
-      />
-    </div>
+      <Handle id="out" type="source" position={Position.Right} />
+    </NodeShell>
   )
 }
 
@@ -144,36 +210,32 @@ export function LightningAddressNode({ id, data }: NodeProps) {
  */
 export function CardNode({ id, data }: NodeProps) {
   const d = data as unknown as CardNodeData
-  const dimmed = useDimmed(id)
   return (
-    <div
-      className={cn(shellClasses(dimmed), 'items-stretch')}
-      style={{ width: NODE_WIDTH }}
-    >
-      <Handle
-        id="in"
-        type="target"
-        position={Position.Left}
-        className="size-2! bg-sky-400!"
-      />
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="truncate text-xs font-medium">{d.label}</span>
+    <NodeShell id={id} className="cursor-pointer items-stretch p-3">
+      <Handle id="in" type="target" position={Position.Left} />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <span className="flex items-center gap-2 text-[13px] font-semibold leading-tight">
+          <CreditCard className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">{d.label}</span>
+        </span>
         {d.designImage ? (
           // Full-width credit-card-aspect preview. Plain <img> matches
           // the cards table convention (apps/web/app/admin/cards/page.tsx)
           // and avoids next/image's remote-pattern requirement.
           <img
             src={d.designImage}
+            loading="lazy"
+            decoding="async"
             alt={d.designName ?? 'Card design'}
-            className="aspect-8/5 w-full rounded-sm border border-border object-cover"
+            className="lw-card-art w-full border border-border object-cover"
           />
         ) : (
-          <span className="truncate text-[10px] uppercase tracking-wider text-muted-foreground">
+          <span className={cn(TAG, 'mt-0')}>
             {d.designName ?? (d.paired ? 'paired' : 'unpaired')}
           </span>
         )}
       </div>
-    </div>
+    </NodeShell>
   )
 }
 
@@ -190,28 +252,26 @@ export function CardNode({ id, data }: NodeProps) {
  */
 export function RemoteWalletNode({ id, data }: NodeProps) {
   const d = data as unknown as RemoteWalletNodeData
-  const dimmed = useDimmed(id)
+  // The status word sits on the tag line below, so the colour never
+  // stands alone.
   const statusColor =
     d.status === 'ACTIVE'
-      ? 'text-amber-400'
+      ? 'text-foreground'
       : d.status === 'DISABLED'
-        ? 'text-muted-foreground'
-        : 'text-destructive'
+        ? 'text-subtle'
+        : 'bg-danger/14 text-danger'
   return (
-    <div className={shellClasses(dimmed)} style={{ width: NODE_WIDTH }}>
-      <Handle
-        id="from-la"
-        type="target"
-        position={Position.Left}
-        className="size-2! bg-amber-400!"
-      />
-      <Wallet className={cn('size-4 shrink-0', statusColor)} />
-      <div className="flex min-w-0 flex-col flex-1">
-        <span className="flex items-center gap-1 truncate text-xs font-medium">
-          {d.name}
+    <NodeShell id={id} className="cursor-pointer">
+      <Handle id="from-la" type="target" position={Position.Left} />
+      <NodeIcon className={statusColor}>
+        <Wallet className="size-4" />
+      </NodeIcon>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="flex items-center gap-1 text-[13px] font-semibold leading-tight">
+          <span className="truncate">{d.name}</span>
           {d.isDefault && (
             <Star
-              className="size-3 shrink-0 fill-amber-400 text-amber-400"
+              className="size-3 shrink-0 fill-tone-light text-tone-light"
               aria-label="Primary"
             />
           )}
@@ -219,7 +279,7 @@ export function RemoteWalletNode({ id, data }: NodeProps) {
             <Waypoints
               className={cn(
                 'size-3 shrink-0',
-                d.proxyEnabled ? 'text-emerald-400' : 'text-amber-400'
+                d.proxyEnabled ? 'text-success' : 'text-warning'
               )}
               aria-label={
                 d.proxyEnabled
@@ -229,23 +289,22 @@ export function RemoteWalletNode({ id, data }: NodeProps) {
             />
           )}
         </span>
-        <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+        <span className={TAG}>
           {d.type} · {d.status.toLowerCase()}
+          {/* The proxy glyph only changes colour, so say paused in words. */}
+          {d.isProxy && !d.proxyEnabled && ' · proxy paused'}
         </span>
         {/* Live balance line — REVOKED wallets have no balance, pass null
             so the hook stays idle and the row shows the muted "— sats". */}
-        <WalletLiveBalance
-          walletId={d.status === 'REVOKED' ? null : d.walletId}
-          size="sm"
-        />
+        <span className="mt-1.5">
+          <WalletLiveBalance
+            walletId={d.status === 'REVOKED' ? null : d.walletId}
+            size="sm"
+          />
+        </span>
       </div>
-      <Handle
-        id="to-card"
-        type="source"
-        position={Position.Right}
-        className="size-2! bg-sky-400!"
-      />
-    </div>
+      <Handle id="to-card" type="source" position={Position.Right} />
+    </NodeShell>
   )
 }
 
@@ -256,31 +315,28 @@ export function ProxyDestinationNode({ id, data }: NodeProps) {
   const dimmed = !!highlight && !highlight.nodes.has(id)
   const hidden = walletDestinationFocus && dimmed
   return (
-    <div
-      className={cn(
-        shellClasses(dimmed),
-        'border-orange-500/30 bg-orange-500/4',
-        hidden && 'pointer-events-none opacity-0'
-      )}
-      style={{ width: NODE_WIDTH }}
+    <NodeShell
+      id={id}
+      className={cn(hidden && 'pointer-events-none opacity-0')}
     >
       <Handle
         id="in"
         type="target"
         position={Position.Left}
         isConnectable={false}
-        className="size-2! bg-orange-400!"
       />
-      <MapPin className="size-4 shrink-0 text-orange-400" aria-hidden />
+      <NodeIcon>
+        <MapPin className="size-4" aria-hidden />
+      </NodeIcon>
       <div className="flex min-w-0 flex-col">
-        <span className="truncate font-mono text-xs font-medium">
+        <span className="truncate font-mono text-xs font-medium leading-tight">
           {d.address}
         </span>
-        <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+        <span className={TAG}>
           {d.sourceCount} {d.sourceCount === 1 ? 'proxy route' : 'proxy routes'}
         </span>
       </div>
-    </div>
+    </NodeShell>
   )
 }
 
@@ -310,22 +366,19 @@ export function GhostWalletNode({ id }: NodeProps) {
   return (
     <div
       className={cn(
-        'flex w-full flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-card/40 px-3 py-4 text-center transition-opacity duration-150',
-        dimmed && 'opacity-30'
+        'flex w-full flex-col items-center gap-3 rounded-2xl border border-dashed border-input bg-white/3 px-4 py-5 text-center transition-opacity',
+        dimmed && 'opacity-60'
       )}
       style={{ width: NODE_WIDTH }}
     >
-      <Wallet className="size-5 text-muted-foreground" />
-      <p className="text-xs text-muted-foreground">
+      <NodeIcon className="text-muted-foreground">
+        <Wallet className="size-4" />
+      </NodeIcon>
+      <p className="text-xs leading-relaxed text-muted-foreground">
         No wallet yet. Spin up a free disposable LNCurl wallet to start
         receiving.
       </p>
-      <Button
-        size="sm"
-        className="gap-2"
-        onClick={handleCreate}
-        disabled={loading}
-      >
+      <Button size="sm" onClick={handleCreate} disabled={loading}>
         {loading ? <Spinner className="size-4" /> : <Plus className="size-4" />}
         Create LNCurl wallet
       </Button>
@@ -338,7 +391,7 @@ export function ColumnHeaderNode({ data }: NodeProps) {
   const d = data as unknown as { label: string }
   return (
     <div
-      className="select-none px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+      className="lw-label lw-label-slashes select-none px-1 leading-normal"
       style={{ width: NODE_WIDTH }}
     >
       {d.label}
@@ -358,28 +411,35 @@ export const nodeTypes = {
 
 /**
  * Layout constants for the three-column canvas. x-coords are evenly
- * spaced: NODE_WIDTH (220) per column + 160px gap = 380px stride. Total
- * canvas width is ~ 220*3 + 160*2 = 980px; `fitView` zooms out to fit
- * narrower viewports.
+ * spaced: NODE_WIDTH (232) per column + 142px gap = 374px stride. Total
+ * canvas width is 232*3 + 142*2 = 980px, which sits at 100% zoom in the
+ * narrowest desktop canvas (1280px window minus the sidebar); `fitView`
+ * zooms out below that.
  */
 export const NODE_LAYOUT = {
   width: NODE_WIDTH,
   /** Horizontal x of each column, left → right. */
   addressX: 40,
-  walletX: 420,
-  cardX: 800,
+  walletX: 414,
+  cardX: 788,
   /**
-   * Vertical stride for LA / wallet rows + header→first-row gap in every
-   * column. Cards use a larger stride (see `cardRowGap`) because the
-   * full-width design image makes the card node noticeably taller.
+   * Gap from a column header (a mono eyebrow, ~18px tall) to its first
+   * row: the label sits close to the group it names.
    */
-  rowGap: 72,
+  headerGap: 36,
+  /**
+   * Vertical stride for LA / wallet rows. Cards use a larger stride (see
+   * `cardRowGap`) because the full-width design image makes the card node
+   * noticeably taller. The tallest row (a wallet: name, tag, balance) is
+   * ~76px, so 88 leaves the kit's 12px between related items.
+   */
+  rowGap: 88,
   /**
    * Vertical stride between consecutive card rows in the cards column.
-   * Sized for the full-width 8:5 design preview (≈ 124px) + title +
+   * Sized for the full-width 8:5 design preview (≈ 130px) + title +
    * padding, with some breathing room so adjacent cards never overlap.
    */
-  cardRowGap: 176,
+  cardRowGap: 200,
   /** Y of the first header in each column. */
   topY: 0
 }

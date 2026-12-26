@@ -7,6 +7,32 @@ import {
 const emptyEnvToUndefined = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? undefined : value
 
+const upstashRestUrl = (name: string) =>
+  z.preprocess(
+    emptyEnvToUndefined,
+    z
+      .string()
+      .url(`${name} must be a valid URL`)
+      .refine(value => {
+        const url = new URL(value)
+        return url.protocol === 'https:' && !url.username && !url.password
+      }, `${name} must be the https REST URL, without credentials`)
+      .optional()
+      .describe(
+        'Upstash Redis REST URL (https) for distributed rate limiting (optional)'
+      )
+  )
+
+const upstashRestToken = (name: string) =>
+  z.preprocess(
+    emptyEnvToUndefined,
+    z
+      .string()
+      .min(1, `${name} must not be empty`)
+      .optional()
+      .describe('Upstash Redis REST token (optional)')
+  )
+
 /**
  * Environment variable schema with validation
  * This ensures all required environment variables are present and valid
@@ -39,7 +65,7 @@ const envSchema = z.object({
       .min(32, 'KEY_VAULT_SECRET must be at least 32 characters long')
       .optional()
       .describe(
-        'Master secret encrypting server-custodied Nostr keys (passkey accounts). Losing it makes those keys unrecoverable.'
+        'Master secret encrypting server-custodied Nostr keys (email-login accounts). Optional: unset, keys are sealed with a key derived from JWT_SECRET. Once it is set, each of those keys is re-sealed under it the next time the key is opened, and the server logs at boot how many remain: keep JWT_SECRET unchanged until it reports none left. Set the same value on every instance. Once a key is re-sealed, removing or changing it makes that key unreadable, including after a rollback.'
       )
   ),
 
@@ -128,6 +154,30 @@ const envSchema = z.object({
     .pipe(z.boolean())
     .describe('Enable maintenance mode (returns 503 for all requests)'),
 
+  PUBLIC_URL: z.preprocess(
+    emptyEnvToUndefined,
+    z
+      .string()
+      .regex(
+        /^https?:\/\//i,
+        'PUBLIC_URL must start with http:// or https:// (e.g. https://wallet.example.com)'
+      )
+      .url('PUBLIC_URL must be a valid URL')
+      .optional()
+      .describe(
+        'Public URL of this instance (e.g. https://wallet.example.com). Stands in for the `endpoint` setting until an admin sets it. In production, NIP-98 sign-in and emailed links are refused when neither is set and there is no `domain` setting.'
+      )
+  ),
+
+  NIP98_ALLOW_LAN_ORIGINS: z
+    .string()
+    .default('false')
+    .transform(val => val === 'true')
+    .pipe(z.boolean())
+    .describe(
+      'Also accept NIP-98 tokens signed for a LAN address (umbrel.local, 192.168.x.x), next to the configured public URL or, when none is configured, instead of it. For home-node packages (Umbrel, Start9).'
+    ),
+
   // Rate Limiting
   RATE_LIMIT_ENABLED: z
     .string()
@@ -161,17 +211,24 @@ const envSchema = z.object({
       'Maximum requests per window for authenticated users (default: 300)'
     ),
 
-  UPSTASH_REDIS_URL: z
+  TRUSTED_PROXY_HOPS: z
     .string()
-    .url('UPSTASH_REDIS_URL must be a valid URL')
-    .optional()
-    .describe('Upstash Redis URL for distributed rate limiting (optional)'),
+    .default('1')
+    .transform(val => parseInt(val, 10))
+    .pipe(z.number().int().min(1).max(10))
+    .describe(
+      'Reverse proxies in front of the app that append to X-Forwarded-For; rate limits key on the entry this many places from the right (default: 1)'
+    ),
 
-  UPSTASH_REDIS_TOKEN: z
-    .string()
-    .min(1, 'UPSTASH_REDIS_TOKEN must not be empty')
-    .optional()
-    .describe('Upstash Redis token for authentication (optional)'),
+  // The REST URL, not the `rediss://default:<password>@…` connection string
+  // the Upstash console shows next to it: that one carries the password, and
+  // fetch would echo it in its error message.
+  UPSTASH_REDIS_URL: upstashRestUrl('UPSTASH_REDIS_URL'),
+  UPSTASH_REDIS_TOKEN: upstashRestToken('UPSTASH_REDIS_TOKEN'),
+  // Names the Vercel Marketplace "Upstash for Redis" integration injects;
+  // read as fallbacks so connecting the integration needs no extra vars.
+  KV_REST_API_URL: upstashRestUrl('KV_REST_API_URL'),
+  KV_REST_API_TOKEN: upstashRestToken('KV_REST_API_TOKEN'),
 
   LOG_PRETTY: z
     .string()
@@ -216,7 +273,7 @@ const envSchema = z.object({
       .transform(val => parseInt(val, 10))
       .pipe(z.number().int().nonnegative())
       .describe(
-        'Days to keep the activity log, forwarding-hop markers and finished notification deliveries (0 keeps them forever)'
+        'Days to keep the activity log, forwarding-hop markers, finished notification deliveries and unpaid expired invoices (0 keeps them forever)'
       )
   ),
 
@@ -248,6 +305,29 @@ const envSchema = z.object({
     .transform(val => parseInt(val, 10))
     .pipe(z.number().int().positive())
     .describe('Maximum number of files per upload request (default: 10)'),
+
+  // LNCurl trusted-caller key (optional): lifts the server's per-IP mint limit
+  LNCURL_API_KEY: z.preprocess(
+    emptyEnvToUndefined,
+    z
+      .string()
+      .min(32, 'LNCURL_API_KEY must be at least 32 characters')
+      .optional()
+      .describe(
+        'Trusted-caller key for the LNCurl server at LNCURL_API_KEY_ORIGIN; it skips that server per-IP wallet-creation limit (optional)'
+      )
+  ),
+
+  LNCURL_API_KEY_ORIGIN: z.preprocess(
+    emptyEnvToUndefined,
+    z
+      .string()
+      .url('LNCURL_API_KEY_ORIGIN must be a valid URL')
+      .optional()
+      .describe(
+        'Origin of the LNCurl server that issued LNCURL_API_KEY; the key is sent only there (optional)'
+      )
+  ),
 
   // Sentry error monitoring (optional — nothing initializes without a DSN)
   SENTRY_DSN: z.preprocess(

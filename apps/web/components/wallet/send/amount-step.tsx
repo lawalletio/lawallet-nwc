@@ -25,6 +25,7 @@ import { getDomainAvatarUrl } from '@/lib/client/lightning-address-suggestions'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { useT, type Dict } from '@/lib/client/i18n'
+import { initialsFor } from '@/components/wallet/shared/lightning-address-input'
 
 interface RecipientDetails {
   displayName: string
@@ -186,16 +187,12 @@ export function SendAmountStep() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-5">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4">
       {details && <RecipientPreview details={details} />}
 
       <div className="flex min-h-0 flex-1 flex-col justify-between gap-5">
-        <div className="flex flex-col items-center gap-3">
-          <AmountDisplay
-            value={value}
-            unit={displayUnit}
-            className="py-1 pt-2"
-          />
+        <div className="flex flex-col items-center gap-4">
+          <AmountDisplay value={value} unit={displayUnit} className="py-2" />
           <CurrencyToggle
             currencies={activeCurrencies}
             value={currencyCode}
@@ -211,12 +208,12 @@ export function SendAmountStep() {
           maxDecimalDigits={maxDecimalDigits}
           noteRef={showNote ? noteRef : undefined}
           onSubmit={next}
-          className="min-h-0 flex-1 grid-rows-4 gap-3"
-          buttonClassName="h-full min-h-[58px] rounded-2xl bg-card/90 text-3xl"
+          className="min-h-0 flex-1 grid-rows-4 gap-2"
+          buttonClassName="h-full min-h-[52px]"
         />
       </div>
 
-      <div className="flex flex-col gap-3 pt-1">
+      <div className="flex shrink-0 flex-col gap-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1">
         {showNote ? (
           <PayerNoteField
             noteRef={noteRef}
@@ -229,10 +226,11 @@ export function SendAmountStep() {
           type="button"
           onClick={next}
           disabled={canonicalAmount === null}
-          className="h-12 w-full"
+          size="lg"
+          className="w-full"
         >
           {t.common.continue}
-          <ArrowRight className="size-4" />
+          <ArrowRight />
         </Button>
       </div>
     </div>
@@ -280,10 +278,9 @@ function PayerNoteField({
               : event.target.value.slice(0, budget)
           )
         }
-        className="h-11"
       />
-      <div className="flex items-baseline justify-between gap-3 px-0.5">
-        <p id="send-payer-note-hint" className="text-xs text-muted-foreground">
+      <div className="flex items-baseline justify-between gap-3 px-1">
+        <p id="send-payer-note-hint" className="text-xs text-subtle">
           {t.send.amount.noteHint}
         </p>
         {remaining !== null && (
@@ -291,7 +288,7 @@ function PayerNoteField({
             id="send-payer-note-count"
             className={cn(
               'shrink-0 text-xs tabular-nums',
-              atLimit ? 'font-medium text-foreground' : 'text-muted-foreground'
+              atLimit ? 'font-medium text-foreground' : 'text-subtle'
             )}
           >
             {value.length === 0
@@ -307,9 +304,9 @@ function PayerNoteField({
 function RecipientPreview({ details }: { details: RecipientDetails }) {
   const t = useT()
   return (
-    <section className="rounded-3xl border border-border/70 bg-card/80 p-3 shadow-xs">
+    <section className="lw-card animate-fade rounded-2xl p-3">
       <div className="flex items-center gap-3">
-        <Avatar className="size-14 border border-border/70 bg-background">
+        <Avatar className="size-12 bg-white/8">
           {details.avatarUrl && (
             <AvatarImage
               src={details.avatarUrl}
@@ -321,15 +318,11 @@ function RecipientPreview({ details }: { details: RecipientDetails }) {
         </Avatar>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-            {t.send.to}
-          </p>
-          <p className="truncate text-base font-semibold text-foreground">
+          <p className="lw-label">{t.send.to}</p>
+          <p className="mt-1.5 truncate text-base font-semibold leading-tight text-foreground">
             {details.displayName}
           </p>
-          <p className="truncate text-xs text-muted-foreground">
-            {details.subtitle}
-          </p>
+          <p className="truncate text-[13px] text-subtle">{details.subtitle}</p>
         </div>
       </div>
     </section>
@@ -437,16 +430,6 @@ function labelForRecipient(recipient: ResolvedRecipient, t: Dict): string {
     default:
       return recipient.raw
   }
-}
-
-function initialsFor(source: string): string {
-  const parts = source
-    .replace(/@.*/, '')
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-  const first = parts[0]?.[0] ?? '?'
-  const second = parts.length > 1 ? parts[1]?.[0] : parts[0]?.[1]
-  return `${first}${second ?? ''}`.toUpperCase()
 }
 
 function safeParseMetadata(raw: string): Array<[string, string]> {

@@ -1,6 +1,7 @@
 import { getConfig } from '@/lib/config'
 import { TooManyRequestsError } from '@/types/server/errors'
 import { logger } from '@/lib/logger'
+import { redactPathBearerTokens } from '@/lib/observability/pii'
 
 /**
  * Rate limit result with metadata for headers
@@ -69,18 +70,40 @@ if (typeof setInterval !== 'undefined') {
 }
 
 /**
- * Extracts the client IP from common proxy headers.
- * Checks `x-forwarded-for` (first hop), then `x-real-ip`, then `cf-connecting-ip`.
+ * Extracts the client IP used to key rate limits.
  *
+ * Only the right end of `x-forwarded-for` can be trusted: every proxy appends
+ * the peer it saw, and everything to the left of that came from the client.
+ * Keying on the first entry let a client rotate it to get a fresh bucket per
+ * request. With `hops` proxies appending to the header, the client is the
+ * entry `hops` places from the right. Vercel overwrites the header with the
+ * client address, which is the single-proxy case.
+ *
+ * Next.js fills `x-forwarded-for` from the socket only when the header is
+ * absent, so a server exposed with no proxy in front cannot tell a forged
+ * header from a real one.
+ *
+ * Falls back to `x-real-ip`, then `cf-connecting-ip`, when the header is
+ * missing (in-process requests that skipped the Next.js server).
+ *
+ * @param hops - Proxies in front that append to `x-forwarded-for`
+ *   (`TRUSTED_PROXY_HOPS`, default 1).
  * @returns The resolved IP, or `'unknown'` when no proxy header is present.
  */
-export function getClientIp(request: Request): string {
-  // Check common proxy headers
+export function getClientIp(
+  request: Request,
+  hops = getConfig(false).rateLimit.trustedProxyHops ?? 1
+): string {
   const forwardedFor = request.headers.get('x-forwarded-for')
   if (forwardedFor) {
-    // Take the first IP (original client)
-    const firstIp = forwardedFor.split(',')[0]?.trim()
-    if (firstIp) return firstIp
+    const ips = forwardedFor
+      .split(',')
+      .map(ip => ip.trim())
+      .filter(Boolean)
+    // Fewer entries than proxies: every entry was added by a trusted proxy,
+    // and the leftmost is the closest to the client.
+    const ip = ips[Math.max(0, ips.length - hops)]
+    if (ip) return ip
   }
 
   const realIp = request.headers.get('x-real-ip')
@@ -133,9 +156,76 @@ function checkRateLimitInMemory(
   }
 }
 
+const UPSTASH_TIMEOUT_MS = 300
+const UPSTASH_WARN_INTERVAL_MS = 60_000
+let lastUpstashWarnAt = 0
+let warnedHalfConfig = false
+
+/** A failure this module raised itself: its message is safe to log. */
+class UpstashError extends Error {
+  override name = 'UpstashError'
+}
+
 /**
- * Check rate limit for a request
- * Uses in-memory store (Upstash support can be added later)
+ * Shared fixed-window limiter over Upstash's REST `/pipeline` endpoint, so
+ * every serverless instance counts against one counter.
+ *
+ * Windows are aligned to the epoch and the window index is part of the key,
+ * so the reset time is computed locally and each check costs two billed
+ * commands (INCR + PEXPIREAT) — no PTTL round-trip and no MULTI/EXEC
+ * overhead (Upstash bills a transaction as N + 2). PEXPIREAT is absolute, so
+ * re-sending it on every hit never extends the window.
+ *
+ * @throws On HTTP failure, a per-command error, or the timeout — the caller
+ * falls back to in-memory.
+ */
+async function checkRateLimitUpstash(
+  key: string,
+  windowMs: number,
+  maxRequests: number,
+  upstash: { url: string; token: string }
+): Promise<RateLimitResult> {
+  const window = Math.floor(Date.now() / windowMs)
+  const resetMs = (window + 1) * windowMs
+  const windowKey = `${key}:${window}`
+
+  const res = await fetch(`${upstash.url.replace(/\/+$/, '')}/pipeline`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${upstash.token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify([
+      ['INCR', windowKey],
+      // A second of slack so a slow request can't recreate an expired key.
+      ['PEXPIREAT', windowKey, String(resetMs + 1000)]
+    ]),
+    signal: AbortSignal.timeout(UPSTASH_TIMEOUT_MS),
+    cache: 'no-store'
+  })
+  if (!res.ok) throw new UpstashError(`Upstash HTTP ${res.status}`)
+
+  const replies = (await res.json()) as unknown
+  if (!Array.isArray(replies)) throw new UpstashError('Upstash: bad reply')
+  const failed = (replies as { error?: string }[]).find(r => r?.error)
+  if (failed) throw new UpstashError(`Upstash: ${failed.error}`)
+
+  const count = Number(replies[0]?.result)
+  if (!Number.isFinite(count)) throw new UpstashError('Upstash: bad INCR reply')
+
+  return {
+    success: count <= maxRequests,
+    limit: maxRequests,
+    remaining: Math.max(0, maxRequests - count),
+    reset: Math.ceil(resetMs / 1000)
+  }
+}
+
+/**
+ * Check rate limit for a request. Uses Upstash Redis when
+ * `UPSTASH_REDIS_URL` + `UPSTASH_REDIS_TOKEN` are set; otherwise, or whenever
+ * Redis errors or times out, the per-instance in-memory store. Never fails
+ * closed on a Redis outage.
  */
 export async function checkRateLimit(
   request: Request,
@@ -163,40 +253,39 @@ export async function checkRateLimit(
   const bucket = options.bucket ?? 'default'
   const key = `ratelimit:${prefix}:${bucket}:${identifier}`
 
+  const { url, token } = config.rateLimit.upstash
+  if (url && token) {
+    try {
+      return await checkRateLimitUpstash(key, windowMs, maxRequests, {
+        url,
+        token
+      })
+    } catch (err) {
+      const now = Date.now()
+      if (now - lastUpstashWarnAt >= UPSTASH_WARN_INTERVAL_MS) {
+        lastUpstashWarnAt = now
+        // Only our own messages are logged: a fetch TypeError can quote the
+        // whole request URL.
+        logger.warn({
+          msg: 'Upstash rate limit failed; falling back to in-memory',
+          errName: err instanceof Error ? err.name : typeof err,
+          ...(err instanceof UpstashError ? { err: err.message } : {})
+        })
+      }
+    }
+  } else if ((url || token) && !warnedHalfConfig) {
+    warnedHalfConfig = true
+    logger.warn(
+      'Only one of UPSTASH_REDIS_URL / UPSTASH_REDIS_TOKEN is set; rate limiting stays per-instance'
+    )
+  }
+
   return checkRateLimitInMemory(key, windowMs, maxRequests)
 }
 
 /**
- * Apply rate limit headers to a Response
- */
-export function applyRateLimitHeaders(
-  response: Response,
-  result: RateLimitResult
-): Response {
-  const headers = new Headers(response.headers)
-
-  headers.set('X-RateLimit-Limit', result.limit.toString())
-  headers.set('X-RateLimit-Remaining', result.remaining.toString())
-  headers.set('X-RateLimit-Reset', result.reset.toString())
-
-  if (!result.success) {
-    headers.set(
-      'Retry-After',
-      Math.max(1, result.reset - Math.floor(Date.now() / 1000)).toString()
-    )
-  }
-
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers
-  })
-}
-
-/**
  * Rate-limiting middleware for API routes. Logs at `warn` and throws when the
- * caller exceeds their bucket; otherwise returns the bucket metadata so the
- * handler can attach `X-RateLimit-*` headers via {@link applyRateLimitHeaders}.
+ * caller exceeds their bucket; otherwise returns the bucket metadata.
  *
  * @throws {TooManyRequestsError} When the bucket for this identifier is exhausted.
  *
@@ -232,7 +321,7 @@ export async function rateLimit(
     logger.warn({
       msg: 'Rate limit exceeded',
       ip: getClientIp(request),
-      path: new URL(request.url).pathname,
+      path: redactPathBearerTokens(new URL(request.url).pathname),
       limit: result.limit,
       retryAfter
     })
@@ -280,10 +369,49 @@ export const RateLimitPresets = {
     maxRequestsAuth: 500
   } as RateLimitOptions,
 
+  /** Withdraw-link previews and LNURL metadata (60 req/min per IP) */
+  withdrawLink: {
+    bucket: 'withdrawLink',
+    maxRequests: 60,
+    maxRequestsAuth: 120
+  } as RateLimitOptions,
+
+  /** Withdraw-link claims and LUD-03 callbacks (10 req/min per IP) */
+  withdrawLinkClaim: {
+    bucket: 'withdrawLinkClaim',
+    maxRequests: 10,
+    maxRequestsAuth: 20
+  } as RateLimitOptions,
+
   /** LUD16 lookups (high volume, 120 req/min) */
   lud16: {
     bucket: 'lud16',
     maxRequests: 120,
     maxRequestsAuth: 300
+  } as RateLimitOptions,
+
+  /**
+   * LUD-16 invoice callback. Its own bucket, so LUD-21 status polling (every
+   * few seconds per open payment, on `lud16`) cannot use up the budget for
+   * creating invoices. Sized like `cardScan`: a venue's payers share one NAT.
+   */
+  lud16Callback: {
+    bucket: 'lud16Callback',
+    maxRequests: 200,
+    maxRequestsAuth: 500
+  } as RateLimitOptions,
+
+  /**
+   * Actions that make this server request an invoice from a Lightning Address
+   * on a caller's behalf (alias probes, address purchases). When the address
+   * is on this instance the request is a signed self-call, exempt from
+   * `lud16Callback`, so this is its only budget. Per IP, not per account: a
+   * NIP-98 key costs nothing to mint, so a budget keyed on it is unlimited.
+   * Well under what the public callback allows the same address directly.
+   */
+  lnurlProbe: {
+    bucket: 'lnurlProbe',
+    maxRequests: 60,
+    maxRequestsAuth: 60
   } as RateLimitOptions
 } as const

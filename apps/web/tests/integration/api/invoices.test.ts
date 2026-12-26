@@ -2,12 +2,29 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 
+// The LNURL SSRF guard resolves hosts before fetching; keep tests off real DNS.
+vi.mock('node:dns/promises', () => {
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }]
+  return { lookup, default: { lookup } }
+})
+// The probe's requests leave on a pinned socket; answer them from `fetch`.
+vi.mock('node:https', async importOriginal =>
+  (await import('@/tests/helpers/https-from-fetch')).httpsFromFetchStub(
+    importOriginal
+  )
+)
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },
     rateLimit: { windowMs: 60000, max: 100, authMax: 1000 },
     requestLimits: { maxJsonBodySize: 102400 }
   }))
+}))
+
+vi.mock('@/lib/middleware/rate-limit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/middleware/rate-limit')>()),
+  rateLimit: vi.fn()
 }))
 
 vi.mock('@/lib/logger', () => ({
@@ -49,6 +66,8 @@ vi.mock('light-bolt11-decoder', () => ({
 
 import { POST } from '@/app/api/invoices/route'
 import { getSettings } from '@/lib/settings'
+import { rateLimit } from '@/lib/middleware/rate-limit'
+import { TooManyRequestsError } from '@/types/server/errors'
 import { stubFetch } from '@/tests/helpers/stub-fetch'
 
 beforeEach(() => {
@@ -218,6 +237,31 @@ describe('POST /api/invoices', () => {
         })
       })
     )
+  })
+
+  // Minting asks the registration address for an invoice, a signed self-call
+  // when that address is on this instance: this is its only limit.
+  it('spends the probe budget before minting, and mints nothing past it', async () => {
+    vi.mocked(rateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Too many requests')
+    )
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+
+    const res = await POST(
+      createNextRequest('/api/invoices', {
+        method: 'POST',
+        body: { purpose: 'registration', metadata: { username: 'alice' } }
+      })
+    )
+
+    expect(res.status).toBe(429)
+    expect(rateLimit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ bucket: 'lnurlProbe' })
+    )
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
   })
 
   it('fails with 503 when LUD-16 lookup fails', async () => {

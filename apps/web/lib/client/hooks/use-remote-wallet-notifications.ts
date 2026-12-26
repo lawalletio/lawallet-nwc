@@ -5,12 +5,7 @@ import { useApi, useMutation, withQuery } from '@/lib/client/hooks/use-api'
 export type RemoteWalletNotificationAction = 'RECEIVED' | 'FORWARDED'
 export type RemoteWalletNotificationChannel = 'WEBHOOK' | 'NOSTR'
 export type RemoteWalletNotificationDeliveryStatus =
-  | 'READY'
-  | 'PENDING'
-  | 'UNKNOWN'
-  | 'REJECTED'
-  | 'SUCCEEDED'
-  | 'EXPIRED'
+  'READY' | 'PENDING' | 'UNKNOWN' | 'REJECTED' | 'SUCCEEDED' | 'EXPIRED'
 
 export interface RemoteWalletNotificationAttemptData {
   id: string

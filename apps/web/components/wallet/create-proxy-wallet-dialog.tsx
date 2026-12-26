@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useState } from 'react'
-import { GitBranch } from 'lucide-react'
+import { useState } from 'react'
+import { GitBranch, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { CreateRemoteWalletDialog } from '@/components/admin/create-remote-wallet-dialog'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,9 @@ import {
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
 import { Label } from '@/components/ui/label'
+import { AmountHint } from '@/components/shared/amount-hint'
+import { parseSats } from '@/lib/client/parse-amount'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
 import { useRemoteWalletForwardingMutations } from '@/lib/client/hooks/use-remote-wallet-forwarding'
 import type { RemoteWalletData } from '@/lib/client/hooks/use-remote-wallets'
@@ -32,21 +35,23 @@ export function CreateProxyWalletDialog({
   const t = useT()
   const tp = t.addresses.createProxy
   const [open, setOpen] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
   const [walletId, setWalletId] = useState('')
   const [destination, setDestination] = useState('')
   const [fee, setFee] = useState('0.50')
   const [baseFee, setBaseFee] = useState('1')
+  const baseFeeSats = parseSats(baseFee)
   const mutations = useRemoteWalletForwardingMutations(walletId)
   const selectable = wallets.filter(
     wallet => wallet.type === 'NWC' && wallet.status === 'ACTIVE'
   )
 
   async function configure() {
-    if (!walletId || !destination.trim()) return
+    if (!walletId || !destination.trim() || baseFeeSats === null) return
     try {
       await mutations.configure({
         feeBps: Math.round(Number(fee) * 100),
-        baseFeeSats: Number(baseFee),
+        baseFeeSats,
         enabled: true,
         destinations: [{ address: destination.trim(), allocationBps: 10_000 }]
       })
@@ -72,14 +77,13 @@ export function CreateProxyWalletDialog({
           <DialogTitle>{tp.title}</DialogTitle>
           <DialogDescription>{tp.description}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="space-y-2">
             <Label htmlFor="proxy-wallet-source">{tp.sourceWallet}</Label>
-            <select
+            <NativeSelect
               id="proxy-wallet-source"
               value={walletId}
               onChange={event => setWalletId(event.target.value)}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
             >
               <option value="">{tp.selectWallet}</option>
               {selectable.map(wallet => (
@@ -87,10 +91,25 @@ export function CreateProxyWalletDialog({
                   {wallet.name}
                 </option>
               ))}
-            </select>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            </NativeSelect>
+            <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
               {tp.needNew}
+              {/* Own quiet trigger: the dialog's default one is a primary
+                  fill, and "Enable proxy" already owns it here. */}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="relative after:absolute after:inset-x-0 after:-inset-y-[5px]"
+                onClick={() => setAddOpen(true)}
+              >
+                <Plus />
+                {t.home.connectWallet}
+              </Button>
               <CreateRemoteWalletDialog
+                open={addOpen}
+                onOpenChange={setAddOpen}
+                showTrigger={false}
                 onCreated={async wallet => {
                   setWalletId(wallet.id)
                   await onChanged()
@@ -126,11 +145,22 @@ export function CreateProxyWalletDialog({
               <Label htmlFor="proxy-wallet-base">{tp.baseFee}</Label>
               <Input
                 id="proxy-wallet-base"
-                type="number"
-                min="0"
-                step="1"
+                inputMode="numeric"
+                aria-invalid={baseFeeSats === null}
+                aria-describedby="proxy-wallet-base-hint"
                 value={baseFee}
                 onChange={event => setBaseFee(event.target.value)}
+              />
+              <AmountHint
+                id="proxy-wallet-base-hint"
+                text={baseFee}
+                required
+                understood={
+                  baseFeeSats === null
+                    ? null
+                    : t.common.sats(baseFeeSats.toLocaleString())
+                }
+                error={t.common.satsUnclear}
               />
             </div>
           </div>
@@ -141,7 +171,12 @@ export function CreateProxyWalletDialog({
           </Button>
           <Button
             onClick={() => void configure()}
-            disabled={!walletId || !destination.trim() || mutations.loading}
+            disabled={
+              !walletId ||
+              !destination.trim() ||
+              baseFeeSats === null ||
+              mutations.loading
+            }
           >
             {mutations.loading && (
               <Spinner data-icon="inline-start" size={16} />

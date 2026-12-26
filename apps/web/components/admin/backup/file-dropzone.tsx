@@ -45,11 +45,13 @@ export function FileDropzone({
 
   if (file) {
     return (
-      <div className="flex items-center gap-3 rounded-lg border bg-muted/30 p-4 animate-in fade-in zoom-in-95 duration-300">
-        <FileArchive className="size-8 shrink-0 text-primary" />
+      <div className="lw-tint flex animate-pop items-center gap-3.5 rounded-2xl p-4">
+        <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary/16 text-tone-light">
+          <FileArchive aria-hidden className="size-5" />
+        </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{file.name}</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="truncate text-[15px] font-semibold">{file.name}</p>
+          <p className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">
             {humanSize(file.size)}
           </p>
         </div>
@@ -80,27 +82,29 @@ export function FileDropzone({
         accept(event.dataTransfer.files?.[0])
       }}
       className={cn(
-        'flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed px-6 py-12 text-center transition-colors',
-        dragging
-          ? 'border-primary bg-primary/10'
-          : 'border-muted-foreground/25',
-        disabled && 'pointer-events-none opacity-60'
+        'flex flex-col items-center justify-center gap-4 rounded-2xl border-[1.5px] border-dashed px-6 py-12 text-center transition-colors',
+        dragging ? 'border-tone-light bg-primary/6' : 'border-white/20',
+        disabled && 'pointer-events-none opacity-40'
       )}
     >
-      <UploadCloud
+      <span
         className={cn(
-          'size-10',
-          dragging ? 'text-primary' : 'text-muted-foreground'
+          'grid size-14 place-items-center rounded-full transition-[background-color,color,scale] duration-200 ease-pop',
+          dragging
+            ? 'scale-110 bg-primary/16 text-tone-light'
+            : 'bg-white/8 text-muted-foreground'
         )}
-      />
-      <div>
-        <p className="text-sm font-medium">Drag & drop your backup here</p>
-        <p className="text-xs text-muted-foreground">
+      >
+        <UploadCloud aria-hidden className="size-6" />
+      </span>
+      <div className="space-y-1.5">
+        <p className="text-base font-semibold">Drag & drop your backup here</p>
+        <p className="text-[13px] text-muted-foreground">
           .zip or .zip.enc, up to 100 MB
         </p>
       </div>
       <Button
-        variant="outline"
+        variant="secondary"
         size="sm"
         onClick={() => inputRef.current?.click()}
         disabled={disabled}

@@ -8,6 +8,7 @@ import {
   DEFAULT_DERIVED_PARAMETER_SET,
   derivedPrfInput
 } from '@nostr-wot/identity/vault'
+import { buildProofEventTemplate } from '@/lib/account/proof-format'
 import type { PasskeyCredentialSummary } from '@/lib/validation/schemas'
 import { getPublicKeyFromPrivate, hexToNsec } from '@/lib/nostr'
 import {
@@ -93,7 +94,7 @@ const PRF_UNSUPPORTED_MESSAGE =
 const FOREIGN_PASSKEY_MESSAGE =
   "This passkey belongs to another app, so LaWallet can't sign in with it. Use a LaWallet passkey or sign in another way."
 
-// Stored-mode failures, see docs/JWT_USAGE.md "Passkey Handles".
+// Stored-mode failures, see the passkeys guide, "Passkey handles".
 const STORED_MESSAGES = {
   'import-blocked':
     "Your browser could not access passkeys from that domain here. The domain must authorize this site's address, and your browser must support cross-site passkeys. Choose another source or sign in another way.",
@@ -275,12 +276,7 @@ export async function submitRegistration(
   }
 ): Promise<{ pubkey: string; credential: PasskeyCredentialSummary }> {
   const proof = finalizeEvent(
-    {
-      kind: 22242,
-      created_at: Math.floor(Date.now() / 1000),
-      tags: [['challenge', params.challenge]],
-      content: ''
-    },
+    buildProofEventTemplate('passkey-registration', params.challenge),
     hexToBytes(params.secretHex)
   )
 

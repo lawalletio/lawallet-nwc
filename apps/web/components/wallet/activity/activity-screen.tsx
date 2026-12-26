@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ReceiptText, TriangleAlert, Wallet } from 'lucide-react'
 import { useApi } from '@/lib/client/hooks/use-api'
 import { resolveUserNwc } from '@/lib/client/wallet-nwc'
 import { useWalletNwcTransactions } from '@/components/wallet/nwc-provider'
@@ -19,6 +20,9 @@ import { useLocale, useT, type Dict } from '@/lib/client/i18n'
 import { nwcErrorText } from '@/lib/client/i18n/errors'
 import { cn } from '@/lib/utils'
 
+/** Day groups rendered eagerly before `content-visibility` kicks in. */
+const EAGER_GROUPS = 2
+
 const PAGE_SIZE = 25
 
 interface UserMeResponse {
@@ -27,10 +31,15 @@ interface UserMeResponse {
 }
 
 export function ActivityScreen() {
-  const t = useT()
-  const locale = useLocale()
   const { data: me } = useApi<UserMeResponse>('/api/users/me')
   const nwcString = resolveUserNwc(me)
+  // One history per wallet: another connection starts from nothing.
+  return <WalletActivity key={nwcString} nwcString={nwcString} />
+}
+
+function WalletActivity({ nwcString }: { nwcString: string | null }) {
+  const t = useT()
+  const locale = useLocale()
 
   // Reuse the layout provider's connection so an inbound payment refreshes
   // the list in real-time without spinning up a second relay connection.
@@ -51,6 +60,8 @@ export function ActivityScreen() {
   // already in flight — `loadingMore` state isn't enough on its own
   // because state updates are async.
   const fetchingRef = useRef(false)
+  // Whether the first page was already asked for again since it last failed.
+  const retriedRef = useRef(false)
 
   // Initial / refresh fetch — hydrate from the IDB cache first so the
   // list paints instantly, then fire the live fetch in parallel and
@@ -88,15 +99,15 @@ export function ActivityScreen() {
         if (cancelled || id !== fetchIdRef.current) return
         setTransactions(prev => mergeNewerFirst(prev, list))
         setHasMore(list.length >= PAGE_SIZE)
+        retriedRef.current = false
         upsertMany(cacheKey, list)
       })
       .catch(err => {
         if (cancelled || id !== fetchIdRef.current) return
         setError(err instanceof Error ? err : new Error(t.activity.loadFailed))
-        // If we don't have a cached fallback, mark hasMore false so the
-        // sentinel doesn't keep retrying. With cache, leave it true so a
-        // network recovery can resume.
-        setHasMore(prev => (transactions.length > 0 ? prev : false))
+        // The wallet didn't say where its history ends, so cached rows stay
+        // open-ended and paging can resume.
+        setHasMore(true)
       })
       .finally(() => {
         if (cancelled || id !== fetchIdRef.current) return
@@ -106,8 +117,8 @@ export function ActivityScreen() {
     return () => {
       cancelled = true
     }
-    // `transactions` is read inside `setHasMore(prev => …)` so safe to
-    // omit from deps; including it would refetch on every list update.
+    // `t` is only read for an error message; including it would refetch on a
+    // language change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nwcString, refreshKey])
 
@@ -142,6 +153,13 @@ export function ActivityScreen() {
       // Persist deeper history so a reload paints with everything the
       // user has paged through (capped per-wallet inside the cache).
       upsertMany(nwcCacheKey(nwcString), next)
+      // The wallet answers again, so get the newest page that failed before.
+      // Once: if that keeps failing, each retry would reopen the list and page
+      // it to the end again.
+      if (error && !retriedRef.current) {
+        retriedRef.current = true
+        setRefreshKey(k => k + 1)
+      }
     } catch (err) {
       if (id !== fetchIdRef.current) return
       setError(
@@ -154,7 +172,7 @@ export function ActivityScreen() {
       }
       fetchingRef.current = false
     }
-  }, [nwcString, hasMore, transactions, t])
+  }, [nwcString, hasMore, transactions, error, t])
 
   const [previewTxs, setPreviewTxs] = useState<NwcTransaction[]>([])
   useEffect(() => {
@@ -172,11 +190,13 @@ export function ActivityScreen() {
   const groups = useMemo(() => groupByDay(rows, t, locale), [rows, t, locale])
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
+    <div className="flex flex-1 flex-col pb-36">
       <ScreenHeader title={t.activity.title} />
 
-      <main className="flex flex-1 flex-col gap-4 px-4 pt-2">
-        <div className="flex w-fit gap-1 rounded-full bg-card p-1">
+      <main className="flex flex-1 flex-col gap-6 px-4 pt-2">
+        {/* The kit's segmented pill, as CurrencyToggle: the active segment
+            takes the tone. */}
+        <div className="lw-inset flex w-fit gap-1 rounded-pill p-1">
           <Tab active={tab === 'all'} onClick={() => setTab('all')}>
             {t.activity.all}
           </Tab>
@@ -184,7 +204,7 @@ export function ActivityScreen() {
             type="button"
             disabled
             aria-disabled
-            className="cursor-not-allowed rounded-full px-3 py-1 text-xs font-medium text-muted-foreground/50"
+            className={cn(TAB, 'cursor-not-allowed text-subtle')}
           >
             {t.activity.transfers}
           </button>
@@ -206,6 +226,9 @@ export function ActivityScreen() {
   )
 }
 
+const TAB =
+  'flex h-9 items-center rounded-pill px-4 text-[13.5px] font-semibold transition-colors'
+
 function Tab({
   active,
   onClick,
@@ -220,9 +243,9 @@ function Tab({
       type="button"
       onClick={onClick}
       className={cn(
-        'rounded-full px-3 py-1 text-xs font-medium transition-colors',
+        TAB,
         active
-          ? 'bg-background text-foreground shadow-xs'
+          ? 'bg-primary/24 text-foreground inset-ring inset-ring-primary/50'
           : 'text-muted-foreground hover:text-foreground'
       )}
     >
@@ -250,13 +273,7 @@ function Body({
 }) {
   const t = useT()
   if (!nwcString && groups.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-6 text-center">
-        <p className="text-sm text-muted-foreground">
-          {t.activity.connectWallet}
-        </p>
-      </div>
-    )
+    return <Notice icon={<Wallet />}>{t.activity.connectWallet}</Notice>
   }
   if (loadingInitial && groups.length === 0) {
     return (
@@ -268,41 +285,44 @@ function Body({
   }
   if (error && groups.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center px-6 text-center">
-        <p className="text-sm text-destructive">{nwcErrorText(t, error)}</p>
-      </div>
+      <Notice icon={<TriangleAlert />} danger>
+        {nwcErrorText(t, error)}
+      </Notice>
     )
   }
   if (groups.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-6 text-center">
-        <p className="text-sm text-muted-foreground">{t.activity.empty}</p>
-      </div>
-    )
+    return <Notice icon={<ReceiptText />}>{t.activity.empty}</Notice>
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      {groups.map(group => (
-        <section key={group.label} className="flex flex-col gap-2">
-          <h2 className="px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            {group.label}
-          </h2>
-          <div className="flex flex-col rounded-xl bg-card/40">
+    <div className="flex flex-col gap-6">
+      {groups.map((group, index) => (
+        <section
+          key={group.label}
+          // Off-screen day groups skip layout/paint until scrolled near;
+          // `auto` remembers each group's real height once rendered. The
+          // first groups stay eager so their stagger-in plays on mount
+          // rather than when a skipped section first becomes visible.
+          className={cn(
+            'flex flex-col gap-2',
+            index >= EAGER_GROUPS &&
+              '[contain-intrinsic-size:auto_0_auto_320px] [content-visibility:auto]'
+          )}
+        >
+          <h2 className="lw-label px-2">{group.label}</h2>
+          {/* Rows sit on the page's light, as on the wallet home; the row
+              brings its own hover and press surface. */}
+          <div className="stagger-in -mx-1 flex flex-col gap-0.5">
             {group.items.map((tx, i) => (
-              <div
+              <TransactionRow
                 key={tx.paymentHash || `${tx.createdAt}-${i}`}
-                className="border-b border-border/40 last:border-b-0"
-              >
-                <TransactionRow
-                  tx={tx}
-                  href={
-                    tx.paymentHash
-                      ? activityDetailHref(tx.paymentHash)
-                      : undefined
-                  }
-                />
-              </div>
+                tx={tx}
+                href={
+                  tx.paymentHash
+                    ? activityDetailHref(tx.paymentHash)
+                    : undefined
+                }
+              />
             ))}
           </div>
         </section>
@@ -311,16 +331,50 @@ function Body({
       {hasMore && (
         <InfiniteSentinel onIntersect={onLoadMore} loading={loadingMore} />
       )}
-      {!hasMore && groups.length > 0 && (
-        <p className="py-4 text-center text-xs text-muted-foreground">
+      {!hasMore && !error && groups.length > 0 && (
+        <p className="py-4 text-center text-[13px] text-subtle">
           {t.activity.end}
         </p>
       )}
       {error && groups.length > 0 && (
-        <p className="py-2 text-center text-xs text-destructive">
+        <p className="flex items-center justify-center gap-1.5 py-2 text-center text-[13px] text-danger">
+          <TriangleAlert className="size-3.5 shrink-0" />
           {nwcErrorText(t, error)}
         </p>
       )}
+    </div>
+  )
+}
+
+/** A centred state of the list: nothing connected, nothing yet, or an error. */
+function Notice({
+  icon,
+  danger = false,
+  children
+}: {
+  icon: React.ReactNode
+  danger?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div className="animate-fade flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <span
+        aria-hidden
+        className={cn(
+          'flex size-14 items-center justify-center rounded-full [&_svg]:size-6',
+          danger ? 'bg-danger/14 text-danger' : 'bg-white/8 text-foreground'
+        )}
+      >
+        {icon}
+      </span>
+      <p
+        className={cn(
+          'max-w-64 text-[15px] leading-relaxed',
+          danger ? 'text-danger' : 'text-muted-foreground'
+        )}
+      >
+        {children}
+      </p>
     </div>
   )
 }

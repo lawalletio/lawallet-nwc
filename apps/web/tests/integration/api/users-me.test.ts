@@ -250,6 +250,7 @@ describe('GET /api/users/me', () => {
     expect(body.lightningAddress).toBeNull()
     expect(body.nwcString).toBe(lncurlUri)
     expect(body.nwcUpdatedAt).toBe('2026-10-18T00:00:00.000Z')
+    expect(body.walletId).toBe('courtesy-wallet')
     // effectiveNwcString stays address-based.
     expect(body.effectiveNwcString).toBeNull()
   })
@@ -417,7 +418,15 @@ describe('GET /api/users/me', () => {
     const res = await GET(createNextRequest('/api/users/me'))
     const body: any = await assertResponse(res, 200)
 
-    expect(reviveDeadCourtesyWallet).toHaveBeenCalledWith(user.id)
+    // The primary address is handed over as loaded, so no second read.
+    expect(reviveDeadCourtesyWallet).toHaveBeenCalledWith(
+      user.id,
+      expect.objectContaining({
+        username: 'alice',
+        mode: 'IDLE',
+        remoteWallet: null
+      })
+    )
     expect(body.primaryAddressMode).toBe('CUSTOM_NWC')
     expect(body.nwcString).toBe(freshUri)
     expect(body.effectiveNwcString).toBe(freshUri)
@@ -436,9 +445,11 @@ describe('GET /api/users/me', () => {
           remoteWalletId: 'wallet-custom',
           // The address's *own* bound wallet — must win over the default.
           remoteWallet: {
+            id: 'wallet-custom',
             type: 'NWC',
             config: { connectionString: addressConnUri, mode: 'RECEIVE' },
-            status: 'ACTIVE'
+            status: 'ACTIVE',
+            updatedAt: new Date()
           }
         }
       ],
@@ -452,6 +463,44 @@ describe('GET /api/users/me', () => {
 
     expect(body.primaryAddressMode).toBe('CUSTOM_NWC')
     expect(body.effectiveNwcString).toBe(addressConnUri)
+    expect(body.walletId).toBe('wallet-custom')
+    // The primary wallet comes from the row already loaded, not a re-read.
+    expect(body.nwcString).toBe(addressConnUri)
+    expect(prismaMock.lightningAddress.findFirst).not.toHaveBeenCalled()
+  })
+
+  it('CUSTOM_NWC primary on a backend-custody wallet: no connection string is returned', async () => {
+    mockAuth()
+    const user = createUserFixture({
+      pubkey: mockPubkey,
+      lightningAddresses: [
+        {
+          username: 'alice',
+          isPrimary: true,
+          mode: 'CUSTOM_NWC',
+          redirect: null,
+          remoteWalletId: 'wallet-vaulted',
+          remoteWallet: {
+            id: 'wallet-vaulted',
+            type: 'NWC',
+            custody: 'BACKEND',
+            config: { connectionString: addressConnUri, mode: 'RECEIVE' },
+            status: 'ACTIVE',
+            updatedAt: new Date()
+          }
+        }
+      ]
+    })
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(user as any)
+    vi.mocked(getSettings).mockResolvedValue({ domain: 'test.com' })
+
+    const res = await GET(createNextRequest('/api/users/me'))
+    const body: any = await assertResponse(res, 200)
+
+    expect(body.primaryAddressMode).toBe('CUSTOM_NWC')
+    expect(body.effectiveNwcString).toBeNull()
+    expect(body.nwcString).toBe('')
+    expect(JSON.stringify(body)).not.toContain(addressConnUri)
   })
 
   it('returns the replacement when the primary LNCurl wallet is DEAD', async () => {
@@ -491,7 +540,17 @@ describe('GET /api/users/me', () => {
     const res = await GET(createNextRequest('/api/users/me'))
     const body: any = await assertResponse(res, 200)
 
-    expect(reviveDeadCourtesyWallet).toHaveBeenCalledWith(user.id)
+    expect(reviveDeadCourtesyWallet).toHaveBeenCalledWith(
+      user.id,
+      expect.objectContaining({
+        username: 'alice',
+        mode: 'CUSTOM_NWC',
+        remoteWallet: expect.objectContaining({
+          id: 'dead-wallet',
+          status: 'DEAD'
+        })
+      })
+    )
     // The dead row is gone from the response: the address now points at the
     // replacement, so neither the raw nor the effective string is the corpse.
     expect(body.primaryAddressMode).toBe('CUSTOM_NWC')
@@ -633,11 +692,6 @@ describe('GET /api/users/me', () => {
     const res = await GET(createNextRequest('/api/users/me'))
     const body: any = await assertResponse(res, 200)
 
-    expect(prismaMock.accountRecovery.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { fromUserId: user.id, noticeDismissedAt: null }
-      })
-    )
     expect(body.cardRecoveryEnabled).toBe(true)
     expect(body.accountTransfer).toEqual({
       id: 'recovery-1',

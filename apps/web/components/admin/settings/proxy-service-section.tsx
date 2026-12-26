@@ -1,13 +1,30 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { RefreshCw, RotateCw, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
+import { EndpointError } from '@/components/admin/endpoint-error'
+import {
+  Field,
+  FieldMessage,
+  Notice,
+  SettingRow,
+  SettingsSection
+} from '@/components/admin/settings/settings-layout'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -43,6 +60,14 @@ interface ProxyConfig {
   archivedReason?: string | null
 }
 
+/** The fields one save sends; what is left out stays as stored. */
+interface ProxyPatch {
+  enabled?: boolean
+  feeBps?: number
+  nwcUri?: string
+  receiptNsec?: string
+}
+
 interface ProxyPaymentRow {
   id: string
   username: string
@@ -70,10 +95,13 @@ export function ProxyServiceSection() {
   const [payments, setPayments] = useState<ProxyPaymentRow[]>([])
   const [nwcUri, setNwcUri] = useState('')
   const [receiptNsec, setReceiptNsec] = useState('')
-  const [feePercent, setFeePercent] = useState('0.50')
+  /** What the admin typed; null while the field shows the stored fee. */
+  const [typedFee, setTypedFee] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<Error | null>(null)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
+  const [confirming, setConfirming] = useState<ProxyPaymentRow | null>(null)
 
   const load = useCallback(async () => {
     const [nextConfig, queue] = await Promise.all([
@@ -83,26 +111,46 @@ export function ProxyServiceSection() {
       )
     ])
     setConfig(nextConfig)
-    setFeePercent((nextConfig.feeBps / 100).toFixed(2))
     setPayments(queue.payments)
   }, [apiClient])
 
-  useEffect(() => {
-    void load()
-      .catch(err =>
-        toast.error(err instanceof Error ? err.message : 'Failed to load proxy')
-      )
-      .finally(() => setLoading(false))
+  /** Load what is stored, and say so when that fails. */
+  const refresh = useCallback(async () => {
+    try {
+      await load()
+      setLoadError(null)
+    } catch (err) {
+      const error =
+        err instanceof Error ? err : new Error('Failed to load proxy')
+      setLoadError(error)
+      toast.error(error.message)
+    } finally {
+      setLoading(false)
+    }
   }, [load])
 
-  async function save(patch: Record<string, unknown>) {
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  async function save(patch: ProxyPatch) {
     setSaving(true)
     try {
-      await apiClient.put('/api/settings/lud16-proxy', patch)
-      setNwcUri('')
-      setReceiptNsec('')
-      await load()
-      toast.success('Proxy settings saved')
+      const saved = await apiClient.put<Partial<ProxyConfig>>(
+        '/api/settings/lud16-proxy',
+        patch
+      )
+      // Only what was sent is saved: anything else typed stays in the form.
+      if ('nwcUri' in patch) setNwcUri('')
+      if ('receiptNsec' in patch) setReceiptNsec('')
+      if ('feeBps' in patch) setTypedFee(null)
+      // On screen at once, so a failed reload cannot leave the previous fee in
+      // the field for the next save to send.
+      setConfig(current => current && { ...current, ...saved })
+      toast.success(
+        patch.enabled === false ? 'Proxy turned off' : 'Proxy settings saved'
+      )
+      await refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save proxy')
     } finally {
@@ -122,7 +170,7 @@ export function ProxyServiceSection() {
       toast.success(
         `Proxy wallet ready (${formatSats(String(result.balanceMsats ?? 0))} sats)`
       )
-      await load()
+      await refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Proxy test failed')
     } finally {
@@ -135,20 +183,36 @@ export function ProxyServiceSection() {
       await apiClient.post(
         `/api/settings/lud16-proxy/payments/${encodeURIComponent(id)}/retry`
       )
-      await load()
       toast.success('Settlement queued for retry')
+      await refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Retry failed')
     }
   }
 
-  if (loading || !config) {
+  if (!config) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Spinner size={24} />
-      </div>
+      <SettingsSection title={PROXY_TITLE} description={PROXY_DESCRIPTION}>
+        {loading ? (
+          <div className="flex items-center justify-center py-8">
+            <Spinner size={24} />
+          </div>
+        ) : (
+          <EndpointError
+            error={loadError}
+            label="Couldn’t load the proxy settings"
+            onRetry={() => {
+              setLoading(true)
+              void refresh()
+            }}
+          />
+        )}
+      </SettingsSection>
     )
   }
+
+  const feePercent = typedFee ?? (config.feeBps / 100).toFixed(2)
+  const feeBps = parseFeeBps(feePercent)
 
   const canEnable =
     config.vaultConfigured &&
@@ -158,186 +222,187 @@ export function ProxyServiceSection() {
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-8 md:grid-cols-[280px_1fr]">
-        <div>
-          <h3 className="text-sm font-semibold">Lightning Address proxy</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Receive locally, retain the configured fee, and forward only after
-            the payer invoice settles.
-          </p>
-        </div>
-        <div className="flex flex-col gap-5">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium">Enable deferred forwarding</p>
-              <p className="text-xs text-muted-foreground">
+      <SettingsSection title={PROXY_TITLE} description={PROXY_DESCRIPTION}>
+        <SettingRow
+          title="Enable deferred forwarding"
+          description={
+            <>
+              <p>
                 Requires the listener and NWC_VAULT_SECRET on both services.
               </p>
-            </div>
-            <Switch
-              checked={config.enabled}
-              disabled={saving || (!config.enabled && !canEnable)}
-              onCheckedChange={enabled =>
-                void save({
-                  enabled,
-                  ...(enabled && nwcUri ? { nwcUri } : {}),
-                  ...(enabled && receiptNsec ? { receiptNsec } : {}),
-                  ...(enabled
-                    ? { feeBps: Math.round(Number(feePercent) * 100) }
-                    : {})
-                })
-              }
-            />
-          </div>
+              {!config.vaultConfigured && (
+                <FieldMessage variant="error" className="mt-1.5">
+                  NWC_VAULT_SECRET is not configured on the web service.
+                </FieldMessage>
+              )}
+              {!config.listenerEnabled && (
+                <FieldMessage variant="error" className="mt-1.5">
+                  Enable the NWC listener before enabling the proxy.
+                </FieldMessage>
+              )}
+            </>
+          }
+        >
+          <Switch
+            checked={config.enabled}
+            disabled={
+              saving || (!config.enabled && (!canEnable || feeBps === null))
+            }
+            onCheckedChange={enabled =>
+              void save({
+                enabled,
+                ...(enabled && nwcUri ? { nwcUri } : {}),
+                ...(enabled && receiptNsec ? { receiptNsec } : {}),
+                ...(enabled && feeBps !== null ? { feeBps } : {})
+              })
+            }
+          />
+        </SettingRow>
 
-          {!config.vaultConfigured && (
-            <p className="text-xs text-destructive">
-              NWC_VAULT_SECRET is not configured on the web service.
-            </p>
-          )}
-          {!config.listenerEnabled && (
-            <p className="text-xs text-destructive">
-              Enable the NWC listener before enabling the proxy.
-            </p>
-          )}
-
-          <div className="space-y-2">
-            <Label htmlFor="proxy-nwc">Proxy NWC URI</Label>
-            <Input
-              id="proxy-nwc"
-              type="password"
-              value={nwcUri}
-              placeholder={
-                config.hasNwc
-                  ? '(configured — enter to rotate)'
-                  : 'nostr+walletconnect://…'
-              }
-              onChange={event => setNwcUri(event.target.value)}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="proxy-nsec">Zap receipt signer</Label>
-            <Input
-              id="proxy-nsec"
-              type="password"
-              value={receiptNsec}
-              placeholder={
-                config.hasReceiptNsec
-                  ? '(configured — enter to rotate)'
-                  : 'nsec1… or 64-character hex'
-              }
-              onChange={event => setReceiptNsec(event.target.value)}
-            />
-            {config.receiptPubkey && (
-              <p className="break-all font-mono text-xs text-muted-foreground">
+        <Field label="Proxy NWC URI" htmlFor="proxy-nwc">
+          <Input
+            id="proxy-nwc"
+            type="password"
+            value={nwcUri}
+            placeholder={
+              config.hasNwc
+                ? '(configured — enter to rotate)'
+                : 'nostr+walletconnect://…'
+            }
+            onChange={event => setNwcUri(event.target.value)}
+          />
+        </Field>
+        <Field
+          label="Zap receipt signer"
+          htmlFor="proxy-nsec"
+          hint={
+            config.receiptPubkey && (
+              <span className="break-all font-mono text-xs">
                 pubkey {config.receiptPubkey}
-              </p>
-            )}
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="proxy-fee">Service fee (%)</Label>
-            <Input
-              id="proxy-fee"
-              type="number"
-              min="0"
-              max="10"
-              step="0.01"
-              value={feePercent}
-              onChange={event => setFeePercent(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              disabled={saving}
-              onClick={() =>
-                void save({
-                  feeBps: Math.round(Number(feePercent) * 100),
-                  ...(nwcUri ? { nwcUri } : {}),
-                  ...(receiptNsec ? { receiptNsec } : {})
-                })
-              }
-            >
-              Save proxy
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={testing || !config.hasNwc}
-              onClick={() => void testProxy()}
-            >
-              {testing ? <Spinner size={16} /> : <Zap className="size-4" />}
-              Test wallet
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => void load()}>
-              <RefreshCw className="size-4" />
-              Refresh
-            </Button>
-          </div>
-          {config.archivedAt && (
-            <p
-              role="status"
-              className="rounded-md border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive"
-            >
-              Proxy wallet auto-archived on{' '}
-              {new Date(config.archivedAt).toLocaleString()}
-              {config.archivedReason === 'warmup_failed'
-                ? ' — its NWC connection never completed warm-up.'
-                : ' — it went more than 48 hours without a sign of life.'}{' '}
-              Intake is off. Fix or replace the NWC URI, then enable the proxy
-              again.
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-            <Badge variant="outline">
-              {config.outstandingPayments} outstanding
-            </Badge>
-            <span>
-              Balance:{' '}
-              {config.balanceMsats
-                ? `${formatSats(config.balanceMsats)} sats`
-                : 'not probed'}
-            </span>
-            <span>
-              Listener:{' '}
-              {config.lastListenerSeenAt
-                ? new Date(config.lastListenerSeenAt).toLocaleString()
-                : 'not yet'}
-            </span>
-            <span>
-              Last cron:{' '}
-              {config.lastCronAt
-                ? new Date(config.lastCronAt).toLocaleString()
-                : 'not yet'}
-            </span>
-          </div>
-          {config.capabilities?.methods && (
-            <p className="text-xs text-muted-foreground">
-              NWC methods: {config.capabilities.methods.join(', ')}
-            </p>
-          )}
-          {config.lastProbeError && (
-            <p className="text-xs text-destructive">
-              Last capability probe: {config.lastProbeError}
-            </p>
-          )}
+              </span>
+            )
+          }
+        >
+          <Input
+            id="proxy-nsec"
+            type="password"
+            value={receiptNsec}
+            placeholder={
+              config.hasReceiptNsec
+                ? '(configured — enter to rotate)'
+                : 'nsec1… or 64-character hex'
+            }
+            onChange={event => setReceiptNsec(event.target.value)}
+          />
+        </Field>
+        <Field
+          label="Service fee (%)"
+          htmlFor="proxy-fee"
+          className="max-w-xs"
+          error={
+            feeBps === null && 'Enter a fee from 0 to 10. For no fee, enter 0.'
+          }
+        >
+          <Input
+            id="proxy-fee"
+            type="number"
+            min="0"
+            max="10"
+            step="0.01"
+            value={feePercent}
+            className="tabular-nums"
+            aria-invalid={feeBps === null}
+            onChange={event => setTypedFee(event.target.value)}
+          />
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            disabled={saving || feeBps === null}
+            onClick={() =>
+              feeBps !== null &&
+              void save({
+                feeBps,
+                ...(nwcUri ? { nwcUri } : {}),
+                ...(receiptNsec ? { receiptNsec } : {})
+              })
+            }
+          >
+            {saving && <Spinner size={16} />}
+            Save proxy
+          </Button>
+          <Button
+            variant="outline"
+            disabled={testing || !config.hasNwc}
+            onClick={() => void testProxy()}
+          >
+            {testing ? <Spinner size={16} /> : <Zap />}
+            Test wallet
+          </Button>
+          <Button variant="ghost" onClick={() => void refresh()}>
+            <RefreshCw />
+            Refresh
+          </Button>
         </div>
-      </div>
+        {config.archivedAt && (
+          <Notice variant="danger" role="status" title="Proxy wallet archived">
+            Proxy wallet auto-archived on{' '}
+            {new Date(config.archivedAt).toLocaleString()}
+            {config.archivedReason === 'warmup_failed'
+              ? ': its NWC connection never completed warm-up.'
+              : ': it went more than 48 hours without a sign of life.'}{' '}
+            Intake is off. Fix or replace the NWC URI, then enable the proxy
+            again.
+          </Notice>
+        )}
+        <dl className="lw-hairline grid grid-cols-2 gap-x-6 gap-y-4 border-t pt-5 sm:grid-cols-4">
+          <ProxyStat label="Outstanding">
+            {config.outstandingPayments}
+          </ProxyStat>
+          <ProxyStat label="Balance">
+            {config.balanceMsats
+              ? `${formatSats(config.balanceMsats)} sats`
+              : 'not probed'}
+          </ProxyStat>
+          <ProxyStat label="Listener">
+            {config.lastListenerSeenAt
+              ? new Date(config.lastListenerSeenAt).toLocaleString()
+              : 'not yet'}
+          </ProxyStat>
+          <ProxyStat label="Last cron">
+            {config.lastCronAt
+              ? new Date(config.lastCronAt).toLocaleString()
+              : 'not yet'}
+          </ProxyStat>
+        </dl>
+        {config.capabilities?.methods && (
+          <FieldMessage>
+            NWC methods:{' '}
+            <span className="font-mono text-xs">
+              {config.capabilities.methods.join(', ')}
+            </span>
+          </FieldMessage>
+        )}
+        {config.lastProbeError && (
+          <FieldMessage variant="error">
+            Last capability probe: {config.lastProbeError}
+          </FieldMessage>
+        )}
+      </SettingsSection>
 
-      <div className="space-y-3">
-        <div>
-          <h3 className="text-sm font-semibold">Settlement queue</h3>
-          <p className="text-sm text-muted-foreground">
-            Source receipt, retained fee, destination invoice, and retry state.
-          </p>
-        </div>
-        <div className="overflow-x-auto rounded-md border">
+      <SettingsSection
+        stacked
+        title="Settlement queue"
+        description="Source receipt, retained fee, destination invoice, and retry state."
+      >
+        <div className="overflow-x-auto rounded-2xl bg-white/5 inset-ring inset-ring-white/8">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Address</TableHead>
                 <TableHead>Destination</TableHead>
-                <TableHead>Gross / fee / net</TableHead>
+                <TableHead className="whitespace-nowrap">
+                  Gross / fee / net
+                </TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Destination invoice</TableHead>
                 <TableHead className="text-right">Action</TableHead>
@@ -348,7 +413,7 @@ export function ProxyServiceSection() {
                 <TableRow>
                   <TableCell
                     colSpan={6}
-                    className="py-8 text-center text-muted-foreground"
+                    className="py-10 text-muted-foreground sm:text-center"
                   >
                     No proxy settlements yet.
                   </TableCell>
@@ -362,7 +427,7 @@ export function ProxyServiceSection() {
                     <TableCell className="max-w-48 truncate font-mono">
                       {payment.destination}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs">
+                    <TableCell className="whitespace-nowrap text-xs tabular-nums">
                       {formatSats(payment.grossAmountMsats)} /{' '}
                       {formatSats(payment.serviceFeeMsats)} /{' '}
                       {formatSats(payment.destinationAmountMsats)} sats
@@ -373,14 +438,20 @@ export function ProxyServiceSection() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline">{payment.status}</Badge>
+                      <Badge
+                        variant={
+                          payment.status === 'COMPLETED' ? 'success' : 'outline'
+                        }
+                      >
+                        {payment.status}
+                      </Badge>
                       <p className="mt-1 text-xs text-muted-foreground">
                         Next retry{' '}
                         {new Date(payment.nextRetryAt).toLocaleString()}
                       </p>
                       {payment.lastError && (
                         <p
-                          className="mt-1 max-w-52 truncate text-xs text-destructive"
+                          className="mt-1 max-w-52 truncate text-xs text-danger"
                           title={payment.lastError}
                         >
                           {payment.lastError}
@@ -393,7 +464,7 @@ export function ProxyServiceSection() {
                         : 'Not requested yet'}
                       {payment.currentAttempt && (
                         <p
-                          className="max-w-52 truncate font-mono text-[10px] text-muted-foreground"
+                          className="max-w-52 truncate font-mono text-2xs text-subtle"
                           title={payment.currentAttempt.bolt11}
                         >
                           {payment.currentAttempt.bolt11}
@@ -401,13 +472,17 @@ export function ProxyServiceSection() {
                       )}
                     </TableCell>
                     <TableCell className="text-right">
-                      {!['COMPLETED', 'EXPIRED'].includes(payment.status) && (
+                      {payment.status !== 'COMPLETED' && (
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => void retry(payment.id)}
+                          onClick={() =>
+                            payment.status === 'EXPIRED'
+                              ? setConfirming(payment)
+                              : void retry(payment.id)
+                          }
                         >
-                          <RotateCw className="size-4" />
+                          <RotateCw />
                           Retry
                         </Button>
                       )}
@@ -418,9 +493,67 @@ export function ProxyServiceSection() {
             </TableBody>
           </Table>
         </div>
-      </div>
+      </SettingsSection>
+      <AlertDialog
+        open={confirming !== null}
+        onOpenChange={open => {
+          if (!open) setConfirming(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Retry an expired payment?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The proxy wallet is asked again whether the payer paid. If it
+              confirms,{' '}
+              {confirming && formatSats(confirming.destinationAmountMsats)} sats
+              are forwarded to {confirming?.destination}. If you already
+              refunded or settled this payment by hand, it may be forwarded
+              again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (confirming) void retry(confirming.id)
+              }}
+            >
+              Retry payment
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
+}
+
+const PROXY_TITLE = 'Lightning Address proxy'
+const PROXY_DESCRIPTION =
+  'Receive locally, retain the configured fee, and forward only after the payer invoice settles.'
+
+/** One figure of the proxy's health strip. */
+function ProxyStat({
+  label,
+  children
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[13px] text-subtle">{label}</dt>
+      <dd className="mt-1 text-sm font-medium tabular-nums">{children}</dd>
+    </div>
+  )
+}
+
+/** The fee in basis points, or null when it is empty or not one the server takes. */
+function parseFeeBps(percent: string): number | null {
+  // Number('') is 0, which would save "no fee".
+  if (!percent.trim()) return null
+  const value = Number(percent)
+  return value >= 0 && value <= 10 ? Math.round(value * 100) : null
 }
 
 function formatSats(msats: string): string {

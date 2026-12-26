@@ -7,17 +7,19 @@ import { currencyUnitLabel } from '@/lib/client/format-sats'
 
 /**
  * Pill toggle for the wallet's active display currencies. Shared by the send
- * and receive amount keypads and the send/receive receipts so those screens
- * switch units the same way.
+ * and receive amount keypads, the send/receive receipts and the home balance,
+ * so every screen switches units the same way.
  */
 export function CurrencyToggle({
   currencies,
   value,
-  onChange
+  onChange,
+  className
 }: {
   currencies: Currency[]
   value: string
   onChange: (next: string) => void
+  className?: string
 }) {
   const t = useT()
   if (currencies.length <= 1) return null
@@ -26,7 +28,10 @@ export function CurrencyToggle({
     <div
       role="group"
       aria-label={t.shared.currencyToggle}
-      className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-card p-1"
+      className={cn(
+        'lw-inset flex max-w-full items-center gap-0.5 overflow-x-auto rounded-pill p-1',
+        className
+      )}
     >
       {currencies.map(currency => {
         const active = value === currency.code
@@ -38,10 +43,12 @@ export function CurrencyToggle({
             onClick={() => onChange(currency.code)}
             aria-pressed={active}
             className={cn(
-              'shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+              // 36px tall in a 44px bar; the pseudo-element stretches the
+              // touch target over the bar's padding.
+              'relative h-9 min-w-11 shrink-0 rounded-pill px-3.5 text-[13px] font-semibold transition-[transform,translate,scale,rotate,background-color,color] duration-140 ease-ui after:absolute after:inset-x-0 after:-inset-y-1 active:scale-[0.96] active:duration-80',
               active
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
+                ? 'bg-primary/24 text-foreground inset-ring inset-ring-primary/50'
+                : 'text-muted-foreground hover:bg-white/8 hover:text-foreground'
             )}
           >
             {label}

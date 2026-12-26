@@ -20,6 +20,11 @@ import {
   syncPrimaryRemoteWalletFlag
 } from '@/lib/wallet/primary-wallet'
 import { encryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
+import { holdsProtectedBalance } from '@/lib/wallet/last-balance'
+import { ActivityEvent, logActivity } from '@/lib/activity-log'
+import { ConflictError } from '@/types/server/errors'
+import { reportError } from '@/lib/observability/report'
+import { getConfig } from '@/lib/config'
 
 const DEFAULT_WALLET_NAME = 'LNCurl wallet'
 
@@ -153,15 +158,29 @@ export function courtesyReviveTarget(
  * courtesy wallet? LUD-16 metadata uses this to promise a callback without
  * minting.
  */
-export async function findCourtesyReviveTarget(userId: string): Promise<{
+/** The primary address as the caller already loaded it (`null` = none). */
+export type PrimaryAddressRef = {
+  mode: LightningAddressMode
+  remoteWallet: {
+    id: string
+    status: RemoteWalletStatus
+    config: unknown
+  } | null
+} | null
+
+export async function findCourtesyReviveTarget(
+  userId: string,
+  primary?: PrimaryAddressRef
+): Promise<{
   previousWalletId: string
   serverUrl: string | undefined
 } | null> {
-  const settings = await getSettings([
-    'lncurl_enabled',
-    'lncurl_auto_recreate',
-    'lncurl_server_url'
-  ])
+  // Hot (15s) snapshot: this runs on every /users/me and LUD-16 lookup, and
+  // a toggle taking a few seconds to apply is fine.
+  const settings = await getSettings(
+    ['lncurl_enabled', 'lncurl_auto_recreate', 'lncurl_server_url'],
+    { cache: 'hot' }
+  )
   if (
     settings.lncurl_enabled !== 'true' ||
     settings.lncurl_auto_recreate !== 'true'
@@ -169,10 +188,15 @@ export async function findCourtesyReviveTarget(userId: string): Promise<{
     return null
   }
 
-  const address = await prisma.lightningAddress.findFirst({
-    where: { userId, isPrimary: true },
-    include: { remoteWallet: true }
-  })
+  // Callers that already hold the primary address (users/me, LUD-16) pass
+  // it in, sparing the address + wallet re-read.
+  const address =
+    primary !== undefined
+      ? primary
+      : await prisma.lightningAddress.findFirst({
+          where: { userId, isPrimary: true },
+          include: { remoteWallet: true }
+        })
   if (!address) return null
 
   const bound = address.remoteWallet
@@ -228,9 +252,10 @@ export async function findCourtesyReviveTarget(userId: string): Promise<{
  * receives — not only when a payer hits the LUD-16 callback.
  */
 export async function reviveDeadCourtesyWallet(
-  userId: string
+  userId: string,
+  primary?: PrimaryAddressRef
 ): Promise<RemoteWallet | null> {
-  const target = await findCourtesyReviveTarget(userId)
+  const target = await findCourtesyReviveTarget(userId, primary)
   if (!target) return null
 
   const created = await createLncurlRemoteWallet({
@@ -299,6 +324,29 @@ function uniqueName(requested: string, taken: Set<string>): string {
 }
 
 /**
+ * Mint an LNCurl wallet, reporting failures to Sentry. Callers turn them into
+ * 503s, which `withErrorHandling` keeps out of Sentry, so without this the
+ * cause (e.g. LNCurl's per-IP 429 shared by every Vercel function) was lost.
+ */
+export async function mintLncurlWallet(
+  serverUrl?: string
+): Promise<LncurlWallet> {
+  const url = serverUrl || DEFAULT_LNCURL_SERVER
+  // Every mint leaves from the same few egress IPs, so LNCurl's per-IP limit
+  // caps the whole platform. The key lifts it — sent only to the server it was
+  // issued by, so pointing `lncurl_server_url` elsewhere never leaks it.
+  const { apiKey, apiKeyOrigin } = getConfig().lncurl
+  const key =
+    apiKey && apiKeyOrigin === new URL(url).origin ? apiKey : undefined
+  try {
+    return await createLncurlWallet(url, key)
+  } catch (err) {
+    reportError(err, 'lncurl')
+    throw err
+  }
+}
+
+/**
  * Provision a fresh LNCurl custodial wallet and persist it as a RemoteWallet.
  *
  * The mint is a network call, so it stays outside the DB transaction (either
@@ -323,10 +371,14 @@ export async function createLncurlRemoteWallet(
   // hold a DB transaction open while we wait on LNCurl. Callers that need to
   // map provider failures separately can inject `mint` and skip this.
   const { connectionString, mode } =
-    input.mint ?? (await createLncurlWallet(serverUrl || DEFAULT_LNCURL_SERVER))
+    input.mint ?? (await mintLncurlWallet(serverUrl))
   const walletId = randomUUID()
-
-  return prisma.$transaction(async tx => {
+  const { wallet, replaced } = await prisma.$transaction(async tx => {
+    let replaced: {
+      id: string
+      name: string
+      lastBalanceSats: number | null
+    } | null = null
     // Resolve a collision-free name within the user's namespace.
     const existing = await tx.remoteWallet.findMany({
       where: { userId },
@@ -378,10 +430,40 @@ export async function createLncurlRemoteWallet(
         // The disposable wallet was destroyed by the provider — archive it as
         // a DEAD tombstone (read-only, unbindable, removable) rather than
         // REVOKED, so the user can still see its death stats.
-        await tx.remoteWallet.updateMany({
+        const previous = await tx.remoteWallet.findFirst({
           where: { id: previousWalletId, userId },
-          data: { status: 'DEAD', diedAt: new Date(), isDefault: false }
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            lastBalanceSats: true,
+            lastBalanceAt: true
+          }
         })
+        if (previous && previous.status !== 'DEAD') {
+          // A failed make_invoice is not proof the wallet is gone. Never
+          // tombstone one that may still hold funds — the throw rolls back the
+          // new row and the re-pointed bindings with it.
+          if (await holdsProtectedBalance(previous, tx)) {
+            logger.warn(
+              { userId, walletId: previous.id },
+              'LNCurl replacement refused: previous wallet holds a balance'
+            )
+            throw new ConflictError(
+              'Refusing to replace a wallet that may still hold funds'
+            )
+          }
+          await tx.remoteWallet.update({
+            where: { id: previous.id },
+            data: {
+              status: 'DEAD',
+              diedAt: new Date(),
+              diedReason: 'replaced',
+              isDefault: false
+            }
+          })
+          replaced = previous
+        }
       }
     }
 
@@ -401,8 +483,31 @@ export async function createLncurlRemoteWallet(
     const persisted = await tx.remoteWallet.findUniqueOrThrow({
       where: { id: created.id }
     })
-    return boundPrimaryAddress ? { ...persisted, isDefault: true } : persisted
+    return {
+      wallet: boundPrimaryAddress
+        ? { ...persisted, isDefault: true }
+        : persisted,
+      replaced
+    }
   })
+
+  // Logged after commit so a rolled-back replacement leaves no trace.
+  if (replaced) {
+    logActivity.fireAndForget({
+      category: 'NWC',
+      event: ActivityEvent.NWC_WALLET_DEAD,
+      level: 'WARN',
+      message: `NWC wallet "${replaced.name}" archived — replaced by "${wallet.name}"`,
+      userId,
+      metadata: {
+        walletId: replaced.id,
+        replacementWalletId: wallet.id,
+        reason: 'replaced',
+        lastBalanceSats: replaced.lastBalanceSats
+      }
+    })
+  }
+  return wallet
 }
 
 /**

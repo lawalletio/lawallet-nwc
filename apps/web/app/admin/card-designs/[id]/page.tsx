@@ -4,8 +4,11 @@ import { use, useMemo } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
-import { Card3D } from '@/components/activate/card-3d'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Ban, CreditCard, ImageOff } from 'lucide-react'
+import { DesignImage } from '@/components/admin/design-image'
+import { EmptyState } from '@/components/admin/empty-state'
+import { EndpointError } from '@/components/admin/endpoint-error'
+import { StatCard } from '@/components/admin/stat-card'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -41,10 +44,20 @@ export default function CardDesignDetailPage({
   const canReadCards = isAuthorized(Permission.CARDS_READ)
   const canReadDesigns = isAuthorized(Permission.CARD_DESIGNS_READ)
 
-  const { data: designs, loading: designsLoading } = useDesigns({
+  const {
+    data: designs,
+    loading: designsLoading,
+    error: designsError,
+    refetch: refetchDesigns
+  } = useDesigns({
     enabled: canReadDesigns
   })
-  const { data: cards, loading: cardsLoading } = useCards(undefined, {
+  const {
+    data: cards,
+    loading: cardsLoading,
+    error: cardsError,
+    refetch: refetchCards
+  } = useCards(undefined, {
     enabled: canReadCards
   })
 
@@ -66,45 +79,57 @@ export default function CardDesignDetailPage({
   const usedCount = instances.filter(c => (c.ntag424?.ctr ?? 0) > 0).length
 
   const showNotFound = canReadDesigns && !designsLoading && !design
+  const cardsFailed = !!cardsError && !cards
 
   return (
     <div className="flex flex-col">
       <AdminTopbar
-        title="Card Design"
+        title="Card design"
         type="subpage"
         onBack={() => router.push('/admin/cards')}
       />
 
       <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
         {!canReadDesigns ? (
-          <div className="py-12 text-center">
-            <p className="text-muted-foreground">
-              You don&apos;t have permission to view card designs.
-            </p>
-          </div>
+          <EmptyState icon={<Ban className="size-5" />}>
+            You don&apos;t have permission to view card designs.
+          </EmptyState>
+        ) : designsError && !designs ? (
+          <EndpointError
+            error={designsError}
+            label="Could not load the design"
+            onRetry={() => void refetchDesigns()}
+          />
         ) : showNotFound ? (
-          <div className="py-12 text-center">
-            <p className="text-muted-foreground">Design not found</p>
-          </div>
+          <EmptyState icon={<ImageOff className="size-5" />}>
+            Design not found
+          </EmptyState>
         ) : (
           <>
-            {/* Hero — floating 3D card + design meta */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  Card Design
-                  {design ? `: ${design.description || 'Untitled'}` : ''}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-col items-center gap-6 sm:flex-row sm:items-stretch">
-                <div className="flex shrink-0 items-center justify-center py-2 sm:w-80">
+            {/* Hero — the artwork, flat, beside the design's meta */}
+            <section className="lw-card flex animate-fade flex-col gap-6 rounded-3xl p-5 sm:p-7 lg:flex-row lg:items-center lg:gap-10">
+              <div className="mx-auto w-full max-w-[340px] shrink-0 lg:mx-0">
+                {design ? (
+                  <DesignImage
+                    src={design.image}
+                    alt={design.description || 'Card design'}
+                  />
+                ) : (
+                  <Skeleton className="lw-card-art w-full rounded-[5%/7.93%]" />
+                )}
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-5">
+                <div className="flex flex-col gap-3">
+                  <span className="lw-label lw-label-slashes">Card design</span>
                   {design ? (
-                    <Card3D imageUrl={design.image} />
+                    <h2 className="truncate text-3xl font-extrabold tracking-tight">
+                      {design.description || 'Untitled'}
+                    </h2>
                   ) : (
-                    <Skeleton className="h-48 w-72 rounded-2xl" />
+                    <Skeleton className="h-9 w-48" />
                   )}
                 </div>
-                <div className="grid w-full grid-cols-1 gap-4 self-center sm:grid-cols-2">
+                <div className="grid w-full grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
                   <Meta
                     label="Design name"
                     value={
@@ -125,24 +150,24 @@ export default function CardDesignDetailPage({
                     value={design?.archivedAt ? 'Archived' : 'Active'}
                   />
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
 
             {/* Instance stats */}
-            {canReadCards && (
+            {canReadCards && !cardsFailed && (
               <div className="grid grid-cols-3 gap-2 sm:gap-4">
-                <MiniStat
-                  label="Instances"
+                <StatCard
+                  title="Instances"
                   value={instances.length}
                   loading={cardsLoading}
                 />
-                <MiniStat
-                  label="Paired"
+                <StatCard
+                  title="Paired"
                   value={pairedCount}
                   loading={cardsLoading}
                 />
-                <MiniStat
-                  label="Used"
+                <StatCard
+                  title="Used"
                   value={usedCount}
                   loading={cardsLoading}
                 />
@@ -150,9 +175,11 @@ export default function CardDesignDetailPage({
             )}
 
             {/* Instances table */}
-            <div className="flex flex-col gap-3">
-              <div>
-                <h2 className="text-lg font-semibold">Card instances</h2>
+            <div className="mt-2 flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-2xl font-extrabold tracking-tight">
+                  Card instances
+                </h2>
                 <p className="text-sm text-muted-foreground">
                   Every card printed with this design, its status, and the user
                   it&apos;s paired to.
@@ -160,28 +187,32 @@ export default function CardDesignDetailPage({
               </div>
 
               {!canReadCards ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    You don&apos;t have permission to view card instances.
-                  </p>
-                </div>
+                <EmptyState icon={<Ban className="size-5" />}>
+                  You don&apos;t have permission to view card instances.
+                </EmptyState>
+              ) : cardsFailed ? (
+                <EndpointError
+                  error={cardsError}
+                  label="Could not load the cards"
+                  onRetry={() => void refetchCards()}
+                />
               ) : cardsLoading ? (
                 <TableSkeleton rows={4} columns={4} />
               ) : instances.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    No cards use this design yet.
-                  </p>
-                </div>
+                <EmptyState icon={<CreditCard className="size-5" />}>
+                  No cards use this design yet.
+                </EmptyState>
               ) : (
-                <div className="rounded-md border">
+                <div className="lw-card overflow-hidden rounded-3xl">
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead>Card</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead>User</TableHead>
-                        <TableHead>Last used</TableHead>
+                        <TableHead className="hidden sm:table-cell">
+                          Last used
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -193,23 +224,25 @@ export default function CardDesignDetailPage({
                             <TableCell>
                               <Link
                                 href={`/admin/cards/${card.id}`}
-                                className="font-mono text-sm font-medium hover:underline"
+                                className="font-mono text-sm font-medium underline-offset-4 hover:underline"
                               >
                                 {truncateHex(card.id)}
                               </Link>
                             </TableCell>
                             <TableCell>
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <Badge
                                   variant={
                                     card.blocked
                                       ? 'destructive'
                                       : isPaired
-                                        ? 'default'
+                                        ? 'tone'
                                         : 'secondary'
                                   }
-                                  className="text-xs"
                                 >
+                                  {card.blocked && (
+                                    <Ban className="size-3" aria-hidden />
+                                  )}
                                   {card.blocked
                                     ? 'Blocked'
                                     : isPaired
@@ -217,9 +250,7 @@ export default function CardDesignDetailPage({
                                       : 'Unpaired'}
                                 </Badge>
                                 {isUsed && (
-                                  <Badge variant="outline" className="text-xs">
-                                    Used
-                                  </Badge>
+                                  <Badge variant="outline">Used</Badge>
                                 )}
                               </div>
                             </TableCell>
@@ -228,7 +259,7 @@ export default function CardDesignDetailPage({
                                 lightningAddress={card.lightningAddress}
                               />
                             </TableCell>
-                            <TableCell className="text-sm text-muted-foreground">
+                            <TableCell className="hidden text-sm tabular-nums text-muted-foreground sm:table-cell">
                               {formatRelativeTime(card.updatedAt)}
                             </TableCell>
                           </TableRow>
@@ -258,7 +289,7 @@ function InstanceUser({
   lightningAddress: { username: string | null; pubkey: string } | null
 }) {
   if (!lightningAddress) {
-    return <span className="text-muted-foreground">—</span>
+    return <span className="text-subtle">—</span>
   }
   return <InstanceUserAvatar {...lightningAddress} />
 }
@@ -299,34 +330,17 @@ function Meta({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-xs text-subtle">{label}</span>
       {value === undefined ? (
         <Skeleton className="h-5 w-32" />
       ) : (
-        <span className={mono ? 'break-all font-mono text-sm' : 'text-sm'}>
+        <span
+          className={
+            mono ? 'break-all font-mono text-sm' : 'text-sm font-medium'
+          }
+        >
           {value}
         </span>
-      )}
-    </div>
-  )
-}
-
-function MiniStat({
-  label,
-  value,
-  loading
-}: {
-  label: string
-  value: number
-  loading?: boolean
-}) {
-  return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      {loading ? (
-        <Skeleton className="mt-1 h-7 w-10" />
-      ) : (
-        <p className="text-2xl font-semibold">{value}</p>
       )}
     </div>
   )

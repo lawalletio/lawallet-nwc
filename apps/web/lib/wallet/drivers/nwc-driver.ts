@@ -4,6 +4,7 @@ import { withSpan } from '@/lib/observability/timing'
 import { logger } from '@/lib/logger'
 import {
   DriverRemoteError,
+  NOT_SENT,
   PaymentOutcomeUnknownError,
   PaymentRejectedError
 } from './errors'
@@ -14,8 +15,14 @@ import {
   ListenerUnavailableError,
   resolveListenerBridge
 } from './listener-transport'
-import { getServerNwcClient } from './nwc-client-cache'
+import {
+  getServerNwcClient,
+  isNip47NetworkError,
+  isNip47WalletError
+} from './nwc-client-cache'
+import { RelayRefusedError } from '@/lib/wallet/relay-guard'
 import type {
+  LookupPaymentResult,
   BalanceResult,
   LookupInvoiceInput,
   LookupInvoiceResult,
@@ -129,20 +136,7 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
           })
           return { balanceSats: Math.floor(res.balance / 1000) }
         } catch (err) {
-          // Wallet rejections (DriverRemoteError) are final; only transport
-          // failures fall back to the direct relay connection below.
-          if (!(err instanceof ListenerUnavailableError)) throw err
-          // The listener reached the relay and the wallet stayed silent: a
-          // direct retry would just wait out a second timeout (~20s p95).
-          if (err.code === 'timeout') {
-            throw new DriverRemoteError('NWC get_balance timed out', {
-              cause: err
-            })
-          }
-          logger.warn(
-            { err },
-            'nwc.listener_bridge_unavailable — falling back to direct NWC'
-          )
+          allowDirectFallback(err, 'get_balance')
         }
       }
       try {
@@ -312,11 +306,7 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
               typeof res.expires_at === 'number' ? res.expires_at * 1000 : null
           }
         } catch (err) {
-          if (!(err instanceof ListenerUnavailableError)) throw err
-          logger.warn(
-            { err },
-            'nwc.listener_bridge_unavailable — falling back to direct NWC'
-          )
+          allowDirectFallback(err, 'make_invoice')
         }
       }
       try {
@@ -367,11 +357,7 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
           })
           return toLookupResult(res)
         } catch (err) {
-          if (!(err instanceof ListenerUnavailableError)) throw err
-          logger.warn(
-            { err },
-            'nwc.listener_bridge_unavailable — falling back to direct NWC'
-          )
+          allowDirectFallback(err, 'lookup_invoice')
         }
       }
       try {
@@ -383,7 +369,39 @@ export const nwcDriver: RemoteWalletDriver<NwcDriverConfig> = {
         throw new DriverRemoteError('NWC lookup_invoice failed', { cause: err })
       }
     })
+  },
+
+  async lookupPayment(config, input): Promise<LookupPaymentResult> {
+    const found = await lookupOwnPayment(
+      config.connectionString,
+      input.paymentHash
+    )
+    if (!found) return { state: 'unknown' }
+    if (typeof found === 'string') return { state: found }
+    return {
+      state: 'settled',
+      preimage: found.preimage,
+      feesPaidSats: found.feesPaidSats
+    }
   }
+}
+
+/**
+ * Returns when a failed listener request may be retried over a direct relay
+ * connection; throws otherwise. Wallet rejections are final. A listener
+ * `timeout` means it reached the relay and the wallet stayed silent, so a
+ * direct retry only waits out the SDK's own ~60s timeout (LUD-16 callbacks
+ * took 69s this way).
+ */
+function allowDirectFallback(err: unknown, method: string): void {
+  if (!(err instanceof ListenerUnavailableError)) throw err
+  if (err.code === 'timeout') {
+    throw new DriverRemoteError(`NWC ${method} timed out`, { cause: err })
+  }
+  logger.warn(
+    { err },
+    'nwc.listener_bridge_unavailable — falling back to direct NWC'
+  )
 }
 
 /** The subset of `Nip47Transaction` settlement needs. */
@@ -439,8 +457,25 @@ async function executeDirectPayInvoice(
   input: PayInvoiceInput,
   includeOperationMetadata: boolean
 ): Promise<PayInvoiceResult> {
+  // Outside the `try`: a refused relay is known before anything is sent, so
+  // it is a rejection, never an unknown outcome.
+  const client = await getServerNwcClient(connectionString).catch(
+    (error: unknown) => {
+      if (error instanceof RelayRefusedError) {
+        throw new PaymentRejectedError('NWC relay refused before sending', {
+          cause: error,
+          code: NOT_SENT,
+          transport: 'DIRECT'
+        })
+      }
+      throw new PaymentOutcomeUnknownError(
+        'Direct NWC payment outcome is unknown',
+        'DIRECT',
+        { cause: error }
+      )
+    }
+  )
   try {
-    const client = await getServerNwcClient(connectionString)
     const res = await waitWithoutCancelling(
       client.payInvoice({
         invoice: input.bolt11,
@@ -460,12 +495,22 @@ async function executeDirectPayInvoice(
         : {})
     }
   } catch (err) {
-    if (isNip47WalletError(err)) {
+    if (await isNip47WalletError(err)) {
       throw new PaymentRejectedError('NWC wallet rejected payment', {
         cause: err,
         code: errorCode(err),
         transport: 'DIRECT'
       })
+    }
+    if (await isNip47NetworkError(err)) {
+      throw new PaymentRejectedError(
+        'NWC relay unreachable, nothing was sent',
+        {
+          cause: err,
+          code: NOT_SENT,
+          transport: 'DIRECT'
+        }
+      )
     }
     throw new PaymentOutcomeUnknownError(
       'Direct NWC payment outcome is unknown',
@@ -518,15 +563,52 @@ export async function reconcileDirectNwcPayment(
   connectionString: string,
   paymentHash: string
 ): Promise<PayInvoiceResult | 'rejected' | null> {
+  const found = await lookupDirectNwcPayment(connectionString, paymentHash)
+  return found === 'recorded' ? null : found
+}
+
+/**
+ * As `reconcileDirectNwcPayment`, but tells apart a wallet that has a record of
+ * the payment without a proven end (`'recorded'`) and one that has none or did
+ * not answer (null).
+ */
+export async function lookupDirectNwcPayment(
+  connectionString: string,
+  paymentHash: string
+): Promise<PayInvoiceResult | 'rejected' | 'recorded' | null> {
+  const found = await lookupOwnPayment(connectionString, paymentHash)
+  if (found === 'failed') return 'rejected'
+  return typeof found === 'string' ? 'recorded' : found
+}
+
+/**
+ * The payment if the wallet proves it settled, else the state it reports. A
+ * `settled` without valid proof is not a result: it counts as in flight. Null
+ * when the wallet gives no answer about it.
+ */
+async function lookupOwnPayment(
+  connectionString: string,
+  paymentHash: string
+): Promise<
+  PayInvoiceResult | Exclude<LookupPaymentResult['state'], 'settled'> | null
+> {
   try {
     const client = await getServerNwcClient(connectionString)
     const tx = await client.lookupInvoice({ payment_hash: paymentHash })
-    if (tx.state === 'failed') return 'rejected'
-    if (tx.state !== 'settled' || !tx.preimage) return null
+    // The invoice this wallet issued, not our payment of it: when both sides
+    // share a wallet service, that row says nothing about what we sent.
+    if (tx.type === 'incoming') return null
+    if (tx.state === 'failed') return 'failed'
+    if (tx.state !== 'settled') {
+      // Not trusted to be one of the SDK's states: it is the wallet's text.
+      const state: string | undefined = tx.state
+      return state === 'pending' || state === 'expired' ? state : 'unknown'
+    }
+    if (!tx.preimage) return 'pending'
     const actualHash = createHash('sha256')
       .update(Buffer.from(tx.preimage, 'hex'))
       .digest('hex')
-    if (actualHash !== paymentHash.toLowerCase()) return null
+    if (actualHash !== paymentHash.toLowerCase()) return 'pending'
     return {
       preimage: tx.preimage,
       feesPaidSats: Math.floor((tx.fees_paid ?? 0) / 1000),
@@ -536,10 +618,6 @@ export async function reconcileDirectNwcPayment(
   } catch {
     return null
   }
-}
-
-function isNip47WalletError(error: unknown): boolean {
-  return error instanceof Error && error.constructor.name === 'Nip47WalletError'
 }
 
 function errorCode(error: unknown): string | undefined {

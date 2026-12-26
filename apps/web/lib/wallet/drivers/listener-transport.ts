@@ -68,8 +68,64 @@ function openPaymentCircuit(bridge?: ResolvedListenerConfig): void {
   halfOpenProbe.unref?.()
 }
 
+/**
+ * Circuit for the generic `/nwc/request` proxy. A listener that is down or
+ * wedged doesn't refuse connections — it hangs until our abort, so every
+ * LUD-16 mint and LUD-21 lookup used to wait the full request timeout (10s)
+ * before falling back to direct NWC. After a transport failure the bridge is
+ * skipped for REQUEST_CIRCUIT_MS; after that, one cheap `/health` probe decides
+ * whether the next call may try it again.
+ *
+ * ponytail: per-instance state, so a cold serverless instance pays the full
+ * timeout once before it learns; share it (Redis/DB) if that ever matters.
+ */
+const REQUEST_CIRCUIT_MS = 30_000
+const HEALTH_PROBE_TIMEOUT_MS = 1500
+let requestCircuit: {
+  url: string
+  openUntil: number
+  probe: Promise<boolean> | null
+} | null = null
+
+function openRequestCircuit(url: string): void {
+  requestCircuit = {
+    url,
+    openUntil: Date.now() + REQUEST_CIRCUIT_MS,
+    probe: null
+  }
+}
+
+/** Throws when the bridge recently failed and hasn't proven itself since. */
+async function assertRequestCircuitClosed(url: string): Promise<void> {
+  const circuit = requestCircuit
+  if (!circuit || circuit.url !== url) return
+  if (Date.now() < circuit.openUntil) {
+    throw new ListenerUnavailableError('Listener bridge circuit open')
+  }
+  // Half-open: concurrent callers share one probe.
+  circuit.probe ??= fetch(new URL('/health', url), {
+    signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
+    cache: 'no-store'
+  }).then(
+    res => res.ok,
+    () => false
+  )
+  if (await circuit.probe) {
+    if (requestCircuit === circuit) requestCircuit = null
+    return
+  }
+  if (requestCircuit === circuit) openRequestCircuit(url)
+  throw new ListenerUnavailableError('Listener bridge failed its health probe')
+}
+
+/** Test hook; also the settings "test listener" button's way to retry now. */
+export function resetListenerRequestCircuit(): void {
+  requestCircuit = null
+}
+
 /** Test/health-probe hook. A successful listener call also closes the circuit. */
 export function resetListenerPaymentCircuit(): void {
+  resetListenerRequestCircuit()
   closePaymentCircuit()
   capabilityProbe = null
   paymentCapabilityUrl = null
@@ -135,8 +191,9 @@ export async function resolveListenerBridge(): Promise<ResolvedListenerConfig> {
 /**
  * Proxies one NWC request through the listener service's already-open relay
  * connection (`POST {LISTENER_URL}/nwc/request`). This is the fast path for
- * card withdraws + LUD-16 minting on lambda deployments — no relay
- * handshake per request.
+ * lookups + LUD-16 minting on lambda deployments — no relay handshake per
+ * request. Payments go through {@link listenerNwcPayment}, which reports an
+ * unknown outcome as such.
  *
  * Error mapping:
  *  - network error / timeout / unexpected HTTP → {@link ListenerUnavailableError}
@@ -150,13 +207,14 @@ export async function listenerNwcRequest<T>(
   bridge: ResolvedListenerConfig,
   input: {
     connectionString: string
-    method: NwcProxyMethod
+    method: Exclude<NwcProxyMethod, 'pay_invoice'>
     params?: Record<string, unknown>
   }
 ): Promise<T> {
   if (!bridge.enabled || !bridge.url) {
     throw new ListenerUnavailableError('Listener bridge not configured')
   }
+  await assertRequestCircuitClosed(bridge.url)
 
   let res: Response
   try {
@@ -179,6 +237,7 @@ export async function listenerNwcRequest<T>(
       cache: 'no-store'
     })
   } catch (err) {
+    openRequestCircuit(bridge.url)
     throw new ListenerUnavailableError('Listener bridge request failed', {
       cause: err
     })
@@ -188,6 +247,7 @@ export async function listenerNwcRequest<T>(
   try {
     body = await res.json()
   } catch (err) {
+    openRequestCircuit(bridge.url)
     throw new ListenerUnavailableError(
       `Listener bridge returned unparseable response (HTTP ${res.status})`,
       { cause: err }
@@ -196,6 +256,7 @@ export async function listenerNwcRequest<T>(
 
   const parsed = nwcProxyResponseSchema.safeParse(body)
   if (!parsed.success) {
+    openRequestCircuit(bridge.url)
     throw new ListenerUnavailableError(
       `Listener bridge returned malformed response (HTTP ${res.status})`
     )
@@ -207,7 +268,8 @@ export async function listenerNwcRequest<T>(
       // The wallet's own NIP-47 rejection (e.g. INSUFFICIENT_BALANCE) —
       // final, exactly as if the direct path had received it.
       throw new DriverRemoteError(
-        `NWC wallet error${walletErrorCode ? ` (${walletErrorCode})` : ''}: ${message}`
+        `NWC wallet error${walletErrorCode ? ` (${walletErrorCode})` : ''}: ${message}`,
+        { code: walletErrorCode }
       )
     }
     throw new ListenerUnavailableError(
@@ -433,6 +495,19 @@ export async function getListenerNwcPayment(
   bridge: ResolvedListenerConfig,
   requestId: string
 ): Promise<NwcPaymentResponse | null> {
+  const journal = await readListenerJournal(bridge, requestId)
+  return journal === 'no_record' ? null : journal
+}
+
+/**
+ * The listener's journal row for a payment. `'no_record'` is the listener's own
+ * word that it has none; null means nobody knows: no contact, an error, or a
+ * 404 that is not about this payment (another service, a wrong path).
+ */
+export async function readListenerJournal(
+  bridge: ResolvedListenerConfig,
+  requestId: string
+): Promise<NwcPaymentResponse | 'no_record' | null> {
   // Existing LISTENER attempts remain pinned to their original operation even
   // if the operator disables acceleration for new payments.
   if (!bridge.url || !bridge.secret) return null
@@ -452,12 +527,15 @@ export async function getListenerNwcPayment(
   } catch {
     return null
   }
-  if (res.status === 404) return null
   const body = await res.json().catch(() => null)
   const parsed = nwcPaymentResponseSchema.safeParse(body)
   if (!parsed.success) return null
-  return parsed.data.requestId.toLowerCase() === requestId.toLowerCase()
-    ? parsed.data
+  if (parsed.data.requestId.toLowerCase() !== requestId.toLowerCase()) {
+    return null
+  }
+  if (res.status !== 404) return parsed.data
+  return !parsed.data.ok && parsed.data.error?.code === 'request_not_found'
+    ? 'no_record'
     : null
 }
 

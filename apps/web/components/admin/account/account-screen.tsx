@@ -1,8 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
+  AlertTriangle,
   Copy,
   Link2,
   MoreHorizontal,
@@ -13,7 +14,6 @@ import {
   Unlink
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -21,14 +21,7 @@ import {
   TooltipContent,
   TooltipTrigger
 } from '@/components/ui/tooltip'
-import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -58,6 +51,7 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { MergeDialog } from '@/components/admin/account/merge-dialog'
+import { EmailsSection } from '@/components/admin/account/emails-section'
 import { PasskeysSection } from '@/components/wallet/settings/passkeys-section'
 import { ConnectedApps } from '@/components/oauth/connected-apps'
 import { DeviceTokensTab } from '@/components/admin/account/device-tokens-tab'
@@ -72,12 +66,37 @@ import {
   truncateNpub
 } from '@/lib/client/format'
 import type { NostrIdentitySummary } from '@/lib/validation/schemas'
+import { copyText } from '@/components/ui/copy-text'
 
 const ACCOUNT_TABS = [
   { tab: 'login', label: 'Login methods' },
   { tab: 'apps', label: 'Connected apps' },
-  { tab: 'device-tokens', label: 'Device Tokens' }
+  { tab: 'device-tokens', label: 'Device tokens' }
 ]
+
+/**
+ * One panel of the account page: the kit's card with a mono eyebrow, a
+ * sentence, then its rows.
+ */
+function Panel({
+  title,
+  description,
+  children
+}: {
+  title: string
+  description: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <section className="lw-card rounded-3xl p-5 sm:p-7">
+      <h2 className="lw-label lw-label-slashes">{title}</h2>
+      <p className="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground">
+        {description}
+      </p>
+      <div className="mt-5">{children}</div>
+    </section>
+  )
+}
 
 /**
  * `/admin/account` — the signed-in user's own login methods: linked Nostr
@@ -100,6 +119,7 @@ export function AccountScreen() {
     ? requestedTab
     : tabs[0].tab
   const {
+    account,
     identities,
     loading,
     error,
@@ -116,6 +136,26 @@ export function AccountScreen() {
     'nostr'
   )
   const [mergeHint, setMergeHint] = useState<string | undefined>(undefined)
+  const [mergeTicket, setMergeTicket] = useState<string | undefined>(undefined)
+
+  // An email-link confirmation for an email that signs in to another account
+  // lands here with `#merge=<ticket>`: open the wizard straight at preview.
+  useEffect(() => {
+    const ticket = new URLSearchParams(window.location.hash.slice(1)).get(
+      'merge'
+    )
+    if (!ticket) return
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + window.location.search
+    )
+    setMergeTicket(ticket)
+    setMergeHint(
+      'That email signs in to another account. Review and merge it into this one.'
+    )
+    setMergeOpen(true)
+  }, [])
   const [renameTarget, setRenameTarget] = useState<NostrIdentitySummary | null>(
     null
   )
@@ -184,7 +224,7 @@ export function AccountScreen() {
   return (
     <div className="flex flex-col">
       <AdminTopbar
-        title="Account Settings"
+        title="Account settings"
         subtitle="The identities and login methods that open this account"
         tabs={tabs.map(t => ({
           label: t.label,
@@ -196,86 +236,79 @@ export function AccountScreen() {
       {activeTab === 'device-tokens' && <DeviceTokensTab />}
 
       {activeTab === 'apps' && (
-        <div className="flex w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
+        <div className="flex w-full max-w-3xl animate-fade flex-col gap-5 px-4 py-6 sm:px-6">
           {/* ── Connected apps (MCP / OAuth grants) ──────────────────── */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Connected apps</CardTitle>
-              <CardDescription>
-                AI assistants and other apps you allowed to use this account.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ConnectedApps />
-            </CardContent>
-          </Card>
+          <Panel
+            title="Connected apps"
+            description="AI assistants and other apps you allowed to use this account."
+          >
+            <ConnectedApps />
+          </Panel>
         </div>
       )}
 
       {activeTab === 'login' && (
-        <div className="flex w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
-          {error ? (
-            <Alert variant="destructive">
-              <AlertTitle>Couldn&apos;t load your account</AlertTitle>
-              <AlertDescription className="flex flex-col items-start gap-3">
-                <span>{error.message}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void refetch()}
-                >
-                  <RefreshCw className="size-3.5" />
-                  Retry
-                </Button>
-              </AlertDescription>
-            </Alert>
+        <div className="stagger-in flex w-full max-w-3xl flex-col gap-5 px-4 py-6 sm:px-6">
+          {error && !account ? (
+            <div
+              role="alert"
+              className="lw-tint lw-tint-danger flex flex-col items-center gap-4 rounded-3xl px-6 py-10 text-center"
+            >
+              <span className="flex size-12 items-center justify-center rounded-full bg-danger/14 text-danger">
+                <AlertTriangle className="size-5" aria-hidden />
+              </span>
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-lg font-semibold tracking-tight">
+                  Couldn&apos;t load your account
+                </h2>
+                <p className="text-sm text-muted-foreground">{error.message}</p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void refetch()}
+              >
+                <RefreshCw aria-hidden />
+                Retry
+              </Button>
+            </div>
           ) : (
             <>
               {/* ── Nostr identities ─────────────────────────────────────── */}
-              <Card>
-                <CardHeader>
-                  <CardTitle>Nostr identities</CardTitle>
-                  <CardDescription>
-                    Public keys linked to this account. Any of them can sign you
-                    in; the primary one is how the platform presents you.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  {loading ? (
-                    <div className="flex min-h-20 items-center justify-center">
-                      <Spinner size={24} />
-                    </div>
-                  ) : (
-                    <div className="flex flex-col rounded-md border">
-                      {identities.map(identity => (
-                        <IdentityRow
-                          key={identity.pubkey}
-                          identity={identity}
-                          busy={updating || unlinking}
-                          onMakePrimary={() => void handleMakePrimary(identity)}
-                          onRename={() => {
-                            setRenameTarget(identity)
-                            setRenameValue(identity.label ?? '')
-                          }}
-                          onUnlink={() => setUnlinkTarget(identity)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+              <Panel
+                title="Nostr identities"
+                description="Public keys linked to this account. Any of them can sign you in; the primary one is how the platform presents you."
+              >
+                {loading ? (
+                  <div className="flex min-h-20 items-center justify-center">
+                    <Spinner size={24} />
+                  </div>
+                ) : (
+                  <div className="-mx-2 flex flex-col sm:-mx-3">
+                    {identities.map(identity => (
+                      <IdentityRow
+                        key={identity.pubkey}
+                        identity={identity}
+                        busy={updating || unlinking}
+                        onMakePrimary={() => void handleMakePrimary(identity)}
+                        onRename={() => {
+                          setRenameTarget(identity)
+                          setRenameValue(identity.label ?? '')
+                        }}
+                        onUnlink={() => setUnlinkTarget(identity)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </Panel>
 
               {/* ── Passkeys ─────────────────────────────────────────────── */}
-              <Card>
-                <CardHeader>
-                  <CardTitle>Passkeys</CardTitle>
-                  <CardDescription>
-                    Sign in with Face ID, Touch ID, or your device screen lock —
-                    no keys to paste.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
+              <Panel
+                title="Passkeys"
+                description="Sign in with Face ID, Touch ID, or your device screen lock — no keys to paste."
+              >
+                <div className="space-y-3">
                   <PasskeysSection
                     onDuplicatePasskey={() =>
                       openMergeDialog(
@@ -284,29 +317,31 @@ export function AccountScreen() {
                       )
                     }
                   />
-                </CardContent>
-              </Card>
+                </div>
+              </Panel>
+
+              {/* ── Emails ───────────────────────────────────────────────── */}
+              <Panel
+                title="Emails"
+                description="Sign in with a magic link sent to any of these addresses. The server keeps a sign-in key for email access."
+              >
+                <EmailsSection />
+              </Panel>
 
               {/* ── Link / merge another account ─────────────────────────── */}
-              <Card>
-                <CardHeader>
-                  <CardTitle>Link another account</CardTitle>
-                  <CardDescription>
-                    Merge another Nostr account or key into this one — prove you
-                    control it by signing or with its passkey.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => openMergeDialog('nostr')}
-                  >
-                    <Link2 className="size-4" />
-                    Link / merge account
-                  </Button>
-                </CardContent>
-              </Card>
+              <Panel
+                title="Link another account"
+                description="Merge another Nostr account or key into this one — prove you control it by signing or with its passkey. To merge an email account, add its email above."
+              >
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => openMergeDialog('nostr')}
+                >
+                  <Link2 aria-hidden />
+                  Link / merge account
+                </Button>
+              </Panel>
             </>
           )}
         </div>
@@ -314,9 +349,13 @@ export function AccountScreen() {
 
       <MergeDialog
         open={mergeOpen}
-        onOpenChange={setMergeOpen}
+        onOpenChange={open => {
+          setMergeOpen(open)
+          if (!open) setMergeTicket(undefined)
+        }}
         initialTab={mergeInitialTab}
         hint={mergeHint}
+        initialMergeTicket={mergeTicket}
       />
 
       {/* Rename dialog */}
@@ -342,7 +381,7 @@ export function AccountScreen() {
               placeholder="e.g. Work key"
               maxLength={64}
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[13px] text-subtle">
               Leave empty to remove the label.
             </p>
           </div>
@@ -378,7 +417,10 @@ export function AccountScreen() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleUnlink()}>
+            <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
+              onClick={() => void handleUnlink()}
+            >
               {unlinking ? <Spinner size={16} /> : null}
               Unlink
             </AlertDialogAction>
@@ -404,37 +446,48 @@ function IdentityRow({
 }) {
   const { profile } = useNostrProfile(identity.pubkey)
 
-  function handleCopy() {
-    navigator.clipboard.writeText(toNpub(identity.pubkey))
-    toast.success('npub copied to clipboard')
+  async function handleCopy() {
+    if (await copyText(toNpub(identity.pubkey))) {
+      toast.success('npub copied to clipboard')
+    } else {
+      toast.error('Could not copy')
+    }
   }
 
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-border/40 px-4 py-3 last:border-b-0">
+    <div className="flex items-center justify-between gap-3 border-b px-2 py-3 lw-hairline last:border-b-0 sm:px-3">
       <div className="flex min-w-0 items-center gap-3">
-        <Avatar className="size-9 shrink-0">
+        <Avatar className="size-[38px] shrink-0">
           {profile?.picture ? (
             <AvatarImage src={profile.picture} alt="" />
           ) : null}
           <AvatarFallback>{npubInitials(identity.pubkey)}</AvatarFallback>
         </Avatar>
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <button
               type="button"
               onClick={handleCopy}
               title="Copy npub"
-              className="group flex min-w-0 items-center gap-1.5 text-left font-mono text-sm text-foreground hover:text-primary"
+              className="group flex min-w-0 items-center gap-1.5 rounded-md text-left font-mono text-sm text-foreground transition-colors hover:text-tone-light"
             >
               <span className="truncate">{truncateNpub(identity.pubkey)}</span>
-              <Copy className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+              <Copy
+                className="size-3 shrink-0 text-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                aria-hidden
+              />
             </button>
-            {identity.isPrimary && <Badge>Primary</Badge>}
+            {identity.isPrimary && (
+              <Badge variant="tone">
+                <Star className="size-3 fill-current" aria-hidden />
+                Primary
+              </Badge>
+            )}
             {identity.custodied && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Badge variant="secondary" className="cursor-default gap-1">
-                    <ShieldCheck className="size-3" />
+                  <Badge variant="secondary" className="cursor-default">
+                    <ShieldCheck className="size-3" aria-hidden />
                     Custodied
                   </Badge>
                 </TooltipTrigger>
@@ -446,7 +499,7 @@ function IdentityRow({
               </Tooltip>
             )}
           </div>
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
             {identity.label ? `${identity.label} · ` : ''}
             Linked {formatRelativeTime(identity.createdAt)}
           </p>
@@ -478,7 +531,7 @@ function IdentityRow({
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={onUnlink}
-            className="text-destructive focus:text-destructive"
+            className="text-danger focus:text-danger"
           >
             <Unlink className="size-4" />
             Unlink

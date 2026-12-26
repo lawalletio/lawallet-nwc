@@ -7,12 +7,12 @@ const LABELS: Record<
   VoucherStatus,
   {
     label: string
-    variant: 'default' | 'secondary' | 'outline' | 'destructive'
+    variant: 'tone' | 'secondary' | 'outline' | 'destructive'
   }
 > = {
   // "Available" rather than "Minted": the protocol word describes what the
   // service did, the user cares whether they can spend it.
-  MINTED: { label: 'Available', variant: 'default' },
+  MINTED: { label: 'Available', variant: 'tone' },
   TRANSFER_PENDING: { label: 'Sending…', variant: 'outline' },
   // "Sent", not "Transferred": the user's mental model is a thing they gave
   // away, not a state machine transition.
@@ -30,6 +30,23 @@ export function VoucherStatusBadge({ status }: { status: VoucherStatus }) {
 /** Whether a voucher should render dimmed — it can no longer be spent here. */
 export function isSpent(status: VoucherStatus): boolean {
   return status !== 'MINTED'
+}
+
+/**
+ * Whether asking the coupon service can still change this voucher.
+ *
+ * Includes a send in flight: the refresh is what settles it when the
+ * recipient's answer never came.
+ */
+export function canRefresh(status: VoucherStatus): boolean {
+  return status === 'MINTED' || status === 'TRANSFER_PENDING'
+}
+
+/** What to say when the server skipped the check. */
+export function uncheckedMessage(status: VoucherStatus): string {
+  return status === 'TRANSFER_PENDING'
+    ? 'Still being sent. Check again in a minute.'
+    : 'Already up to date'
 }
 
 /**

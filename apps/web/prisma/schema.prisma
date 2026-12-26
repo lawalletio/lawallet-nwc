@@ -43,6 +43,23 @@ enum RemoteWalletType {
   BTCPAY
 }
 
+/// Where a remote wallet's credentials (its NWC connection string) are kept.
+/// Clients read it from the remote wallet responses as lowercase
+/// `both` / `backend` / `local`.
+enum RemoteWalletCustody {
+  /// On the instance and on the client: the owner may fetch the connection
+  /// string (`GET /api/remote-wallets/[id]/connection-string`) and pay with it.
+  BOTH
+  /// Only on the instance, never revealed. The instance can read the balance
+  /// and receive through the wallet, but no endpoint returns its connection
+  /// string, so the client cannot pay from it.
+  BACKEND
+  /// Only on the client; the instance holds no copy. Reserved so the value set
+  /// matches clients that model plugin wallets which never reach the instance.
+  /// The API does not create wallets with this custody.
+  LOCAL
+}
+
 enum RemoteWalletStatus {
   ACTIVE
   DISABLED
@@ -290,12 +307,19 @@ model User {
   /// public `nostr.json` endpoint doesn't fan out to relays on every request
   /// while still retrying a degraded answer far sooner than the 6h TTL.
   lastRelayFetchAttemptAt            DateTime?
+  /// Verified emails that sign in to this account (magic link).
+  emailIdentities                    EmailIdentity[]
   passkeyCredentials                 PasskeyCredential[]
   managedNostrKey                    ManagedNostrKey?
   nostrIdentities                    NostrIdentity[]
   walletForwardReceipts              RemoteWalletForwardReceipt[]
   vouchers                           Voucher[]
   voucherTransfers                   VoucherTransfer[]
+  swaps                              Swap[]
+  pollResponses                      PollResponse[]
+  /// Set when an admin dismisses this user as a poll voter: their responses
+  /// stay listed but are left out of every poll's results.
+  pollsDismissedAt                   DateTime?
   /// Who may deposit vouchers to this account. Deposits are always NIP-98
   /// signed; ALLOWLIST additionally restricts *which* signers are accepted.
   voucherDepositPolicy               VoucherDepositPolicy               @default(ANYONE)
@@ -312,6 +336,7 @@ model User {
   currencyPrefs                      Json?
   oauthGrants                        OAuthGrant[]
   mcpPayments                        McpPayment[]
+  withdrawLinks                      WithdrawLink[]
   /// Whether a card this account holds may be used to recover the whole
   /// account onto another key (card-manager RECOVER QR). On by default; the
   /// owner turns it off in Security so a lost card can't take the account.
@@ -416,6 +441,36 @@ model WebAuthnChallenge {
   createdAt DateTime     @default(now())
 
   @@index([expiresAt])
+  @@index([userId])
+}
+
+/// Single-use email magic-link token. Only the SHA-256 of the token is stored;
+/// it is consumed atomically (`usedAt` set via a conditional update) on verify.
+/// `email` is a plain column: the user may not exist until the link is used.
+/// A verified email linked to an account. Any of them signs in by magic
+/// link, which hands back the account's ManagedNostrKey. Normalized:
+/// trimmed + lowercased. Like NostrIdentity, not part of backups.
+model EmailIdentity {
+  email     String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model EmailLoginToken {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  email      String
+  /// Set for "link this email to my account" tokens (the requesting
+  /// account); null for sign-in tokens. The two kinds never cross.
+  linkUserId String?
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([expiresAt])
 }
 
 model CardDesign {
@@ -467,6 +522,17 @@ model LightningAddress {
   /// otherwise fetch every alias target's payRequest on each page load, and
   /// confirming LUD-21 means asking that target to issue an invoice.
   aliasProtocols Json?
+  /// BIP-352 silent payment address (`sp1…`) published as a BIP-353 DNS TXT
+  /// record at `<username>.user._bitcoin-payment.<domain>`. The DB is the
+  /// source of truth; the DNS record is derived from it.
+  silentPaymentAddress String?
+  /// BOLT12 offer (`lno1…`) published in the same BIP-353 TXT record as
+  /// `lno=`. DB is the source of truth, as for `silentPaymentAddress`.
+  bolt12Offer    String?
+  /// Polygon address that receives USDT paid to this lightning address.
+  /// Advertised in the LUD-16 payRequest as a UMA `settlementOptions` entry,
+  /// the way Tether Wallet resolves `user@tether.me`.
+  usdtPolygonAddress String?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 
@@ -479,9 +545,9 @@ model LightningAddress {
 /// of NWC connection strings at rest is enforced by the application vault
 /// helpers — never persist an NWC `config` here without going through them.
 model RemoteWallet {
-  id                   String             @id @default(cuid())
+  id                   String              @id @default(cuid())
   userId               String
-  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                 User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   name                 String
   type                 RemoteWalletType
   config               Json
@@ -489,10 +555,12 @@ model RemoteWallet {
   /// `lwrw1:` inside config.connectionString. Other driver-specific fields
   /// stay queryable.
   nwcConfigEncryptedAt DateTime?
-  status               RemoteWalletStatus @default(ACTIVE)
-  isDefault            Boolean            @default(false)
-  createdAt            DateTime           @default(now())
-  updatedAt            DateTime           @updatedAt
+  /// Where the credentials are kept. See `RemoteWalletCustody`.
+  custody              RemoteWalletCustody @default(BOTH)
+  status               RemoteWalletStatus  @default(ACTIVE)
+  isDefault            Boolean             @default(false)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
   /// When the wallet was archived (status DEAD) — either a disposable LNCurl
   /// wallet detected dead or any wallet idle past the 48h archive window. Null
   /// for every live wallet. Drives the "graveyard" death stats.
@@ -501,6 +569,11 @@ model RemoteWallet {
   /// (probe-confirmed silence with relays up), `idle` (>48h with no sign of
   /// life), `warmup_failed` (>48h and it never completed NWC warmup at all).
   diedReason           String?
+  /// Last balance a successful `get_balance` returned, and when. Automatic
+  /// archival refuses to tombstone a wallet whose last reading was above
+  /// `ARCHIVE_PROTECTED_BALANCE_SATS` — a silent wallet can still hold funds.
+  lastBalanceSats      Int?
+  lastBalanceAt        DateTime?
 
   lightningAddresses     LightningAddress[]
   cards                  Card[]
@@ -603,8 +676,12 @@ model RemoteWalletReceiveAction {
   enabled           Boolean                             @default(false)
   enabledAt         DateTime?
   pausedAt          DateTime?
-  /// Cursor for the missed-payment capture sweep. Null until the first sweep.
+  /// When a missed-payment capture sweep last took this wallet: its throttle,
+  /// its lease and its place in the queue. Null until the first sweep.
   lastSweepAt       DateTime?
+  /// Where the next sweep reads from: every payment before it was looked at.
+  /// Null on rows last swept before this column existed; use lastSweepAt then.
+  sweptThroughAt    DateTime?
   leaseOwner        String?
   leaseExpiresAt    DateTime?
   currentRevisionId String?                             @unique
@@ -733,8 +810,12 @@ model RemoteWalletForwardLeg {
 
 model RemoteWalletForwardAttempt {
   id                  String                           @id @default(cuid())
+  /// The leg it is filed under: the one that anchors the batch.
   legId               String
   leg                 RemoteWalletForwardLeg           @relation(fields: [legId], references: [id], onDelete: Cascade)
+  /// Every leg it pays, written before it is sent and never changed. Empty on
+  /// older rows: see `lib/remote-wallet-forwarding/coverage.ts`.
+  coveredLegIds       String[]                         @default([])
   attemptNo           Int
   bolt11              String
   paymentHash         String
@@ -747,6 +828,13 @@ model RemoteWalletForwardAttempt {
   routingReserveMsats BigInt                           @default(0)
   errorCode           String?
   errorMessage        String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof         String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt             Boolean                          @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt      DateTime?
   createdAt           DateTime                         @default(now())
   updatedAt           DateTime                         @updatedAt
   resolvedAt          DateTime?
@@ -754,6 +842,7 @@ model RemoteWalletForwardAttempt {
   @@unique([legId, attemptNo])
   @@index([legId, createdAt])
   @@index([paymentHash])
+  @@index([coveredLegIds], type: Gin)
   @@index([status, updatedAt])
 }
 
@@ -817,21 +906,21 @@ model Card {
 /// Minting a new token of the same kind first REVOKEs the prior one in a
 /// transaction so the constraint holds.
 model CardActivationToken {
-  id              String                @id @default(cuid())
-  cardId          String
-  card            Card                  @relation(fields: [cardId], references: [id], onDelete: Cascade)
-  qrKind          ActivationQrKind      @default(ONE_TIME)
-  status          ActivationTokenStatus @default(PENDING)
+  id                String                @id @default(cuid())
+  cardId            String
+  card              Card                  @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  qrKind            ActivationQrKind      @default(ONE_TIME)
+  status            ActivationTokenStatus @default(PENDING)
   /// The activation URL the wallet scans (e.g. `https://host/activate/<id>`).
-  qrPayload       String
+  qrPayload         String
   /// DB id of the holder/operator who minted the token (audit only).
-  issuedByUserId  String?
-  expiresAt       DateTime?
-  claimedAt       DateTime?
+  issuedByUserId    String?
+  expiresAt         DateTime?
+  claimedAt         DateTime?
   /// DB id of the claimer (ONE_TIME only — single audit row).
-  claimedByUserId String?
-  createdAt       DateTime              @default(now())
-  purpose         CardActivationPurpose @default(ACTIVATE)
+  claimedByUserId   String?
+  createdAt         DateTime              @default(now())
+  purpose           CardActivationPurpose @default(ACTIVATE)
   /// RECOVER only: the holder account at mint time. The claim refuses if the
   /// card changed hands since, so a stale QR can't move a different account.
   recoverFromUserId String?
@@ -922,6 +1011,8 @@ model CardPaymentAttempt {
   @@unique([walletId, paymentHash])
   @@index([cardId, createdAt])
   @@index([status, updatedAt])
+  /// Invoice lookup by hash alone (the unique above leads with walletId).
+  @@index([paymentHash])
 }
 
 model Settings {
@@ -983,10 +1074,13 @@ model Invoice {
   createdAt                DateTime       @default(now())
   proxyPayment             ProxyPayment?
 
-  @@index([userId])
+  /// Per-address invoice history: newest paid first, then newest created.
+  @@index([userId, paidAt(sort: Desc), createdAt(sort: Desc)])
   @@index([remoteWalletId])
   @@index([status, zapReceiptNextRetryAt])
   @@index([status, settlementNextPollAt])
+  /// The hourly sweeps: expire stale PENDING rows, delete old EXPIRED ones.
+  @@index([status, expiresAt])
 }
 
 /// Singleton operator configuration for the deferred LUD-16 proxy. Secrets
@@ -1041,6 +1135,7 @@ model ProxyInvoiceIntent {
   createdAt              DateTime @default(now())
 
   @@index([expiresAt])
+  @@index([userId])
 }
 
 /// Durable end-to-end state for one payer-facing proxy invoice. The source
@@ -1102,6 +1197,13 @@ model ProxyForwardAttempt {
   routingFeeMsats BigInt?
   errorCode       String?
   errorMessage    String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof     String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt         Boolean                   @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt  DateTime?
   createdAt       DateTime                  @default(now())
   updatedAt       DateTime                  @updatedAt
   resolvedAt      DateTime?
@@ -1279,6 +1381,8 @@ model Voucher {
   @@unique([servicePubkey, nonce])
   @@index([userId, status])
   @@index([userId, createdAt])
+  /// Profile resolution matches merchant keys (`OR merchantPubkey IN …`).
+  @@index([merchantPubkey])
 }
 
 /// Write-ahead record of an inbound voucher transfer, on the RECEIVING side.
@@ -1308,6 +1412,8 @@ model VoucherTransfer {
   idempotencyKey String
   /// The voucher row created once the swap completed.
   voucherId      String?
+  /// When the latest swap attempt started. Another recipient may take over an
+  /// incomplete row only once that attempt can no longer land.
   createdAt      DateTime  @default(now())
   completedAt    DateTime?
 
@@ -1337,31 +1443,45 @@ model OAuthClient {
 /// stored, and a revoked grant keeps its row (`revokedAt`) so the payment
 /// ledger below stays auditable.
 model OAuthGrant {
-  id               String       @id @default(cuid())
-  clientId         String
-  client           OAuthClient  @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  userId           String
-  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                         String       @id @default(cuid())
+  clientId                   String
+  client                     OAuthClient  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId                     String
+  user                       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Granted scopes — a subset of `read`, `write`, `spend`.
-  scopes           String[]
+  scopes                     String[]
   /// RFC 8707 resource the tokens are bound to (this instance's MCP URL).
-  resource         String
+  resource                   String
   /// Rolling 24h spend budget in sats. Null unless `spend` was granted.
-  spendLimitSats   Int?
-  codeHash         String?      @unique
-  codeChallenge    String?
-  redirectUri      String?
-  codeExpiresAt    DateTime?
+  spendLimitSats             Int?
+  /// True: every wallet of the account, including ones added later (grants
+  /// made before wallet selection existed). False: only `walletIds`.
+  allWallets                 Boolean      @default(true)
+  /// RemoteWallet ids the client may use when `allWallets` is false. Not a
+  /// relation: a deleted wallet simply stops matching.
+  walletIds                  String[]     @default([])
+  codeHash                   String?      @unique
+  codeChallenge              String?
+  redirectUri                String?
+  codeExpiresAt              DateTime?
   /// Set when the code is exchanged. A second exchange revokes the grant.
-  codeUsedAt       DateTime?
-  accessTokenHash  String?      @unique
-  accessExpiresAt  DateTime?
-  refreshTokenHash String?      @unique
-  refreshExpiresAt DateTime?
-  revokedAt        DateTime?
-  lastUsedAt       DateTime?
-  createdAt        DateTime     @default(now())
-  payments         McpPayment[]
+  codeUsedAt                 DateTime?
+  accessTokenHash            String?      @unique
+  accessExpiresAt            DateTime?
+  refreshTokenHash           String?      @unique
+  refreshExpiresAt           DateTime?
+  /// The refresh token that was rotated away last. Presenting it again inside
+  /// the grace window replays the same rotation instead of failing, so
+  /// clients that share one token and refresh together all converge.
+  previousRefreshTokenHash   String?      @unique
+  previousRefreshGraceEndsAt DateTime?
+  /// Server-only HMAC key that derives each rotation's token pair from the
+  /// presented refresh token. Never leaves the database.
+  rotationKey                String?
+  revokedAt                  DateTime?
+  lastUsedAt                 DateTime?
+  createdAt                  DateTime     @default(now())
+  payments                   McpPayment[]
 
   @@index([userId])
   @@index([clientId])
@@ -1398,4 +1518,201 @@ model McpPayment {
   @@unique([walletId, paymentHash])
   @@index([grantId, createdAt])
   @@index([userId, createdAt])
+}
+
+enum SwapStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  /// Invoice expired unpaid; no funds moved.
+  EXPIRED
+  /// Canceled by the user before paying.
+  CANCELED
+}
+
+/// A Lightning → ARS cash-out through a swap integration (BullBitcoin, Wapu).
+/// The provider order is placed with the community's admin credentials; the
+/// user pays `bolt11` from their own wallet and the provider wires the pesos.
+model Swap {
+  id             String     @id @default(cuid())
+  userId         String
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'bullbitcoin' | 'wapu'
+  provider       String
+  /// Provider order id. For Wapu it becomes the bank transfer's id once Wapu names it.
+  externalId     String
+  /// CBU/CVU (22 digits) or bank alias.
+  destination    String
+  holderName     String?
+  amountArs      Decimal    @db.Decimal(14, 2)
+  /// Sats to pay; 0 for a USDT order.
+  amountSats     Int
+  /// USDT to deposit, Wapu fee included (USDT networks only).
+  amountUsdt     Decimal?   @db.Decimal(18, 6)
+  /// 'lightning' (pay `bolt11`) | 'bitcoin' (send on-chain to `payinAddress`)
+  /// | 'ethereum' / 'polygon' / 'arbitrum' (send USDT to `payinAddress`).
+  network        String     @default("lightning")
+  /// Lightning pay-in. Null for on-chain orders.
+  bolt11         String?
+  /// On-chain pay-in address (BTC or USDT, per `network`).
+  payinAddress   String?
+  /// Provider BIP21 URI for the pay-in; may carry a payjoin `pj=` endpoint.
+  bip21          String?
+  /// USDT orders: what the chain watch saw at `payinAddress` —
+  /// `{ scannedTo, txs: [{ id, hash, amount, block }], confirmations }`.
+  payinWatch     Json?
+  status         SwapStatus @default(PENDING)
+  providerStatus String?
+  receiptUrl     String?
+  expiresAt      DateTime?
+  /// Set once payment is proven (preimage of `bolt11`) or the provider sees it.
+  paidAt         DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@unique([provider, externalId])
+  @@index([userId, createdAt])
+  /// Reconcile tick: `status = PENDING ORDER BY updatedAt`.
+  @@index([status, updatedAt])
+}
+
+enum PollType {
+  /// Order a subset of the options (plus an optional custom entry).
+  RANKING
+  /// Pick exactly one entry.
+  SINGLE_CHOICE
+  /// Free-text question: one `custom:<text>` answer, no options.
+  TEXT
+}
+
+enum PollStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
+/// An admin-published preference poll users answer from their wallet.
+model Poll {
+  id            String         @id @default(cuid())
+  slug          String         @unique
+  title         String
+  description   String?
+  type          PollType
+  /// `[{ id, label }]` — option ids are stable; responses reference them.
+  options       Json
+  /// Accept one free-text `custom:<text>` entry.
+  allowCustom   Boolean        @default(false)
+  /// false = one-time: a response is locked once submitted.
+  updatable     Boolean        @default(true)
+  /// Admin renames/merges of custom answers: `{ "<lowercased text>": "<display name>" }`.
+  /// Applied when tallying; stored responses keep what the voter typed.
+  customAliases Json           @default("{}")
+  status        PollStatus     @default(DRAFT)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  responses     PollResponse[]
+}
+
+model PollResponse {
+  id        String   @id @default(cuid())
+  pollId    String
+  poll      Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Ordered `string[]` of option ids / `custom:<text>`.
+  choices   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([pollId, userId])
+  @@index([userId])
+}
+
+/// Lifecycle of a withdraw link. EXPIRED is not stored: an ACTIVE link whose
+/// `expiresAt` has passed reads as expired (see lib/withdraw-links/status.ts),
+/// so no sweep has to flip rows and an in-flight claim can still settle.
+enum WithdrawLinkStatus {
+  /// Claimable (unless past expiresAt).
+  ACTIVE
+  /// One claim won the gate; its payment is in flight or its outcome is not
+  /// yet known. Never released on a timeout: only a pre-flight rejection or a
+  /// lookup proving failure returns the link to ACTIVE.
+  PENDING
+  /// Settled. Final.
+  PAID
+  /// Reclaimed by its owner before any claim. Final.
+  REVOKED
+}
+
+/// A fixed-sats, single-use LUD-03 withdraw link funded by one of the owner's
+/// RemoteWallets. Nothing is reserved: the wallet pays only when a claim wins.
+/// See docs/services/WITHDRAW-LINKS.md.
+model WithdrawLink {
+  id              String             @id @default(cuid())
+  userId          String
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// RemoteWallet.id that pays. Not a relation, so the history outlives the
+  /// wallet; a deleted wallet just makes claims fail.
+  walletId        String
+  amountSats      Int
+  description     String?
+  expiresAt       DateTime
+  /// sha256(token): the lookup key. The bearer token itself is never stored
+  /// in clear.
+  tokenHash       String             @unique
+  /// Vault envelope of the token, bound to the link id, so the owner can show
+  /// the QR again.
+  tokenEnc        String
+  status          WithdrawLinkStatus @default(ACTIVE)
+  /// Bumped by every claim that wins the gate; the payment requestId is
+  /// `${id}:${attempt}`, so a retry after a confirmed failure never joins the
+  /// failed dispatch.
+  attempt         Int                @default(0)
+  /// The invoice of the current (or paying) claim. Unique across links.
+  paymentHash     String?            @unique
+  bolt11          String?
+  claimedAt       DateTime?
+  paidAt          DateTime?
+  preimage        String?
+  feesPaidSats    Int?
+  /// Last wallet rejection code, for the owner only.
+  lastError       String?
+  /// Throttle for lazy reconciliation of a PENDING claim.
+  nextReconcileAt DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  attempts        WithdrawLinkAttempt[]
+
+  @@index([userId, createdAt])
+}
+
+/// Every payment hash a withdraw-link claim ever dispatched, kept forever. A
+/// wallet lookup by hash can't tell two attempts apart, so a hash that was
+/// tried once (on any link) must never be paid again.
+model WithdrawLinkAttempt {
+  paymentHash String       @id
+  linkId      String
+  link        WithdrawLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  attempt     Int
+  /// Proof that this hash was paid, written only when it arrives for a claim
+  /// that is no longer the link's own (released, then settled by the wallet).
+  /// A link with such a row is never offered for claim again.
+  preimage    String?
+  paidAt      DateTime?
+  /// The wallet refused this claim before it sent anything. Proof of the hash
+  /// is then not the link's if a card of the same wallet tried it as well.
+  notSent     Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+
+  @@index([linkId])
+}
+
+/// A device token (QR login) revoked before it expired, keyed by the token's
+/// `jti` claim. Device tokens live at most 30 days, so an older row is dead
+/// weight: the token it names has expired anyway.
+model RevokedDeviceToken {
+  jti       String   @id
+  revokedBy String
+  createdAt DateTime @default(now())
 }

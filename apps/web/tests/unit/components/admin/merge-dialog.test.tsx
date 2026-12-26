@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   requestSigner: vi.fn(),
   refetch: vi.fn(),
   updateProfile: vi.fn(),
+  retryLookup: vi.fn(),
   addPasskey: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock('@/lib/client/nostr-profile', () => ({
   useNostrProfile: () => ({
     profile: null,
     loading: false,
+    retryLookup: mocks.retryLookup,
     updateProfile: mocks.updateProfile
   })
 }))
@@ -63,12 +65,15 @@ vi.mock('sonner', () => ({
 // real form's behaviour of swallowing handler rejections into its own toast.
 vi.mock('@/components/shared/nostr-connect-form', () => ({
   NostrConnectForm: ({
-    handleSigner
+    handleSigner,
+    persistSecret = false
   }: {
     handleSigner: (signer: unknown, method: string) => Promise<void>
+    persistSecret?: boolean
   }) => (
     <button
       type="button"
+      data-persist-secret={persistSecret}
       onClick={() =>
         void handleSigner({ fake: 'signer' }, 'nsec').catch(() => {})
       }
@@ -138,6 +143,7 @@ const PREVIEW: AccountMergePreviewResponse = {
       { pubkey: PK_B, isPrimary: false, label: null }
     ],
     passkeys: 1,
+    emails: [],
     lightningAddresses: ['alice@ln.host'],
     primaryAddress: 'alice',
     remoteWallets: 2,
@@ -162,6 +168,7 @@ const PREVIEW: AccountMergePreviewResponse = {
     primaryPubkey: PK_C,
     identities: [{ pubkey: PK_C, isPrimary: true, label: 'Old phone' }],
     passkeys: 2,
+    emails: [],
     lightningAddresses: ['bob@ln.host'],
     primaryAddress: 'bob',
     remoteWallets: 1,
@@ -243,6 +250,10 @@ describe('MergeDialog', () => {
     })
     const { onOpenChange } = renderDialog()
 
+    // Proving a key is not a sign-in: the form is not asked for the secret.
+    expect(
+      screen.getByRole('button', { name: 'mock-nostr-prove' })
+    ).toHaveAttribute('data-persist-secret', 'false')
     await user.click(screen.getByRole('button', { name: 'mock-nostr-prove' }))
 
     await waitFor(() =>
@@ -271,7 +282,7 @@ describe('MergeDialog', () => {
     ).toBeInTheDocument()
   })
 
-  it('walks prove → preview → resolve → review → commit with picked resolutions', async () => {
+  it('walks prove → preview → resolve → review → commit', async () => {
     const user = userEvent.setup()
     vi.mocked(proveNostrKey).mockResolvedValue(TICKET_RESPONSE)
     vi.mocked(fetchMergePreview).mockResolvedValue(PREVIEW)
@@ -316,12 +327,14 @@ describe('MergeDialog', () => {
     await user.click(
       within(radioGroup('Display name')).getAllByRole('radio')[1]
     )
-    await user.click(
-      within(radioGroup('Primary lightning address')).getAllByRole('radio')[1]
-    )
-    await user.click(
-      within(radioGroup('Default wallet')).getAllByRole('radio')[1]
-    )
+    // The survivor's primary address and default wallet always stay —
+    // incoming ones join as secondary, so neither is asked about.
+    expect(
+      screen.queryByRole('radiogroup', { name: 'Primary lightning address' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('radiogroup', { name: 'Default wallet' })
+    ).not.toBeInTheDocument()
     expect(
       screen.getByText(/Relay lists will be merged — 3 relays/)
     ).toBeInTheDocument()
@@ -331,8 +344,6 @@ describe('MergeDialog', () => {
     await screen.findByText('Review & merge')
     expect(screen.getByText('From the other account')).toBeInTheDocument()
     expect(screen.getByText('Bob (from the other account)')).toBeInTheDocument()
-    expect(screen.getByText('bob')).toBeInTheDocument()
-    expect(screen.getByText('Old wallet')).toBeInTheDocument()
     expect(screen.getByText('Merged (3 total)')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Merge accounts' }))
 
@@ -341,7 +352,7 @@ describe('MergeDialog', () => {
         'jwt-token',
         TICKET_RESPONSE.mergeTicket,
         PK_C,
-        { primaryAddressUsername: 'bob', defaultWalletId: 'w2' }
+        { discardUnexportedKey: false }
       )
     )
 
@@ -358,7 +369,11 @@ describe('MergeDialog', () => {
     await waitFor(() =>
       expect(publishProfile).toHaveBeenCalledWith(
         expect.objectContaining({ getPublicKey: expect.any(Function) }),
-        null,
+        expect.objectContaining({
+          pubkey: PK_C,
+          filledWith: null,
+          retryLookup: mocks.retryLookup
+        }),
         { picture: 'https://img/bob.png', displayName: 'Bob' }
       )
     )
@@ -376,7 +391,7 @@ describe('MergeDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('only asks about real conflicts and omits resolutions when there are none', async () => {
+  it('only asks about real conflicts', async () => {
     const user = userEvent.setup()
     vi.mocked(proveNostrKey).mockResolvedValue(TICKET_RESPONSE)
     vi.mocked(fetchMergePreview).mockResolvedValue(NO_CONFLICT_PREVIEW)
@@ -420,7 +435,7 @@ describe('MergeDialog', () => {
         'jwt-token',
         TICKET_RESPONSE.mergeTicket,
         PK_A,
-        undefined
+        { discardUnexportedKey: false }
       )
     )
     await screen.findByText('Accounts merged')
@@ -464,6 +479,50 @@ describe('MergeDialog', () => {
     expect(
       screen.getByRole('button', { name: 'mock-nostr-prove' })
     ).toBeInTheDocument()
+  })
+
+  it('"Lose the key" unblocks the merge and sends the explicit override', async () => {
+    const user = userEvent.setup()
+    vi.mocked(proveNostrKey).mockResolvedValue(TICKET_RESPONSE)
+    vi.mocked(fetchMergePreview).mockResolvedValue({
+      ...NO_CONFLICT_PREVIEW,
+      collisions: [
+        {
+          kind: 'managed-key-unexported',
+          detail: 'The other account holds an unexported managed key'
+        }
+      ],
+      blocked: true
+    })
+    vi.mocked(commitMerge).mockResolvedValue({
+      ...MERGE_RESULT,
+      mainPubkey: PK_A,
+      mergedRelays: 0
+    })
+    renderDialog()
+
+    await user.click(screen.getByRole('button', { name: 'mock-nostr-prove' }))
+    await screen.findByText('This account')
+    await user.click(screen.getByRole('button', { name: 'Lose the key' }))
+    expect(screen.getByText('The key will be lost')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByRole('radiogroup', { name: 'Main public identity' })
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Review & merge')
+    expect(
+      screen.getByText(/secret key will be deleted too/)
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Merge accounts' }))
+
+    await waitFor(() =>
+      expect(commitMerge).toHaveBeenCalledWith(
+        'jwt-token',
+        TICKET_RESPONSE.mergeTicket,
+        PK_A,
+        { discardUnexportedKey: true }
+      )
+    )
   })
 
   it('stays silent on a cancelled passkey prompt but toasts real failures', async () => {

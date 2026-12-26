@@ -1,111 +1,106 @@
 ---
 title: 'lawallet-web'
-description: 'Current Next.js application in the repo, including the REST API and LUD-16 endpoints.'
+description: 'The Next.js application: dashboard, wallet, REST API, Lightning address endpoints and MCP server.'
 ---
 
-## Overview
+`apps/web` is the main application of a LaWallet NWC instance. It serves the
+admin dashboard, the wallet PWA, the REST API and the public Lightning
+endpoints from one Next.js 16 app backed by PostgreSQL.
 
-The main application in `lawallet-nwc` serves the frontend, REST API, and LUD-16 lightning address resolution.
+- [GitHub repository](https://github.com/lawalletio/lawallet-nwc)
+- [API playground](https://beta.lawallet.io/api-docs): every REST operation,
+  generated from the same schemas the server validates with. Your own instance
+  serves it at `/api-docs` and the raw document at `/api/openapi.json`.
+- Full internal reference:
+  [`docs/ARCHITECTURE.md`](https://github.com/lawalletio/lawallet-nwc/blob/main/docs/ARCHITECTURE.md)
 
-- [GitHub Repository](https://github.com/lawalletio/lawallet-nwc)
-- [API Playground](https://beta.lawallet.io/api-docs)
+The container listens on port **2288**. In development the port is printed by
+`pnpm start:dev-server`.
 
-**Container**: `lawallet-web`
-**Port**: 3000
-**Storage**: Own PostgreSQL database (Prisma ORM)
+## What it does
 
----
+- Admin dashboard (`/admin`) and wallet PWA (`/wallet`)
+- REST API under `/api`
+- Lightning address resolution: `/.well-known/lnurlp/<username>` (LUD-16),
+  with LUD-21 payment verification and NIP-57 zaps
+- NIP-05 identity at `/.well-known/nostr.json`
+- BoltCard (NTAG424) provisioning, taps and top-ups
+- Withdraw links at `/w/<token>` (LUD-03)
+- A remote [MCP server](/docs/guides/mcp) at `/api/mcp`, with its own OAuth
+  server
+- Real-time updates over Server-Sent Events (`/api/events`); see the limits
+  in [Architecture](/docs/architecture#real-time-updates)
+- Optional courtesy wallets from [LNCurl](/docs/architecture/nwc-proxy)
 
-## Responsibilities
+## Tech stack
 
-- Serve frontend (React + Tailwind/shadcn)
-- Expose REST API for cards, card designs, users, settings, JWT auth, and remote connections
-- Resolve lightning addresses via `/api/lud16/[username]`
-- Optionally provision courtesy NWC wallets via LNCurl during user creation
-- Serve placeholder landing, admin, and wallet pages
-
-Not implemented in the current repo:
-
-- `.well-known/lnurlp` and `.well-known/nostr.json`
-- Redirect-based address resolution
-- Webhook management and payment history APIs
-- A completed user dashboard UI
-
----
-
-## Tech Stack
-
-- **Framework**: Next.js 16 (App Router)
-- **Language**: TypeScript
-- **Frontend**: React + Tailwind CSS + shadcn/ui
-- **Database**: PostgreSQL via Prisma ORM
+- **Framework**: Next.js 16 (App Router), TypeScript
+- **UI**: React, Tailwind CSS 4, shadcn/ui
+- **Database**: PostgreSQL through Prisma 7
 - **NWC**: `@getalby/sdk`
-- **Testing**: Vitest + React Testing Library + MSW
+- **Tests**: Vitest, React Testing Library, MSW, Playwright
 - **Logging**: pino
 
----
+## Directory structure
 
-## Directory Structure
+Paths are relative to `apps/web/`.
 
-| Path          | Purpose                                 |
-| ------------- | --------------------------------------- |
-| `/app`        | Next.js App Router pages and API routes |
-| `/app/admin`  | Admin dashboard pages                   |
-| `/app/wallet` | Wallet interface                        |
-| `/app/api`    | REST API routes                         |
-| `/components` | Shared React components                 |
-| `/lib`        | Shared utilities, types, constants      |
-| `/prisma`     | Database schema, migrations, seeds      |
+| Path              | Purpose                                      |
+| ----------------- | -------------------------------------------- |
+| `app/admin`       | Dashboard pages                              |
+| `app/wallet`      | Wallet PWA                                   |
+| `app/api`         | REST route handlers                          |
+| `app/.well-known` | NIP-05, OAuth discovery, app-link statements |
+| `components`      | React components                             |
+| `lib`             | Server and client logic                      |
+| `plugins`         | [In-codebase plugins](/docs/plugins)         |
+| `prisma`          | Database schema, migrations, seed            |
+| `e2e`, `tests`    | Playwright and Vitest suites                 |
 
----
+## Authentication
 
-## Key Endpoints
+Every authenticated request carries either a NIP-98 event
+(`Authorization: Nostr <base64>`) or a JWT (`Authorization: Bearer <jwt>`).
+`POST /api/jwt` exchanges a NIP-98 event for a session JWT. See
+[JWT authentication](/docs/guides/jwt-authentication) and
+[Roles and permissions](/docs/architecture/roles-and-permissions).
 
-### Authentication
+## API groups
 
-- `POST /api/jwt` — Exchange a NIP-98 request for a JWT
-- `GET /api/jwt` — Validate an existing JWT
-- `GET /api/jwt/protected` — Example protected JWT route
-- `POST /api/jwt/protected` — Example protected JWT route
+The [API playground](https://beta.lawallet.io/api-docs) is the reference for
+paths, parameters and responses. The groups under `/api`:
 
-### Users and Addresses
+| Group                                                              | Covers                                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| `jwt`, `auth`, `account`                                           | Sessions, passkeys, email sign-in, device tokens, linked identities |
+| `users`, `admin`, `settings`, `setup`                              | Accounts, roles, instance settings, first-run status                |
+| `lightning-addresses`, `wallet`, `invoices`                        | Addresses, their routing, received payments, registration invoices  |
+| `lud16`                                                            | Public LNURL-pay metadata, callback and LUD-21 verification         |
+| `remote-wallets`                                                   | Connected wallets, balances, forwarding, notifications              |
+| `cards`, `card-designs`, `activation-tokens`, `remote-connections` | BoltCards and the card apps                                         |
+| `withdraw-links`, `vouchers`                                       | Withdraw links and coupons                                          |
+| `integrations`, `polls`, `plugins`                                 | Third-party integrations, polls, plugin routes                      |
+| `mcp`, `oauth`                                                     | MCP server and its OAuth endpoints                                  |
+| `events`, `activity`, `health`, `version`                          | Event stream, activity log, health check, running version           |
+| `nostr`                                                            | Nostr profile lookups for the dashboard                             |
+| `webhooks`, `internal`                                             | Listener-only endpoints, authenticated by a signed request          |
 
-- `GET /api/users/me` — Load or create the current user
-- `PUT /api/users/:id/lightning-address` — Assign or replace a username
-- `PUT /api/users/:id/nwc` — Store an NWC URI for the user
-- `GET /api/lightning-addresses` — Admin list of lightning addresses
-- `GET /api/lightning-addresses/counts` — Admin counts
-- `GET /api/lightning-addresses/relays` — Relay information
-- `GET /api/lud16/:username` — LUD-16 payRequest for NWC-backed users
-- `GET /api/lud16/:username/cb` — LUD-16 callback
+## Card endpoints
 
-### Cards and Card Designs
+- `GET /api/cards` and `POST /api/cards`: card listing and creation (creation returns the NTAG424 keys for the fresh card)
+- `GET /api/cards/:id` and `DELETE /api/cards/:id`: card detail and deletion
+- `POST /api/cards/:id/write-token`: mint a single-use BoltCard programming URL (only while the card is fresh, never tapped; 409 otherwise). Returns `{ token, url, expiresAt }`
+- `GET /api/cards/:id/write`: card write payload (NTAG424 keys). **Requires** the single-use `?token=` from `/write-token`; replay-protected (403 without it or once tapped), consumes the token, and unpairs the card
+- `GET /api/cards/:id/wipe`: card reset payload (NTAG424 keys). **Requires** the single-use `?token=` from `/write-token?purpose=wipe`, or a `cards:write` credential; consumes the token, unpairs and blocks the card
+- `GET /api/cards/:id/scan`: LUD-03 withdraw response. A receivable card also includes LUD-19 `payLink`, a raw LUD-17 `lnurlp://` URL (not bech32) for topping up the card wallet. See the [BoltCard SPEC](https://github.com/boltcard/boltcard/blob/main/docs/SPEC.md) optional LUD-19 extension and [LUD-19](https://github.com/lnurl/luds/blob/luds/19.md)
+- `GET /api/cards/:id/scan/cb`: card scan callback; pays the presented invoice from the card's wallet
+- `GET /api/cards/:id/lnurlp`: LUD-06 payRequest targeted by `payLink`. Mints invoices on the card's RemoteWallet, not the owner's Lightning address
+- `GET /api/cards/:id/lnurlp/cb`: callback that creates the top-up invoice (`CARD_TOPUP`)
+- `GET /api/cards/otc/:otc` and `POST /api/cards/otc/:otc/activate`: one-time-code lookup and activation
 
-- `GET /api/cards` and `POST /api/cards` — Card listing and creation (creation returns the NTAG424 keys for the fresh card)
-- `GET /api/cards/:id` and `DELETE /api/cards/:id` — Card detail and deletion
-- `POST /api/cards/:id/write-token` — Mint a single-use BoltCard programming URL (only while the card is fresh/never-tapped; 409 otherwise). Returns `{ token, url, expiresAt }`
-- `GET /api/cards/:id/write` — Card write payload (NTAG424 keys). **Requires** the single-use `?token=` from `/write-token`; replay-protected (403 without it or once tapped), consumes the token, and unpairs the card
-- `GET /api/cards/:id/scan` — LUD-03 withdraw response. A receivable card also includes LUD-19 `payLink`, a raw LUD-17 `lnurlp://` URL (not bech32) for topping up the card wallet. See the [BoltCard SPEC](https://github.com/boltcard/boltcard/blob/main/docs/SPEC.md) optional LUD-19 extension and [LUD-19](https://github.com/lnurl/luds/blob/luds/19.md).
-- `GET /api/cards/:id/scan/cb` — Card scan callback (spend; unchanged)
-- `GET /api/cards/:id/lnurlp` — LUD-06 payRequest targeted by `payLink`. Mints invoices on the card’s RemoteWallet, not the owner’s Lightning Address.
-- `GET /api/cards/:id/lnurlp/cb` — Callback that creates the top-up invoice (`CARD_TOPUP`)
-- `GET /api/cards/otc/:otc` — OTC lookup
-- `POST /api/cards/otc/:otc/activate` — OTC activation
-- `GET /api/card-designs/list` — Card designs
-- `GET /api/card-designs/count` — Card-design count
-- `GET /api/card-designs/get/:id` — Card-design detail
-- `POST /api/card-designs/import` — Import card designs
+## Other services
 
-### Admin and Device Flows
-
-- `GET /api/settings` and `POST /api/settings` — Settings management
-- `GET /api/admin/assign` and `POST /api/admin/assign` — Admin assignment (one-time root bootstrap + idempotent re-claim)
-- `GET /api/remote-connections/:externalDeviceKey` — Remote connection bootstrap
-- `POST /api/remote-connections/:externalDeviceKey/cards` — Remote card initialization
-
----
-
-## External Integrations
-
-- **LNCurl**: Optional courtesy-wallet provisioning during user creation when auto-create is enabled
-- **PostgreSQL**: Primary datastore
+- **NWC listener** (optional): see [NWC listener](/docs/architecture/nwc-listener).
+  Without it the web app opens a relay connection per NWC call and does not
+  observe incoming payments.
+- **PostgreSQL**: the only datastore.

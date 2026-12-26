@@ -21,39 +21,41 @@ export function PaymentNotice({
   const Icon = incoming ? ArrowDownLeft : ArrowUpRight
   const title = incoming ? t.shared.tx.received : t.shared.tx.sent
 
+  // A floating pill, like the kit's toast: a state-tinted disc, what happened,
+  // then the signed amount. Received is success; sent stays white.
   return (
     <div
       role="status"
       aria-atomic="true"
-      className={cn(
-        'animate-payment-notice inline-flex max-w-full items-center gap-2 rounded-full border bg-card/95 px-3 py-1.5 shadow-lg backdrop-blur-md',
-        incoming
-          ? 'border-green-500/40 text-green-500'
-          : 'border-orange-500/40 text-orange-500'
-      )}
+      className="animate-payment-notice lw-float inline-flex max-w-full items-center gap-2.5 rounded-pill py-1.5 pl-1.5 pr-5"
     >
       <span
         className={cn(
-          'flex size-6 shrink-0 items-center justify-center rounded-full',
-          incoming ? 'bg-green-500/15' : 'bg-orange-500/15'
+          'flex size-8 shrink-0 items-center justify-center rounded-full',
+          incoming
+            ? 'bg-success/15 text-success'
+            : 'bg-white/10 text-foreground'
         )}
       >
-        <Icon className="size-3.5" aria-hidden />
+        <Icon className="size-4" aria-hidden />
       </span>
-      <span className="text-xs font-semibold uppercase tracking-wide">
-        {title}
-      </span>
+      <span className="text-sm font-semibold text-foreground">{title}</span>
       {hideAmount ? (
-        <span className="text-sm font-semibold tabular-nums text-foreground">
+        <span className="text-sm font-semibold tabular-nums text-muted-foreground">
           •••••
         </span>
       ) : (
         <>
-          <span className="text-sm font-semibold tabular-nums text-foreground">
+          <span
+            className={cn(
+              'text-sm font-semibold tabular-nums',
+              incoming ? 'text-success' : 'text-foreground'
+            )}
+          >
             {incoming ? '+' : '−'}
             {amountLabel}
           </span>
-          <span className="text-xs text-muted-foreground">{unit}</span>
+          <span className="-ml-1 text-sm text-muted-foreground">{unit}</span>
         </>
       )}
     </div>

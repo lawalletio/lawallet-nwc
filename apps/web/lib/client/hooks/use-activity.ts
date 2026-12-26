@@ -5,12 +5,7 @@ import { useAuth } from '@/components/admin/auth-context'
 import { useSSEVersion } from '@/lib/client/hooks/use-sse'
 
 export type ActivityCategory =
-  | 'USER'
-  | 'ADDRESS'
-  | 'NWC'
-  | 'INVOICE'
-  | 'CARD'
-  | 'SERVER'
+  'USER' | 'ADDRESS' | 'NWC' | 'INVOICE' | 'CARD' | 'SERVER'
 export type ActivityLevel = 'INFO' | 'WARN' | 'ERROR'
 
 export interface ActivityLog {
@@ -51,6 +46,14 @@ interface ApiPage {
   nextCursor: string | null
 }
 
+interface ActivityList {
+  /** The filters these rows were loaded with. */
+  filterKey: string
+  /** Newest first. */
+  rows: ActivityLogView[]
+  nextCursor: string | null
+}
+
 function buildQuery(
   filters: ActivityFilters,
   cursor: string | null,
@@ -72,25 +75,46 @@ function toView(log: ActivityLog): ActivityLogView {
 const PAGE_SIZE = 20
 
 /**
+ * Lays a freshly fetched first page over the loaded list: its rows on top,
+ * the older pages already loaded kept below with their cursor.
+ */
+function mergeFirstPage(prev: ActivityList, fresh: ActivityList): ActivityList {
+  const oldest = fresh.rows.at(-1)
+  const at =
+    oldest && prev.filterKey === fresh.filterKey
+      ? prev.rows.findIndex(row => row.id === oldest.id)
+      : -1
+  // The fresh page does not reach the loaded rows: nothing loaded yet, other
+  // filters, or more than a page arrived since the last load (a reconnect).
+  // Keeping the old rows would leave a hole above them, so the list starts
+  // over.
+  if (at === -1) return fresh
+  return { ...prev, rows: [...fresh.rows, ...prev.rows.slice(at + 1)] }
+}
+
+/**
  * Cursor-paginated activity feed for the admin dashboard. The first page
- * loads on mount (and refetches when filters change) and `loadMore` appends
+ * loads on mount (and reloads when filters change) and `loadMore` appends
  * the next cursor. Subscribes to the `activity:new` SSE event and refetches
- * the first page when one arrives so the table picks up new rows live.
+ * the first page when one arrives, merging it into the list so new rows show
+ * up live without dropping the pages already loaded.
  */
 export function useActivity(filters: ActivityFilters = {}): UseActivityResult {
   const { apiClient, status } = useAuth()
-  const [data, setData] = useState<ActivityLogView[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<Error | null>(null)
-  const [nextCursor, setNextCursor] = useState<string | null>(null)
-  const [hasMore, setHasMore] = useState(false)
-  const fetchIdRef = useRef(0)
-
-  const sseVersion = useSSEVersion('activity:new')
-
   // Serialize the filters object into a stable key so the fetch effect
   // re-runs when filter values change (not on every render).
   const filterKey = `${filters.category ?? ''}|${filters.level ?? ''}|${filters.q ?? ''}`
+
+  const [list, setList] = useState<ActivityList>({
+    filterKey,
+    rows: [],
+    nextCursor: null
+  })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<Error | null>(null)
+  const fetchIdRef = useRef(0)
+
+  const sseVersion = useSSEVersion('activity:new')
 
   const fetchFirstPage = useCallback(async () => {
     if (status === 'loading' || status === 'unauthenticated') {
@@ -104,9 +128,12 @@ export function useActivity(filters: ActivityFilters = {}): UseActivityResult {
       const qs = buildQuery(filters, null, PAGE_SIZE)
       const page = await apiClient.get<ApiPage>(`/api/activity?${qs}`)
       if (id !== fetchIdRef.current) return
-      setData(page.items.map(toView))
-      setNextCursor(page.nextCursor)
-      setHasMore(!!page.nextCursor)
+      const fresh: ActivityList = {
+        filterKey,
+        rows: page.items.map(toView),
+        nextCursor: page.nextCursor
+      }
+      setList(prev => mergeFirstPage(prev, fresh))
     } catch (err) {
       if (id !== fetchIdRef.current) return
       setError(
@@ -121,34 +148,53 @@ export function useActivity(filters: ActivityFilters = {}): UseActivityResult {
   }, [status, filterKey])
 
   const loadMore = useCallback(async () => {
-    if (!nextCursor || loading) return
+    const cursor = list.nextCursor
+    if (!cursor || loading) return
     setLoading(true)
     try {
-      const qs = buildQuery(filters, nextCursor, PAGE_SIZE)
+      const qs = buildQuery(filters, cursor, PAGE_SIZE)
       const page = await apiClient.get<ApiPage>(`/api/activity?${qs}`)
-      setData(prev => [...prev, ...page.items.map(toView)])
-      setNextCursor(page.nextCursor)
-      setHasMore(!!page.nextCursor)
+      const older = page.items.map(toView)
+      // Appended only if the list is still the one this page continues: the
+      // filters may have changed, or a refresh may have started it over,
+      // while the request was in flight.
+      setList(prev =>
+        prev.filterKey !== filterKey || prev.nextCursor !== cursor
+          ? prev
+          : {
+              ...prev,
+              rows: [...prev.rows, ...older],
+              nextCursor: page.nextCursor
+            }
+      )
     } catch (err) {
       setError(err instanceof Error ? err : new Error('Failed to load more'))
     } finally {
       setLoading(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nextCursor, loading, filterKey])
+  }, [list.nextCursor, loading, filterKey])
 
   useEffect(() => {
     fetchFirstPage()
   }, [fetchFirstPage])
 
   // When a new activity arrives via SSE, refetch the first page so we pick up
-  // the new row regardless of filter. Cheap (20 rows) and keeps ordering sane
-  // without having to reconcile filtered inserts on the client.
+  // the new row regardless of filter. Cheap (20 rows), and the server keeps
+  // deciding which rows match the filters; `mergeFirstPage` keeps the pages
+  // loaded so far.
   useEffect(() => {
     if (sseVersion === 0) return
     fetchFirstPage()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sseVersion])
 
-  return { data, loading, error, hasMore, loadMore, refetch: fetchFirstPage }
+  return {
+    data: list.rows,
+    loading,
+    error,
+    hasMore: !!list.nextCursor,
+    loadMore,
+    refetch: fetchFirstPage
+  }
 }

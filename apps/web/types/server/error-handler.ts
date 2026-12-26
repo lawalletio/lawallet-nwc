@@ -12,6 +12,7 @@ import {
 import { getCurrentReqId, withRequestLogging } from '@/lib/logger'
 import { logger } from '@/lib/logger'
 import { redactPathBearerTokens } from '@/lib/observability/pii'
+import { keepAlive } from '@/lib/observability/report'
 import { checkMaintenance } from '@/lib/middleware/maintenance'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import {
@@ -61,16 +62,32 @@ export const toApiError = (error: unknown): ApiError => {
   // them to clients. Map the well-known codes to proper status codes and keep
   // the original error as `cause` for logs/Sentry.
   if (isPrismaKnownRequestError(error)) {
+    // `cause` is for the log only (its stack, via the pino serializer); the
+    // response is built from the message, code and details.
     if (error.code === 'P2002') {
-      return new ConflictError('A record with this value already exists')
+      const e = new ConflictError('A record with this value already exists')
+      ;(e as any).cause = error
+      return e
     }
     if (error.code === 'P2025') {
-      return new NotFoundError('Record not found')
+      const e = new NotFoundError('Record not found')
+      ;(e as any).cause = error
+      return e
     }
     return new InternalServerError('Database error', { cause: error })
   }
   if (isPrismaClientError(error)) {
     return new InternalServerError('Database error', { cause: error })
+  }
+
+  // An outbound fetch hit its AbortSignal.timeout(): the upstream is slow,
+  // not us. 503 with a retry hint instead of a bare 500.
+  if (error instanceof Error && error.name === 'TimeoutError') {
+    const e = new ServiceUnavailableError(
+      "An external service didn't respond in time. Please try again."
+    )
+    ;(e as any).cause = error
+    return e
   }
 
   if (error instanceof Error) {
@@ -143,25 +160,31 @@ function eventCodeForError(
 export const handleApiError = (
   error: unknown,
   headers?: HeadersInit,
-  request?: Request
+  request?: Request,
+  { lnurl = false }: { lnurl?: boolean } = {}
 ): NextResponse => {
   const apiError = toApiError(error)
-  const responseBody = buildErrorResponse(
-    apiError.message,
-    apiError.code,
-    apiError.details
-  )
+  const responseBody = {
+    ...buildErrorResponse(apiError.message, apiError.code, apiError.details),
+    // What an LNURL wallet reads instead of our own envelope (LUD-01).
+    ...(lnurl ? { status: 'ERROR', reason: apiError.message } : {})
+  }
 
   // Log errors with context. When the original error was mapped to a
   // sanitized ApiError (e.g. Prisma P2002 → 409), keep its name/message for
   // server-side debugging — the client only ever sees the sanitized shape.
-  logger.error(
+  // An expected client error (4xx) is not a server fault: warn, not error.
+  logger[apiError.statusCode >= 500 ? 'error' : 'warn'](
     {
       err: apiError,
       originalError:
-        error instanceof Error && !(error instanceof ApiError)
-          ? { name: error.name, message: error.message }
-          : undefined,
+        error instanceof ApiError
+          ? undefined
+          : error instanceof Error
+            ? { name: error.name, message: error.message }
+            : // Not an Error (libraries reject with bare strings): without
+              // this the thrown value is gone.
+              { thrown: String(error) },
       statusCode: apiError.statusCode,
       code: apiError.code,
       details: apiError.details
@@ -181,15 +204,18 @@ export const handleApiError = (
   // Forward 5xx to Sentry when configured. withErrorHandling swallows the
   // throw (Next's onRequestError never fires for these routes), so this is
   // THE server capture seam. Fire-and-forget: a Sentry failure must never
-  // change the response. Maintenance 503s are expected, not errors.
+  // change the response. A 503 thrown on purpose (maintenance mode, a route
+  // that logged its own upstream failure and answered 503) is expected and is
+  // not captured here; one that wraps a `cause` is a database or upstream
+  // failure mapped by toApiError.
   if (
     apiError.statusCode >= 500 &&
     process.env.SENTRY_DSN &&
-    !(apiError instanceof ServiceUnavailableError)
+    !(apiError instanceof ServiceUnavailableError && !apiError.cause)
   ) {
     try {
-      import('@sentry/nextjs')
-        .then(Sentry =>
+      keepAlive(
+        import('@sentry/nextjs').then(Sentry => {
           // Capture the original error when available for better grouping.
           Sentry.captureException(apiError.cause ?? apiError, {
             tags: {
@@ -202,8 +228,9 @@ export const handleApiError = (
               path: redactedPath
             }
           })
-        )
-        .catch(() => {})
+          return Sentry.flush(2000)
+        })
+      )
     } catch {
       // ignore — observability must not affect the request path
     }
@@ -249,6 +276,8 @@ export const handleApiError = (
   // Add Retry-After header for rate limit errors
   if (apiError instanceof TooManyRequestsError) {
     responseHeaders.set('Retry-After', apiError.retryAfter.toString())
+  } else if (apiError.statusCode === 503) {
+    responseHeaders.set('Retry-After', '30')
   }
 
   return NextResponse.json(responseBody, {
@@ -276,27 +305,30 @@ export const withErrorHandling = <
   TArgs extends unknown[] = unknown[]
 >(
   handler: RouteHandler<TResponse, TArgs>,
-  options?: { headers?: HeadersInit; slowRequestThreshold?: number }
+  options?: {
+    headers?: HeadersInit
+    slowRequestThreshold?: number
+    /** Adds the LNURL `status` and `reason` to every error body. */
+    lnurl?: boolean
+  }
 ) => {
-  // Wrap handler with request logging first, then error handling
-  const loggedHandler = withRequestLogging(handler as any) as RouteHandler<
-    TResponse,
-    TArgs
-  >
-
-  return async (...args: TArgs) => {
+  // Error conversion and the maintenance gate run INSIDE the request-logging
+  // scope, so the error log, the Sentry tag, the ActivityLog row and the
+  // `x-request-id` response header all carry the request's reqId.
+  return withRequestLogging(async (...args: TArgs) => {
     const request = args[0]
     try {
       if (request instanceof Request) {
         await checkMaintenance(request)
       }
-      return await loggedHandler(...args)
+      return await handler(...args)
     } catch (error) {
       return handleApiError(
         error,
         options?.headers,
-        request instanceof Request ? request : undefined
+        request instanceof Request ? request : undefined,
+        options
       )
     }
-  }
+  })
 }

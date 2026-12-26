@@ -1,10 +1,14 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-2367
 'use client'
 
 import * as React from 'react'
 import * as RechartsPrimitive from 'recharts'
 
 import { cn } from '@/lib/utils'
+
+// Default series colours, for a chart that names none: steps of the page tone
+// (one tone per page), then neutrals. Use them as `var(--chart-1)` … `-5`.
+const SERIES =
+  '[--chart-1:var(--lw-tone)] [--chart-2:var(--lw-tone-light)] [--chart-3:rgb(var(--lw-tone-rgb)/0.45)] [--chart-4:var(--lw-color-text-2)] [--chart-5:rgb(255_255_255/0.28)]'
 
 // Format: { THEME_NAME: CSS_SELECTOR }
 const THEMES = { light: '', dark: '.dark' } as const
@@ -53,7 +57,13 @@ const ChartContainer = React.forwardRef<
         data-chart={chartId}
         ref={ref}
         className={cn(
-          "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-sector]:outline-hidden [&_.recharts-surface]:outline-hidden",
+          'flex aspect-video justify-center text-xs',
+          SERIES,
+          // Axis: mono captions. Grid: white 6% hairlines.
+          "[&_.recharts-cartesian-axis-tick_text]:fill-subtle [&_.recharts-cartesian-axis-tick_text]:font-mono [&_.recharts-cartesian-axis-tick_text]:tabular-nums [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-white/6 [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-white/6 [&_.recharts-reference-line_[stroke='#ccc']]:stroke-white/14",
+          '[&_.recharts-curve.recharts-tooltip-cursor]:stroke-white/14 [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-white/6 [&_.recharts-radial-bar-background-sector]:fill-white/6',
+          // The hex values match Recharts' own default strokes, to replace them.
+          "[&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-sector[stroke='#fff']]:stroke-transparent",
           className
         )}
         {...props}
@@ -159,7 +169,7 @@ const ChartTooltipContent = React.forwardRef<
 
       if (labelFormatter) {
         return (
-          <div className={cn('font-medium', labelClassName)}>
+          <div className={cn('font-semibold', labelClassName)}>
             {labelFormatter(value, payload)}
           </div>
         )
@@ -169,7 +179,7 @@ const ChartTooltipContent = React.forwardRef<
         return null
       }
 
-      return <div className={cn('font-medium', labelClassName)}>{value}</div>
+      return <div className={cn('font-semibold', labelClassName)}>{value}</div>
     }, [
       label,
       labelFormatter,
@@ -190,7 +200,7 @@ const ChartTooltipContent = React.forwardRef<
       <div
         ref={ref}
         className={cn(
-          'grid min-w-32 items-start gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl',
+          'lw-float grid min-w-32 items-start gap-1.5 rounded-lg px-3 py-2 text-xs',
           className
         )}
       >
@@ -205,7 +215,7 @@ const ChartTooltipContent = React.forwardRef<
               <div
                 key={item.dataKey}
                 className={cn(
-                  'flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5 [&>svg]:text-muted-foreground',
+                  'flex w-full flex-wrap items-stretch gap-2 [&>svg]:size-2.5 [&>svg]:text-muted-foreground',
                   indicator === 'dot' && 'items-center'
                 )}
               >
@@ -219,7 +229,7 @@ const ChartTooltipContent = React.forwardRef<
                       !hideIndicator && (
                         <div
                           className={cn(
-                            'shrink-0 rounded-[2px] border-border bg-(--color-bg)',
+                            'shrink-0 rounded-pill border-(--color-border) bg-(--color-bg)',
                             {
                               'h-2.5 w-2.5': indicator === 'dot',
                               'w-1': indicator === 'line',
@@ -305,14 +315,14 @@ const ChartLegendContent = React.forwardRef<
             <div
               key={item.value}
               className={cn(
-                'flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:text-muted-foreground'
+                'flex items-center gap-1.5 text-muted-foreground [&>svg]:size-3 [&>svg]:text-subtle'
               )}
             >
               {itemConfig?.icon && !hideIcon ? (
                 <itemConfig.icon />
               ) : (
                 <div
-                  className="h-2 w-2 shrink-0 rounded-[2px]"
+                  className="size-2 shrink-0 rounded-full"
                   style={{
                     backgroundColor: item.color
                   }}

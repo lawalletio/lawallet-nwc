@@ -19,6 +19,51 @@ import { withSentryConfig } from '@sentry/nextjs/config'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
+// Content-Security-Policy for every response. Network directives stay wide on
+// purpose: the wallet talks to user-chosen Nostr relays (wss://, or ws:// on a
+// LAN relay), LNURL callbacks on arbitrary domains, and Sentry; avatars come
+// from anywhere. What it does lock down is where scripts load from, plugins
+// (object-src), <base> hijacking, form targets and framing.
+// ponytail: 'unsafe-inline' scripts, because Next's inline bootstrap needs it
+// without per-request nonces (which force dynamic rendering). Move to a
+// nonce-based script-src in proxy.ts if that trade-off changes.
+const isDev = process.env.NODE_ENV !== 'production'
+const csp = [
+  "default-src 'self'",
+  // googletagmanager: optional GA (components/analytics/google-analytics.tsx).
+  // va.vercel-scripts.com: Speed Insights' debug script in dev.
+  // wasm-unsafe-eval: the dotlottie runtime. unsafe-eval: React dev tooling.
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ''} https://www.googletagmanager.com https://va.vercel-scripts.com`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' https: http: data: blob:",
+  "font-src 'self' data:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' https: http: wss: ws: data: blob:",
+  // blob: — the Bull Bitcoin receipt PDF preview.
+  "frame-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'"
+].join('; ')
+
+const securityHeaders = [
+  { key: 'Content-Security-Policy', value: csp },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  // camera: the in-app QR scanner.
+  {
+    key: 'Permissions-Policy',
+    value: 'camera=(self), microphone=(), geolocation=()'
+  }
+  // No Strict-Transport-Security: Vercel already sends one, and self-hosted
+  // LAN installs (StartOS `https://*.local` with its own root CA, self-signed
+  // proxies) would lock users out of clicking past the cert warning.
+]
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   images: {
@@ -51,18 +96,26 @@ const nextConfig = {
     }
   },
   allowedDevOrigins,
+  experimental: {
+    // Off: with it on, `next dev` writes a block into AGENTS.md telling coding
+    // agents to follow the upgrade reminders the Next CLI prints, and a
+    // reminder can stop `next dev` or `next build` when an agent runs it.
+    // Upgrades here go through the dependency audit and a reviewed PR.
+    agentUpgrade: false,
+    // Barrel-heavy packages: import only the modules actually used.
+    optimizePackageImports: ['nostr-tools', '@nostrify/nostrify']
+  },
+  poweredByHeader: false,
   async headers() {
     return [
+      { source: '/:path*', headers: securityHeaders },
       {
-        // The OAuth consent page: never framable (an embedded "Approve" is
-        // clickjacking bait), and its URL carries OAuth parameters that must
-        // not leak through the Referer header.
+        // The OAuth consent page (never framable — covered by the global
+        // frame-ancestors): its URL carries OAuth parameters that must not
+        // leak through the Referer header. Listed after the global rule so
+        // this Referrer-Policy wins.
         source: '/oauth/:path*',
-        headers: [
-          { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
-          { key: 'Referrer-Policy', value: 'no-referrer' }
-        ]
+        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }]
       },
       {
         // The dotlottie runtime is versioned in its file name, so it never
@@ -106,7 +159,17 @@ export default withSentryConfig(nextConfig, {
   org: 'la-crypta',
   project: 'lawallet-web',
   silent: !process.env.CI,
-  bundleSizeOptimizations: { excludeDebugStatements: true },
+  // Session Replay is never enabled, so drop its iframe/shadow-DOM/worker code.
+  bundleSizeOptimizations: {
+    excludeDebugStatements: true,
+    excludeReplayIframe: true,
+    excludeReplayShadowDom: true,
+    excludeReplayWorker: true
+  },
+  // Also upload maps for node_modules / Next internals, so framework frames
+  // (React DOM errors) resolve instead of showing minified chunks.
+  widenClientFileUpload: true,
+  sourcemaps: { delete: true },
   // Records each build as a deploy against its release (Sentry ▸ Releases ▸
   // Deploys), so a spike can be read against "what shipped when". Only runs
   // when SENTRY_AUTH_TOKEN is present — a no-op for forks and self-hosters.

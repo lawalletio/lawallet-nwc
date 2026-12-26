@@ -45,11 +45,22 @@ export class DriverConfigError extends DriverError {
  * the original error so logs can keep the protocol-level context.
  */
 export class DriverRemoteError extends DriverError {
-  constructor(message: string, options?: { cause?: unknown }) {
+  constructor(message: string, options?: { cause?: unknown; code?: string }) {
     super(message, options)
     this.name = 'DriverRemoteError'
+    this.code = options?.code
   }
+
+  /** The wallet's own NIP-47 error code, when it answered with one. */
+  readonly code?: string
 }
+
+/**
+ * `PaymentRejectedError` code, ours and not a wallet's: the payment request was
+ * never published, because no relay of the wallet could be reached or this
+ * server refused them all.
+ */
+export const NOT_SENT = 'NOT_SENT'
 
 /** The wallet returned a definitive NIP-47 rejection. Safe to surface as final. */
 export class PaymentRejectedError extends DriverRemoteError {
@@ -63,11 +74,9 @@ export class PaymentRejectedError extends DriverRemoteError {
   ) {
     super(message, options)
     this.name = 'PaymentRejectedError'
-    this.code = options?.code
     this.transport = options?.transport
   }
 
-  readonly code?: string
   readonly transport?: 'DIRECT' | 'LISTENER'
 }
 

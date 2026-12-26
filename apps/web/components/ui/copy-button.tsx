@@ -4,15 +4,11 @@ import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { cn } from '@/lib/utils'
 
-/**
- * Copy-to-clipboard button with a transient confirmation.
- *
- * `navigator.clipboard.writeText` rejects on an insecure origin or a denied
- * permission, so the write is always guarded — an unhandled rejection there
- * leaves the user with no feedback at all.
- */
+/** Copy-to-clipboard button with a transient confirmation. */
 export function CopyButton({
   value,
   label,
@@ -28,14 +24,14 @@ export function CopyButton({
   size?: 'icon' | 'sm'
 }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
+      resetLater(() => setCopied(false), 1600)
       toast.success(`${label} copied`)
-    } catch {
+    } else {
       toast.error(`Could not copy ${label.toLowerCase()}`)
     }
   }
@@ -44,13 +40,19 @@ export function CopyButton({
     <Button
       type="button"
       variant={variant}
-      size={size}
+      // Inline by nature: the 34px disc, with `after:` widening the hit area
+      // to 44px so dense rows stay tappable.
+      size={size === 'icon' ? 'icon-sm' : size}
       onClick={() => void copy()}
       aria-label={`Copy ${label.toLowerCase()}`}
-      className={cn(size === 'icon' && 'size-7 shrink-0', className)}
+      className={cn(
+        size === 'icon' &&
+          'relative shrink-0 after:absolute after:-inset-[5px]',
+        className
+      )}
     >
       {copied ? (
-        <Check data-icon="inline-start" />
+        <Check data-icon="inline-start" className="animate-pop text-success" />
       ) : (
         <Copy data-icon="inline-start" />
       )}

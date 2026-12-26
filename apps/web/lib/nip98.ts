@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto'
 import { nip98, NostrEvent } from 'nostr-tools'
-import { resolveConfiguredApiUrl } from '@/lib/public-url'
+import { resolveConfiguredApiUrl, resolveDomainUrl } from '@/lib/public-url'
+import {
+  isLanHostname,
+  mayTrustRequestHost,
+  platformOrigins,
+  publicUrlNotConfigured
+} from '@/lib/public-url-utils'
+import { ApiError } from '@/types/server/errors'
 
 /**
  * Server-side NIP-98 token validation.
@@ -29,43 +36,87 @@ function decodeNip98Token(base64Event: string): NostrEvent {
   }
 }
 
-/**
- * Candidate public origins for the signed `u` tag.
- *
- * NIP-98 requires the `u` tag to equal the absolute request URL. When the
- * admin has configured `endpoint` (this instance's true public URL) that is
- * the **only** accepted origin: `Host` / `X-Forwarded-*` are client-supplied
- * wherever the app is reachable without a header-rewriting proxy, so trusting
- * them would accept a token the user signed for another site.
- *
- * Without a configured endpoint the instance has no other notion of its own
- * URL, so the request headers are used — the fresh-install / local-dev path.
- */
-async function resolveCandidateOrigins(request: Request): Promise<Set<string>> {
-  try {
-    const configured = await resolveConfiguredApiUrl()
-    if (configured) return new Set([configured])
-  } catch {
-    // Settings unavailable (e.g. fresh install or unit context) — fall back to
-    // the request headers below.
-  }
-
-  const origins = new Set<string>()
+/** Origins named by the request itself (`X-Forwarded-*`, `Host`, the URL). */
+function requestOrigins(request: Request): string[] {
+  const origins: string[] = []
 
   const forwardedHost = request.headers.get('x-forwarded-host')
   const forwardedProto = request.headers.get('x-forwarded-proto')
   if (forwardedHost) {
-    origins.add(`${forwardedProto || 'https'}://${forwardedHost}`)
+    origins.push(`${forwardedProto || 'https'}://${forwardedHost}`)
   }
 
   const host = request.headers.get('host')
   if (host) {
     const protocol =
       forwardedProto || (request.url.startsWith('https') ? 'https' : 'http')
-    origins.add(`${protocol}://${host}`)
+    origins.push(`${protocol}://${host}`)
   }
-  origins.add(new URL(request.url).origin)
+  origins.push(new URL(request.url).origin)
 
+  return origins
+}
+
+/**
+ * Candidate public origins for the signed `u` tag.
+ *
+ * NIP-98 requires the `u` tag to equal the absolute request URL. When the
+ * operator has configured this instance's true public URL (the `endpoint`
+ * setting, else `PUBLIC_URL`) that is the **only** accepted origin: `Host` /
+ * `X-Forwarded-*` are client-supplied wherever the app is reachable without a
+ * header-rewriting proxy, so trusting them would accept a token the user
+ * signed for another site.
+ *
+ * The opt-in exception is `NIP98_ALLOW_LAN_ORIGINS=true`, set by the home-node
+ * packages (Umbrel, Start9): request origins on a LAN host
+ * (`umbrel.local:2288`, `192.168.x.x`) are accepted next to the configured
+ * URL, so the app keeps working when opened locally after a public domain is
+ * configured. Read from `process.env` rather than `getConfig()` because many
+ * route tests stub the whole config object.
+ *
+ * Without a configured URL the instance has no other notion of its own
+ * address. Outside production the request headers are used — the local-dev
+ * path. In production they are not: what is left is `https://<domain>` (where
+ * emailed links point when only the `domain` setting exists), the URLs the
+ * hosting platform assigned (`platformOrigins`, Vercel) and the LAN origins of
+ * a home-node install; with none of them, the token is refused with
+ * `PUBLIC_URL_NOT_CONFIGURED` until `PUBLIC_URL` or `endpoint` is set.
+ */
+async function resolveCandidateOrigins(request: Request): Promise<Set<string>> {
+  let configured: string | null = null
+  let domainUrl: string | null = null
+  try {
+    configured = await resolveConfiguredApiUrl()
+    if (!configured) domainUrl = await resolveDomainUrl()
+  } catch (cause) {
+    // Settings unavailable. Outside production (fresh install, unit context)
+    // the request headers stand in below. In production that would trust a
+    // client-supplied Host for as long as the database is down, so the outage
+    // is reported as one.
+    if (!mayTrustRequestHost()) {
+      throw new ApiError('Could not read instance settings', {
+        statusCode: 503,
+        code: 'SERVICE_UNAVAILABLE',
+        cause
+      })
+    }
+  }
+
+  if (!configured && mayTrustRequestHost()) {
+    return new Set(requestOrigins(request))
+  }
+
+  const origins = new Set(
+    configured
+      ? [configured]
+      : [...(domainUrl ? [domainUrl] : []), ...platformOrigins()]
+  )
+  if (process.env.NIP98_ALLOW_LAN_ORIGINS === 'true') {
+    for (const origin of requestOrigins(request)) {
+      if (isLanHostname(new URL(origin).hostname)) origins.add(origin)
+    }
+  }
+  if (origins.size === 0) throw publicUrlNotConfigured()
   return origins
 }
 
@@ -88,7 +139,7 @@ async function resolveCandidateOrigins(request: Request): Promise<Set<string>> {
  * So the hash is computed here over the exact bytes received, and the tag is
  * **required** for any request that carries a body. NIP-98 says the tag SHOULD
  * be present when there is one; accepting its absence is the same as not
- * checking. Our own SDK already signs it (`packages/sdk/src/nip98.ts`), and
+ * checking. Our own SDK already signs it (lawalletio/sdk), and
  * empty-body requests are unaffected.
  */
 function assertPayloadBinding(event: NostrEvent, requestBody: string): void {

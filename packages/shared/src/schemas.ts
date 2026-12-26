@@ -137,9 +137,31 @@ export const createCardSchema = z.object({
   kind: cardKindSchema.optional()
 })
 
-export const cardListQuerySchema = z.object({
+/**
+ * Opt-in keyset paging for the list endpoints that predate it. Without `limit`
+ * they answer the whole list as a bare array, as they always did; with it they
+ * answer `{ items, nextCursor }`, and `cursor` is the previous page's
+ * `nextCursor`: opaque, only valid with `limit` and for the list that issued
+ * it. `q` is a case-insensitive literal search and works either way.
+ */
+export const listPageQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    // PostgreSQL text cannot hold a NUL byte: refuse it here, not as a 500.
+    .refine(q => !q.includes('\0'), 'Invalid search')
+    .optional()
+})
+
+/** `q` matches the card id, the owner's pubkey and their primary address. */
+export const cardListQuerySchema = listPageQuerySchema.extend({
   paired: z.enum(['true', 'false']).optional(),
-  used: z.enum(['true', 'false']).optional()
+  used: z.enum(['true', 'false']).optional(),
+  designId: z.string().min(1).max(100).optional()
 })
 
 /**
@@ -229,6 +251,10 @@ export const updateCardDesignSchema = z
 export const scanCardQuerySchema = z.object({
   p: z.string().min(1, 'Parameter p is required'),
   c: z.string().min(1, 'Parameter c is required')
+})
+
+export const cardWriteTokenQuerySchema = z.object({
+  purpose: z.enum(['write', 'wipe']).default('write')
 })
 
 export const payActionQuerySchema = z.object({
@@ -409,6 +435,41 @@ export const updateWalletAddressSchema = z.object({
   remoteWalletId: z.string().min(1).nullish()
 })
 
+/**
+ * BIP-352 silent payment address for BIP-353 publishing. Shape check only;
+ * the server verifies the bech32m checksum and payload length.
+ */
+export const setSilentPaymentSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .max(1023)
+    .regex(/^t?sp1[a-z0-9]+$/i, 'Must be a silent payment address (sp1…)')
+})
+
+/**
+ * Polygon address that receives USDT paid to a lightning address. Shape
+ * check only; the server verifies the EIP-55 checksum of mixed-case input.
+ */
+export const setUsdtPolygonSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .regex(/^0x[0-9a-fA-F]{40}$/, 'Must be a Polygon address (0x…)')
+})
+
+/**
+ * BOLT12 offer for BIP-353 publishing (`lno=`). Shape check only; the server
+ * normalizes `+` splits and checks the bech32 charset.
+ */
+export const setBolt12OfferSchema = z.object({
+  address: z
+    .string()
+    .trim()
+    .max(4000)
+    .regex(/^lno1[a-z0-9+\s]+$/i, 'Must be a BOLT12 offer (lno1…)')
+})
+
 /** URL parameters for commands against one deferred proxy settlement. */
 export const proxyForwardingCommandParams = walletAddressUsernameParam.extend({
   invoiceId: z.string().min(1).max(128)
@@ -460,6 +521,7 @@ export const updateRoleSchema = z.object({
   role: z.enum(['ADMIN', 'OPERATOR', 'VIEWER', 'USER'])
 })
 
+// nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
 /** A single Nostr relay URL: must be a `ws://` or `wss://` URL. */
 const relayUrl = z
   .string()
@@ -477,6 +539,7 @@ const relayUrl = z
         return false
       }
     },
+    // nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
     { message: 'Relay must be a ws:// or wss:// URL' }
   )
 
@@ -600,6 +663,16 @@ const remoteWalletType = z.enum(['NWC', 'LND', 'CLN', 'BTCPAY'])
 const remoteWalletStatus = z.enum(['ACTIVE', 'DISABLED', 'REVOKED', 'DEAD'])
 
 /**
+ * Where a remote wallet's credentials (its NWC connection string) are kept.
+ * Mirrors the `RemoteWalletCustody` enum in Prisma, lowercased on the wire.
+ *   - `both`    — on the instance and on the client; the owner may fetch the
+ *                 connection string.
+ *   - `backend` — only on the instance, never revealed to any client.
+ *   - `local`   — only on the client; the instance holds no copy.
+ */
+export const remoteWalletCustodySchema = z.enum(['both', 'backend', 'local'])
+
+/**
  * Body for `POST /api/remote-wallets`. `config` is passed through as
  * `unknown` and validated by the driver registry's per-type schema in the
  * route handler — keeping the discriminator + driver schema together in the
@@ -609,6 +682,14 @@ export const createRemoteWalletSchema = z.object({
   name: remoteWalletName,
   type: remoteWalletType,
   config: z.unknown(),
+  /**
+   * `backend` stores the credentials without ever handing them back out.
+   * `local` is not accepted: a wallet the instance stores is never local.
+   */
+  custody: remoteWalletCustodySchema
+    .exclude(['local'])
+    .optional()
+    .default('both'),
   /** Compatibility shortcut: bind the primary address to this wallet. */
   isDefault: z.boolean().optional().default(false)
 })
@@ -726,6 +807,7 @@ const remoteWalletNotificationRelaySchema = z
     } catch {
       return false
     }
+    // nosemgrep: detect-insecure-websocket -- ws:// relays are deliberately accepted (local/Umbrel relays), this only checks the scheme
   }, 'Relay must use ws:// or wss://')
 
 export const createRemoteWalletNotificationSchema = z.discriminatedUnion(
@@ -822,10 +904,10 @@ export const jwtRequestSchema = z.object({
 
 /**
  * `expiresIn` accepts a `ms`-style duration (`30m`, `8h`, `7d`, `2w`) or a bare
- * number of seconds. The route enforces only a 1-minute floor (no maximum) —
- * device tokens are stateless and unrevocable, so prefer short lifetimes even
- * though long ones are allowed. Bounds are checked in the route, not here (this
- * package has no access to those constants).
+ * number of seconds. The route enforces a 1-minute floor and a 30-day maximum.
+ * A device token can be revoked by its `jti`, but prefer short lifetimes
+ * anyway. Bounds are checked in the route, not here (this package has no
+ * access to those constants).
  */
 const deviceTokenExpiresIn = z
   .string()
@@ -851,6 +933,14 @@ export const qrJwtGenerateSchema = z.object({
     .min(1, 'Select at least one permission')
     .max(64, 'Too many permissions'),
   expiresIn: deviceTokenExpiresIn.default('8h')
+})
+
+/**
+ * Body for `POST /api/auth/qr-jwt/revoke` — the `jti` the mint returned.
+ * Lowercased: minted ids are lowercase and a revocation is matched as text.
+ */
+export const qrJwtRevokeSchema = z.object({
+  jti: z.string().trim().uuid('Token id must be a UUID').toLowerCase()
 })
 
 // ── Backup & Restore ─────────────────────────────────────────────────────────
@@ -1178,6 +1268,84 @@ export type PasskeyCredentialListResponse = z.infer<
 >
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Email (providers + magic-link login)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const emailProviderTypeSchema = z.enum(['smtp', 'ses', 'resend'])
+export type EmailProviderTypeValue = z.infer<typeof emailProviderTypeSchema>
+
+/** Normalized (trimmed, lowercased) email address, RFC 5321 length cap. */
+export const emailAddressSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .email()
+
+export const emailLocaleSchema = z.enum(['en', 'es'])
+
+export const emailTestRequestSchema = z.object({
+  provider: emailProviderTypeSchema,
+  to: emailAddressSchema
+})
+export type EmailTestRequest = z.infer<typeof emailTestRequestSchema>
+
+export const emailTestResponseSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().optional()
+})
+export type EmailTestResponse = z.infer<typeof emailTestResponseSchema>
+
+/** Where sign-in started; the magic link lands back there. Default: admin. */
+export const emailLoginContextSchema = z.enum(['admin', 'wallet'])
+export type EmailLoginContext = z.infer<typeof emailLoginContextSchema>
+
+export const emailLoginRequestSchema = z.object({
+  email: emailAddressSchema,
+  locale: emailLocaleSchema.optional(),
+  context: emailLoginContextSchema.optional(),
+  /** Lightning address username picked before signing in; the link resumes its claim. */
+  claimUsername: walletAddressUsernameParam.shape.username.optional()
+})
+export type EmailLoginRequest = z.infer<typeof emailLoginRequestSchema>
+
+export const emailLoginRequestResponseSchema = z.object({
+  ok: z.literal(true)
+})
+
+/** Magic-link token: 32 random bytes, base64url. */
+export const emailLoginTokenSchema = z.object({
+  token: z
+    .string()
+    .min(40)
+    .max(64)
+    .regex(/^[A-Za-z0-9_-]+$/)
+})
+export type EmailLoginTokenRequest = z.infer<typeof emailLoginTokenSchema>
+
+export const emailLoginPreviewResponseSchema = z.object({
+  isNew: z.boolean(),
+  /** Masked address, e.g. `a•••@example.com`. */
+  email: z.string(),
+  pubkey: hexPubkeySchema.nullable(),
+  displayName: z.string().nullable(),
+  picture: z.string().nullable()
+})
+export type EmailLoginPreviewResponse = z.infer<
+  typeof emailLoginPreviewResponseSchema
+>
+
+export const emailLoginVerifyResponseSchema = z.object({
+  /** The custodied secret key, hex — returned once so the client can sign NIP-98. */
+  secretHex: z.string().regex(/^[0-9a-f]{64}$/),
+  pubkey: hexPubkeySchema,
+  isNew: z.boolean()
+})
+export type EmailLoginVerifyResponse = z.infer<
+  typeof emailLoginVerifyResponseSchema
+>
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Account (multi-pubkey identities, linking & merge)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1196,12 +1364,20 @@ export const nostrIdentitySummarySchema = z.object({
 })
 export type NostrIdentitySummary = z.infer<typeof nostrIdentitySummarySchema>
 
+export const accountEmailSummarySchema = z.object({
+  email: z.string(),
+  createdAt: z.string()
+})
+export type AccountEmailSummary = z.infer<typeof accountEmailSummarySchema>
+
 export const accountSummaryResponseSchema = z.object({
   userId: z.string(),
   /** The account's public identity — mirrors the isPrimary NostrIdentity. */
   primaryPubkey: hexPubkeySchema,
   identities: z.array(nostrIdentitySummarySchema),
   credentials: z.array(passkeyCredentialSummarySchema),
+  /** Verified emails that sign in to this account. */
+  emails: z.array(accountEmailSummarySchema),
   hasManagedKey: z.boolean(),
   managedKeyExported: z.boolean()
 })
@@ -1260,6 +1436,7 @@ export const accountMergeCollisionSchema = z.object({
   kind: z.enum([
     'managed-key-unexported',
     'managed-key-dropped',
+    'managed-key-moved',
     'wallet-name-renamed',
     'primary-address-kept',
     'default-wallet-kept'
@@ -1278,6 +1455,7 @@ export const accountResourceSummarySchema = z.object({
     })
   ),
   passkeys: z.number(),
+  emails: z.array(z.string()),
   lightningAddresses: z.array(z.string()),
   /** Username of the primary lightning address, when one exists. */
   primaryAddress: z.string().nullable(),
@@ -1318,6 +1496,29 @@ export type AccountLinkVerifyResponse = z.infer<
   typeof accountLinkVerifyResponseSchema
 >
 
+/** `POST /api/account/emails`: email a confirmation link to add `email`. */
+export const accountEmailLinkRequestSchema = z.object({
+  email: emailAddressSchema,
+  locale: emailLocaleSchema.optional()
+})
+export type AccountEmailLinkRequest = z.infer<
+  typeof accountEmailLinkRequestSchema
+>
+
+/**
+ * `POST /api/account/emails/verify` result: the email was unclaimed and is
+ * now linked, or it signs in to another account and a merge ticket (bound
+ * to the requesting account) is returned for the merge wizard.
+ */
+export const accountEmailLinkVerifyResponseSchema = z.object({
+  linked: z.boolean(),
+  email: z.string(),
+  mergeTicket: z.string().optional()
+})
+export type AccountEmailLinkVerifyResponse = z.infer<
+  typeof accountEmailLinkVerifyResponseSchema
+>
+
 export const accountMergePreviewRequestSchema = z.object({
   mergeTicket: z.string().min(16)
 })
@@ -1344,7 +1545,12 @@ export const accountMergeRequestSchema = z.object({
       primaryAddressUsername: z.string().optional(),
       defaultWalletId: z.string().optional()
     })
-    .optional()
+    .optional(),
+  /**
+   * Explicit "Lose the key": merge even though the other account custodies a
+   * never-exported key. That key is permanently deleted.
+   */
+  discardUnexportedKey: z.boolean().optional()
 })
 export const accountMergeResponseSchema = z.object({
   survivorId: z.string(),
@@ -1477,7 +1683,10 @@ export const depositVoucherSchema = z.object({
 })
 export type DepositVoucherRequest = z.infer<typeof depositVoucherSchema>
 
-export const voucherListQuerySchema = z.object({
+/** `listPageQuerySchema` for the lists that page but do not search. */
+export const pageQuerySchema = listPageQuerySchema.omit({ q: true })
+
+export const voucherListQuerySchema = pageQuerySchema.extend({
   status: voucherStatusSchema.optional()
 })
 
@@ -1755,6 +1964,16 @@ export const oauthAuthorizeContextSchema = z.object({
 })
 export type OAuthAuthorizeContext = z.infer<typeof oauthAuthorizeContextSchema>
 
+/**
+ * Wallets a grant may use: the ids of the caller's own wallets, or null /
+ * absent for every wallet, including ones added later.
+ */
+export const oauthWalletIdsSchema = z
+  .array(z.string().min(1).max(128))
+  .min(1, 'Select at least one wallet')
+  .max(100)
+  .nullish()
+
 /** The consent screen's answer: the authorization request plus the decision. */
 export const oauthAuthorizeDecisionSchema = oauthAuthorizeQuerySchema.extend({
   approve: z.boolean(),
@@ -1766,7 +1985,8 @@ export const oauthAuthorizeDecisionSchema = oauthAuthorizeQuerySchema.extend({
     .int()
     .min(1)
     .max(OAUTH_MAX_SPEND_LIMIT_SATS)
-    .nullish()
+    .nullish(),
+  walletIds: oauthWalletIdsSchema
 })
 
 export const oauthAuthorizeDecisionResponseSchema = z.object({
@@ -1825,6 +2045,8 @@ export const oauthGrantSummarySchema = z.object({
   clientName: z.string(),
   scopes: z.array(oauthScopeSchema),
   spendLimitSats: z.number().int().nullable(),
+  /** Null: every wallet of the account. Otherwise the selected ones that still exist. */
+  wallets: z.array(z.object({ id: z.string(), name: z.string() })).nullable(),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable()
 })
@@ -1833,3 +2055,320 @@ export type OAuthGrantSummary = z.infer<typeof oauthGrantSummarySchema>
 export const oauthGrantListResponseSchema = z.object({
   grants: z.array(oauthGrantSummarySchema)
 })
+
+/**
+ * `PATCH /api/oauth/grants/{id}` — changes what a connected app may do. Same
+ * rules as the consent screen: `spend` needs a budget; `walletIds: null`
+ * means every wallet.
+ */
+export const oauthGrantUpdateSchema = z.object({
+  scopes: z.array(oauthScopeSchema).min(1).max(10),
+  spendLimitSats: z
+    .number()
+    .int()
+    .min(1)
+    .max(OAUTH_MAX_SPEND_LIMIT_SATS)
+    .nullish(),
+  walletIds: oauthWalletIdsSchema
+})
+export type OAuthGrantUpdate = z.infer<typeof oauthGrantUpdateSchema>
+
+// ── Integrations ────────────────────────────────────────────────────────────
+
+export const integrationIdSchema = z.enum([
+  'bullbitcoin',
+  'wapu',
+  'alias',
+  'vercel_dns',
+  'cloudflare_dns'
+])
+export type IntegrationId = z.infer<typeof integrationIdSchema>
+
+export const integrationIdParam = z.object({ id: integrationIdSchema })
+
+/**
+ * Body of `PUT /api/integrations/[id]`. `config` keys are the integration's
+ * Settings keys; a blank secret keeps the stored one.
+ */
+export const updateIntegrationSchema = z.object({
+  enabled: z.boolean().optional(),
+  config: z.record(z.string(), z.string().max(2048)).optional()
+})
+export type UpdateIntegrationRequest = z.infer<typeof updateIntegrationSchema>
+
+/** Argentine bank destination: a 22-digit CBU/CVU or a 6–20 char alias. */
+export const bankDestinationSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^(\d{22}|[a-zA-Z0-9.-]{6,20})$/,
+    'Must be a 22-digit CBU/CVU or a 6–20 character alias'
+  )
+
+export const swapProviderSchema = z.enum(['bullbitcoin', 'wapu'])
+export type SwapProviderId = z.infer<typeof swapProviderSchema>
+
+export const swapQuoteQuerySchema = z.object({
+  amountArs: z.coerce.number().positive().max(100_000_000)
+})
+
+export const createSwapSchema = z.object({
+  provider: swapProviderSchema,
+  amountArs: z.number().positive().max(100_000_000),
+  destination: bankDestinationSchema,
+  holderName: z.string().trim().min(1).max(120).optional()
+})
+export type CreateSwapRequest = z.infer<typeof createSwapSchema>
+
+/**
+ * Body of `POST /api/wallet/swaps/onchain` — an on-chain BTC → ARS order.
+ * Bull Bitcoin only (Wapu has no on-chain pay-in).
+ */
+export const createOnchainSwapSchema = createSwapSchema
+  .omit({ provider: true })
+  .extend({
+    /**
+     * Ask Bull Bitcoin to receive through payjoin (BIP77): the order then
+     * carries a `bip21` URI with a `pj=` endpoint. Wallets without payjoin
+     * support pay it as a plain transaction.
+     */
+    payjoin: z.boolean().default(false)
+  })
+export type CreateOnchainSwapRequest = z.infer<typeof createOnchainSwapSchema>
+
+/** Networks Wapu takes a USDT deposit on for a direct ARS payout. */
+export const usdtNetworkSchema = z.enum(['ethereum', 'polygon', 'arbitrum'])
+export type UsdtNetwork = z.infer<typeof usdtNetworkSchema>
+
+/**
+ * Body of `POST /api/wallet/swaps/usdt` — a USDT → ARS order. Wapu only:
+ * it returns a deposit address, and wires the pesos as soon as the USDT
+ * lands on `network`.
+ */
+export const createUsdtSwapSchema = createSwapSchema
+  .omit({ provider: true })
+  .extend({ network: usdtNetworkSchema })
+export type CreateUsdtSwapRequest = z.infer<typeof createUsdtSwapSchema>
+
+/**
+ * Query of `GET /api/wallet/swaps/usdt/quote`. Wapu prices a USDT order per
+ * network (it rejects a USDT quote without one), so the quote takes it too.
+ */
+export const usdtSwapQuoteQuerySchema = swapQuoteQuerySchema.extend({
+  network: usdtNetworkSchema.default('polygon')
+})
+
+export const swapIdParam = z.object({
+  id: z.string().min(1, 'Swap ID is required')
+})
+
+export const aliasQueryParam = z.object({ query: bankDestinationSchema })
+
+/** Body of `POST /api/wallet/swaps/[id]/paid` — proof the invoice was paid. */
+export const swapPaidSchema = z.object({
+  preimage: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/i, 'Preimage must be 32 bytes of hex')
+})
+
+/**
+ * Query of `GET /api/wallet/swaps/{id}/receipt`: `full` (default) includes
+ * the Lightning side; `share` is a plain ARS transfer receipt to send on.
+ */
+export const swapReceiptQuerySchema = z.object({
+  variant: z.enum(['full', 'share']).default('full')
+})
+
+/** Query of `GET /api/wallet/swaps`. */
+export const swapListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(10)
+})
+
+// ── Admin tools ─────────────────────────────────────────────────────────────
+
+/** Query of `GET /api/admin/tools/invoice` — a bolt11, optionally `lightning:`-prefixed. */
+export const invoiceLookupQuerySchema = z.object({
+  invoice: z.string().trim().min(1, 'Invoice is required').max(8192)
+})
+
+// ── Polls ───────────────────────────────────────────────────────────────────
+
+/**
+ * RANKING: order the options. SINGLE_CHOICE: pick one (plus an optional
+ * write-in when `allowCustom`). TEXT: a question answered in free text — no
+ * options; the answer is a single `custom:<text>` entry.
+ */
+export const pollTypeSchema = z.enum(['RANKING', 'SINGLE_CHOICE', 'TEXT'])
+export const pollStatusSchema = z.enum(['DRAFT', 'OPEN', 'CLOSED'])
+
+const pollSlugSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+    'Use lowercase letters, digits and dashes'
+  )
+
+export const pollOptionSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(1)
+    .max(40)
+    .regex(
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+      'Use lowercase letters, digits and dashes'
+    )
+    .refine(id => id !== 'custom', '"custom" is reserved'),
+  label: z.string().trim().min(1).max(80)
+})
+export type PollOption = z.infer<typeof pollOptionSchema>
+
+const pollOptionsSchema = z
+  .array(pollOptionSchema)
+  .max(20)
+  .refine(
+    options => new Set(options.map(o => o.id)).size === options.length,
+    'Option ids must be unique'
+  )
+
+const pollFields = {
+  slug: pollSlugSchema,
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).nullable().optional(),
+  type: pollTypeSchema,
+  options: pollOptionsSchema,
+  allowCustom: z.boolean(),
+  updatable: z.boolean(),
+  status: pollStatusSchema
+}
+
+/** Why a type/options pair is invalid, or null: TEXT has none, others ≥ 2. */
+export function pollShapeError(
+  type: z.infer<typeof pollTypeSchema>,
+  options: unknown[]
+): string | null {
+  if (type === 'TEXT') {
+    return options.length ? 'A free-text question has no options' : null
+  }
+  return options.length < 2 ? 'A poll needs at least 2 options' : null
+}
+
+/** Body of `POST /api/admin/polls`. */
+export const createPollSchema = z
+  .object({
+    ...pollFields,
+    options: pollOptionsSchema.default([]),
+    allowCustom: pollFields.allowCustom.default(false),
+    updatable: pollFields.updatable.default(true),
+    status: pollFields.status.default('DRAFT')
+  })
+  .superRefine((poll, ctx) => {
+    const message = pollShapeError(poll.type, poll.options)
+    if (message) ctx.addIssue({ code: 'custom', path: ['options'], message })
+  })
+export type CreatePollRequest = z.infer<typeof createPollSchema>
+
+/** Body of `PATCH /api/admin/polls/{id}` — any subset of the poll fields. */
+export const updatePollSchema = z.object(pollFields).partial()
+export type UpdatePollRequest = z.infer<typeof updatePollSchema>
+
+export const pollSlugParam = z.object({ slug: z.string().min(1).max(64) })
+
+/**
+ * Body of `PUT /api/polls/{slug}/response`. Each entry is an option id or
+ * `custom:<text>`; the per-poll rules (ranking subset without duplicates,
+ * single pick, custom allowed) are enforced by the route against the poll itself.
+ */
+export const pollResponseBodySchema = z.object({
+  choices: z.array(z.string().min(1).max(300)).min(1).max(21)
+})
+export type PollResponseBody = z.infer<typeof pollResponseBodySchema>
+
+export const pollVoterParam = z.object({ userId: z.string().min(1) })
+
+/** Body of `PATCH /api/admin/polls/voters/{userId}` — applies to every poll. */
+export const dismissPollVoterSchema = z.object({ dismissed: z.boolean() })
+
+/** Query of `GET /api/admin/polls/voters`. */
+export const pollVotersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(10)
+})
+
+/** Body of `PUT /api/admin/polls/{id}/custom-answers` — rename/merge. */
+export const renameCustomAnswerSchema = z.object({
+  from: z.string().trim().min(1).max(280),
+  to: z.string().trim().min(1).max(280)
+})
+
+// ── Withdraw links (LUD-03 single-use vouchers) ─────────────────────────────
+
+/** Bounds a link's lifetime: long enough to share, short enough to forget. */
+export const WITHDRAW_LINK_MIN_LIFETIME_MS = 5 * 60_000
+export const WITHDRAW_LINK_MAX_LIFETIME_MS = 365 * 24 * 60 * 60_000
+export const WITHDRAW_LINK_MAX_SATS = CARD_MAX_WITHDRAWABLE_MSATS / 1000
+export const WITHDRAW_LINK_DESCRIPTION_MAX = 140
+
+/**
+ * Create a link. Nothing is reserved or paid: the wallet pays only when a
+ * claim wins. `expiresAt` is an ISO instant (with offset) so the browser's
+ * local time can't be misread as UTC.
+ */
+export const createWithdrawLinkSchema = z.object({
+  remoteWalletId: z.string().trim().min(1).max(128),
+  amountSats: z.number().int().positive().max(WITHDRAW_LINK_MAX_SATS),
+  expiresAt: z.string().datetime({ offset: true }),
+  description: z
+    .string()
+    .trim()
+    .max(WITHDRAW_LINK_DESCRIPTION_MAX)
+    .optional()
+    .transform(v => (v ? v : undefined))
+})
+export type CreateWithdrawLinkRequest = z.infer<typeof createWithdrawLinkSchema>
+
+export const withdrawLinkTokenParam = z.object({
+  token: z.string().min(1).max(64)
+})
+
+/**
+ * Claim a link from its landing. `wallet` pays into one of the signed-in
+ * caller's own wallets (`walletId` omitted = their primary, auto-created when
+ * they have none).
+ */
+export const claimWithdrawLinkSchema = z.discriminatedUnion('method', [
+  z.object({
+    method: z.literal('invoice'),
+    invoice: z.string().trim().min(1).max(2048)
+  }),
+  z.object({
+    method: z.literal('address'),
+    address: z.string().trim().min(3).max(320)
+  }),
+  z.object({
+    method: z.literal('wallet'),
+    walletId: z.string().trim().min(1).max(128).optional()
+  })
+])
+export type ClaimWithdrawLinkRequest = z.infer<typeof claimWithdrawLinkSchema>
+
+/** LUD-03 callback query: `k1` is the link token, `pr` the invoice to pay. */
+export const withdrawLinkCallbackQuerySchema = z.object({
+  k1: z.string().min(1).max(64),
+  pr: z.string().trim().min(1).max(2048)
+})
+
+export const withdrawLinkStatusSchema = z.enum([
+  'ACTIVE',
+  'EXPIRED',
+  'PENDING',
+  'PAID',
+  'REVOKED'
+])
+export type WithdrawLinkEffectiveStatus = z.infer<
+  typeof withdrawLinkStatusSchema
+>

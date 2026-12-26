@@ -7,7 +7,7 @@ import {
   withRole
 } from '../helpers'
 import { registry } from '../registry'
-import { responses } from '../responses'
+import { errorResponse, responses } from '../responses'
 import { schemas } from '../schemas'
 
 const TAG = 'Remote Wallets'
@@ -22,6 +22,10 @@ const remoteWalletSchema = z
     type: z.enum(['NWC', 'LND', 'CLN', 'BTCPAY']),
     status: z.enum(['ACTIVE', 'DISABLED', 'REVOKED', 'DEAD']),
     isDefault: z.boolean(),
+    custody: z.enum(['both', 'backend', 'local']).openapi({
+      description:
+        "Where the wallet's credentials (its NWC connection string) are kept. 'both': on the instance and the client, so the owner may fetch the connection string. 'backend': only on the instance and never revealed; `/connection-string` answers 403 `CUSTODY_BACKEND`. 'local': only on the client; the instance holds no copy. Clients should treat a missing or unknown value as 'both'."
+    }),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
     diedAt: z.string().datetime().nullable().openapi({
@@ -682,14 +686,56 @@ registry.registerPath({
 
 registry.registerPath({
   ...withRole('USER'),
+  method: 'get',
+  path: '/api/remote-wallets/{id}/connection-string',
+  tags: [TAG],
+  summary: 'Reveal the NWC connection string of an owned wallet.',
+  description:
+    "Owner only. Only `custody: 'both'` wallets hand out their connection string. A `backend` wallet answers 403 with `code: 'CUSTODY_BACKEND'`: its credentials never leave the instance, and a client holding a cached copy should drop it. Non-NWC wallets answer 400.",
+  operationId: 'remoteWallets.connectionString',
+  security: protectedSecurity,
+  request: { params: schemas.IdParam },
+  responses: {
+    200: inlineJsonResponse(
+      'The wallet connection string. A secret: never cache it outside the owner device.',
+      z.object({ connectionString: z.string() })
+    ),
+    ...commonErrorResponses,
+    403: errorResponse(
+      "Not authorized, or the wallet's custody forbids revealing it (`code: 'CUSTODY_BACKEND'`)."
+    ),
+    404: responses.notFound
+  }
+})
+
+// Header parameters stay out of the MCP tools (`lib/mcp/catalog.ts` in web), so
+// an agent never sees these.
+const confirmRemovalHeaders = z.object({
+  'x-confirm-balance': z.string().optional().openapi({
+    description:
+      'Confirms removing a wallet that still holds sats or does not answer. Repeat `details.balanceSats` from the 409, or send `unknown` when it is null.',
+    example: '1234'
+  }),
+  'x-confirm-unresolved': z.string().optional().openapi({
+    description:
+      'Confirms removing a wallet whose only payments or automatic forwards that did not finish are over 30 days old. Repeat `details.unresolved` from the 409, whose other counts say what is left behind. They stay as they are: nothing is released, refunded or sent again. Not taken while some could not be checked with the wallet (`details.reason` is `UNCHECKED_PAYMENTS`).',
+    example: '1'
+  })
+})
+
+registry.registerPath({
+  ...withRole('USER'),
   method: 'patch',
   path: '/api/remote-wallets/{id}',
   tags: [TAG],
   summary: 'Update a remote wallet (rename, flip default, change status).',
+  description:
+    'Setting the status to `REVOKED` or `DEAD` is refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.',
   operationId: 'remoteWallets.update',
   security: protectedSecurity,
   request: {
     params: schemas.IdParam,
+    headers: confirmRemovalHeaders,
     body: {
       content: {
         'application/json': { schema: schemas.RemoteWalletUpdateRequest }
@@ -710,12 +756,15 @@ registry.registerPath({
   path: '/api/remote-wallets/{id}',
   tags: [TAG],
   summary: 'Revoke a remote wallet (soft delete — status flips to REVOKED).',
+  description:
+    'Refused with 409 while a payment from the wallet has no final result, while an automatic forward is not finished, or while it holds sats or does not answer.',
   operationId: 'remoteWallets.delete',
   security: protectedSecurity,
-  request: { params: schemas.IdParam },
+  request: { params: schemas.IdParam, headers: confirmRemovalHeaders },
   responses: {
     204: noContent('Wallet revoked.'),
     ...commonErrorResponses,
-    404: responses.notFound
+    404: responses.notFound,
+    409: responses.conflict
   }
 })

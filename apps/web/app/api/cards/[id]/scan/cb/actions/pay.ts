@@ -21,11 +21,14 @@ import {
 } from '@/lib/card-payments/attempts'
 import {
   markCardPaymentUnknown,
+  NOT_STARTED,
   preimageMatchesPaymentHash,
   rejectCardPaymentAttempt,
   succeedCardPaymentAttempt,
-  switchCardPaymentAttemptToDirect
+  switchCardPaymentAttemptToDirect,
+  WALLET_ERROR_UNPROVEN
 } from '@/lib/card-payments/lifecycle'
+import { reportSettledAfterRejection } from '@/lib/card-payments/late-proof'
 import {
   resolveCardWallet,
   type RemoteWalletRef
@@ -33,18 +36,24 @@ import {
 import {
   driverForWallet,
   getInFlightDirectPayment,
+  lookupDirectNwcPayment,
   PaymentOutcomeUnknownError,
   PaymentRejectedError,
-  reconcileDirectNwcPayment,
   type PayInvoiceResult
 } from '@/lib/wallet/drivers'
 import {
-  getListenerNwcPayment,
   listenerNwcPayment,
   prepareListenerPaymentFastPath,
+  readListenerJournal,
   resolveListenerBridge
 } from '@/lib/wallet/drivers/listener-transport'
 import { nwcWalletCanSend } from '@/lib/wallet/nwc-send-capability'
+import {
+  isPreFlightCode,
+  preFlightRejectionCode,
+  TIMED_OUT,
+  waitAtMost
+} from '@/lib/wallet/payment-outcome'
 import { probeCardBalanceMsats } from '@/lib/card-payments/balance-probe'
 import { derivePrimaryWallet } from '@/lib/wallet/primary-wallet'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
@@ -54,6 +63,7 @@ type StoredWallet = Required<Pick<RemoteWalletRef, 'id'>> & RemoteWalletRef
 
 export interface CardPaymentActionCard {
   id: string
+  userId: string | null
   ntag424Cid: string | null
   remoteWallet: StoredWallet | null
   user: {
@@ -67,6 +77,13 @@ export interface CardPaymentActionCard {
 }
 
 const LISTENER_WAIT_MS = 8000
+// How long a tap waits for the wallet's lookup, which the SDK allows a minute.
+const LOOKUP_WAIT_MS = 4000
+// How long after the invoice ran out no submit of it can still be on its way.
+const LATE_SUBMIT_MS = 5 * 60_000
+// 29 days: a day less than the listener keeps finished journal rows, for clocks
+// that disagree. Source: NWC_REQUEST_RETENTION_DAYS in apps/listener/src/store.ts.
+const JOURNAL_COMPLETE_MS = 29 * 24 * 60 * 60_000
 const backgroundReconciliations = new Map<string, Promise<void>>()
 
 /**
@@ -116,6 +133,7 @@ export default async function pay(
   try {
     resolved = driverForWallet({
       id: route.walletId ?? undefined,
+      userId: card.userId,
       type: route.type,
       config: route.config
     })
@@ -137,6 +155,7 @@ export default async function pay(
     route.type === 'NWC' &&
     !(await nwcWalletCanSend({
       walletId: route.walletId,
+      userId: card.userId,
       config: resolved.config
     }))
   ) {
@@ -181,7 +200,7 @@ export default async function pay(
   })
 
   if (claim.outcome === 'EXISTING') return resumeAttempt(claim.attempt)
-  if (claim.outcome !== 'CREATED') return claimError(claim)
+  if (claim.outcome !== 'CREATED') return claimError(claim, card.id)
 
   logger.info(
     {
@@ -216,7 +235,7 @@ export default async function pay(
       result => handleSuccess(claim.attempt, result, route.type),
       error => handleDispatchError(claim.attempt, error, route.type)
     )
-  const balance = probeCardBalanceMsats(route)
+  const balance = probeCardBalanceMsats({ ...route, userId: card.userId })
   const shared = card.user?.cardBalanceShared ?? false
 
   const first = await Promise.race([
@@ -264,7 +283,8 @@ async function claimError(
   claim: Exclude<
     ClaimCardPaymentAttemptResult,
     { outcome: 'CREATED' | 'EXISTING' }
-  >
+  >,
+  cardId: string
 ): Promise<NextResponse> {
   switch (claim.outcome) {
     case 'BUSY':
@@ -273,11 +293,21 @@ async function claimError(
     case 'REPLAY':
       return ludError('Card tap was already used for a different payment')
     case 'CONFLICT':
+      // A new tap for the invoice this card is already paying.
+      if (
+        claim.attempt.cardId === cardId &&
+        (claim.attempt.status === 'PENDING' ||
+          claim.attempt.status === 'UNKNOWN')
+      ) {
+        reconcileInBackground(claim.attempt)
+      }
       return ludError('Payment was already claimed by another card tap')
     case 'STALE_COUNTER':
       return ludError('Card tap counter is stale')
     case 'CARD_NOT_FOUND':
       return ludError('Card is not paired')
+    case 'NOT_CLAIMED':
+      return ludError('The payment could not start. Tap the card again')
   }
 }
 
@@ -297,18 +327,45 @@ function reconcileInBackground(attempt: CardPaymentAttempt): void {
       }
     })
   backgroundReconciliations.set(attempt.requestId, reconciliation)
+  // The tap is answered right away: keep a serverless function alive until
+  // the reconciliation lands instead of freezing it mid-lookup.
+  after(reconciliation)
+}
+
+/**
+ * Asks once more what became of an attempt nobody is waiting on. Only once its
+ * invoice has expired: from then on `resumeAttempt` never submits it again.
+ * Returns whether it asked.
+ */
+export async function reviewExpiredAttempt(
+  attempt: CardPaymentAttempt
+): Promise<boolean> {
+  if (!invoiceHasExpired(attempt.bolt11)) return false
+  await resumeAttempt(attempt)
+  return true
 }
 
 async function resumeAttempt(
   attempt: CardPaymentAttempt
 ): Promise<NextResponse> {
   if (attempt.status === 'SUCCEEDED') return ludSuccess()
-  if (attempt.status === 'REJECTED')
-    return ludError('Payment was rejected by the wallet')
+  if (attempt.status === 'REJECTED') return ludError('Payment was rejected')
 
-  if (attempt.transport === 'LISTENER') {
+  if (
+    attempt.transport === 'LISTENER' &&
+    attempt.errorCode !== WALLET_ERROR_UNPROVEN
+  ) {
     const bridge = await resolveListenerBridge()
-    let result = await getListenerNwcPayment(bridge, attempt.requestId)
+    const journal = await readListenerJournal(bridge, attempt.requestId)
+    let result = journal === 'no_record' ? null : journal
+
+    // `not_started` in the journal is final: listener never dispatches this
+    // request id again, so close the attempt and free the card. Only for this
+    // read; an answer to the submit below may be built without any contact with
+    // listener. The transport filter leaves an attempt that is DIRECT alone.
+    if (result && !result.ok && result.status === 'not_started') {
+      return closeNotStarted(attempt)
+    }
 
     // The process can stop after the web attempt is committed but before its
     // first listener POST. GET then has no journal row to return. Re-submit
@@ -319,6 +376,27 @@ async function resumeAttempt(
       (!result.ok &&
         (result.status === 'pending' || result.status === 'unknown'))
     ) {
+      // An expired invoice is never submitted again: there is nothing left to
+      // pay, and the listener may have pruned what it knew about it.
+      if (invoiceHasExpired(attempt.bolt11)) {
+        // The listener may still be waiting for the wallet's reply, and until
+        // then a lookup can report a failure that is not final.
+        if (result?.status === 'pending') {
+          return ludError('Payment outcome is still being resolved', true)
+        }
+        return askWallet(
+          attempt,
+          journal === 'no_record' && emptyJournalIsProof(attempt)
+        )
+      }
+      // Pin the attempt to LISTENER before submitting: the switch to DIRECT
+      // needs a PENDING row, so an attempt keeps one transport.
+      const pinned = await markCardPaymentUnknown(
+        attempt.id,
+        'LISTENER_PAYMENT_PENDING',
+        'LISTENER'
+      )
+      if (!pinned) return responseFromCurrentAttempt(attempt.id)
       try {
         result = await listenerNwcPayment(bridge, {
           requestId: attempt.requestId,
@@ -355,31 +433,43 @@ async function resumeAttempt(
         'NWC'
       )
     }
-    if (result.status === 'rejected') {
+    if (
+      result.status === 'rejected' &&
+      isPreFlightCode(result.error?.walletErrorCode)
+    ) {
       const transitioned = await rejectCardPaymentAttempt(
         attempt.id,
-        stableErrorCode(result.error?.walletErrorCode ?? result.error?.code),
+        stableErrorCode(result.error?.walletErrorCode),
         'LISTENER'
       )
       if (transitioned) recordFailure(attempt, 'NWC', result.error?.message)
       return transitioned
-        ? ludError('Payment was rejected by the wallet')
+        ? ludError('Payment was rejected')
         : responseFromCurrentAttempt(attempt.id)
     }
+    // Any other wallet error proves nothing, and the listener has no more to
+    // add: only the wallet can say what happened.
+    const walletAnswered = result.status === 'rejected'
     const transitioned = await markCardPaymentUnknown(
       attempt.id,
-      stableErrorCode(result.error?.code ?? 'LISTENER_PAYMENT_PENDING'),
+      walletAnswered
+        ? WALLET_ERROR_UNPROVEN
+        : stableErrorCode(result.error?.code ?? 'LISTENER_PAYMENT_PENDING'),
       'LISTENER'
     )
+    if (!transitioned) return responseFromCurrentAttempt(attempt.id)
+    if (walletAnswered) return askWallet(attempt)
     // `not_started` is only safe for the first foreground POST. Once an
     // attempt has been pinned to LISTENER, a missing journal can never cause a
     // second transport to publish the invoice.
-    return transitioned
-      ? ludError('Payment outcome is still being resolved', true)
-      : responseFromCurrentAttempt(attempt.id)
+    return ludError('Payment outcome is still being resolved', true)
   }
 
-  const inFlight = getInFlightDirectPayment(attempt.requestId)
+  // A finished payment stays joinable for minutes. Once it ended in a wallet
+  // error, joining it only repeats that error, and the wallet is never asked.
+  const inFlight =
+    attempt.errorCode !== WALLET_ERROR_UNPROVEN &&
+    getInFlightDirectPayment(attempt.requestId)
   if (inFlight) {
     try {
       return handleSuccess(attempt, await inFlight, 'NWC')
@@ -388,17 +478,80 @@ async function resumeAttempt(
     }
   }
 
+  return askWallet(attempt)
+}
+
+/** Closes an attempt that never reached the wallet, and frees the card. */
+async function closeNotStarted(
+  attempt: CardPaymentAttempt
+): Promise<NextResponse> {
+  const closed = await rejectCardPaymentAttempt(
+    attempt.id,
+    NOT_STARTED,
+    'LISTENER'
+  )
+  if (!closed) return responseFromCurrentAttempt(attempt.id)
+  recordFailure(attempt, 'NWC', 'Payment was not sent to the wallet')
+  return ludError('Payment was not sent')
+}
+
+/**
+ * Whether a listener without a journal row proves that it never sent this
+ * payment. It writes the row before it sends, so that holds once no submit can
+ * still be on its way and as long as the row cannot have been pruned.
+ */
+function emptyJournalIsProof(attempt: CardPaymentAttempt): boolean {
+  return (
+    invoiceHasExpired(attempt.bolt11, LATE_SUBMIT_MS) &&
+    Date.now() - attempt.createdAt.getTime() < JOURNAL_COMPLETE_MS
+  )
+}
+
+function invoiceHasExpired(bolt11: string, forAtLeastMs = 0): boolean {
+  try {
+    parseCardPaymentInvoice(bolt11, Date.now() - forAtLeastMs)
+    return false
+  } catch (error) {
+    return error instanceof ExpiredCardPaymentInvoiceError
+  }
+}
+
+/** The wallet's word on an attempt. A slow answer still settles the row. */
+async function askWallet(
+  attempt: CardPaymentAttempt,
+  neverSent = false
+): Promise<NextResponse> {
+  const lookup = settleFromLookup(attempt, neverSent)
+  const response = await waitAtMost(lookup, LOOKUP_WAIT_MS)
+  if (response !== TIMED_OUT) return response
+  after(lookup)
+  return ludError('Payment outcome is still being resolved', true)
+}
+
+/**
+ * Resolves an attempt from `lookup_invoice`. Publishes no payment.
+ *
+ * @param neverSent the listener's journal says nothing was sent. That closes the
+ *   attempt, unless the wallet has a record of the payment.
+ */
+async function settleFromLookup(
+  attempt: CardPaymentAttempt,
+  neverSent = false
+): Promise<NextResponse> {
   const wallet = await prisma.remoteWallet.findUnique({
     where: { id: attempt.walletId },
-    select: { id: true, type: true, config: true }
+    select: { id: true, userId: true, type: true, config: true }
   })
   if (!wallet || wallet.type !== 'NWC') {
-    return ludError('Payment outcome is still being resolved', true)
+    return neverSent
+      ? closeNotStarted(attempt)
+      : ludError('Payment outcome is still being resolved', true)
   }
 
+  let result: Awaited<ReturnType<typeof lookupDirectNwcPayment>> = null
   try {
     const { config } = driverForWallet(wallet)
-    const result = await reconcileDirectNwcPayment(
+    result = await lookupDirectNwcPayment(
       (config as { connectionString: string }).connectionString,
       attempt.paymentHash
     )
@@ -406,21 +559,29 @@ async function resumeAttempt(
       const transitioned = await rejectCardPaymentAttempt(
         attempt.id,
         'LOOKUP_REJECTED',
-        'DIRECT'
+        attempt.transport
       )
       if (transitioned)
         recordFailure(attempt, wallet.type, 'Wallet lookup rejected payment')
       return transitioned
-        ? ludError('Payment was rejected by the wallet')
+        ? ludError('Payment was rejected')
         : responseFromCurrentAttempt(attempt.id)
     }
-    if (result) return handleSuccess(attempt, result, wallet.type)
+    if (result && result !== 'recorded') {
+      return handleSuccess(
+        attempt,
+        // The transport that paid, not the one this lookup went through.
+        { ...result, transport: attempt.transport },
+        wallet.type
+      )
+    }
   } catch (error) {
     logger.warn(
       { err: error, requestId: attempt.requestId },
-      'Direct card payment reconciliation failed'
+      'Card payment lookup failed'
     )
   }
+  if (neverSent && !result) return closeNotStarted(attempt)
   return ludError('Payment outcome is still being resolved', true)
 }
 
@@ -448,6 +609,9 @@ async function handleSuccess(
       result,
       attempt.transport
     )
+    if (transitioned === 'after_rejection') {
+      await reportSettledAfterRejection(attempt, 'card_tap')
+    }
     if (transitioned) {
       recordSuccess(attempt, walletType, result.transport ?? attempt.transport)
     }
@@ -475,7 +639,13 @@ async function handleDispatchError(
   error: unknown,
   walletType: RemoteWalletType
 ): Promise<NextResponse> {
-  if (error instanceof PaymentRejectedError) {
+  // A wallet's own error reply proves nothing was sent only for the pre-flight
+  // codes. Any other is not proof of failure, so the attempt stays open until a
+  // lookup or a `payment_sent` event settles it.
+  const ambiguous =
+    error instanceof PaymentRejectedError &&
+    preFlightRejectionCode(error) === null
+  if (error instanceof PaymentRejectedError && !ambiguous) {
     const transitioned = await rejectCardPaymentAttempt(
       attempt.id,
       stableErrorCode(error.code ?? 'WALLET_REJECTED'),
@@ -490,27 +660,44 @@ async function handleDispatchError(
       )
     }
     return transitioned
-      ? ludError('Payment was rejected by the wallet')
+      ? ludError('Payment was rejected')
       : responseFromCurrentAttempt(attempt.id)
   }
 
+  const outcomeUnknown =
+    ambiguous || error instanceof PaymentOutcomeUnknownError
   const transport =
-    error instanceof PaymentOutcomeUnknownError
-      ? error.transport
+    ambiguous || error instanceof PaymentOutcomeUnknownError
+      ? (error.transport ?? attempt.transport)
       : attempt.transport
   const transitioned = await markCardPaymentUnknown(
     attempt.id,
-    error instanceof PaymentOutcomeUnknownError
-      ? 'PAYMENT_OUTCOME_UNKNOWN'
-      : 'PAYMENT_DISPATCH_ERROR',
+    ambiguous
+      ? WALLET_ERROR_UNPROVEN
+      : outcomeUnknown
+        ? 'PAYMENT_OUTCOME_UNKNOWN'
+        : 'PAYMENT_DISPATCH_ERROR',
     transport
   )
-  logger.error(
-    { err: error, requestId: attempt.requestId, transport },
-    'Card payment outcome is unknown'
-  )
-  // Usually a slow wallet, resolved later by lookup: worth seeing, not paging.
-  reportError(error, 'card-pay', 'warning')
+  // Most of these are ordinary failures. Asking the wallet now, behind the
+  // answer, settles them as soon as the wallet says "failed".
+  if (ambiguous && transitioned) {
+    after(settleFromLookup({ ...attempt, transport }))
+  }
+  if (outcomeUnknown) {
+    // A slow wallet, resolved later by lookup: expected, so a warn log (Sentry
+    // Logs) rather than an issue (LAWALLET-WEB-11).
+    logger.warn(
+      { err: error, requestId: attempt.requestId, transport },
+      'Card payment outcome is unknown'
+    )
+  } else {
+    logger.error(
+      { err: error, requestId: attempt.requestId, transport },
+      'Card payment dispatch failed'
+    )
+    reportError(error, 'card-pay', 'warning')
+  }
   return transitioned
     ? ludError('Payment outcome is still being resolved', true)
     : responseFromCurrentAttempt(attempt.id)
@@ -525,7 +712,7 @@ async function responseFromCurrentAttempt(
   })
   if (current?.status === 'SUCCEEDED') return ludSuccess()
   if (current?.status === 'REJECTED') {
-    return ludError('Payment was rejected by the wallet')
+    return ludError('Payment was rejected')
   }
   return ludError('Payment outcome is still being resolved', true)
 }

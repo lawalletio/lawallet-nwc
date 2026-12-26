@@ -1,12 +1,33 @@
 'use client'
 
-import React from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
-import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import {
+  Banknote,
+  Bug,
+  ChevronRight,
+  CreditCard,
+  ExternalLink,
+  Languages,
+  LifeBuoy,
+  LogOut,
+  ShieldCheck,
+  UserRound,
+  Volume2,
+  Wallet,
+  type LucideIcon
+} from 'lucide-react'
 import { NavTabbar } from '@/components/wallet/shared/nav-tabbar'
+import {
+  IconDisc,
+  RowText,
+  SettingsGroup,
+  SettingsHeader,
+  SettingsSection,
+  settingsRowClass,
+  settingsRowInteractiveClass
+} from '@/components/wallet/settings/settings-ui'
 import { useAuth } from '@/components/admin/auth-context'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { useBrandLogotypes } from '@/lib/client/hooks/use-brand'
@@ -21,30 +42,62 @@ const APP_VERSION = packageJson.version
 type Item = {
   label: string
   href: string
+  icon: LucideIcon
   external?: boolean
 }
 
 const accountItems = (t: Dict): Item[] => [
-  { label: t.settings.myCards, href: '/wallet/settings/cards' },
-  { label: t.settings.security, href: '/wallet/settings/security' },
-  { label: t.settings.remoteWallets, href: '/wallet/settings/remote-wallets' }
+  {
+    label: t.settings.profile,
+    href: '/wallet/settings/profile',
+    icon: UserRound
+  },
+  {
+    label: t.settings.myCards,
+    href: '/wallet/settings/cards',
+    icon: CreditCard
+  },
+  {
+    label: t.settings.security,
+    href: '/wallet/settings/security',
+    icon: ShieldCheck
+  },
+  {
+    label: t.settings.remoteWallets,
+    href: '/wallet/settings/remote-wallets',
+    icon: Wallet
+  }
 ]
 
 const preferencesItems = (t: Dict): Item[] => [
-  { label: t.settings.language, href: '/wallet/settings/language' },
-  { label: t.settings.currencies, href: '/wallet/settings/currencies' },
-  { label: t.settings.paymentSound, href: '/wallet/settings/payment-sound' }
+  {
+    label: t.settings.language,
+    href: '/wallet/settings/language',
+    icon: Languages
+  },
+  {
+    label: t.settings.currencies,
+    href: '/wallet/settings/currencies',
+    icon: Banknote
+  },
+  {
+    label: t.settings.paymentSound,
+    href: '/wallet/settings/payment-sound',
+    icon: Volume2
+  }
 ]
 
 const supportItems = (t: Dict): Item[] => [
   {
     label: t.settings.helpCenter,
     href: 'https://docs.lawallet.io',
+    icon: LifeBuoy,
     external: true
   },
   {
     label: t.settings.reportBug,
     href: 'https://github.com/lawalletio/lawallet-nwc/issues',
+    icon: Bug,
     external: true
   }
 ]
@@ -65,49 +118,44 @@ export function SettingsScreen() {
   }
 
   return (
-    <div className="flex flex-1 flex-col pb-32">
-      <header className="sticky top-0 z-20 grid h-14 grid-cols-3 items-center bg-background/80 px-3 backdrop-blur-xl">
-        <button
-          type="button"
-          onClick={() => router.replace('/wallet')}
-          className="flex h-9 w-fit items-center gap-1.5 rounded-full bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-        >
-          <ChevronLeft className="size-4" />
-          {t.common.back}
-        </button>
-        <h1 className="text-center text-base font-semibold text-foreground">
-          {t.settings.title}
-        </h1>
-        <span aria-hidden />
-      </header>
+    <div className="flex flex-1 flex-col pb-36">
+      <SettingsHeader
+        title={t.settings.title}
+        onBack={() => router.replace('/wallet')}
+      />
 
-      <main className="flex flex-1 flex-col gap-6 px-4 pt-4">
-        <Section title={t.settings.account}>
+      <main className="stagger-in flex flex-1 flex-col gap-7 px-4 pt-4">
+        <SettingsSection title={t.settings.account}>
           <ItemGroup items={accountItems(t)} />
-        </Section>
+        </SettingsSection>
 
-        <Section title={t.settings.preferences}>
+        <SettingsSection title={t.settings.preferences}>
           <ItemGroup items={preferencesItems(t)} />
-        </Section>
+        </SettingsSection>
 
-        <Section title={t.settings.support}>
+        <SettingsSection title={t.settings.support}>
           <ItemGroup items={supportItems(t)} />
-        </Section>
+        </SettingsSection>
+
+        {/* Danger zone stays last, under everyday settings. */}
+        <SettingsSection title={t.settings.dangerZone}>
+          <SettingsGroup>
+            <button
+              type="button"
+              onClick={handleRemoveWallet}
+              className={cn(settingsRowClass, settingsRowInteractiveClass)}
+            >
+              <IconDisc tone="danger">
+                <LogOut />
+              </IconDisc>
+              <span className="flex-1 text-base font-medium text-danger">
+                {t.settings.removeWallet}
+              </span>
+            </button>
+          </SettingsGroup>
+        </SettingsSection>
 
         <CommunityFooter communityName={communityName} isotypo={isotypo} />
-
-        {/* Danger Zone stays last and is pushed to the bottom of the screen so
-            the destructive action never sits above everyday settings. */}
-        <Section title={t.settings.dangerZone} className="mt-auto">
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={handleRemoveWallet}
-            className="h-12 w-full"
-          >
-            {t.settings.removeWallet}
-          </Button>
-        </Section>
       </main>
 
       <NavTabbar />
@@ -115,44 +163,27 @@ export function SettingsScreen() {
   )
 }
 
-function Section({
-  title,
-  children,
-  className
-}: {
-  title: string
-  children: React.ReactNode
-  className?: string
-}) {
-  return (
-    <section className={cn('flex flex-col gap-2', className)}>
-      <h2 className="text-sm font-medium text-muted-foreground">{title}</h2>
-      {children}
-    </section>
-  )
-}
-
 function ItemGroup({ items }: { items: Item[] }) {
   return (
-    <div className="flex flex-col overflow-hidden rounded-2xl bg-card">
-      {items.map((item, idx) => (
-        <SettingsRow
-          key={item.href}
-          item={item}
-          divider={idx < items.length - 1}
-        />
+    <SettingsGroup>
+      {items.map(item => (
+        <SettingsRow key={item.href} item={item} />
       ))}
-    </div>
+    </SettingsGroup>
   )
 }
 
-function SettingsRow({ item, divider }: { item: Item; divider: boolean }) {
-  const baseClass = cn(
-    'group flex h-14 items-center justify-between gap-3 px-4 transition-[background-color,box-shadow,transform] duration-200 ease-out focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/70',
-    divider && 'border-b border-border/40'
+function SettingsRow({ item }: { item: Item }) {
+  const Icon = item.icon
+  const className = cn('group', settingsRowClass, settingsRowInteractiveClass)
+  const lead = (
+    <>
+      <IconDisc>
+        <Icon />
+      </IconDisc>
+      <RowText title={item.label} />
+    </>
   )
-  const interactiveClass =
-    'hover:bg-accent/70 active:scale-[0.985] active:bg-accent/90 active:duration-75'
 
   if (item.external) {
     return (
@@ -160,22 +191,18 @@ function SettingsRow({ item, divider }: { item: Item; divider: boolean }) {
         href={item.href}
         target="_blank"
         rel="noopener noreferrer"
-        className={cn(baseClass, interactiveClass)}
+        className={className}
       >
-        <span className="text-base font-medium text-foreground">
-          {item.label}
-        </span>
-        <ExternalLink className="size-4 text-muted-foreground transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-active:scale-95" />
+        {lead}
+        <ExternalLink className="size-4 shrink-0 text-subtle transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
       </a>
     )
   }
 
   return (
-    <Link href={item.href} className={cn(baseClass, interactiveClass)}>
-      <span className="text-base font-medium text-foreground">
-        {item.label}
-      </span>
-      <ChevronRight className="size-5 text-muted-foreground transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-active:scale-95" />
+    <Link href={item.href} className={className}>
+      {lead}
+      <ChevronRight className="size-5 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5" />
     </Link>
   )
 }
@@ -189,14 +216,14 @@ function CommunityFooter({
 }) {
   const t = useT()
   return (
-    <div className="flex flex-col items-center gap-1 py-2 text-center">
+    <div className="flex flex-col items-center gap-2 pb-2 pt-1 text-center">
       <div className="flex items-center gap-2">
-        <span className="relative flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-card">
+        <span className="relative flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full">
           <Image
             src={isotypo}
             alt=""
             fill
-            sizes="16px"
+            sizes="20px"
             className="object-contain"
             unoptimized
           />
@@ -205,8 +232,10 @@ function CommunityFooter({
           {communityName}
         </span>
       </div>
-      <p className="text-xs text-muted-foreground">{t.settings.communityBy}</p>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-[13px] text-muted-foreground">
+        {t.settings.communityBy}
+      </p>
+      <p className="font-mono text-xs text-subtle">
         {t.settings.version(APP_VERSION)}
       </p>
     </div>

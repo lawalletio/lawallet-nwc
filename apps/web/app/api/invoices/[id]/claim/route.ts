@@ -24,6 +24,8 @@ import {
   logActivity
 } from '@/lib/activity-log'
 import { logger } from '@/lib/logger'
+import { unpublishBip353 } from '@/lib/silent-payments'
+import { keepAlive } from '@/lib/observability/report'
 import { mintCourtesyLncurlWallet } from '@/lib/wallet/lncurl-wallet'
 import { resolveDefaultAddressRouting } from '@/lib/wallet/default-address-mode'
 import {
@@ -39,6 +41,7 @@ import type { InvoiceMetadata } from '@/lib/invoice-utils'
 function verifyPreimage(preimage: string, paymentHash: string): boolean {
   const preimageBytes = Buffer.from(preimage, 'hex')
   const hash = createHash('sha256').update(preimageBytes).digest('hex')
+  // nosemgrep: node_timing_attack -- payment hash is public, no secret is compared
   return hash === paymentHash
 }
 
@@ -69,11 +72,25 @@ export const POST = withErrorHandling(
       throw new AuthorizationError('Not authorized to claim this invoice')
     }
 
+    const metadata = invoice.metadata as InvoiceMetadata | null
+
     // Check status
     if (invoice.status === 'PAID') {
-      throw new ConflictError('Invoice has already been claimed')
+      throw new ConflictError('Invoice has already been claimed', {
+        username: metadata?.username
+      })
     }
-    if (invoice.status === 'EXPIRED' || invoice.expiresAt < new Date()) {
+
+    const createsAddress =
+      invoice.purpose === 'REGISTRATION' || invoice.purpose === 'WALLET_ADDRESS'
+    const proven = verifyPreimage(body.preimage, invoice.paymentHash)
+
+    // Expiry refuses a claim without proof of payment. A paid registration
+    // invoice is good for its address however late the claim comes.
+    if (
+      !(createsAddress && proven) &&
+      (invoice.status === 'EXPIRED' || invoice.expiresAt < new Date())
+    ) {
       // Opportunistic sweeper: if the row is still PENDING but past its
       // expiry, flip it now so the admin log reflects reality and the
       // invoices list stops showing it as "pending payment".
@@ -102,9 +119,6 @@ export const POST = withErrorHandling(
       throw new ValidationError('Invoice has expired')
     }
 
-    const createsAddress =
-      invoice.purpose === 'REGISTRATION' || invoice.purpose === 'WALLET_ADDRESS'
-
     if (createsAddress) {
       await requireUserAddressRegistration(role)
     }
@@ -114,7 +128,7 @@ export const POST = withErrorHandling(
     // We intentionally do NOT re-check `registration_ln_enabled` here — if
     // an operator toggles paid mode off after the invoice was issued, the
     // user already paid and is entitled to their address.
-    if (!verifyPreimage(body.preimage, invoice.paymentHash)) {
+    if (!proven) {
       throw new ValidationError(
         'Invalid preimage — does not match payment hash'
       )
@@ -124,9 +138,11 @@ export const POST = withErrorHandling(
     let result: Record<string, unknown> = { success: true }
 
     if (createsAddress) {
-      const metadata = invoice.metadata as InvoiceMetadata | null
-      const username = metadata?.username
-      if (!username) {
+      // The payment buys one address. When the username it was minted for was
+      // taken meanwhile, the owner claims it with another one. Every username
+      // costs the same, so the amount already paid stands.
+      const username = body.username ?? metadata?.username
+      if (!metadata?.username || !username) {
         throw new ValidationError('Invoice metadata missing username')
       }
 
@@ -184,19 +200,36 @@ export const POST = withErrorHandling(
       // a failed insert (e.g. the username was taken concurrently) must never
       // strand a paid invoice with no address — the user paid and is entitled
       // to retry. The conditional update also closes the double-claim race:
-      // only one concurrent claim flips PENDING → PAID and wins.
+      // only one concurrent claim flips the invoice to PAID and wins.
+      // A holder, not a `let`: TS can't see the assignment inside the
+      // transaction callback and would narrow a `let` to `null`.
+      const replaced: {
+        primary?: {
+          username: string
+          silentPaymentAddress: string | null
+          bolt12Offer: string | null
+        }
+      } = {}
       try {
         await prisma.$transaction(async tx => {
           const claimed = await tx.invoice.updateMany({
-            where: { id, status: 'PENDING' },
+            // EXPIRED too: the hourly sweep may have closed a paid invoice.
+            where: { id, status: { in: ['PENDING', 'EXPIRED'] } },
             data: {
               status: 'PAID',
               preimage: body.preimage,
-              paidAt: new Date()
+              paidAt: new Date(),
+              metadata: { ...metadata, username }
             }
           })
           if (claimed.count === 0) {
-            throw new ConflictError('Invoice has already been claimed')
+            const winner = await tx.invoice.findUnique({
+              where: { id },
+              select: { metadata: true }
+            })
+            throw new ConflictError('Invoice has already been claimed', {
+              username: (winner?.metadata as InvoiceMetadata | null)?.username
+            })
           }
 
           if (claimsPrimary) {
@@ -215,6 +248,7 @@ export const POST = withErrorHandling(
                 where: { userId: user.id, isPrimary: true }
               })
               if (existingPrimary) {
+                replaced.primary = existingPrimary
                 await tx.lightningAddress.delete({
                   where: { username: existingPrimary.username }
                 })
@@ -252,6 +286,20 @@ export const POST = withErrorHandling(
           )
         }
         throw error
+      }
+
+      // Best effort, after commit: the replaced primary's BIP-353 record
+      // must not outlive it (a stale record would keep routing payments).
+      const stale = replaced.primary
+      if (stale && (stale.silentPaymentAddress || stale.bolt12Offer)) {
+        keepAlive(
+          unpublishBip353(stale.username).catch(err =>
+            logger.warn(
+              { err, username: stale.username },
+              'BIP-353 record cleanup failed'
+            )
+          )
+        )
       }
 
       const { domain } = await getSettings(['domain'])
@@ -294,6 +342,9 @@ export const POST = withErrorHandling(
       // fetched pre-update and still has status=PENDING / paidAt=null.
       metadata: invoiceLogMetadata({
         ...invoice,
+        ...(createsAddress && {
+          metadata: { ...metadata, username: result.username }
+        }),
         status: 'PAID',
         preimage: body.preimage,
         paidAt: new Date()

@@ -1,8 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -28,6 +28,15 @@ export function RecipientInput() {
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+
+  // A lookup can outlive this screen; its answer is then no longer wanted.
+  const left = useRef(false)
+  useEffect(() => {
+    left.current = false
+    return () => {
+      left.current = true
+    }
+  }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -83,6 +92,7 @@ export function RecipientInput() {
         }
       }
 
+      if (left.current) return
       sendActions.setRecipient(recipient)
 
       if (destination.kind === 'lnurl-pay' && destination.address) {
@@ -119,11 +129,8 @@ export function RecipientInput() {
       onSubmit={handleSubmit}
       className="flex min-h-0 flex-1 flex-col overflow-hidden px-4"
     >
-      <div className="shrink-0 space-y-2 pb-4">
-        <label
-          htmlFor="recipient"
-          className="text-sm font-medium text-foreground"
-        >
+      <div className="shrink-0 space-y-3 pb-4 pt-2">
+        <label htmlFor="recipient" className="lw-label block">
           {t.send.to}
         </label>
         <LightningAddressInput
@@ -139,30 +146,40 @@ export function RecipientInput() {
           placeholder="satoshi@lawallet.ar, lnbc…, lnurl…"
           disabled={loading}
           autoFocus
-          className="h-12 text-base"
         />
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && (
+          <p className="flex animate-fade items-start gap-1.5 text-[13px] text-danger">
+            <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            {error}
+          </p>
+        )}
       </div>
 
       <div className="flex min-h-0 flex-1 items-center justify-center">
         {loading && (
-          <Spinner size={32} role="status" aria-label={t.send.loadingNext} />
+          <Spinner
+            size={32}
+            role="status"
+            aria-label={t.send.loadingNext}
+            className="text-tone-light"
+          />
         )}
       </div>
 
-      <div className="relative z-10 -mx-4 shrink-0 border-t border-border/60 bg-background/90 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:mx-0 sm:border-t-0 sm:bg-transparent sm:px-0 sm:pb-6 sm:pt-4 sm:backdrop-blur-none">
+      <div className="shrink-0 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
         <Button
           type="submit"
-          className="h-12 w-full"
+          size="lg"
+          className="w-full"
           disabled={!value.trim() || loading}
           aria-busy={loading}
         >
           {loading ? (
-            <Spinner size={16} />
+            <Spinner size={16} className="text-current" />
           ) : (
             <>
               {t.common.continue}
-              <ArrowRight className="size-4" />
+              <ArrowRight />
             </>
           )}
         </Button>

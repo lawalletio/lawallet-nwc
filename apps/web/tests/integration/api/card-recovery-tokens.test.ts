@@ -138,6 +138,27 @@ beforeEach(() => {
 })
 
 describe('POST /api/cards/[id]/recovery-tokens', () => {
+  it('refuses a device token, even with cards:write and a genuine tap (403)', async () => {
+    mockOperator()
+    vi.mocked(authenticateWithPermission).mockResolvedValue({
+      pubkey: OPERATOR_PUBKEY,
+      role: Role.ADMIN,
+      method: 'jwt',
+      scopes: [Permission.CARDS_WRITE],
+      deviceToken: true
+    })
+    seedCard()
+    seedGoodTap()
+
+    const res = await post()
+
+    expect(res.status).toBe(403)
+    // The tap is not even looked at, let alone burned.
+    expect(verifyNtag424FromPC).not.toHaveBeenCalled()
+    expect(claimCardTap).not.toHaveBeenCalled()
+    expectNothingMinted()
+  })
+
   it('mints a 15-minute RECOVER QR from a fresh tap (201)', async () => {
     mockOperator()
     seedCard()
@@ -219,7 +240,7 @@ describe('POST /api/cards/[id]/recovery-tokens', () => {
     seedCard()
     seedGoodTap()
 
-    const body: any = await assertResponse(await post(), 201)
+    await assertResponse(await post(), 201)
 
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'cards:updated' })
@@ -232,7 +253,6 @@ describe('POST /api/cards/[id]/recovery-tokens', () => {
         userId: OPERATOR_ID,
         metadata: {
           cardId: 'card1',
-          tokenId: body.tokenId,
           ownerUserId: OWNER_ID
         }
       })

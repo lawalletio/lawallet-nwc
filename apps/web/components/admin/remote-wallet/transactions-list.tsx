@@ -22,6 +22,8 @@ import {
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import type { NwcTransaction } from '@/lib/client/nwc'
+import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 export interface WalletTransactionZap {
   request: unknown
@@ -50,13 +52,11 @@ export function WalletTransactionDetail({
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
+        <DialogTitle className="flex items-center gap-3">
           <span
             className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-full',
-              incoming
-                ? 'bg-emerald-500/10 text-emerald-500'
-                : 'bg-amber-500/10 text-amber-500'
+              'flex size-9 shrink-0 items-center justify-center rounded-full',
+              incoming ? 'bg-success/14 text-success' : 'bg-white/8'
             )}
           >
             {incoming ? (
@@ -69,25 +69,25 @@ export function WalletTransactionDetail({
         </DialogTitle>
       </DialogHeader>
 
-      <div className="space-y-4">
-        <div className="text-center">
+      <div className="flex flex-col gap-5">
+        <div className="py-2 text-center">
           <span
             className={cn(
-              'text-3xl font-semibold tabular-nums',
-              incoming ? 'text-emerald-500' : 'text-foreground'
+              'lw-balance text-5xl',
+              incoming ? 'text-success' : 'text-foreground'
             )}
           >
             {incoming ? '+' : '−'}
             {tx.amountSats.toLocaleString()}
           </span>
-          <span className="ml-1.5 text-base text-muted-foreground">sats</span>
+          <span className="ml-2 text-lg text-muted-foreground">sats</span>
         </div>
 
-        <dl className="flex flex-col divide-y divide-border text-sm">
+        <dl className="flex flex-col divide-y divide-white/7 text-sm">
           <DetailRow
             label="Status"
             value={
-              <Badge variant={tx.settledAt ? 'default' : 'secondary'}>
+              <Badge variant={tx.settledAt ? 'success' : 'secondary'}>
                 {tx.settledAt ? 'Settled' : 'Pending'}
               </Badge>
             }
@@ -112,25 +112,25 @@ export function WalletTransactionDetail({
         </dl>
 
         {(zap || zapLoading) && (
-          <section className="overflow-hidden rounded-xl border border-amber-500/20 bg-linear-to-br from-amber-500/10 via-background to-background">
-            <div className="flex items-start gap-3 border-b border-amber-500/15 px-4 py-3">
-              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-500">
-                <Zap className="size-4" />
+          <section className="overflow-hidden rounded-2xl border border-border bg-white/4">
+            <div className="flex items-start gap-3 border-b border-white/7 px-4 py-3.5">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/14 text-tone-light">
+                <Zap className="size-4" aria-hidden />
               </span>
               <div className="min-w-0">
-                <div className="font-medium">NIP-57 zap audit</div>
+                <div className="font-semibold">NIP-57 zap audit</div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   Signed request and receipt are retained with this payment.
                 </p>
               </div>
             </div>
             {zapLoading ? (
-              <div className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
+              <div className="flex items-center gap-2 px-4 py-3.5 text-sm text-muted-foreground">
                 <Spinner size={16} />
                 Loading zap artefacts…
               </div>
             ) : zap ? (
-              <div className="divide-y divide-amber-500/15">
+              <div className="divide-y divide-white/7">
                 <ZapArtifactRow
                   icon={<FileJson className="size-4" />}
                   title="Zap request"
@@ -196,10 +196,10 @@ function ZapArtifactRow({
     <>
       <span
         className={cn(
-          'flex size-8 shrink-0 items-center justify-center rounded-lg',
+          'flex size-9 shrink-0 items-center justify-center rounded-lg',
           pending
-            ? 'bg-amber-500/10 text-amber-500'
-            : 'bg-emerald-500/10 text-emerald-500'
+            ? 'bg-white/8 text-muted-foreground'
+            : 'bg-success/14 text-success'
         )}
       >
         {icon}
@@ -210,14 +210,14 @@ function ZapArtifactRow({
           {detail}
         </span>
       </span>
-      <Badge variant={pending ? 'secondary' : 'default'}>{badge}</Badge>
+      <Badge variant={pending ? 'secondary' : 'success'}>{badge}</Badge>
     </>
   )
   return onOpen ? (
     <button
       type="button"
       onClick={onOpen}
-      className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-amber-500/5"
+      className="flex min-h-11 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/6 active:bg-white/10"
     >
       {content}
     </button>
@@ -234,22 +234,20 @@ export function ZapEventJson({
   value: string
 }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       toast.success(`${label} copied`)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
+      resetLater(() => setCopied(false), 1500)
+    } else {
       toast.error('Copy failed')
     }
   }
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-          {label}
-        </span>
+        <span className="lw-label">{label}</span>
         <Button type="button" variant="outline" size="sm" onClick={copy}>
           {copied ? (
             <Check data-icon="inline-start" />
@@ -259,7 +257,7 @@ export function ZapEventJson({
           {copied ? 'Copied' : 'Copy JSON'}
         </Button>
       </div>
-      <pre className="max-h-[52vh] overflow-auto rounded-xl border bg-muted/30 p-3 font-mono text-xs leading-relaxed text-muted-foreground">
+      <pre className="lw-inset max-h-[52vh] overflow-auto rounded-xl p-4 font-mono text-xs leading-relaxed text-muted-foreground">
         {prettyJson(value)}
       </pre>
     </div>
@@ -326,7 +324,7 @@ function DetailRow({
   value: React.ReactNode
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-2.5">
+    <div className="flex min-h-11 items-center justify-between gap-4 py-2">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
       <dd className="min-w-0 truncate text-right font-medium">{value}</dd>
     </div>
@@ -335,34 +333,30 @@ function DetailRow({
 
 function CopyRow({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       toast.success(`${label} copied`)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
+      resetLater(() => setCopied(false), 1500)
+    } else {
       toast.error('Copy failed')
     }
   }
   return (
-    <div className="flex items-center justify-between gap-3 py-2.5">
+    <div className="flex min-h-11 items-center justify-between gap-3 py-1">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="flex min-w-0 items-center gap-1.5">
+      <dd className="flex min-w-0 items-center gap-1">
         <code className="truncate font-mono text-xs">{value}</code>
         <Button
           type="button"
           variant="ghost"
-          size="icon"
-          className="size-7 shrink-0"
+          size="icon-sm"
+          className="relative -mr-2 shrink-0 text-muted-foreground before:absolute before:-inset-[5px] hover:text-foreground"
           onClick={copy}
           aria-label={`Copy ${label}`}
         >
-          {copied ? (
-            <Check className="size-3.5 text-emerald-500" />
-          ) : (
-            <Copy className="size-3.5" />
-          )}
+          {copied ? <Check className="text-success" /> : <Copy />}
         </Button>
       </dd>
     </div>

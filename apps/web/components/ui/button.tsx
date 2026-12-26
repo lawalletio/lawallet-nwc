@@ -1,33 +1,38 @@
-// @figma https://www.figma.com/design/jcjT53BBQ4wx94XwpbEZXl?node-id=3030-869
 import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
 
 import { cn } from '@/lib/utils'
 
+// The brand's buttons (DESIGN.md → Components) under shadcn's variant names:
+// default = primary, the page's tone · secondary = glass · outline = a quiet
+// rim · ghost = text · destructive = danger. `theme` is the same primary
+// fill, for call sites that ask for the community colour by name.
+// One primary action per viewport.
+const PRIMARY = 'lw-fill hover:brightness-112 active:brightness-82'
+
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 hover:opacity-85 active:scale-[0.97] disabled:cursor-not-allowed disabled:active:scale-100 motion-reduce:transition-none motion-reduce:active:scale-100',
+  'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-pill font-semibold transition-[scale,filter,background-color,color,opacity] duration-140 ease-ui active:scale-[0.96] active:duration-80 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-36 disabled:saturate-[0.4] [&_svg]:pointer-events-none [&_svg]:size-[1.1em] [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        default:
-          'bg-linear-to-b from-neutral-400 to-neutral-100 text-[#0a0a0a] border border-neutral-700 shadow-[inset_0_2px_2px_rgba(255,255,255,0.4)] disabled:opacity-40',
-        destructive:
-          'bg-destructive text-destructive-foreground hover:bg-destructive/90',
-        outline:
-          'border border-input bg-background hover:bg-accent hover:text-accent-foreground disabled:bg-background/10',
+        default: PRIMARY,
+        theme: PRIMARY,
+        destructive: `[--lw-on-tone:var(--lw-color-white)] [--lw-tone:var(--lw-color-danger-strong)] ${PRIMARY}`,
         secondary:
-          'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        ghost: 'hover:bg-accent hover:text-accent-foreground',
-        link: 'text-primary underline-offset-4 hover:underline',
-        theme:
-          'bg-linear-to-b from-(--theme-200) to-(--theme-400) text-foreground border border-(--theme-300) shadow-[inset_0_2px_2px_var(--theme-400)]'
+          'lw-glass text-lw-paper hover:bg-white/10 active:bg-transparent',
+        outline:
+          'text-foreground inset-ring inset-ring-input hover:bg-white/8 active:bg-white/14',
+        ghost: 'hover:bg-white/8 active:bg-white/14',
+        link: 'text-tone-light underline-offset-4 hover:underline'
       },
+      // The kit's three heights: 56 for the main action, 46, 34 inline.
       size: {
-        default: 'h-10 px-4 py-2',
-        sm: 'h-9 rounded-md px-3',
-        lg: 'h-11 rounded-md px-8',
-        icon: 'h-10 w-10'
+        default: 'h-[46px] px-[22px] text-[15px]',
+        sm: 'h-[34px] px-4 text-[13px]',
+        lg: 'h-14 px-7 text-lg',
+        icon: 'size-[46px]',
+        'icon-sm': 'size-[34px]'
       }
     },
     defaultVariants: {

@@ -11,6 +11,7 @@ registerDriver(nwcDriver)
 
 export type {
   BalanceResult,
+  LookupPaymentResult,
   MakeInvoiceInput,
   MakeInvoiceResult,
   PayInvoiceInput,
@@ -35,6 +36,7 @@ export {
 } from './registry'
 export {
   getInFlightDirectPayment,
+  lookupDirectNwcPayment,
   nwcDriver,
   reconcileDirectNwcPayment
 } from './nwc-driver'

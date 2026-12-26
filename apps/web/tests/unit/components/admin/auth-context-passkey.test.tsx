@@ -17,7 +17,8 @@ const mocks = vi.hoisted(() => ({
   trackEvent: vi.fn(),
   clearSessionCaches: vi.fn(() => Promise.resolve()),
   waitForSessionCacheCleanup: vi.fn(() => Promise.resolve()),
-  unlockDialogLoaded: vi.fn()
+  unlockDialogLoaded: vi.fn(),
+  closeAllNwcClients: vi.fn()
 }))
 
 vi.mock('@/lib/client/auth-api', () => ({
@@ -51,6 +52,9 @@ vi.mock('@/components/admin/signer-unlock-dialog', () => {
 vi.mock('@/lib/analytics/gtag', () => ({
   trackEvent: mocks.trackEvent
 }))
+vi.mock('@/lib/client/nwc/nwc-client', () => ({
+  closeAllNwcClients: mocks.closeAllNwcClients
+}))
 
 import {
   AuthProvider,
@@ -58,6 +62,7 @@ import {
   type AuthContextValue
 } from '@/components/admin/auth-context'
 import { Role } from '@/lib/auth/permissions'
+import { BunkerRelayError } from '@/lib/nostr'
 
 const JWT_KEY = 'lawallet-jwt'
 const METHOD_KEY = 'lawallet-login-method'
@@ -172,6 +177,82 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
       // silent; there is no server custody to fall back to anymore.
       expect(localStorage.getItem(SECRET_KEY)).toBe(DERIVED_SECRET)
     })
+
+    it('drops a secret an earlier sign-in stored when this one brings none', async () => {
+      localStorage.setItem(SECRET_KEY, 'left-by-an-earlier-sign-in')
+      localStorage.setItem(METHOD_KEY, 'nsec')
+      renderProvider()
+      await waitFor(() => expect(held.ctx).not.toBeNull())
+
+      await act(async () => {
+        await held.ctx!.login(STUB_SIGNER, 'nsec')
+      })
+
+      expect(screen.getByTestId('status')).toHaveTextContent('authenticated')
+      expect(localStorage.getItem(SECRET_KEY)).toBeNull()
+    })
+
+    it('drops payment destinations left by a different account, and keeps its own', async () => {
+      const DESTINATIONS = 'lawallet-payment-destinations'
+      const OWNER = 'lawallet-payment-destinations-owner'
+      const signIn = async () => {
+        const view = renderProvider()
+        await waitFor(() =>
+          expect(screen.getByTestId('status')).toHaveTextContent(
+            'unauthenticated'
+          )
+        )
+        await act(async () => {
+          await held.ctx!.login(STUB_SIGNER, 'nsec')
+        })
+        view.unmount()
+      }
+
+      localStorage.setItem(DESTINATIONS, '{"hash":{"address":"a@b.co"}}')
+      localStorage.setItem(OWNER, 'e'.repeat(64))
+      await signIn()
+      expect(localStorage.getItem(DESTINATIONS)).toBeNull()
+      expect(localStorage.getItem(OWNER)).toBe(PUBKEY)
+
+      localStorage.removeItem(JWT_KEY)
+      localStorage.setItem(DESTINATIONS, '{"hash":{"address":"a@b.co"}}')
+      await signIn()
+      expect(localStorage.getItem(DESTINATIONS)).toContain('a@b.co')
+    })
+
+    it('has dropped them by the first signed-in render', async () => {
+      const DESTINATIONS = 'lawallet-payment-destinations'
+      localStorage.setItem(DESTINATIONS, '{"hash":{"address":"a@b.co"}}')
+      localStorage.setItem(
+        'lawallet-payment-destinations-owner',
+        'e'.repeat(64)
+      )
+      const seen: (string | null)[] = []
+      function Reader() {
+        if (useAuth().status === 'authenticated') {
+          seen.push(localStorage.getItem(DESTINATIONS))
+        }
+        return null
+      }
+      render(
+        <AuthProvider>
+          <Capture />
+          <Reader />
+        </AuthProvider>
+      )
+      await waitFor(() =>
+        expect(screen.getByTestId('status')).toHaveTextContent(
+          'unauthenticated'
+        )
+      )
+
+      await act(async () => {
+        await held.ctx!.login(STUB_SIGNER, 'nsec')
+      })
+
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen.every(value => value === null)).toBe(true)
+    })
   })
 
   describe('reload restore', () => {
@@ -284,7 +365,9 @@ describe('AuthProvider passkey sessions (PRF model)', () => {
       expect(localStorage.getItem(JWT_KEY)).toBeNull()
       expect(localStorage.getItem(METHOD_KEY)).toBeNull()
       expect(localStorage.getItem(SECRET_KEY)).toBeNull()
-      expect(mocks.clearSessionCaches).toHaveBeenCalledOnce()
+      // No argument: an explicit sign-out keeps nothing.
+      expect(mocks.clearSessionCaches.mock.calls).toEqual([[]])
+      expect(mocks.closeAllNwcClients).toHaveBeenCalledOnce()
     })
   })
 })
@@ -334,6 +417,56 @@ describe('AuthProvider visibility recheck', () => {
       requested = await held.ctx!.requestSigner()
     })
     expect(requested).toBe(liveSigner)
+  })
+
+  it('stores and publishes nothing when the sign-in was given up meanwhile', async () => {
+    mocks.exchangeNip98ForJwt.mockResolvedValue({ token: 'fresh-tok' })
+    renderProvider()
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated')
+    )
+
+    await act(async () => {
+      await expect(
+        held.ctx!.login(
+          STUB_SIGNER,
+          'bunker',
+          { secret: 'bunker://relay.example' },
+          () => {
+            throw new Error('Sign-in was cancelled')
+          }
+        )
+      ).rejects.toThrow('Sign-in was cancelled')
+    })
+
+    expect(mocks.exchangeNip98ForJwt).toHaveBeenCalled()
+    expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated')
+    for (const key of [JWT_KEY, METHOD_KEY, SECRET_KEY]) {
+      expect(localStorage.getItem(key)).toBeNull()
+    }
+  })
+
+  it('tells a stored bunker it refuses from one it could not reach', async () => {
+    localStorage.setItem(METHOD_KEY, 'bunker')
+    localStorage.setItem(SECRET_KEY, 'bunker://relay.example')
+    mocks.createBunkerSigner.mockRejectedValue(new Error('timed out'))
+    const { unmount } = renderProvider()
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated')
+    )
+    expect(held.ctx!.storedBunkerRefused).toBe(false)
+    unmount()
+
+    mocks.createBunkerSigner.mockRejectedValue(new BunkerRelayError())
+    renderProvider()
+    await waitFor(() => expect(held.ctx!.storedBunkerRefused).toBe(true))
+    // Kept: the person may still need to read it.
+    expect(localStorage.getItem(SECRET_KEY)).toBe('bunker://relay.example')
+
+    // Gone once they sign in another way.
+    mocks.exchangeNip98ForJwt.mockResolvedValue({ token: 'fresh-tok' })
+    await act(() => held.ctx!.login(STUB_SIGNER, 'nsec'))
+    expect(held.ctx!.storedBunkerRefused).toBe(false)
   })
 
   it('still restores a missing signer when the tab becomes visible', async () => {
@@ -400,6 +533,11 @@ describe('AuthProvider visibility recheck', () => {
     expect(localStorage.getItem(JWT_KEY)).toBeNull()
     expect(localStorage.getItem(METHOD_KEY)).toBe('bunker')
     expect(localStorage.getItem(SECRET_KEY)).toBe('bunker://relay.example')
+    // The session expired, the account did not leave: what exists only on
+    // this device stays.
+    expect(mocks.clearSessionCaches).toHaveBeenCalledWith({
+      keepPaymentDestinations: true
+    })
   })
 
   it('keeps a JWT when validation is aborted before the server answers', async () => {

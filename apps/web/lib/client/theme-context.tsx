@@ -5,7 +5,8 @@ import React, {
   useContext,
   useEffect,
   useState,
-  useCallback
+  useCallback,
+  useMemo
 } from 'react'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import {
@@ -15,7 +16,7 @@ import {
   presetVars,
   ROUNDING_OPTIONS,
   ROUNDING_STORAGE_KEY,
-  ROUNDING_VALUES,
+  roundingVars,
   THEME_PRESETS,
   type RoundingOption,
   type ThemePreset
@@ -45,19 +46,16 @@ export function useTheme() {
 
 // ─── Provider ──────────────────────────────────────────────────────────────
 
-function applyPreset(preset: ThemePreset) {
-  const root = document.documentElement
-  for (const [name, value] of Object.entries(presetVars(preset))) {
-    root.style.setProperty(name, value)
+function applyVars(vars: Record<string, string>) {
+  const { style } = document.documentElement
+  for (const [name, value] of Object.entries(vars)) {
+    style.setProperty(name, value)
   }
 }
 
-function applyRounding(option: RoundingOption) {
-  document.documentElement.style.setProperty(
-    '--radius',
-    ROUNDING_VALUES[option]
-  )
-}
+const applyPreset = (preset: ThemePreset) => applyVars(presetVars(preset))
+const applyRounding = (option: RoundingOption) =>
+  applyVars(roundingVars(option))
 
 function loadSavedPreset(): ThemePreset {
   if (typeof window === 'undefined') return DEFAULT_PRESET
@@ -149,18 +147,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [])
 
-  return (
-    <ThemeContext.Provider
-      value={{
-        activePreset,
-        setTheme,
-        presets: THEME_PRESETS,
-        rounding,
-        setRounding,
-        roundingOptions: ROUNDING_OPTIONS
-      }}
-    >
-      {children}
-    </ThemeContext.Provider>
+  const value = useMemo(
+    () => ({
+      activePreset,
+      setTheme,
+      presets: THEME_PRESETS,
+      rounding,
+      setRounding,
+      roundingOptions: ROUNDING_OPTIONS
+    }),
+    [activePreset, setTheme, rounding, setRounding]
   )
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }

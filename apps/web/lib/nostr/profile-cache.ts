@@ -9,10 +9,10 @@ import {
 } from '@/lib/nostr/profile'
 import {
   RELAY_FETCH_MAX_WAIT_MS,
-  RELAY_FETCH_TIMEOUT_MS,
-  withTimeout
+  RELAY_FETCH_TIMEOUT_MS
 } from '@/lib/nostr/relay-list'
 import { precacheProfileImages } from '@/lib/nostr/profile-image-cache'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 import { Prisma } from '@/lib/generated/prisma'
 
 interface RelayProfileEvent {
@@ -108,13 +108,19 @@ export async function resolveProfiles(
   })
 
   // Stale-while-revalidate: a stale row still yields a profile, so serve it
-  // and refresh after the response. Only missing (or forced) profiles block.
+  // and refresh after the response. A pubkey already looked up and not found
+  // (most passkey and card users never publish kind 0) is answered "no
+  // profile" now too; blocking on it hit the 3s relay cap every backoff
+  // window. Only never-attempted (or forced) pubkeys block.
   const schedule = options.schedule
   const blocking: NormalizedNostrPubkey[] = []
   const background: NormalizedNostrPubkey[] = []
   for (const n of toFetch) {
     const cached = cachedByPubkey.get(n.pubkey)
-    const servable = !force && cached && profileFromCacheRow(cached, now)
+    const servable =
+      !force &&
+      cached &&
+      (profileFromCacheRow(cached, now) || cached.lastFetchAttemptAt)
     if (schedule && servable) background.push(n)
     else blocking.push(n)
   }
@@ -174,7 +180,8 @@ async function refreshProfiles(
       }
 
       const parsed = parseKind0ContentWithRaw(pubkey, event.content, {
-        fetchedAt: attemptAt.getTime()
+        fetchedAt: attemptAt.getTime(),
+        createdAt: event.created_at
       })
       if (!parsed) {
         writes.push(
@@ -210,7 +217,7 @@ async function refreshProfiles(
       fetched.push(profile)
     }
 
-    await commitInChunks(db, writes)
+    await commitInChunks(writes)
 
     const precache = options.precacheImages ?? precacheProfileImages
     for (const profile of fetched) {
@@ -223,7 +230,6 @@ async function refreshProfiles(
     // The backoff marker is best-effort: if the DB is what failed, recording
     // the failure must not turn a profile lookup into a 500.
     await commitInChunks(
-      db,
       toFetch.map(key =>
         fetchFailureWrite(db, key, attemptAt, errorMessage(err))
       )
@@ -234,13 +240,17 @@ async function refreshProfiles(
 
 const WRITE_CHUNK = 50
 
-// Cache rows need no cross-row atomicity, so each chunk commits on its own.
+// Cache rows need no cross-row atomicity, so no transaction: a batch
+// `$transaction` sends its statements one at a time under a 5s timer, which a
+// remote database outran (LAWALLET-WEB-Y, ~115ms × 45 upserts). Each upsert is
+// a single atomic statement; a chunk runs concurrently across the pool, and the
+// chunk cap keeps a 200-pubkey refresh from queueing past the pool's acquire
+// timeout.
 async function commitInChunks(
-  db: typeof prisma,
   writes: Prisma.PrismaPromise<unknown>[]
 ): Promise<void> {
   for (let i = 0; i < writes.length; i += WRITE_CHUNK) {
-    await db.$transaction(writes.slice(i, i + WRITE_CHUNK))
+    await Promise.all(writes.slice(i, i + WRITE_CHUNK))
   }
 }
 
@@ -260,6 +270,9 @@ export function profileFromCacheRow(
     nip05: row.nip05 ?? undefined,
     lud16: row.lud16 ?? undefined,
     website: row.website ?? undefined,
+    createdAt: row.kind0CreatedAt
+      ? row.kind0CreatedAt.getTime() / 1000
+      : undefined,
     fetchedAt: row.fetchedAt.getTime(),
     stale: !isFresh(row, now)
   }
@@ -351,9 +364,9 @@ async function fetchProfilesFromRelays(
         { kinds: [0], authors: pubkeys },
         { maxWait: RELAY_FETCH_MAX_WAIT_MS }
       ),
-      RELAY_FETCH_TIMEOUT_MS
+      RELAY_FETCH_TIMEOUT_MS,
+      'Relay query timed out'
     )
-    if (!events) throw new Error('Relay query timed out')
     return events
       .filter(event => event?.content)
       .map(event => ({
