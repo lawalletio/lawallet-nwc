@@ -250,13 +250,14 @@ describe('SetupWizard: when it appears', () => {
 })
 
 describe('SetupWizard: claiming the root role', () => {
-  it('claims root once, re-logs in for an admin token and moves on to the domain', async () => {
+  it('claims root once, refreshes the session for an admin token and moves on to the domain', async () => {
     const user = newUser()
     const { auth } = await reachDomainStep(user)
 
     expect(rootClaims).toHaveLength(1)
     expect(rootClaims[0].authorization).toBe('Nostr signed-event')
-    expect(auth.login).toHaveBeenCalledWith(SIGNER, 'nsec')
+    expect(auth.refreshSession).toHaveBeenCalledWith(SIGNER)
+    expect(auth.login).not.toHaveBeenCalled()
     expect(currentStep()).toHaveTextContent('Domain')
     // Only the step behind is announced as done.
     expect(within(progress()!).getAllByText('(done)')).toHaveLength(1)
@@ -313,7 +314,7 @@ describe('SetupWizard: claiming the root role', () => {
     )
     expect(screen.getByText('Set up as root admin')).toBeInTheDocument()
     expect(currentStep()).toHaveTextContent('Account')
-    expect(auth.login).not.toHaveBeenCalled()
+    expect(auth.refreshSession).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Switch' })).toBeEnabled()
   })
@@ -338,11 +339,12 @@ describe('SetupWizard: claiming the root role', () => {
 
   it('stays on the step when the admin token cannot be minted, and a retry goes through', async () => {
     const user = newUser()
-    const login = vi
-      .fn<AuthContextValue['login']>()
+    const refreshSession = vi
+      .fn<AuthContextValue['refreshSession']>()
       .mockRejectedValueOnce(new Error('Authentication failed (500)'))
-      .mockResolvedValue(undefined)
-    mount({ login })
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true)
+    mount({ refreshSession })
 
     await user.click(await screen.findByRole('button', { name: 'Confirm' }))
     await waitFor(() =>
@@ -351,9 +353,16 @@ describe('SetupWizard: claiming the root role', () => {
     expect(screen.getByText('Set up as root admin')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Session ended. Sign in again to continue.'
+      )
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Confirm' }))
 
     expect(await skipLoadingScreen()).toBeInTheDocument()
-    expect(login).toHaveBeenCalledTimes(2)
+    expect(refreshSession).toHaveBeenCalledTimes(3)
   })
 
   it('signs out to try another account instead of claiming', async () => {

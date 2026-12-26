@@ -170,16 +170,8 @@ function WizardFrame({
 }
 
 export function SetupWizard() {
-  const {
-    status,
-    signer,
-    pubkey,
-    role,
-    login,
-    loginMethod,
-    logout,
-    apiClient
-  } = useAuth()
+  const { status, signer, pubkey, role, refreshSession, logout, apiClient } =
+    useAuth()
   const { profile, loading: profileLoading } = useNostrProfile(pubkey)
   const [step, setStep] = useState<WizardStep>('idle')
   const [domain, setDomain] = useState('')
@@ -230,10 +222,12 @@ export function SetupWizard() {
     setClaimingRoot(true)
     try {
       await claimRootRole(signer)
-      // Refresh the JWT so the in-memory role reflects the DB change
-      // (settings POST needs ADMIN). Skip if loginMethod is gone — rare,
-      // but the next reload will re-exchange anyway.
-      if (loginMethod) await login(signer, loginMethod)
+      // Re-mint the token so the role reflects the DB change (settings POST
+      // needs ADMIN). Not a new login: that would store a session meant to
+      // stay in memory, and drop the key a stored one needs after a reload.
+      if (!(await refreshSession(signer))) {
+        throw new Error('Session ended. Sign in again to continue.')
+      }
       trackEvent(AnalyticsEvent.SETUP_STEP_COMPLETED, { step: 'confirm_root' })
       setStep('loading')
     } catch (err) {

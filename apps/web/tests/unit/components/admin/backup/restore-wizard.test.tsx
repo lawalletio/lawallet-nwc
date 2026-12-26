@@ -413,30 +413,22 @@ describe('RestoreWizard', () => {
     ).toBeInTheDocument()
   })
 
-  // Correct behaviour: replace mode deletes every table the backup covers
-  // (lib/backup/import.ts runReplace), so a table the backup holds no rows for
-  // must be named in the review too; today it is hidden and silently wiped.
-  it.fails(
-    'names every table replace mode will wipe, including one the backup holds no rows for',
-    async () => {
-      analyzeAnswers({
-        ...ANALYSIS,
-        tables: {
-          users: { counts: counts(3, 3, 0, 0), conflicts: [] },
-          cards: { counts: counts(0, 0, 0, 0), conflicts: [] }
-        }
-      })
-      const { user } = mount()
+  it('names every table replace mode will wipe, including one the backup holds no rows for', async () => {
+    analyzeAnswers({
+      ...ANALYSIS,
+      tables: {
+        users: { counts: counts(3, 3, 0, 0), conflicts: [] },
+        cards: { counts: counts(0, 0, 0, 0), conflicts: [] }
+      }
+    })
+    const { user } = mount()
 
-      await reachReview(user, 'replace')
+    await reachReview(user, 'replace')
 
-      expect(screen.getByText('Cards')).toBeInTheDocument()
-    }
-  )
+    expect(screen.getByText('Cards')).toBeInTheDocument()
+  })
 
-  // Both the confirmation and the wizard under it listen for Escape, so the
-  // wizard goes with it and the choices made so far are lost.
-  it.fails('stays open when Escape closes the final confirmation', async () => {
+  it('stays open when Escape closes the final confirmation', async () => {
     analyzeAnswers()
     const { user, onClose } = mount()
     await reachReview(user)
