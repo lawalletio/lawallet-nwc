@@ -127,6 +127,7 @@ export const settings = {
     signerUnavailable: 'Signer unavailable',
     removeConfirm: 'Remove this wallet from this device?',
     noSecret: 'No secret key is stored on this device',
+    otherPasskey: 'That passkey opens a different account',
     publicKey: 'Public key',
     notSignedIn: 'Not signed in',
     role: 'Role',
@@ -156,7 +157,7 @@ export const settings = {
     secretKey: 'Secret key',
     revealSecret: 'Reveal secret key',
     passkeyKeyHint:
-      'Your key is derived from your passkey and stored only on this device. Back it up to use this identity in other Nostr apps.',
+      'Your key comes from your passkey and never reaches this community. Back it up to use this identity in other Nostr apps.',
     emailKeyHint:
       'Your key is held securely by this community and unlocked by your email link. Back it up to use this identity in other Nostr apps.',
     nsecKeyHint:
