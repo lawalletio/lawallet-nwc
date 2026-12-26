@@ -87,7 +87,6 @@ export function useAmountCurrencyInput(initialSats?: number | null) {
     displayUnit: currencyUnitLabel(selectedCode),
     activeCurrencies,
     integerOnly: keypad.integerOnly,
-    fixedDecimalDigits: keypad.fixedDecimalDigits,
-    maxDecimalDigits: keypad.maxDecimalDigits
+    fixedDecimalDigits: keypad.fixedDecimalDigits
   }
 }

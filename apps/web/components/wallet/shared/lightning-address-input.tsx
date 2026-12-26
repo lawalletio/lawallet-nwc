@@ -248,16 +248,10 @@ export function LightningAddressInput({
       return
     }
 
-    if (e.key === 'Escape') {
-      if (activeOptionIndex >= 0) {
-        e.preventDefault()
-        setHighlightedOptionIndex(-1)
-        return
-      }
-      if (variant === 'popover' && open) {
-        e.preventDefault()
-        setOpen(false)
-      }
+    // The popover takes its own Escape, see `onEscapeKeyDown` below.
+    if (e.key === 'Escape' && activeOptionIndex >= 0) {
+      e.preventDefault()
+      setHighlightedOptionIndex(-1)
     }
   }
 
@@ -495,6 +489,11 @@ export function LightningAddressInput({
           // The field keeps the focus — this is a combobox, not a dialog.
           onOpenAutoFocus={event => event.preventDefault()}
           onCloseAutoFocus={event => event.preventDefault()}
+          // Radix handles the key before the field sees it.
+          onEscapeKeyDown={() => {
+            setOpen(false)
+            setHighlightedOptionIndex(-1)
+          }}
           // Typing must keep reaching the input behind the list.
           onPointerDownOutside={event => event.preventDefault()}
           className="z-50 w-(--radix-popover-trigger-width) outline-hidden"

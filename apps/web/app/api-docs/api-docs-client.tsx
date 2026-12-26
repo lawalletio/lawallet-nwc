@@ -67,10 +67,13 @@ function sampleFromSchema(
   const s = schema as Record<string, unknown>
 
   if (typeof s.$ref === 'string') {
+    // Per branch: only a schema that contains itself is cut, not one that two
+    // fields share.
     if (seen.has(s.$ref)) return undefined
-    seen.add(s.$ref)
     const target = resolveRef(spec, s.$ref)
-    return target ? sampleFromSchema(target, spec, seen) : undefined
+    return target
+      ? sampleFromSchema(target, spec, new Set(seen).add(s.$ref))
+      : undefined
   }
 
   if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0]
@@ -419,15 +422,15 @@ export function ApiDocsClient({
     }
 
     function injectSidebarBadges(lookup: Map<string, OperationMeta>) {
-      // Each Scalar sidebar operation entry is a `<button>` whose label text
-      // is the operation summary, with an HTTP-method chip styled via the
-      // `sidebar-heading-type--<method>` class. We use both signals to find
-      // the matching op, then append a small colored monogram next to the
-      // method chip.
-      const buttons = document.querySelectorAll<HTMLButtonElement>(
-        'aside button:not([' + SIDEBAR_MARKER + '-applied])'
+      // Each Scalar sidebar operation entry is a link (a `<button>` in older
+      // versions) whose label text is the operation summary, with an
+      // HTTP-method chip styled via the `sidebar-heading-type--<method>` class.
+      // We use both signals to find the matching op, then append a small
+      // colored monogram next to the method chip.
+      const entries = document.querySelectorAll<HTMLElement>(
+        `aside :is(a, button):not([${SIDEBAR_MARKER}-applied])`
       )
-      for (const btn of buttons) {
+      for (const btn of entries) {
         const methodSpan = btn.querySelector<HTMLSpanElement>(
           'span[class*="sidebar-heading-type--"]'
         )

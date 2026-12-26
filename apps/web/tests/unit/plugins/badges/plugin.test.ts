@@ -333,20 +333,15 @@ describe('badges invoice:paid hook', () => {
     ])
   })
 
-  // The event carries the account id and the hook stores it as the pubkey, so
-  // this award and one granted by hand look like two different people.
-  it.fails(
-    'stores the holder as a pubkey, like an award granted by hand',
-    async () => {
-      await paid('user-1')
+  it('stores the holder as a pubkey, like an award granted by hand', async () => {
+    await paid('user-1')
 
-      expect(awards()).toEqual([
-        expect.objectContaining({
-          pubkey: pubkeyOf('user-1')
-        })
-      ])
-    }
-  )
+    expect(awards()).toEqual([
+      expect.objectContaining({
+        pubkey: pubkeyOf('user-1')
+      })
+    ])
+  })
 
   it('awards nothing while the plugin is disabled', async () => {
     store.setEnabled('badges', false)
@@ -373,20 +368,15 @@ describe('badges invoice:paid hook', () => {
     ).toBe(2)
   })
 
-  // Correct behaviour: a "first-payment" award keeps the date of the first
-  // payment. Today every later payment (or replay) overwrites `awardedAt`.
-  it.fails(
-    'keeps the date of the first payment when the user pays again',
-    async () => {
-      await paid('user-1')
-      vi.setSystemTime(new Date('2026-06-01T10:00:00.000Z'))
-      await paid('user-1')
+  it('keeps the date of the first payment when the user pays again', async () => {
+    await paid('user-1')
+    vi.setSystemTime(new Date('2026-06-01T10:00:00.000Z'))
+    await paid('user-1')
 
-      expect(awards()).toEqual([
-        expect.objectContaining({ awardedAt: NOW.toISOString() })
-      ])
-    }
-  )
+    expect(awards()).toEqual([
+      expect.objectContaining({ awardedAt: NOW.toISOString() })
+    ])
+  })
 
   it('does not fail the payment when the award cannot be stored, and logs which plugin failed', async () => {
     vi.mocked(prismaMock.pluginRecord.upsert).mockRejectedValue(

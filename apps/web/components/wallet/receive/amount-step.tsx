@@ -44,8 +44,7 @@ export function ReceiveAmountStep() {
     displayUnit,
     activeCurrencies,
     integerOnly,
-    fixedDecimalDigits,
-    maxDecimalDigits
+    fixedDecimalDigits
   } = useAmountCurrencyInput()
 
   const [description, setDescription] = useState('')
@@ -128,7 +127,6 @@ export function ReceiveAmountStep() {
           onChange={onAmountChange}
           integerOnly={integerOnly}
           fixedDecimalDigits={fixedDecimalDigits}
-          maxDecimalDigits={maxDecimalDigits}
           disabled={loading}
           noteRef={noteRef}
           onSubmit={create}
