@@ -20,6 +20,7 @@ import {
   isNip47NetworkError,
   isNip47WalletError
 } from './nwc-client-cache'
+import { RelayRefusedError } from '@/lib/wallet/relay-guard'
 import type {
   LookupPaymentResult,
   BalanceResult,
@@ -456,8 +457,25 @@ async function executeDirectPayInvoice(
   input: PayInvoiceInput,
   includeOperationMetadata: boolean
 ): Promise<PayInvoiceResult> {
+  // Outside the `try`: a refused relay is known before anything is sent, so
+  // it is a rejection, never an unknown outcome.
+  const client = await getServerNwcClient(connectionString).catch(
+    (error: unknown) => {
+      if (error instanceof RelayRefusedError) {
+        throw new PaymentRejectedError('NWC relay refused before sending', {
+          cause: error,
+          code: NOT_SENT,
+          transport: 'DIRECT'
+        })
+      }
+      throw new PaymentOutcomeUnknownError(
+        'Direct NWC payment outcome is unknown',
+        'DIRECT',
+        { cause: error }
+      )
+    }
+  )
   try {
-    const client = await getServerNwcClient(connectionString)
     const res = await waitWithoutCancelling(
       client.payInvoice({
         invoice: input.bolt11,

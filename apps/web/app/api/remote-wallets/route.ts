@@ -12,6 +12,7 @@ import {
 } from '@/lib/validation/schemas'
 import { validateBody, validateQuery } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
+import { assertSavableRelays, noteRelayOwner } from '@/lib/wallet/relay-guard'
 import { resolveNwcModeForCreate } from '@/lib/wallet/nwc-send-capability'
 import { getDriver } from '@/lib/wallet/drivers'
 import { eventBus } from '@/lib/events/event-bus'
@@ -100,6 +101,8 @@ export const POST = withErrorHandling(async (request: Request) => {
       connectionString: string
       mode: 'RECEIVE' | 'SEND_RECEIVE'
     }
+    noteRelayOwner(nwcConfig.connectionString, { userId })
+    await assertSavableRelays(nwcConfig.connectionString)
     configToStore = {
       ...nwcConfig,
       mode: await resolveNwcModeForCreate(

@@ -1,4 +1,11 @@
 import type { NWCClient as NWCClientT } from '@getalby/sdk'
+import { logger } from '@/lib/logger'
+import {
+  assertPublicRelays,
+  privateRelaysAllowed,
+  PublicOnlyWebSocket,
+  RelayRefusedError
+} from '@/lib/wallet/relay-guard'
 
 type SdkModule = typeof import('@getalby/sdk')
 
@@ -57,6 +64,21 @@ export async function isNip47NetworkError(error: unknown): Promise<boolean> {
 export async function getServerNwcClient(
   connectionString: string
 ): Promise<NWCClientT> {
+  // Before every use, cached client or not: a relay name that passed once may
+  // point somewhere else now. A passed check is reused for 30 s.
+  try {
+    await assertPublicRelays(connectionString)
+  } catch (error) {
+    if (error instanceof RelayRefusedError) {
+      // Callers log the driver's error without its cause, and this message
+      // names the setting that lifts the refusal.
+      logger.warn({ reason: error.reason }, error.message)
+      // Sockets already open to a relay that is private now must not stay.
+      if (error.reason === 'private') closeServerNwcClient(connectionString)
+    }
+    throw error
+  }
+
   const cached = clients.get(connectionString)
   if (cached) {
     clients.delete(connectionString)
@@ -72,6 +94,7 @@ export async function getServerNwcClient(
       const existing = clients.get(connectionString)
       if (existing) return existing
       const client = new NWCClient({ nostrWalletConnectUrl: connectionString })
+      if (!privateRelaysAllowed()) pinRelaySockets(client)
       clients.set(connectionString, client)
       if (clients.size > MAX_CACHED_NWC_CLIENTS) {
         closeServerNwcClient(clients.keys().next().value!)
@@ -85,6 +108,28 @@ export async function getServerNwcClient(
     })
   clientCreations.set(connectionString, creation)
   return creation
+}
+
+/**
+ * Makes every relay socket of this client a `PublicOnlyWebSocket`. The SDK
+ * builds its relays itself and takes no option for the socket class, but each
+ * relay goes into `pool.relays` before it connects and opens its socket with
+ * its own `_WebSocket`, so the class is swapped on the way in.
+ *
+ * A pool of another shape is left alone (the check above still runs before
+ * every use). `relay-guard-sdk.test.ts` runs the real SDK and fails when an
+ * upgrade stops this from working.
+ */
+function pinRelaySockets(client: NWCClientT): void {
+  const pool = (client as unknown as { pool?: { relays?: unknown } }).pool
+  if (!(pool?.relays instanceof Map)) return
+  const relays = new Map<string, { _WebSocket: unknown }>()
+  const add = relays.set.bind(relays)
+  relays.set = (url, relay) => {
+    relay._WebSocket = PublicOnlyWebSocket
+    return add(url, relay)
+  }
+  pool.relays = relays
 }
 
 /**

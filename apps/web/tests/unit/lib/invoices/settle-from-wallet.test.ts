@@ -210,12 +210,16 @@ describe('settleInvoiceFromWallet', () => {
     // id would make the driver try to decrypt a vault envelope that isn't
     // keyed to any row.
     await settleInvoiceFromWallet(
-      invoice({ remoteWallet: { ...WALLET, id: null } }),
+      invoice({ userId: 'user-1', remoteWallet: { ...WALLET, id: null } }),
       { source: 'zap_settlement_sweep' }
     )
 
     expect(driverForWalletMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: undefined, type: 'NWC' })
+      expect.objectContaining({
+        id: undefined,
+        userId: 'user-1',
+        type: 'NWC'
+      })
     )
   })
 

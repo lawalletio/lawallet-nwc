@@ -48,7 +48,11 @@ export async function loadSourceWallet(
     if (
       options.requireSend &&
       wallet.type === 'NWC' &&
-      !(await nwcWalletCanSend({ walletId: wallet.id, config }))
+      !(await nwcWalletCanSend({
+        walletId: wallet.id,
+        userId: wallet.userId,
+        config
+      }))
     ) {
       return null
     }

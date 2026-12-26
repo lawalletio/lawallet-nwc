@@ -37,6 +37,7 @@ import { requestProxyReconcile } from './proxy-reconcile'
 import { requestZapSettlement, ZapSettleScheduler } from './zap-settle'
 import { requestSwapReconcile } from './swap-reconcile'
 import { createProcessErrorReporter } from './process-errors'
+import { assertPublicRelays, PublicOnlyWebSocket } from './nwc/private-relay'
 import {
   captureException,
   reportError,
@@ -308,6 +309,14 @@ async function main(): Promise<void> {
     relayCooldownMaxMs: env.RELAY_COOLDOWN_MAX_MS,
     connectStaggerMs: env.CONNECT_STAGGER_MS,
     relayMaxSubsPerSocket: env.RELAY_MAX_SUBS_PER_SOCKET,
+    ...(env.NWC_ALLOW_PRIVATE_RELAYS
+      ? {}
+      : {
+          relayGuard: {
+            check: assertPublicRelays,
+            webSocket: PublicOnlyWebSocket
+          }
+        }),
     onNotification,
     onWalletError: (wallet, error) => {
       captureException(error, { tags: { walletId: wallet.id } })

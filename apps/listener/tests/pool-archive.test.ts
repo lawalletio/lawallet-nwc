@@ -5,7 +5,8 @@ import type { DesiredWallet } from '../src/db'
 const control = vi.hoisted(() => ({
   /** Set to make `getInfo()` (the warm-up round-trip) fail. */
   warmupError: null as Error | null,
-  connects: 0
+  connects: 0,
+  connected: true
 }))
 
 vi.mock('@getalby/sdk', () => {
@@ -25,7 +26,7 @@ vi.mock('@getalby/sdk', () => {
       listConnectionStatus: () => new Map([['wss://relay.test/', true]])
     }
     get connected() {
-      return true
+      return control.connected
     }
     constructor(_options: unknown) {
       control.connects++
@@ -43,6 +44,7 @@ vi.mock('@getalby/sdk', () => {
   return { NWCClient, Nip47Error, Nip47WalletError, Nip47TimeoutError }
 })
 
+import { RelayRefusedError } from '../src/nwc/private-relay'
 import { NwcPool } from '../src/nwc/pool'
 
 const log = pino({ level: 'silent' })
@@ -264,6 +266,106 @@ describe('NwcPool — warmup-stuck wallets reach the archive path', () => {
     expect(control.connects).toBe(parkedAt + 1)
     expect(pool.livenessSnapshot()[0].parked).toBe(false)
 
+    await pool.closeAll()
+  })
+})
+
+describe('NwcPool — relay check', () => {
+  beforeEach(() => {
+    control.warmupError = null
+    control.connected = true
+    control.connects = 0
+  })
+
+  it('never opens a client for a wallet whose relays are refused', async () => {
+    const check = vi.fn(async () => {
+      throw new RelayRefusedError('private', 'on a private network')
+    })
+    const onWalletError = vi.fn()
+    const pool = new NwcPool({
+      log,
+      onNotification: vi.fn(),
+      onWalletError,
+      relayGuard: { check, webSocket: WebSocket }
+    })
+    await pool.reconcile([wallet])
+    await vi.waitFor(() => expect(onWalletError).toHaveBeenCalled())
+
+    expect(check).toHaveBeenCalledWith(wallet)
+    expect(control.connects).toBe(0)
+    expect(pool.livenessSnapshot()[0]).toMatchObject({ state: 'error' })
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('refused')
+
+    // Nor does silence say anything while no relay name resolves.
+    check.mockRejectedValueOnce(
+      new RelayRefusedError('unresolved', 'no answer')
+    )
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('refused')
+
+    // They can be used again, but the last attempt was the refused one.
+    check.mockResolvedValue(undefined as never)
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('untried')
+    control.warmupError = WARMUP_FAILURE
+    pool.prioritizeWallet('wallet-1')
+    await vi.waitFor(() => expect(control.connects).toBe(1))
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('failed')
+
+    await pool.closeAll()
+  })
+
+  it('redials a wallet that waits out its own reconnect delay', async () => {
+    const pool = new NwcPool({ log, onNotification: vi.fn() })
+    control.warmupError = WARMUP_FAILURE
+    await pool.reconcile([wallet])
+    await vi.waitFor(() =>
+      expect(pool.livenessSnapshot()[0].state).toBe('error')
+    )
+    control.warmupError = null
+    pool.prioritizeWallet('wallet-1')
+    await vi.waitFor(() => expect(pool.isReady('wallet-1')).toBe(true))
+    control.connected = false
+    expect(pool.isReady('wallet-1')).toBe(false)
+
+    // The failure from before it was ready does not count.
+    control.warmupError = WARMUP_FAILURE
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('untried')
+    await vi.waitFor(() => expect(control.connects).toBe(3))
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('failed')
+
+    await pool.closeAll()
+  })
+
+  it("takes another wallet's failed connection to the same relay for its own", async () => {
+    const pool = new NwcPool({ log, onNotification: vi.fn() })
+    await pool.reconcile([wallet])
+    await vi.waitFor(() => expect(pool.isReady('wallet-1')).toBe(true))
+    control.connected = false
+    expect(pool.isReady('wallet-1')).toBe(false)
+
+    control.warmupError = new Error('Failed to connect to wss://relay.test')
+    const other = {
+      ...wallet,
+      id: 'wallet-2',
+      connectionString: wallet.connectionString.replace('pk?', 'pk2?')
+    }
+    await pool.reconcile([wallet, other])
+    await vi.waitFor(() =>
+      expect(pool.isRelayCoolingDown('wallet-1')).toBe(true)
+    )
+    expect(control.connects).toBe(2) // it waits out the cooldown
+    await expect(pool.relayVerdict(wallet)).resolves.toBe('failed')
+
+    await pool.closeAll()
+  })
+
+  it('connects once the check passes', async () => {
+    const pool = new NwcPool({
+      log,
+      onNotification: vi.fn(),
+      relayGuard: { check: vi.fn(async () => {}), webSocket: WebSocket }
+    })
+    await pool.reconcile([wallet])
+    await vi.waitFor(() => expect(control.connects).toBe(1))
     await pool.closeAll()
   })
 })

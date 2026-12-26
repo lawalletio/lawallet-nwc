@@ -37,6 +37,7 @@ async function readPrimaryBalance(userId: string): Promise<number | null> {
   try {
     const { driver, config } = driverForWallet({
       id: wallet.id,
+      userId,
       type: wallet.type,
       config: wallet.config
     })

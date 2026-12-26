@@ -35,6 +35,7 @@ import {
   useRemoteWallets,
   useRemoteWalletBalance,
   useRemoteWalletMutations,
+  unreachableLabel,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import { useSettings } from '@/lib/client/hooks/use-settings'
@@ -268,8 +269,12 @@ function WalletBalanceCell({ wallet }: { wallet: RemoteWalletData }) {
   if (skip) return <span className="text-subtle">—</span>
   if (loading)
     return <Spinner className="ml-auto size-3.5 text-muted-foreground" />
-  if (error || !data || data.reachable === false) {
+  if (error || !data) {
     return <span className="text-xs text-subtle">Unavailable</span>
+  }
+  const unreachable = unreachableLabel(data)
+  if (unreachable) {
+    return <span className="text-xs text-subtle">{unreachable}</span>
   }
   return (
     <span className="font-semibold">

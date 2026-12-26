@@ -27,12 +27,12 @@ export async function withTimeout<T>(
 }
 
 /**
- * NIP-47 errors a wallet returns before any HTLC leaves it, and our own
- * `NOT_SENT` for a wallet that never got the request. Only these prove a
- * payment did not happen. Everything else — PAYMENT_FAILED, INTERNAL, OTHER,
- * a timeout, no code — may come from a wallet that gave up waiting while the
- * payment was still in flight (a payee can hold an HTLC open on purpose), so
- * its outcome stays unknown until a lookup proves it.
+ * NIP-47 errors a wallet returns before any HTLC leaves it, and `NOT_SENT` for
+ * a wallet that never got the request. Only these prove a payment did not happen. Everything else —
+ * PAYMENT_FAILED, INTERNAL, OTHER, a timeout, no code — may come from a wallet
+ * that gave up waiting while the payment was still in flight (a payee can hold
+ * an HTLC open on purpose), so its outcome stays unknown until a lookup proves
+ * it.
  */
 export const PRE_FLIGHT_REJECTIONS: ReadonlySet<string> = new Set([
   'INSUFFICIENT_BALANCE',

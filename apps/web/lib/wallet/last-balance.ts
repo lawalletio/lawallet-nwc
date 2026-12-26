@@ -50,6 +50,7 @@ export async function holdsProtectedBalance(
  */
 export async function readWalletBalance(wallet: {
   id: string
+  userId: string
   type: RemoteWalletType
   config: unknown
 }): Promise<number> {

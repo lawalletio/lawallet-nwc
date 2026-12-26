@@ -148,7 +148,12 @@ const TRANSPORT_FAILURES: [kind: string, pattern: RegExp][] = [
   ['reply_timeout', /^reply timeout:/],
   ['publish_failed', /^failed to publish:/],
   // @getalby/sdk 9: a relay that never acks within 5s.
-  ['publish_timeout', /^publish timeout:/]
+  ['publish_timeout', /^publish timeout:/],
+  // Our own check (private-relay.ts): nothing was dialled.
+  [
+    'relay_refused',
+    /^NWC (?:relay \S+ (?:is on a private network|does not resolve)|relay lookup is busy|connection string names more than)/
+  ]
 ]
 
 /** Sentry fingerprint for a known transport failure, or null for anything else. */

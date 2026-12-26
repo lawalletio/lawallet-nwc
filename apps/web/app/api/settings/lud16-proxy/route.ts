@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { getListenerConfig } from '@/lib/listener-config'
+import { assertSavableRelays } from '@/lib/wallet/relay-guard'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import { closeServerNwcClient } from '@/lib/wallet/drivers/nwc-client-cache'
 import { validateBody } from '@/lib/validation/middleware'
@@ -157,12 +158,14 @@ export const PUT = withErrorHandling(async (request: NextRequest) => {
   if (nextNwc) {
     try {
       driverForWallet({
+        userId: null,
         type: 'NWC',
         config: { connectionString: nextNwc, mode: 'SEND_RECEIVE' }
       })
     } catch {
       throw new ValidationError('Proxy NWC URI is invalid')
     }
+    if (nextNwc !== currentNwc) await assertSavableRelays(nextNwc)
   }
 
   const enabled = body.enabled ?? current?.enabled ?? false

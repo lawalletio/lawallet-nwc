@@ -164,6 +164,21 @@ describe('admin LUD-16 proxy settings', () => {
     )
   })
 
+  it('answers 400 for a proxy wallet whose relay is on a private network', async () => {
+    vi.stubEnv('NWC_ALLOW_PRIVATE_RELAYS', 'false')
+    const response = await PUT(
+      createNextRequest('/api/settings/lud16-proxy', {
+        method: 'PUT',
+        body: { nwcUri: 'nostr+walletconnect://new?relay=ws://10.0.0.5' }
+      })
+    )
+    vi.unstubAllEnvs()
+
+    expect(response.status).toBe(400)
+    expect(JSON.stringify(await response.json())).toContain('private network')
+    expect(prismaMock.proxyServiceConfig.upsert).not.toHaveBeenCalled()
+  })
+
   it('lets the operator rotate the auto-generated receipt signer', async () => {
     const nextSigner = 'b'.repeat(64)
     vi.mocked(prismaMock.proxyServiceConfig.upsert).mockResolvedValue({

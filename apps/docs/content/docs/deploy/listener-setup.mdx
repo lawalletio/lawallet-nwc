@@ -69,6 +69,7 @@ Its required and optional variables are:
 | `RELAY_COOLDOWN_MAX_MS`         | —        | Ceiling for the per-relay-host cooldown (default 300000).                                                                                                                                                       |
 | `RELAY_MAX_SUBS_PER_SOCKET`     | —        | Subscriptions per shared relay WebSocket before another socket to the same relay is opened (default 100).                                                                                                       |
 | `CONNECT_STAGGER_MS`            | —        | Minimum gap between wallet connect starts; 0 disables (default 200).                                                                                                                                            |
+| `NWC_ALLOW_PRIVATE_RELAYS`      | —        | Connect to NWC relays on a private network (loopback, RFC 1918, link-local). Off by default; set it on web too (default `false`).                                                                               |
 | `WEBHOOK_MAX_ATTEMPTS`          | —        | Inline webhook delivery attempts before the sweep takes over (default 5).                                                                                                                                       |
 | `RECONCILE_INTERVAL_MS`         | —        | Periodic full pool reconcile, the LISTEN/NOTIFY safety net (default 300000).                                                                                                                                    |
 | `CATCHUP_ENABLED`               | —        | Missed-event recovery after downtime (default `true`).                                                                                                                                                          |
@@ -104,6 +105,43 @@ internet.
   on port `6543`. If that endpoint is a pooler in **session** mode, set
   `LISTENER_ALLOW_POOLED_DATABASE_URL=true`.
 </Callout>
+
+## Wallet relays on a private network
+
+A wallet's connection string names its own relays. Web and listener connect only
+to relays whose name resolves to public addresses, and a connection string may
+name at most five. A wallet with a private relay goes on with its public ones. A
+wallet with no relay left, or with more than five, is refused:
+
+- Saving a wallet with any private relay answers `400`. A wallet that was saved
+  before stays, reads as unreachable with the reason when none of its relays can
+  be used, and its payments are rejected before anything is sent.
+- What counts is the address, not the name: a public name that your own DNS
+  answers with a LAN, Docker or Tailscale address is private too.
+- Names are resolved through DNS. A name that exists only in `/etc/hosts`, or a
+  short name that needs a DNS search domain, does not resolve. `localhost` counts
+  as private.
+- When none of a wallet's relays resolves, it reads as unreachable. During a DNS outage the last addresses are used for ten minutes.
+- The listener does not archive a wallet for being refused, or while none of its
+  relays resolves.
+- Relay connections are always direct: `NODE_USE_ENV_PROXY` does not apply to
+  them. A server that reaches the internet only through a proxy cannot use relays
+  with the check on.
+
+If you run a relay on `localhost`, in the same Compose network or on your LAN,
+set `NWC_ALLOW_PRIVATE_RELAYS=true` on **both** web and listener and restart
+them. That turns the whole check off, for every wallet of the instance.
+
+| Package                 | Line, once for web and once for the listener                                                |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| Docker Compose          | `NWC_ALLOW_PRIVATE_RELAYS=true` in `.env`; the Compose files pass it to both                |
+| Umbrel                  | `NWC_ALLOW_PRIVATE_RELAYS: "true"` under `environment:` in the app's `docker-compose.yml`   |
+| StartOS                 | `NWC_ALLOW_PRIVATE_RELAYS: 'true',` in both `env` blocks of the package's `startos/main.ts` |
+| Vercel, Netlify, Fly, … | The variable on the web host and on the listener host                                       |
+
+The Umbrel and StartOS packages do not set it, and neither platform has a
+setting for it: on Umbrel an app update overwrites the file, and on StartOS it
+means building the package yourself.
 
 ## Hosting options for Vercel/Netlify deployments
 

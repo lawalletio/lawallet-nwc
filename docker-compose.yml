@@ -42,6 +42,9 @@ services:
       # Encrypts RemoteWallet and proxy NWC data. Use the same stable value on
       # web and listener; generate it with `pnpm deploy:env`.
       NWC_VAULT_SECRET: ${NWC_VAULT_SECRET:-}
+      # Set to true only if you run an NWC relay on a private network
+      # (localhost, a LAN or Docker address); otherwise it is refused.
+      NWC_ALLOW_PRIVATE_RELAYS: ${NWC_ALLOW_PRIVATE_RELAYS:-}
       # NWC listener bridge — web works without these, but with them the NWC
       # driver reuses the listener's open relay connections and accepts its
       # payment webhooks. No depends_on: the listener is optional by design.
@@ -92,6 +95,9 @@ services:
       LISTENER_AUTH_SECRET: ${LISTENER_AUTH_SECRET:-}
       LISTENER_REQUEST_AUTH_SECRET: ${LISTENER_REQUEST_AUTH_SECRET:-${LISTENER_AUTH_SECRET:-}}
       NWC_VAULT_SECRET: ${NWC_VAULT_SECRET:-}
+      # Set to true only if you run an NWC relay on a private network
+      # (localhost, a LAN or Docker address); otherwise it is refused.
+      NWC_ALLOW_PRIVATE_RELAYS: ${NWC_ALLOW_PRIVATE_RELAYS:-}
       WEB_ORIGIN: http://web:${PORT:-2288}
       NODE_ENV: ${NODE_ENV:-production}
       # Optional Sentry error reporting. Leave unset to disable entirely.

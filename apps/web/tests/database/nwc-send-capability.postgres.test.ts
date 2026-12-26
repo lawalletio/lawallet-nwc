@@ -79,6 +79,7 @@ describe.skipIf(!runDatabaseTests)('NWC send capability repair', () => {
     const { nwcWalletCanSend } =
       await import('@/lib/wallet/nwc-send-capability')
     const canSend = await nwcWalletCanSend({
+      userId: 'user-1',
       walletId,
       // The caller's copy, read before the rotation.
       config: {

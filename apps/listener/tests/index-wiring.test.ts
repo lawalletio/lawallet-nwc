@@ -144,3 +144,42 @@ describe('listener boot wiring', () => {
     expect(health.lastReconcileAt?.().getTime()).toBe(reconciledAt)
   })
 })
+
+describe('relay guard wiring', () => {
+  const bootWith = async (allowed: boolean) => {
+    vi.resetModules()
+    Object.assign(boot.env, { NWC_ALLOW_PRIVATE_RELAYS: allowed })
+    const { NwcPool } = await import('../src/nwc/pool')
+    vi.mocked(NwcPool).mockClear()
+    await import('../src/index')
+    await vi.waitFor(() => expect(NwcPool).toHaveBeenCalled())
+    return vi.mocked(NwcPool).mock.calls[0][0]
+  }
+  const exit = vi
+    .spyOn(process, 'exit')
+    .mockImplementation((() => undefined) as never)
+  const listenersBefore = new Map(
+    PROCESS_EVENTS.map(event => [event, process.listeners(event)])
+  )
+  afterAll(() => {
+    for (const event of PROCESS_EVENTS) {
+      for (const listener of process.listeners(event)) {
+        if (!listenersBefore.get(event)?.includes(listener)) {
+          process.removeListener(event, listener)
+        }
+      }
+    }
+    exit.mockRestore()
+  })
+
+  it('checks relays and pins their sockets unless the operator opts out', async () => {
+    const { assertPublicRelays, PublicOnlyWebSocket } = await vi.importActual<
+      typeof import('../src/nwc/private-relay')
+    >('../src/nwc/private-relay')
+    const guarded = await bootWith(false)
+    expect(guarded.relayGuard?.check.name).toBe(assertPublicRelays.name)
+    expect(guarded.relayGuard?.webSocket.name).toBe(PublicOnlyWebSocket.name)
+
+    expect((await bootWith(true)).relayGuard).toBeUndefined()
+  })
+})

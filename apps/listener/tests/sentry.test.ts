@@ -37,7 +37,20 @@ describe('transportFailureFingerprint', () => {
       'failed to publish: AggregateError: All promises were rejected',
       ['nwc-transport', 'publish_failed']
     ],
-    ['publish timeout: abc123', ['nwc-transport', 'publish_timeout']]
+    ['publish timeout: abc123', ['nwc-transport', 'publish_timeout']],
+    [
+      'NWC relay relay.example is on a private network. Set …',
+      ['nwc-transport', 'relay_refused']
+    ],
+    [
+      'NWC relay relay.example does not resolve',
+      ['nwc-transport', 'relay_refused']
+    ],
+    ['NWC relay lookup is busy', ['nwc-transport', 'relay_refused']],
+    [
+      'NWC connection string names more than 5 relays.',
+      ['nwc-transport', 'relay_refused']
+    ]
   ])('classifies %s as a transport failure', (message, fingerprint) => {
     expect(transportFailureFingerprint(new Error(message))).toEqual(fingerprint)
     // Process-level rejections can arrive as bare strings.
