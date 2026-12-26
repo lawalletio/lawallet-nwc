@@ -336,6 +336,32 @@ describe('readImportSource', () => {
     await expect(readImportSource(SOURCE)).rejects.toMatchObject({ kind })
   })
 
+  it('refuses a passkey that gives no PRF even when asked again', async () => {
+    const bare = {
+      rawId: SOURCE_CREDENTIAL,
+      userHandle: createStoredHandle(PUB_B),
+      extensions: {}
+    }
+    const requests = stubAssertions(bare, bare)
+    await expect(readImportSource(SOURCE)).rejects.toMatchObject({
+      kind: 'prf-unsupported'
+    })
+    expect(requests).toHaveLength(2)
+  })
+
+  it('reports a missing record instead of deriving another key', async () => {
+    stubAssertions({
+      rawId: SOURCE_CREDENTIAL,
+      userHandle: createStoredHandle(PUB_B),
+      extensions: {
+        prf: { results: { first: new Uint8Array(32).fill(SOURCE_PRF).buffer } }
+      }
+    })
+    await expect(readImportSource(SOURCE)).rejects.toMatchObject({
+      kind: 'stored-key-missing'
+    })
+  })
+
   it('names a source that does not allow this origin', async () => {
     vi.stubGlobal('navigator', {
       ...navigator,
@@ -910,6 +936,31 @@ describe('Nosskey recovery sources', () => {
     )
     wipeStoredAccounts(imported.accounts)
     await expect(readImportSource(source)).rejects.toThrow()
+  })
+  it('refuses a passkey that gives no PRF', async () => {
+    stubAssertions({
+      rawId: SOURCE_CREDENTIAL,
+      userHandle: null,
+      extensions: {}
+    })
+    await expect(
+      readImportSource(source, JSON.stringify(account))
+    ).rejects.toMatchObject({ kind: 'prf-unsupported' })
+  })
+  it('does not remember, or unlock, metadata of another account', async () => {
+    const entry = {
+      rpId: source.rpId,
+      credentialId: bytesToBase64url(SOURCE_CREDENTIAL),
+      pubkey: PUB_A,
+      nosskey: account
+    }
+    rememberSource(entry)
+    expect(readRememberedSource()).toBeNull()
+    const requests = stubAssertions()
+    await expect(
+      signInWithRememberedSource(entry, [source])
+    ).rejects.toMatchObject({ kind: 'stored-key-invalid' })
+    expect(requests).toHaveLength(0)
   })
   it('rejects the wrong credential even if it returns the same PRF', async () => {
     stubAssertions({

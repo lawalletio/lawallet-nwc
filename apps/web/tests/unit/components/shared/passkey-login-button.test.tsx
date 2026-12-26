@@ -163,6 +163,27 @@ describe('PasskeyLoginButton', () => {
     expect(await screen.findByText('Is this your account?')).toBeInTheDocument()
   })
 
+  it('keeps the confirmed account on screen when its sign-in fails, for a retry', async () => {
+    vi.mocked(authenticateWithPasskey).mockResolvedValue(IDENTITY)
+    mocks.login.mockRejectedValueOnce(new Error('Server unavailable'))
+    const onSuccess = vi.fn()
+    render(<PasskeyLoginButton mode="authenticate" onSuccess={onSuccess} />)
+    await userEvent.click(
+      screen.getByRole('button', { name: /continue with passkey/i })
+    )
+    const confirm = { name: 'Yes, this is my account' }
+    await userEvent.click(await screen.findByRole('button', confirm))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(onSuccess).not.toHaveBeenCalled()
+    mocks.login.mockResolvedValueOnce(undefined)
+    await userEvent.click(screen.getByRole('button', confirm))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce())
+    expect(mocks.login).toHaveBeenLastCalledWith(STUB_SIGNER, 'passkey', {
+      secret: SECRET_HEX,
+      persistence: 'memory'
+    })
+  })
+
   it('register mode: runs the registration ceremony then the same login path', async () => {
     const user = userEvent.setup()
     vi.mocked(registerPasskeyAccount).mockResolvedValue({
