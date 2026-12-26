@@ -1,5 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
-import b11 from 'bolt11'
+import { createHash } from 'node:crypto'
 import { finalizeEvent } from 'nostr-tools/pure'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
@@ -23,7 +22,10 @@ vi.mock('@/lib/config', async () =>
 vi.mock('@/lib/logger', async () =>
   (await import('@/tests/helpers/module-mocks')).loggerMock()
 )
-vi.mock('@/lib/proxy/config', () => ({ getActiveProxyConfig }))
+vi.mock('@/lib/proxy/config', () => ({
+  getActiveProxyConfig,
+  holdProxyConfig: async () => true
+}))
 vi.mock('@/lib/listener-config', () => ({ getListenerConfig }))
 vi.mock('@/lib/proxy/lnurl', () => ({ fetchDestinationMetadata }))
 vi.mock('@/lib/wallet/drivers', () => ({
@@ -61,19 +63,7 @@ function walletReturns(invoice: { bolt11: string; paymentHash?: string }) {
 
 /** A signed invoice that commits to `descriptionHash`, as NIP-57 requires. */
 function invoiceCommittingTo(descriptionHash: string, msats: number) {
-  const paymentHash = createHash('sha256').update(randomBytes(32)).digest('hex')
-  const encoded = b11.encode({
-    millisatoshis: String(msats),
-    timestamp: Math.floor(Date.now() / 1000),
-    tags: [
-      { tagName: 'payment_hash', data: paymentHash },
-      { tagName: 'payment_secret', data: randomBytes(32).toString('hex') },
-      { tagName: 'purpose_commit_hash', data: descriptionHash },
-      { tagName: 'expire_time', data: 3600 }
-    ]
-  } as Parameters<typeof b11.encode>[0])
-  const { paymentRequest } = b11.sign(encoded, randomBytes(32))
-  return { bolt11: paymentRequest as string, paymentHash }
+  return signedInvoice({ msats: String(msats), descriptionHash })
 }
 
 function signedZapRequest(amountMsats: number) {

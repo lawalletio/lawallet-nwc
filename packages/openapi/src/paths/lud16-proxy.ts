@@ -199,7 +199,7 @@ registry.registerPath({
   tags: [TAG],
   summary: 'Wake reconciliation for one proxy payment.',
   description:
-    'Clears retry timing for an eligible, unleased payment and schedules reconciliation. It does not bypass worker leases or create a competing destination invoice.',
+    'Clears retry timing for an eligible, unleased payment and schedules reconciliation. An expired payment is checked with the proxy wallet again, in case the payer did pay. Refused with 409 while no readable proxy credential is stored. It does not bypass worker leases or create a competing destination invoice.',
   operationId: 'lud16Proxy.payments.retry',
   security: protectedSecurity,
   request: { params: schemas.IdParam },
@@ -209,7 +209,8 @@ registry.registerPath({
       z.object({ accepted: z.literal(true), id: z.string() })
     ),
     ...commonErrorResponses,
-    404: responses.notFound
+    404: responses.notFound,
+    409: responses.conflict
   }
 })
 

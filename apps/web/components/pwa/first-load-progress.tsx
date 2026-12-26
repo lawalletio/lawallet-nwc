@@ -70,6 +70,8 @@ export function FirstLoadProgressProvider({
   const reported = useRef<Set<ProgressStep>>(new Set())
   const [tick, setTick] = useState(0)
   const finished = useRef(false)
+  const hideTimers = useRef<ReturnType<typeof setTimeout>[]>([])
+  useEffect(() => () => hideTimers.current.forEach(clearTimeout), [])
 
   // Arm the bar after mount, only on the first load of the session.
   useEffect(() => {
@@ -90,8 +92,10 @@ export function FirstLoadProgressProvider({
     }
     setProgress(100)
     // Let the fill animation play, then fade out and stand down.
-    setTimeout(() => setVisible(false), 250)
-    setTimeout(() => setArmed(false), 600)
+    hideTimers.current = [
+      setTimeout(() => setVisible(false), 250),
+      setTimeout(() => setArmed(false), 600)
+    ]
   }, [])
 
   // Milestones are recorded unconditionally (ordering-independent: a consumer's

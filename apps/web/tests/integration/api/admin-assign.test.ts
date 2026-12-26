@@ -61,6 +61,28 @@ describe('POST /api/admin/assign', () => {
       userId: user.id,
       isFirstRoot: true
     })
+    // A plain create: the unique `name` is what lets only one caller win.
+    expect(prismaMock.settings.create).toHaveBeenCalledWith({
+      data: { name: 'root', value: mockPubkey }
+    })
+    expect(prismaMock.settings.upsert).not.toHaveBeenCalled()
+  })
+
+  it('refuses the loser of two concurrent first claims', async () => {
+    // Both callers saw no root; the other one's create landed first.
+    vi.mocked(validateNip98Auth).mockResolvedValue(mockPubkey)
+    vi.mocked(prismaMock.settings.findUnique).mockResolvedValue(null)
+    vi.mocked(prismaMock.user.findUnique).mockResolvedValue(
+      createUserFixture({ pubkey: mockPubkey }) as any
+    )
+    vi.mocked(prismaMock.$transaction).mockRejectedValue(
+      Object.assign(new Error('Unique constraint failed'), { code: 'P2002' })
+    )
+
+    const res = await POST(
+      createNextRequest('/api/admin/assign', { method: 'POST' })
+    )
+    expect(res.status).toBe(403)
   })
 
   it('returns already root when user is already root', async () => {

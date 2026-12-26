@@ -1014,6 +1014,93 @@ function liveIntents(count: number) {
   )
 }
 
+describe('applyBackup — a payer pays while the restore waits for the proxy lock', () => {
+  /** Nothing is in flight until the lock is granted: another session had it. */
+  function payWhileWaiting(db: ReturnType<typeof backupDb>) {
+    const lock = db.tx.$executeRaw as unknown as ReturnType<typeof vi.fn>
+    lock.mockImplementationOnce(async () => {
+      // Taken after another statement, it can deadlock with who has it.
+      const earlier = Object.values(db.tx)
+        .flatMap(model => Object.values(model))
+        .filter(fn => vi.isMockFunction(fn) && fn.mock.calls.length > 0)
+      expect(earlier).toEqual([])
+      vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(1)
+      return 0
+    })
+  }
+
+  it.each([
+    ['invoices', true],
+    ['invoices', false],
+    ['settings', true],
+    ['settings', false]
+  ] as const)(
+    'refuses to replace %s and changes nothing (atomic: %s)',
+    async (category, atomic) => {
+      const live = {
+        invoices: [row.invoice('live')],
+        proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
+      }
+      const db = backupDb(live)
+      // The checks before the transaction count too, and see nothing.
+      vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(0)
+      payWhileWaiting(db)
+
+      await expect(
+        applyBackup(
+          parsedBackup(
+            [category],
+            category === 'invoices'
+              ? { invoices: [row.invoice('i1')] }
+              : { proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })] }
+          ),
+          options({ mode: 'replace', atomic })
+        )
+      ).rejects.toThrow(
+        'Replace refused, nothing was changed: 1 LUD-16 proxy payment(s) are not settled yet'
+      )
+
+      expect(db.writes).toEqual([])
+      expect(db.rows).toMatchObject(live)
+    }
+  )
+
+  it.each([true, false])(
+    'keeps the live configuration in a merge, and says why (atomic: %s)',
+    async atomic => {
+      const db = backupDb({
+        proxyServiceConfig: [row.proxyConfig({ feeBps: 50 })]
+      })
+      payWhileWaiting(db)
+
+      const result = await applyBackup(
+        parsedBackup(['settings'], {
+          proxyServiceConfig: [row.proxyConfig({ feeBps: 900 })]
+        }),
+        options({ atomic }, { 'proxyServiceConfig:default': 'overwrite' })
+      )
+
+      expect(db.rows.proxyServiceConfig[0].feeBps).toBe(50)
+      expect(result.tables.proxyServiceConfig).toMatchObject({
+        overwritten: 0,
+        skipped: 1,
+        notes: [{ reason: 'proxy-payments-unsettled' }]
+      })
+    }
+  )
+
+  it('leaves the proxy alone when the backup touches neither invoices nor its configuration', async () => {
+    const db = backupDb({ users: [row.user('live')] })
+
+    await applyBackup(
+      parsedBackup(['core'], { users: [row.user('u1')] }),
+      options({ mode: 'merge' })
+    )
+
+    expect(db.tx.$executeRaw).not.toHaveBeenCalled()
+  })
+})
+
 describe('applyBackup merge — the proxy configuration', () => {
   it.each([
     ['proxy payments are unsettled', 2, 0],

@@ -16,6 +16,7 @@ import { authenticateWithPermission } from '@/lib/auth/unified-auth'
 import { Permission } from '@/lib/auth/permissions'
 import { eventBus } from '@/lib/events/event-bus'
 import { probeLud21Support } from '@/lib/lnurl-probe'
+import { envPublicUrl } from '@/lib/public-url'
 import { buildPublicUrl, parseEndpoint } from '@/lib/public-url-utils'
 import { ActivityEvent, logActivity } from '@/lib/activity-log'
 import { EMAIL_SECRET_KEYS, isEmailProviderType } from '@/lib/email/providers'
@@ -98,6 +99,9 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
       isotypo_url: settings.isotypo_url,
       community_cover_url: settings.community_cover_url,
       maintenance_enabled: settings.maintenance_enabled,
+      // Lets every form that claims an address say so up front when only
+      // admins may create one, instead of refusing it once it is filled in.
+      registration_user_enabled: settings.registration_user_enabled,
       // LNCurl flags are non-secret feature signals the wallet UI (open to
       // every authenticated user, not just admins/operators with SETTINGS_READ)
       // needs: `lncurl_enabled` gates the "Create LNCurl wallet" option, and
@@ -138,6 +142,9 @@ export const GET = withErrorHandling(async (request: NextRequest) => {
     listener_url_source: listener.urlSource,
     listener_secret_source: listener.secretSource,
     listener_url_effective: listener.url ?? '',
+    // The address the operator set outside the app, which applies while
+    // `endpoint` is empty: the domain wizard has to suggest this one.
+    public_url: envPublicUrl() ?? '',
     // Presence flag only — the secret value itself is never exposed (see
     // SENSITIVE_SETTINGS_KEYS). The settings UI uses this to keep the stored
     // secret when saving unrelated listener fields.
@@ -198,12 +205,16 @@ export const POST = withErrorHandling(async (request: NextRequest) => {
   // itself — the overwhelmingly common single-host setup. Only routing saves
   // trigger this, so an unrelated settings write never rewrites the endpoint
   // (and never resets domain verification as a side effect).
+  //
+  // Not when the operator set PUBLIC_URL: that already says where the instance
+  // runs, and a stored endpoint would outrank it and move sign-in to a host the
+  // admin may not be able to open.
   if (shouldResetDomainVerification) {
     const effectiveDomain = body.domain ?? settings.domain ?? ''
     const effectiveEndpoint = body.endpoint ?? settings.endpoint ?? ''
     const domainHost = parseEndpoint(effectiveDomain)?.host
 
-    if (domainHost && !effectiveEndpoint.trim()) {
+    if (domainHost && !effectiveEndpoint.trim() && !envPublicUrl()) {
       body.endpoint = buildPublicUrl(domainHost)
     }
   }

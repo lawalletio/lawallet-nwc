@@ -66,6 +66,8 @@ interface DomainOnboardingWizardProps {
   onOpenChange: (open: boolean) => void
   initialDomain: string
   initialEndpoint: string
+  /** The operator's `PUBLIC_URL`: what a blank endpoint means when set. */
+  publicUrl?: string
   currentOrigin: string
   latestProbeResult?: DomainProbeResult | null
   latestProbeError?: string | null
@@ -702,6 +704,7 @@ export function DomainOnboardingWizard({
   onOpenChange,
   initialDomain,
   initialEndpoint,
+  publicUrl,
   currentOrigin,
   latestProbeResult,
   latestProbeError,
@@ -727,12 +730,14 @@ export function DomainOnboardingWizard({
 
   const cleanDomain = domain.trim().toLowerCase()
   const endpointValue = normalizeEndpoint(endpoint)
-  // A blank endpoint defaults to the domain itself — the same default the
-  // settings route persists, so what we probe is what gets saved. When the
+  // A blank endpoint defaults to PUBLIC_URL, else the domain itself — what the
+  // settings route does with one, so what we probe is what gets saved. When the
   // domain fronts another stack the probe falls back to `apiGatewayEndpoint`
   // (this origin) on its own, so this costs nothing in the rewrite setup.
   const probeEndpointValue =
-    endpointValue || (cleanDomain ? `https://${cleanDomain}` : currentOrigin)
+    endpointValue ||
+    publicUrl ||
+    (cleanDomain ? `https://${cleanDomain}` : currentOrigin)
   const invalidDomain = cleanDomain !== '' && !isValidDomain(cleanDomain)
   const lawalletHost = useMemo(
     () => (cleanDomain ? `lawallet.${cleanDomain}` : 'lawallet.example.com'),

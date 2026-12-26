@@ -232,7 +232,10 @@ const activityLogRow = z.object({
   metadata: json.nullable()
 })
 
-/** The checks the settings route makes before it stores the same values. */
+/**
+ * The checks the settings route makes before it stores the same values, except
+ * for the wallet's relays: those are checked every time the wallet is used.
+ */
 const proxyServiceConfigRow = z
   .object({
     id: z.string().min(1),
@@ -272,6 +275,7 @@ const proxyServiceConfigRow = z
 function isProxyNwcUri(connectionString: string): boolean {
   try {
     driverForWallet({
+      userId: null,
       type: 'NWC',
       config: { connectionString, mode: 'SEND_RECEIVE' }
     })

@@ -19,6 +19,7 @@ import { probeCardBalanceMsats } from '@/lib/card-payments/balance-probe'
 const route = {
   kind: 'wallet' as const,
   walletId: 'wallet-1',
+  userId: 'user-1',
   type: 'NWC' as const,
   config: { mode: 'SEND_RECEIVE' as const }
 }
@@ -48,7 +49,7 @@ describe('probeCardBalanceMsats', () => {
       probeCardBalanceMsats({ ...route, walletId: null })
     ).resolves.toBe(8_000)
     expect(driverForWallet).toHaveBeenCalledWith(
-      expect.objectContaining({ id: undefined })
+      expect.objectContaining({ id: undefined, userId: 'user-1' })
     )
   })
 

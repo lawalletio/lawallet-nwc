@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { pageQuerySchema } from '@lawallet-nwc/shared'
 import {
   commonErrorResponses,
   inlineJsonResponse,
@@ -91,13 +92,33 @@ registry.registerPath({
   path: '/api/wallet/vouchers',
   tags: [TAG],
   summary: 'List the caller’s vouchers.',
+  description:
+    'Without `limit` every voucher is returned as an array. With `limit` the response is one page, ' +
+    '`{ items, nextCursor }`: pass `nextCursor` back as `cursor` for the ' +
+    'next page; `null` means there is none. The cursor is opaque and holds a ' +
+    'position in the order (newest first), not a row: the next page is right ' +
+    'whether or not the last voucher still exists or still has the `status` ' +
+    'asked for. It only ever positions inside the caller’s own vouchers. A ' +
+    '`cursor` without `limit`, or one this list did not issue, is a 400. ' +
+    'It is not signed and grants nothing: the same owner filter applies ' +
+    'whatever it holds. ' +
+    'Vouchers are never reordered, so a walk neither repeats nor skips one; ' +
+    'a voucher deposited during it is not shown. `status` filters either shape.',
   operationId: 'wallet.vouchers.list',
   security: protectedSecurity,
-  request: { query: z.object({ status: voucherStatusSchema.optional() }) },
+  request: {
+    query: pageQuerySchema.extend({ status: voucherStatusSchema.optional() })
+  },
   responses: {
     200: inlineJsonResponse(
-      'The caller’s vouchers, newest first.',
-      z.array(voucherSchema)
+      'The caller’s vouchers, newest first: an array, or one page when `limit` is sent.',
+      z.union([
+        z.array(voucherSchema),
+        z.object({
+          items: z.array(voucherSchema),
+          nextCursor: z.string().nullable()
+        })
+      ])
     ),
     ...commonErrorResponses,
     404: responses.notFound
@@ -131,14 +152,16 @@ registry.registerPath({
   summary: 'Remove a voucher from the caller’s stash.',
   description:
     'Local only — the coupon stays valid at the merchant for anyone holding ' +
-    'the nonce. Voiding is the merchant’s call, not ours.',
+    'the nonce. Voiding is the merchant’s call, not ours. Refused with 409 ' +
+    'while the voucher is being sent.',
   operationId: 'wallet.vouchers.delete',
   security: protectedSecurity,
   request: { params: z.object({ id: z.string() }) },
   responses: {
     200: inlineJsonResponse('Removed.', z.object({ deleted: z.boolean() })),
     ...commonErrorResponses,
-    404: responses.notFound
+    404: responses.notFound,
+    409: responses.conflict
   }
 })
 

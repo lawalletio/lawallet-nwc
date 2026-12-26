@@ -1,5 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import b11 from 'bolt11'
+import { randomBytes, randomUUID } from 'node:crypto'
 import {
   afterAll,
   beforeAll,
@@ -14,6 +13,7 @@ import { createPrismaClient } from '@/lib/create-prisma-client'
 import { Role } from '@/lib/auth/permissions'
 import type { McpCaller, McpToolError, NativeTool } from '@/lib/mcp/types'
 import type { PayInvoiceInput } from '@/lib/wallet/drivers'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 
 const databaseUrl = process.env.CARD_PAYMENT_TEST_DATABASE_URL
 const databaseName = databaseUrl ? new URL(databaseUrl).pathname.slice(1) : ''
@@ -68,24 +68,9 @@ const preimages = new Map<string, string>()
 
 /** A real signed BOLT11 invoice, so the verifying decoder runs. */
 function invoice(sats: number) {
-  const preimage = randomBytes(32)
-  const paymentHash = createHash('sha256').update(preimage).digest('hex')
-  const { paymentRequest } = b11.sign(
-    b11.encode({
-      satoshis: sats,
-      timestamp: Math.floor(Date.now() / 1000),
-      tags: [
-        { tagName: 'payment_hash', data: paymentHash },
-        { tagName: 'payment_secret', data: randomBytes(32).toString('hex') },
-        { tagName: 'description', data: 'mcp ledger test' },
-        { tagName: 'expire_time', data: 3600 }
-      ]
-    }),
-    randomBytes(32)
-  )
-  const bolt11 = paymentRequest as string
-  preimages.set(bolt11, preimage.toString('hex'))
-  return { bolt11, paymentHash, preimage: preimage.toString('hex') }
+  const minted = signedInvoice({ sats, description: 'mcp ledger test' })
+  preimages.set(minted.bolt11, minted.preimage)
+  return minted
 }
 
 /** The wallet pays: it answers with the preimage of the invoice it was handed. */
@@ -293,6 +278,45 @@ describe.skipIf(!runDatabaseTests)(
           remainingSats: before.budget.remainingSats - 100 - 2
         }
       })
+    })
+
+    it('sends nothing from a wallet that is being removed', async () => {
+      const { grantId, caller } = await connection(1000)
+      const removal = inFlight()
+      let removing: Promise<unknown> | undefined
+      // The send probe is the last thing before the claim.
+      mocks.canSend.mockImplementation(async () => {
+        const written = inFlight()
+        removing = prisma.$transaction(async tx => {
+          await tx.remoteWallet.update({
+            where: { id: walletId },
+            data: { status: 'REVOKED' }
+          })
+          written.release()
+          await removal.released
+        })
+        await written.released
+        return true
+      })
+
+      const paying = refused(pay(caller, invoice(100).bolt11))
+      // Long enough for it to finish, if nothing made it wait.
+      await Promise.race([
+        paying.catch(() => null),
+        new Promise(resolve => setTimeout(resolve, 1000))
+      ])
+      removal.release()
+      await removing
+      const error = await paying.finally(() =>
+        prisma.remoteWallet.update({
+          where: { id: walletId },
+          data: { status: 'ACTIVE' }
+        })
+      )
+
+      expect(error.message).toMatch(/Nothing was sent/)
+      expect(mocks.payInvoice).not.toHaveBeenCalled()
+      expect(await ledger({ grantId })).toEqual([])
     })
 
     it('pays an invoice sent twice at the same moment exactly once', async () => {

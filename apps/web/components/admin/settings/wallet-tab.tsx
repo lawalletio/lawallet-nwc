@@ -4,6 +4,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
+import { SATS_UNCLEAR } from '@/components/shared/amount-hint'
+import { parseSats } from '@/lib/client/parse-amount'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { isLightningAddress } from '@/lib/ln-address'
 import {
@@ -29,6 +31,25 @@ import {
   SelectValue
 } from '@/components/ui/select'
 
+/**
+ * A switch whose fields disappear with it. Those save a pending edit on their
+ * way out, with the callback of the render that still showed them on, so the
+ * save reads the switch from the ref.
+ */
+function useSwitchState() {
+  const [on, setOn] = useState(false)
+  const ref = useRef(false)
+  const set = useCallback((next: boolean) => {
+    ref.current = next
+    setOn(next)
+  }, [])
+  return [on, set, ref] as const
+}
+
+const satsUnclear = (text: string) => text !== '' && parseSats(text) === null
+const satsHint = (text: string) =>
+  text && `${parseSats(text)?.toLocaleString()} sats`
+
 export function WalletTab() {
   const { data: settings, loading: settingsLoading } = useSettings()
   const saveSetting = useSettingSaver()
@@ -37,7 +58,8 @@ export function WalletTab() {
   const [registrationLnAddress, setRegistrationLnAddress] = useState('')
   const [registrationPrice, setRegistrationPrice] = useState('21')
   const [registrationUserEnabled, setRegistrationUserEnabled] = useState(true)
-  const [registrationEnabled, setRegistrationEnabled] = useState(false)
+  const [registrationEnabled, setRegistrationEnabled, registrationEnabledRef] =
+    useSwitchState()
   const [registrationAdminBypass, setRegistrationAdminBypass] = useState(true)
   const [registrationFirstFree, setRegistrationFirstFree] = useState(false)
   const [lncurlEnabled, setLncurlEnabled] = useState(false)
@@ -46,11 +68,15 @@ export function WalletTab() {
   const [lncurlAutoRecreate, setLncurlAutoRecreate] = useState(false)
   const [paidToggleSaving, setPaidToggleSaving] = useState(false)
   const [cardFreeLnEnabled, setCardFreeLnEnabled] = useState(true)
-  const [cardSatsEnabled, setCardSatsEnabled] = useState(false)
+  const [cardSatsEnabled, setCardSatsEnabled, cardSatsEnabledRef] =
+    useSwitchState()
   const [cardSatsAmount, setCardSatsAmount] = useState('1000')
   const [cardSatsWalletId, setCardSatsWalletId] = useState('')
   const [satsToggleSaving, setSatsToggleSaving] = useState(false)
   const { data: adminWallets } = useRemoteWallets({ status: 'ACTIVE' })
+  // The default stands in for a bonus that was never set, or is stored as 0.
+  const storedBonus = settings?.card_sats_bonus_amount ?? ''
+  const bonusAmount = Number(storedBonus) > 0 ? storedBonus : '1000'
 
   // Restore local form state from the currently stored settings. With per-field
   // auto-save there's no Cancel/reset path, so we hydrate exactly once — re-running
@@ -74,9 +100,9 @@ export function WalletTab() {
     setLncurlAutoRecreate(settings.lncurl_auto_recreate === 'true')
     setCardFreeLnEnabled((settings.card_free_ln_enabled ?? 'true') === 'true')
     setCardSatsEnabled(settings.card_sats_bonus_enabled === 'true')
-    setCardSatsAmount(settings.card_sats_bonus_amount ?? '1000')
+    setCardSatsAmount(bonusAmount)
     setCardSatsWalletId(settings.card_sats_bonus_wallet_id ?? '')
-  }, [settings])
+  }, [settings, bonusAmount, setRegistrationEnabled, setCardSatsEnabled])
 
   const hydratedRef = useRef(false)
   useEffect(() => {
@@ -90,22 +116,28 @@ export function WalletTab() {
   // so the toggle + address + price persist together as one unit.
   const persistPaid = useCallback(
     async (patch: { enabled?: boolean; address?: string; price?: string }) => {
-      const enabled = patch.enabled ?? registrationEnabled
+      const enabled = patch.enabled ?? registrationEnabledRef.current
       const address = (patch.address ?? registrationLnAddress).trim()
-      const price = (patch.price ?? registrationPrice) || '21'
+      const price = parseSats((patch.price ?? registrationPrice) || '21')
       // Can't enable paid registration without a payment address — keep the DB
       // consistent (disabled) until one is provided; the inline hint explains it.
       if (enabled && !address) {
         await saveSetting({ registration_ln_enabled: 'false' })
         return
       }
+      if (enabled && price === null) throw new Error(SATS_UNCLEAR)
       await saveSetting({
         registration_ln_enabled: enabled ? 'true' : 'false',
         registration_ln_address: address,
-        registration_price: price
+        ...(price === null ? {} : { registration_price: String(price) })
       })
     },
-    [saveSetting, registrationEnabled, registrationLnAddress, registrationPrice]
+    [
+      saveSetting,
+      registrationEnabledRef,
+      registrationLnAddress,
+      registrationPrice
+    ]
   )
 
   async function handlePaidToggle(next: boolean) {
@@ -133,20 +165,34 @@ export function WalletTab() {
       amount?: string
       walletId?: string
     }) => {
-      const enabled = patch.enabled ?? cardSatsEnabled
-      const amount = (patch.amount ?? cardSatsAmount) || '1000'
+      const enabled = patch.enabled ?? cardSatsEnabledRef.current
+      const amount = parseSats((patch.amount ?? cardSatsAmount) || '1000')
       const walletId = (patch.walletId ?? cardSatsWalletId).trim()
-      if (enabled && (!walletId || Number.parseInt(amount, 10) <= 0)) {
+      if (enabled && (!walletId || amount === 0)) {
         await saveSetting({ card_sats_bonus_enabled: 'false' })
+        // A bonus of 0 is no bonus: the switch says so, and the field is ready
+        // for the next time. Without a wallet the hint asks for one instead.
+        if (walletId) {
+          setCardSatsEnabled(false)
+          setCardSatsAmount(bonusAmount)
+        }
         return
       }
+      if (enabled && amount === null) throw new Error(SATS_UNCLEAR)
       await saveSetting({
         card_sats_bonus_enabled: enabled ? 'true' : 'false',
-        card_sats_bonus_amount: amount,
+        ...(amount === null ? {} : { card_sats_bonus_amount: String(amount) }),
         card_sats_bonus_wallet_id: walletId
       })
     },
-    [saveSetting, cardSatsEnabled, cardSatsAmount, cardSatsWalletId]
+    [
+      saveSetting,
+      bonusAmount,
+      setCardSatsEnabled,
+      cardSatsEnabledRef,
+      cardSatsAmount,
+      cardSatsWalletId
+    ]
   )
 
   async function handleSatsToggle(next: boolean) {
@@ -264,13 +310,16 @@ export function WalletTab() {
             <Field
               label="Price"
               htmlFor="wallet-registration-price"
+              hint={satsHint(registrationPrice)}
+              error={satsUnclear(registrationPrice) && SATS_UNCLEAR}
               className="max-w-xs"
             >
               <SettingInputGroup
                 id="wallet-registration-price"
-                type="number"
+                inputMode="numeric"
                 placeholder="21"
-                min={1}
+                invalid={satsUnclear(registrationPrice)}
+                isInvalidValue={satsUnclear}
                 value={registrationPrice}
                 onValueChange={setRegistrationPrice}
                 save={price => persistPaid({ price })}
@@ -348,13 +397,16 @@ export function WalletTab() {
             <Field
               label="Amount"
               htmlFor="wallet-card-sats-amount"
+              hint={satsHint(cardSatsAmount)}
+              error={satsUnclear(cardSatsAmount) && SATS_UNCLEAR}
               className="max-w-xs"
             >
               <SettingInputGroup
                 id="wallet-card-sats-amount"
-                type="number"
+                inputMode="numeric"
                 placeholder="1000"
-                min={1}
+                invalid={satsUnclear(cardSatsAmount)}
+                isInvalidValue={satsUnclear}
                 value={cardSatsAmount}
                 onValueChange={setCardSatsAmount}
                 save={amount => persistSats({ amount })}
@@ -374,10 +426,12 @@ export function WalletTab() {
               <Select
                 value={cardSatsWalletId || undefined}
                 onValueChange={async next => {
+                  const prev = cardSatsWalletId
                   setCardSatsWalletId(next)
                   try {
                     await persistSats({ walletId: next })
                   } catch (err) {
+                    setCardSatsWalletId(prev)
                     toast.error(
                       err instanceof Error
                         ? err.message
@@ -419,13 +473,13 @@ export function WalletTab() {
               } else {
                 // Disabling LNCurl also clears its dependent auto-* flags so
                 // they can't fire while the feature is off.
-                setLncurlAutoCreate(false)
-                setLncurlAutoRecreate(false)
                 await saveSetting({
                   lncurl_enabled: 'false',
                   lncurl_auto_create: 'false',
                   lncurl_auto_recreate: 'false'
                 })
+                setLncurlAutoCreate(false)
+                setLncurlAutoRecreate(false)
               }
             }}
           />

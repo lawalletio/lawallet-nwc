@@ -171,6 +171,17 @@ export function backupDb(initial: Tables = {}) {
     })
   }
 
+  // Taking the proxy lock, and what a transaction counts once it holds it.
+  Object.assign(db.tx, {
+    $executeRaw: vi.fn(async () => 0),
+    proxyPayment: {
+      count: vi.fn((args: never) => prismaMock.proxyPayment.count(args))
+    },
+    proxyInvoiceIntent: {
+      count: vi.fn((args: never) => prismaMock.proxyInvoiceIntent.count(args))
+    }
+  })
+
   // No proxy payment or invoice in flight unless a test says so.
   vi.mocked(prismaMock.proxyPayment.count).mockResolvedValue(0)
   vi.mocked(prismaMock.proxyInvoiceIntent.count).mockResolvedValue(0)
