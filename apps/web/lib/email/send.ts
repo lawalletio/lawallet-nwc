@@ -105,7 +105,10 @@ export async function sendEmail(input: SendEmailInput): Promise<void> {
     throw new ServiceUnavailableError('Email "from" address is not configured')
   }
 
-  const { url: siteUrl } = await resolvePublicEndpoint(input.request)
+  // The brand link and logo go to someone else's inbox, like the token link.
+  const { url: siteUrl } = await resolvePublicEndpoint(input.request, {
+    configuredOnly: true
+  })
   const community = settings.community_name?.trim() || 'LaWallet'
   const brand: EmailBrand = {
     community,

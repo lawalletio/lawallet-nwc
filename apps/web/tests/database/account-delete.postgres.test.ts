@@ -137,7 +137,8 @@ describe.skipIf(!runDatabaseTests)('deleteAccount against PostgreSQL', () => {
         userId: A,
         username,
         remoteWalletId: walletA,
-        kind: 'MASTER'
+        kind: 'MASTER',
+        otc: `del-otc-${s}`
       }
     })
     await prisma.cardActivationToken.create({
@@ -276,6 +277,7 @@ describe.skipIf(!runDatabaseTests)('deleteAccount against PostgreSQL', () => {
       username: null,
       remoteWalletId: null,
       kind: 'SIMPLE',
+      otc: null,
       ntag424Cid: cidA
     })
     const ntag = await prisma.ntag424.findUnique({ where: { cid: cidA } })

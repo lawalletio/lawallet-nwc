@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -100,7 +100,7 @@ export function RemoteWalletsScreen() {
       <main className="flex flex-1 flex-col gap-4 px-4 pt-4">
         {loading && !wallets ? (
           <WalletSkeleton />
-        ) : error ? (
+        ) : error && !wallets ? (
           <ErrorState onRetry={refetch} />
         ) : sortedWallets.length === 0 ? (
           <EmptyState onCreated={refetch} />

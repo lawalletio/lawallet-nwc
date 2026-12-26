@@ -276,6 +276,8 @@ export const handleApiError = (
   // Add Retry-After header for rate limit errors
   if (apiError instanceof TooManyRequestsError) {
     responseHeaders.set('Retry-After', apiError.retryAfter.toString())
+  } else if (apiError.statusCode === 503) {
+    responseHeaders.set('Retry-After', '30')
   }
 
   return NextResponse.json(responseBody, {

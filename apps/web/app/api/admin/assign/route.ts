@@ -45,29 +45,27 @@ export const POST = withErrorHandling(async (request: Request) => {
     })
   }
 
-  // Create or update root setting entry and set user role
-  await prisma.$transaction([
-    prisma.settings.upsert({
-      where: {
-        name: 'root'
-      },
-      update: {
-        value: authenticatedPubkey
-      },
-      create: {
-        name: 'root',
-        value: authenticatedPubkey
-      }
-    }),
-    prisma.user.update({
-      where: {
-        id: user.id
-      },
-      data: {
-        role: 'ADMIN'
-      }
-    })
-  ])
+  // No root yet: claim it with a plain `create`, so of two concurrent first
+  // callers the unique `name` lets exactly one through. An upsert here would
+  // let the second overwrite the first.
+  try {
+    await prisma.$transaction([
+      prisma.settings.create({
+        data: { name: 'root', value: authenticatedPubkey }
+      }),
+      prisma.user.update({
+        where: { id: user.id },
+        data: { role: 'ADMIN' }
+      })
+    ])
+  } catch (error) {
+    if ((error as { code?: string }).code === 'P2002') {
+      throw new AuthorizationError(
+        'Only the existing root user can reassign the root role'
+      )
+    }
+    throw error
+  }
   invalidateHotSettingsCache()
 
   return NextResponse.json({

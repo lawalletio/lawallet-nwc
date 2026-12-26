@@ -15,6 +15,11 @@ import { useAuth } from '@/components/admin/auth-context'
 import { useBlossomUpload } from '@/lib/client/hooks/use-blossom-upload'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
 import { publishProfile } from '@/lib/client/nostr-publish'
+import {
+  ProfileSignerMismatchError,
+  ProfileUnreadableError,
+  type NostrProfile
+} from '@/lib/nostr/profile'
 import { npubInitials } from '@/lib/client/format'
 import { useT } from '@/lib/client/i18n'
 
@@ -27,7 +32,8 @@ export function ProfileScreen() {
   const t = useT()
   const p = t.settings.profileScreen
   const { pubkey, signer, requestSigner } = useAuth()
-  const { profile, loading, updateProfile } = useNostrProfile(pubkey)
+  const { profile, loading, retryLookup, updateProfile } =
+    useNostrProfile(pubkey)
   const { upload, progress, uploading } = useBlossomUpload()
 
   const [name, setName] = useState('')
@@ -36,16 +42,17 @@ export function ProfileScreen() {
   const [saving, setSaving] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
 
-  // Hydrate once when the profile first resolves; later refetches must not
-  // clobber what the user is typing.
-  const hydrated = useRef(false)
+  // Hydrate once when the profile first arrives, which can be after the form
+  // shows; neither it nor a later refetch may clobber what the user is typing.
+  // Saving compares with this copy, so an untouched field is not an edit.
+  const filledWith = useRef<NostrProfile | null>(null)
   useEffect(() => {
-    if (hydrated.current || loading) return
-    hydrated.current = true
-    setName(profile?.displayName || profile?.name || '')
-    setAbout(profile?.about || '')
-    setPicture(profile?.picture || '')
-  }, [profile, loading])
+    if (filledWith.current || !profile) return
+    filledWith.current = profile
+    setName(typed => typed || profile.displayName || profile.name || '')
+    setAbout(typed => typed || profile.about || '')
+    setPicture(picked => picked || profile.picture || '')
+  }, [profile])
 
   const isSetup = !loading && !(profile?.displayName || profile?.name)
 
@@ -71,20 +78,37 @@ export function ProfileScreen() {
 
   async function handleSave() {
     setSaving(true)
+    // Read together with the fields: a profile that arrives while the signer
+    // is being unlocked fills a form that this save no longer sees.
+    const filled = filledWith.current
     try {
       const activeSigner = signer ?? (await requestSigner())
       const trimmed = name.trim()
-      const next = await publishProfile(activeSigner, profile, {
-        displayName: trimmed || undefined,
-        name: trimmed || profile?.name,
-        about: about.trim(),
-        picture: picture.trim() || undefined
-      })
+      const renamed =
+        trimmed !== (filled?.displayName || filled?.name || '').trim()
+      const next = await publishProfile(
+        activeSigner,
+        { pubkey, filledWith: filled, latest: profile, retryLookup },
+        {
+          // One field stands for both names, so both follow it when edited.
+          ...(renamed && { displayName: trimmed, name: trimmed }),
+          about: about.trim(),
+          picture: picture.trim() || undefined
+        }
+      )
       updateProfile(next)
       toast.success(p.saved)
       router.replace(isSetup ? '/wallet' : '/wallet/settings')
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : p.saveFailed)
+      toast.error(
+        err instanceof ProfileUnreadableError
+          ? p.unreadable
+          : err instanceof ProfileSignerMismatchError
+            ? p.otherKey
+            : err instanceof Error
+              ? err.message
+              : p.saveFailed
+      )
     } finally {
       setSaving(false)
     }

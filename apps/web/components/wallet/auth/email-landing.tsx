@@ -9,6 +9,7 @@ import {
   Link2Off,
   Lock,
   Mail,
+  RotateCw,
   ShieldCheck,
   Sparkles,
   Zap
@@ -20,11 +21,13 @@ import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from '@/components/admin/auth-context'
 import { createNsecSigner } from '@/lib/client/nostr-signer'
 import {
+  EmailLoginError,
   previewMagicLink,
   verifyEmailLink,
   verifyMagicLink
 } from '@/lib/client/email-login-api'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { npubInitials } from '@/lib/client/format'
 import { postAuthPath } from '@/lib/client/pending-activation'
 import { useT } from '@/lib/client/i18n'
@@ -39,6 +42,10 @@ import type { EmailLoginPreviewResponse } from '@/lib/validation/schemas'
 type Phase =
   | { kind: 'loading' }
   | { kind: 'invalid' }
+  // The link could not be checked; it may still be good.
+  | { kind: 'unchecked' }
+  // The operator turned email sign-in off: no link works, new or old.
+  | { kind: 'disabled' }
   | { kind: 'preview'; token: string; preview: EmailLoginPreviewResponse }
   | { kind: 'signing'; token: string; preview: EmailLoginPreviewResponse }
   | { kind: 'success'; preview: EmailLoginPreviewResponse; dest: string }
@@ -62,6 +69,7 @@ export function EmailLanding() {
   const community = settings?.community_name?.trim() || 'LaWallet'
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' })
   const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   // Read once and keep in a ref: the effect re-runs (StrictMode) after the
   // hash has already been scrubbed below.
@@ -105,17 +113,29 @@ export function EmailLanding() {
       .then(preview => {
         if (!cancelled) setPhase({ kind: 'preview', token, preview })
       })
-      .catch(() => {
-        if (!cancelled) setPhase({ kind: 'invalid' })
+      .catch(err => {
+        if (cancelled) return
+        const status = err instanceof EmailLoginError ? err.status : undefined
+        if (status === 404) return setPhase({ kind: 'disabled' })
+        // Only these two are about the link: malformed, or expired and used.
+        const badLink = status === 400 || status === 401
+        setPhase({ kind: badLink ? 'invalid' : 'unchecked' })
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [attempt])
+
+  function checkAgain() {
+    setPhase({ kind: 'loading' })
+    setAttempt(n => n + 1)
+  }
 
   // The token is single-use: once verify succeeds, keep its result so a
   // failed session exchange can be retried without burning a new link.
   const verifiedRef = useRef<{ secretHex: string; isNew: boolean } | null>(null)
+
+  const redirectLater = useTimeout()
 
   async function handleContinue() {
     if (phase.kind !== 'preview') return
@@ -136,7 +156,7 @@ export function EmailLanding() {
             ? '/wallet/settings/profile'
             : '/wallet'
       setPhase({ kind: 'success', preview, dest })
-      window.setTimeout(() => router.replace(postAuthPath(dest)), REDIRECT_MS)
+      redirectLater(() => router.replace(postAuthPath(dest)), REDIRECT_MS)
     } catch (err) {
       const status = (err as { status?: number }).status
       if (status === 401) {
@@ -161,7 +181,7 @@ export function EmailLanding() {
         ? `/admin/account?tab=login#merge=${encodeURIComponent(res.mergeTicket)}`
         : '/admin/account?tab=login'
       setPhase({ kind: 'linked', merge: !res.linked, dest })
-      window.setTimeout(() => router.replace(dest), REDIRECT_MS)
+      redirectLater(() => router.replace(dest), REDIRECT_MS)
     } catch (err) {
       if ((err as { status?: number }).status === 401) {
         setPhase({ kind: 'invalid' })
@@ -188,6 +208,8 @@ export function EmailLanding() {
 
         {phase.kind === 'loading' && <LoadingState label={t.checking} />}
         {phase.kind === 'invalid' && <InvalidState />}
+        {phase.kind === 'unchecked' && <UncheckedState onRetry={checkAgain} />}
+        {phase.kind === 'disabled' && <DisabledState />}
         {(phase.kind === 'preview' || phase.kind === 'signing') && (
           <PreviewState
             preview={phase.preview}
@@ -561,28 +583,90 @@ function LinkConfirmState({
   )
 }
 
-function InvalidState() {
-  const t = useT().auth.emailLanding
+/** The link did not open anything: why, and the one way on. */
+function ProblemState({
+  icon,
+  eyebrow,
+  title,
+  body,
+  action
+}: {
+  icon: React.ReactNode
+  eyebrow: string
+  title: string
+  body: string
+  action: React.ReactNode
+}) {
   return (
     <>
       <main className="flex flex-1 flex-col justify-center gap-6 py-8">
-        <Mark quiet>
-          <Link2Off />
-        </Mark>
+        <Mark quiet>{icon}</Mark>
         <div className="flex flex-col gap-4">
-          <Eyebrow tone="muted">{t.invalidEyebrow}</Eyebrow>
-          <Headline line1={t.invalidTitle} />
-          <Lead>{t.invalidBody}</Lead>
+          <Eyebrow tone="muted">{eyebrow}</Eyebrow>
+          <Headline line1={title} />
+          <Lead>{body}</Lead>
         </div>
       </main>
       <div className="animate-rise" style={riseDelay(4)}>
+        {action}
+      </div>
+    </>
+  )
+}
+
+function InvalidState() {
+  const t = useT().auth.emailLanding
+  return (
+    <ProblemState
+      icon={<Link2Off />}
+      eyebrow={t.invalidEyebrow}
+      title={t.invalidTitle}
+      body={t.invalidBody}
+      action={
         <Button asChild size="lg" className="w-full">
           <Link href="/wallet/login">
             {t.requestNew}
             <ArrowRight />
           </Link>
         </Button>
-      </div>
-    </>
+      }
+    />
+  )
+}
+
+function DisabledState() {
+  const t = useT().auth.emailLanding
+  return (
+    <ProblemState
+      icon={<Link2Off />}
+      eyebrow={t.invalidEyebrow}
+      title={t.disabledTitle}
+      body={t.disabledBody}
+      action={
+        <Button asChild size="lg" className="w-full">
+          <Link href="/wallet/login">
+            {t.goToSignIn}
+            <ArrowRight />
+          </Link>
+        </Button>
+      }
+    />
+  )
+}
+
+function UncheckedState({ onRetry }: { onRetry: () => void }) {
+  const t = useT().auth.emailLanding
+  return (
+    <ProblemState
+      icon={<RotateCw />}
+      eyebrow={t.eyebrow}
+      title={t.uncheckedTitle}
+      body={t.uncheckedBody}
+      action={
+        <Button size="lg" className="w-full" onClick={onRetry}>
+          {t.checkAgain}
+        </Button>
+      }
+    />
   )
 }

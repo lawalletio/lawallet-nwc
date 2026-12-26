@@ -12,6 +12,8 @@ import {
   Zap
 } from 'lucide-react'
 import { useAuth } from '@/components/admin/auth-context'
+import { EndpointError } from '@/components/admin/endpoint-error'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,10 +28,14 @@ import {
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { ApiClientError } from '@/lib/client/api-client'
 import { invalidateApiPath, useApi } from '@/lib/client/hooks/use-api'
 import { useVisibleInterval } from '@/lib/client/hooks/use-visible-interval'
 import { formatDateTime } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
+import en from '@/lib/client/i18n/en'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import {
   BankAccountCard,
   ErrorMark,
@@ -180,6 +186,16 @@ export function SwapTracker({
   }
 
   if (error && !swap) {
+    // Only a 404 says that there is no such order.
+    if (!(error instanceof ApiClientError && error.status === 404)) {
+      return (
+        <EndpointError
+          error={error}
+          label="Couldn’t load this swap"
+          onRetry={() => void refetch()}
+        />
+      )
+    }
     return (
       <Card>
         <div className="flex flex-col items-center gap-4 py-8 text-center">
@@ -384,10 +400,17 @@ export function SwapTracker({
                 </div>
               )}
             </div>
-            {phase === 'awaiting' && (
+            {phase === 'awaiting' ? (
               <div className="order-2">
-                <PayPanel swap={swap} />
+                <PayPanel swap={swap} refetch={refetch} />
               </div>
+            ) : (
+              swap.bolt11 &&
+              !paid && (
+                <div className="order-2 empty:hidden">
+                  <LightningPayPanel swap={swap} refetch={refetch} closed />
+                </div>
+              )
             )}
             {/* The stepper: done = success with a check, current = the tone
                 with one quiet live dot, upcoming = an empty rim. */}
@@ -539,7 +562,13 @@ function CancelOrderButton({
 const PAY_STEP = ['', 'Connecting to wallet…', 'Paying…', 'Confirming…']
 
 /** Pay a created-but-unpaid order: on-chain deposit QR, or a wallet. */
-function PayPanel({ swap }: { swap: Swap }) {
+function PayPanel({
+  swap,
+  refetch
+}: {
+  swap: Swap
+  refetch: () => Promise<void>
+}) {
   if (swap.network !== 'lightning' && swap.payinAddress) {
     return (
       <div className="lw-inset flex animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
@@ -555,20 +584,63 @@ function PayPanel({ swap }: { swap: Swap }) {
       </div>
     )
   }
-  return <LightningPayPanel swap={swap} />
+  return <LightningPayPanel swap={swap} refetch={refetch} />
 }
 
-function LightningPayPanel({ swap }: { swap: Swap }) {
-  const payment = useSwapPayment(swap.amountSats)
+/** Of a `closed` order only a payment made, or without an outcome, is left. */
+function LightningPayPanel({
+  swap,
+  refetch,
+  closed
+}: {
+  swap: Swap
+  refetch: () => Promise<void>
+  closed?: boolean
+}) {
+  const payment = useSwapPayment(swap)
   const [step, setStep] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const paying = step > 0
 
-  async function pay() {
+  async function checkUnresolved(unresolved: UnresolvedPayment) {
     setError(null)
     try {
-      await payment.pay(swap, setStep)
+      const { paid, notPaid } = en.shared.unresolvedPayment
+      toast.success(
+        (await payment.checkUnresolved(unresolved)) ? paid : notPaid
+      )
+      void refetch()
     } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not check the payment'
+      )
+    }
+  }
+
+  async function checkProof(paymentHash: string) {
+    try {
+      if (await payment.sendProof(swap.id, paymentHash)) {
+        toast.success('Payment confirmed')
+      } else {
+        toast.error('None of your wallets answered with the proof')
+      }
+    } catch (err) {
+      toast.error(
+        `The proof could not be sent: ${err instanceof Error ? err.message : 'unknown error'}`
+      )
+    }
+    // The provider may know of the payment without it.
+    await refetch()
+  }
+
+  async function pay(again: string[] = []) {
+    setError(null)
+    try {
+      await payment.pay(swap, setStep, again)
+      // Before "Pay" comes back: the order is paid now.
+      await refetch()
+    } catch (err) {
+      void refetch()
       setError(
         err instanceof Error && err.message
           ? err.message
@@ -579,34 +651,91 @@ function LightningPayPanel({ swap }: { swap: Swap }) {
     }
   }
 
+  // Not offered to pay again: only its proof is missing.
+  if (payment.paidHash && !paying) {
+    return (
+      <PaidNotice
+        ready={!!payment.wallets || !payment.walletsLoading}
+        onCheck={() => checkProof(payment.paidHash!)}
+      />
+    )
+  }
+
+  const notice = payment.unresolved && !paying && (
+    <UnresolvedPaymentNotice
+      payment={payment.unresolved}
+      onCheck={() => checkUnresolved(payment.unresolved!)}
+      onPayAgain={closed ? undefined : pay}
+      payAgainDisabled={!payment.canPay}
+      onDismiss={payment.dismiss}
+    />
+  )
+  if (closed) {
+    return payment.unresolved?.orderId === swap.id ? notice : null
+  }
+
   return (
     <div className="lw-inset flex animate-fade flex-col gap-4 rounded-2xl p-4 sm:p-5">
       <p className="text-[13px] leading-relaxed text-muted-foreground">
         {BODY.awaiting}
       </p>
       <WalletPicker payment={payment} bolt11={swap.bolt11} />
-      {error && (
+      {error && !payment.unresolved && (
         <p className="flex items-start gap-2 text-xs text-danger">
           <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
           {error}
         </p>
       )}
-      {payment.method !== INVOICE && (
-        <Button
-          size="lg"
-          className="w-full"
-          disabled={paying || !payment.canPay}
-          onClick={pay}
-        >
-          {paying ? <Spinner size={16} /> : <Zap />}
-          {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
-        </Button>
-      )}
+      {notice ||
+        (payment.method !== INVOICE && (
+          <Button
+            size="lg"
+            className="w-full"
+            disabled={paying || !payment.canPay}
+            onClick={() => pay()}
+          >
+            {paying ? <Spinner size={16} /> : <Zap />}
+            {paying ? PAY_STEP[step] : `Pay ${formatSats(swap.amountSats)}`}
+          </Button>
+        ))}
       {swap.expiresAt && (
         <p className="text-center text-xs tabular-nums text-subtle">
           Invoice expires {formatDateTime(swap.expiresAt)}
         </p>
       )}
+    </div>
+  )
+}
+
+/** The invoice is paid, and the order does not know it. */
+function PaidNotice({
+  ready,
+  onCheck
+}: {
+  ready: boolean
+  /** Handles its own errors. */
+  onCheck: () => Promise<void>
+}) {
+  const [checking, setChecking] = useState(false)
+  async function check() {
+    setChecking(true)
+    await onCheck()
+    setChecking(false)
+  }
+  return (
+    <div className="flex animate-fade flex-col gap-3">
+      <Alert variant="warning">
+        <CircleAlert className="size-4" aria-hidden />
+        <AlertTitle>You already paid this order.</AlertTitle>
+        <AlertDescription>
+          The order does not show the payment yet. Do not pay it again: check
+          the payment to send its proof from your wallet.
+        </AlertDescription>
+      </Alert>
+      <Button size="lg" disabled={checking || !ready} onClick={check}>
+        {checking && <Spinner size={16} className="text-current" />}
+        {checking ? 'Checking…' : 'Check payment'}
+      </Button>
     </div>
   )
 }

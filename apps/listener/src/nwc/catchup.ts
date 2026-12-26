@@ -84,8 +84,9 @@ export const CATCHUP_CONCURRENCY = 8
  *     return nothing — this only pays off on NWC relays that retain them.
  *
  * Both paths feed the normal dedup pipeline, so overlaps (with each other and
- * with the live stream) are free. The cursor only advances after a successful
- * run — failures leave it in place so the next attempt retries the window.
+ * with the live stream) are free. The cursor only advances after a run that
+ * covered its whole window — a failure or a capped scan leaves it in place so
+ * the next attempt starts from the same point. Nothing else moves it.
  */
 export class CatchupRunner {
   private readonly deps: CatchupDeps
@@ -148,13 +149,31 @@ export class CatchupRunner {
       if (!window) return
 
       metrics.catchupRuns++
-      let recovered = 0
-      recovered += await this.walletCatchup(wallet, client, window)
-      recovered += await this.relayReplay(wallet, client, window)
+      const ledger = await this.walletCatchup(wallet, client, window)
+      const recovered =
+        ledger.recovered + (await this.relayReplay(wallet, client, window))
+      metrics.eventsRecovered += recovered
+
+      if (!ledger.complete) {
+        // The window holds more than one run can page through, so its oldest
+        // part was never read. Leaving the cursor in place keeps that part
+        // inside the next window; moving it would drop it at once.
+        // ponytail: this only helps a wallet that drops back under the cap.
+        // Each run reads the same newest MAX_PAGES pages again (dedup absorbs
+        // them), and the window never starts earlier than now minus
+        // CATCHUP_MAX_WINDOW_HOURS: a wallet that stays above
+        // MAX_PAGES * PAGE_LIMIT settled transactions per window never has
+        // its oldest ones read, and they are lost once they age out of it.
+        // Resume from the oldest scanned `created_at` if a wallet ever does.
+        log.warn(
+          { walletId: wallet.id, recovered, ...window },
+          'catchup.pagination_capped — cursor not advanced'
+        )
+        return
+      }
 
       await advanceCursor(pool, wallet.id, new Date(window.untilSec * 1000))
       this.lastCatchupAt.set(wallet.id, now)
-      metrics.eventsRecovered += recovered
 
       if (recovered > 0) {
         log.info(
@@ -174,13 +193,18 @@ export class CatchupRunner {
     }
   }
 
-  /** Primary path: page through the wallet's own settled transactions. */
+  /**
+   * Primary path: page through the wallet's own settled transactions.
+   * `complete` is false when the page cap ended the scan before the window did.
+   */
   private async walletCatchup(
     wallet: DesiredWallet,
     client: NWCClient,
     window: CatchupWindow
-  ): Promise<number> {
-    if (this.listTransactionsUnsupported.has(wallet.id)) return 0
+  ): Promise<{ recovered: number; complete: boolean }> {
+    if (this.listTransactionsUnsupported.has(wallet.id)) {
+      return { recovered: 0, complete: true }
+    }
     const { log } = this.deps
 
     let recovered = 0
@@ -201,7 +225,7 @@ export class CatchupRunner {
             { walletId: wallet.id },
             'catchup.list_transactions_unsupported — relying on relay replay only'
           )
-          return recovered
+          return { recovered, complete: true }
         }
         throw err
       }
@@ -218,17 +242,18 @@ export class CatchupRunner {
 
       offset += transactions.length
       const totalCount = response.total_count
+      // The wallet's own total decides when it gives one: a wallet that caps
+      // its pages below PAGE_LIMIT returns a short page in the middle of the
+      // window. An empty page ends the scan whatever the total says.
       const done =
-        transactions.length < PAGE_LIMIT ||
-        (typeof totalCount === 'number' && offset >= totalCount)
-      if (done) return recovered
+        transactions.length === 0 ||
+        (typeof totalCount === 'number'
+          ? offset >= totalCount
+          : transactions.length < PAGE_LIMIT)
+      if (done) return { recovered, complete: true }
     }
 
-    log.warn(
-      { walletId: wallet.id, scanned: offset },
-      'catchup.pagination_capped — remaining transactions covered by next run'
-    )
-    return recovered
+    return { recovered, complete: false }
   }
 
   /**
@@ -296,7 +321,7 @@ export class CatchupRunner {
                     )
                     if (isNew) recovered++
                   } catch (err) {
-                    log.debug(
+                    log.warn(
                       { err, walletId: wallet.id },
                       'catchup.relay_replay_event_skipped'
                     )

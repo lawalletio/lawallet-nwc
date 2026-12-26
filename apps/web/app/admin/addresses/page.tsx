@@ -12,13 +12,21 @@ import {
   MoreHorizontal,
   Plus,
   ScanSearch,
+  Search,
   Star
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { ProtocolChips } from '@/components/wallet/shared/protocol-chips'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
+import {
+  CursorPagination,
+  useCursorPagination
+} from '@/components/wallet/shared/cursor-pagination'
+import { useDebouncedValue } from '@/lib/client/hooks/use-debounced-value'
 import {
   Table,
   TableBody,
@@ -47,7 +55,7 @@ import {
   type WalletAddress
 } from '@/lib/client/hooks/use-wallet-addresses'
 import {
-  useAddresses,
+  useAddressesPage,
   type AddressData
 } from '@/lib/client/hooks/use-addresses'
 import { NewAddressDialog } from '@/components/wallet/new-address-dialog'
@@ -59,6 +67,8 @@ import { Role } from '@/lib/auth/permissions'
 import { truncateNpub } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
 import { copyText } from '@/components/ui/copy-text'
+
+const PAGE_SIZE = 10
 
 const NWC_LABEL: Record<WalletAddress['nwcMode'], string> = {
   NONE: 'None',
@@ -117,10 +127,25 @@ export default function AdminAddressesPage() {
   const adminView = isAdmin && showAllUsers
 
   const mine = useMyAddresses()
-  // Prefetched for admins so the "all users" toggle switches instantly;
-  // non-admins (who'd get a 403) never request it.
-  const all = useAddresses(isAdmin)
-  const { data, loading, refetch } = adminView ? all : mine
+  // All users: the server searches and pages; wait for a pause in typing
+  // before asking it. The first page is prefetched for admins so the "all
+  // users" toggle switches instantly; non-admins (who'd get a 403) never
+  // request it.
+  const [search, setSearch] = useState('')
+  const query = useDebouncedValue(search, 250)
+  const pagination = useCursorPagination()
+  const all = useAddressesPage(
+    { limit: PAGE_SIZE, cursor: pagination.cursor, q: query },
+    isAdmin
+  )
+  const data = adminView ? all.data?.items : mine.data
+  const { loading, error, refetch } = adminView ? all : mine
+
+  function handleSearch(value: string) {
+    setSearch(value)
+    // A cursor belongs to the search it was issued for.
+    pagination.reset()
+  }
 
   const { setAsPrimary, settingPrimary } = useAddressMutations()
   const [createOpen, setCreateOpen] = useState(false)
@@ -255,7 +280,23 @@ export default function AdminAddressesPage() {
           feels responsive on hover while still avoiding accidental fires
           on quick mouse passes. */}
       <TooltipProvider delayDuration={150}>
-        <div className="px-4 py-6 sm:px-6">
+        <div className="flex flex-col gap-4 px-4 py-6 sm:px-6">
+          {adminView && (
+            <div className="relative w-full sm:max-w-sm">
+              <Search
+                className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-subtle"
+                aria-hidden
+              />
+              <Input
+                placeholder="Search by address or pubkey..."
+                aria-label="Search addresses"
+                maxLength={200}
+                value={search}
+                onChange={e => handleSearch(e.target.value)}
+                className="pl-11"
+              />
+            </div>
+          )}
           <div className="lw-card animate-fade overflow-hidden rounded-3xl">
             <Table>
               <TableHeader>
@@ -272,6 +313,23 @@ export default function AdminAddressesPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {/* Above whatever rows are still on screen, never instead of
+                    them: a failed page or search is not an empty one. */}
+                {error && (
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell colSpan={adminView ? 5 : 4} className="p-4">
+                      <EndpointError
+                        error={error}
+                        label={
+                          displayedAddresses?.length
+                            ? 'Couldn’t load the addresses. These are the last ones that loaded.'
+                            : 'Couldn’t load the addresses'
+                        }
+                        onRetry={refetch}
+                      />
+                    </TableCell>
+                  </TableRow>
+                )}
                 {loading ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell
@@ -281,7 +339,9 @@ export default function AdminAddressesPage() {
                       <Spinner size={24} className="mx-auto" />
                     </TableCell>
                   </TableRow>
-                ) : !displayedAddresses || displayedAddresses.length === 0 ? (
+                ) : error &&
+                  !displayedAddresses?.length ? null : !displayedAddresses ||
+                  displayedAddresses.length === 0 ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell
                       colSpan={adminView ? 5 : 4}
@@ -293,7 +353,13 @@ export default function AdminAddressesPage() {
                         </span>
                         <p className="text-sm text-muted-foreground">
                           {adminView ? (
-                            <>No Lightning addresses exist yet.</>
+                            pagination.page > 1 ? (
+                              <>No more addresses.</>
+                            ) : query.trim() ? (
+                              <>No addresses match your search.</>
+                            ) : (
+                              <>No Lightning addresses exist yet.</>
+                            )
                           ) : creationRestricted ? (
                             <>
                               You don&rsquo;t have any addresses yet. Ask an
@@ -533,6 +599,18 @@ export default function AdminAddressesPage() {
                 )}
               </TableBody>
             </Table>
+            {adminView && (
+              <CursorPagination
+                label="addresses"
+                page={pagination.page}
+                hasNext={Boolean(all.data?.nextCursor)}
+                // The cursor on screen belongs to `query`: until the debounce
+                // catches up, Next would page the previous search.
+                loading={all.loading || search !== query}
+                onPrevious={pagination.previous}
+                onNext={() => pagination.next(all.data?.nextCursor)}
+              />
+            )}
           </div>
         </div>
       </TooltipProvider>

@@ -15,6 +15,7 @@ import {
 import type { ListenerEnv } from './env'
 import type { Metrics } from './metrics'
 import {
+  clearWebhookBackoff,
   countUndelivered,
   markDelivery,
   undeliveredEvents,
@@ -46,6 +47,28 @@ const SWEEP_BACKOFF_BASE_MS = 120_000
 const SWEEP_BACKOFF_MAX_MS = 60 * 60_000
 /** Warn once the oldest undelivered webhook has been stuck this long. */
 const BACKLOG_WARN_AFTER_MS = 10 * 60_000
+/**
+ * Inline deliveries in flight before catch-up events are shed. A catch-up
+ * after downtime stores hundreds of events in a burst; without a cap each one
+ * opens its own POST (and, with web down, its own two-minute retry loop).
+ * Recovered events past the cap stay `pending` and the sweep delivers them.
+ * A live event is never shed: it is a payment happening now, and waiting for
+ * the sweep would delay it by minutes.
+ * ponytail: the overflow waits for the next sweep (up to ~7 min) instead of
+ * queueing in memory, and live events are not capped at all; queue both if a
+ * live burst ever opens more POSTs than web can take.
+ */
+export const MAX_INLINE_DISPATCHES = 32
+/** Events fetched per sweep round, and how many of them are POSTed at once. */
+const SWEEP_BATCH_SIZE = 50
+const SWEEP_CONCURRENCY = 8
+/**
+ * Backed-off events one recovery probe may try.
+ * ponytail: more events than this that web rejects, all older than the rest
+ * of the backlog, still hide a recovery until a backoff expires. Exclude
+ * rejected events in the probe query if that ever happens.
+ */
+const SWEEP_PROBE_CANDIDATES = 8
 
 /**
  * Worst-case wall clock of `dispatch()`: every attempt times out, then we
@@ -91,6 +114,7 @@ export class WebhookDispatcher {
   private readonly deps: WebhookDispatcherDeps
   private readonly webhookUrl: string
   private sweeping = false
+  private inlineDispatches = 0
 
   constructor(deps: WebhookDispatcherDeps) {
     this.deps = deps
@@ -131,8 +155,30 @@ export class WebhookDispatcher {
    * with backoff, then marks failed for the sweep to pick up later. 2xx =
    * delivered; 4xx (except 429) = permanent for this round (bad contract —
    * don't hammer); network errors / 5xx / 429 retry.
+   *
+   * A recovered (catch-up) event that arrives while
+   * {@link MAX_INLINE_DISPATCHES} deliveries are in flight is shed: it is left
+   * `pending` in the store, which is exactly the state the sweep collects, so
+   * nothing is lost by not starting it here. Live events always start.
    */
   async dispatch(event: StoredEvent): Promise<void> {
+    if (event.recovered && this.inlineDispatches >= MAX_INLINE_DISPATCHES) {
+      this.deps.metrics.webhooksShed++
+      this.deps.log.info(
+        { eventKey: event.eventKey, walletId: event.walletId },
+        'webhook.shed'
+      )
+      return
+    }
+    this.inlineDispatches++
+    try {
+      await this.deliverInline(event)
+    } finally {
+      this.inlineDispatches--
+    }
+  }
+
+  private async deliverInline(event: StoredEvent): Promise<void> {
     const { env, log, pool, metrics } = this.deps
     const payload = this.buildPayload(event)
     const body = JSON.stringify(payload)
@@ -272,25 +318,81 @@ export class WebhookDispatcher {
 
   /**
    * Re-attempts undelivered events — the "web was down" path. One attempt per
-   * event per sweep (never block the loop with inline sleeps); the per-event
+   * event per round (never block the loop with inline sleeps); the per-event
    * `webhook_next_attempt_at` backoff paces the rest. There is no attempt cap:
    * a payment webhook keeps retrying until the web app accepts it.
+   *
+   * The backoff exists to spare a web app that is down. The first 2xx of a
+   * sweep proves it is back, so from there the sweep releases every backed-off
+   * event and keeps taking rounds until the backlog is empty or a whole round
+   * fails. A backlog that is entirely backed off is probed, oldest event
+   * first, so recovery is noticed within one sweep interval rather than
+   * whenever the first backoff happens to expire.
    */
   async sweep(): Promise<void> {
     if (this.sweeping) return
     this.sweeping = true
+    const { pool, env } = this.deps
+    const olderThanMs = sweepOlderThanMs(env.WEBHOOK_MAX_ATTEMPTS)
     try {
-      const events = await undeliveredEvents(this.deps.pool, {
-        olderThanMs: sweepOlderThanMs(this.deps.env.WEBHOOK_MAX_ATTEMPTS),
-        limit: 50
-      })
-      for (const event of events) {
-        await this.retryOnce(event)
+      let webIsBack = false
+      for (;;) {
+        const events = await undeliveredEvents(pool, {
+          olderThanMs,
+          limit: SWEEP_BATCH_SIZE
+        })
+        if (events.length > 0) {
+          // A round with no 2xx means web is still refusing: stop, and let
+          // the per-event backoff pace the next sweep.
+          if ((await this.retryBatch(events)) === 0) break
+        } else if (webIsBack || !(await this.probe(olderThanMs))) {
+          break
+        }
+        if (!webIsBack) {
+          webIsBack = true
+          await clearWebhookBackoff(pool)
+        }
       }
       await this.reportBacklog()
     } finally {
       this.sweeping = false
     }
+  }
+
+  /**
+   * Asks web whether it is back, with events whose backoff has not expired,
+   * oldest first. A 4xx is web answering, about that one event: it says
+   * nothing about the rest, so the next candidate is tried. Anything else
+   * that is not a 2xx means web is still down, and one refused POST is enough
+   * to know. Resolves to whether an event landed.
+   */
+  private async probe(olderThanMs: number): Promise<boolean> {
+    const candidates = await undeliveredEvents(this.deps.pool, {
+      olderThanMs,
+      limit: SWEEP_PROBE_CANDIDATES,
+      ignoreBackoff: true
+    })
+    for (const event of candidates) {
+      const outcome = await this.retryOnce(event)
+      if (outcome === 'delivered') return true
+      if (outcome === 'unreachable') return false
+    }
+    return false
+  }
+
+  /** One attempt per event, a few at a time. Resolves to how many landed. */
+  private async retryBatch(events: StoredEvent[]): Promise<number> {
+    let delivered = 0
+    let next = 0
+    const worker = async () => {
+      while (next < events.length) {
+        if ((await this.retryOnce(events[next++])) === 'delivered') delivered++
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(SWEEP_CONCURRENCY, events.length) }, worker)
+    )
+    return delivered
   }
 
   /** Exponential backoff (capped at 1h, never gives up) for the next retry. */
@@ -303,8 +405,14 @@ export class WebhookDispatcher {
     return new Date(Date.now() + delay)
   }
 
-  /** A single delivery attempt for a swept (previously-failed) event. */
-  private async retryOnce(event: StoredEvent): Promise<void> {
+  /**
+   * A single delivery attempt for a swept (previously-failed) event. Resolves
+   * to `delivered`, `rejected` (web answered 4xx: permanent for this event
+   * until its next round) or `unreachable` (network error, 5xx, 429).
+   */
+  private async retryOnce(
+    event: StoredEvent
+  ): Promise<'delivered' | 'rejected' | 'unreachable'> {
     const { log, pool, metrics } = this.deps
     const attempts = event.webhookAttempts + 1
     const outcome = await this.post(JSON.stringify(this.buildPayload(event)))
@@ -313,7 +421,7 @@ export class WebhookDispatcher {
         metrics.webhooksDelivered++
         log.info({ eventKey: event.eventKey, attempts }, 'webhook.recovered')
       }
-      return
+      return 'delivered'
     }
     if (
       await markDelivery(
@@ -327,6 +435,7 @@ export class WebhookDispatcher {
     ) {
       metrics.webhooksFailed++
     }
+    return outcome.retryable ? 'unreachable' : 'rejected'
   }
 
   /** Refresh the pending gauge and warn loudly on a persistent backlog. */

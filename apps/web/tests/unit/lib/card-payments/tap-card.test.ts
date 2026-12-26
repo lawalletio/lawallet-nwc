@@ -60,6 +60,7 @@ describe('loadTapCard', () => {
 
     expect(await loadTapCard('card-1')).toEqual({
       id: 'card-1',
+      userId: 'user-1',
       blockedAt,
       disabledAt: null,
       ntag424Cid: 'cid-1',
@@ -93,6 +94,7 @@ describe('loadTapCard', () => {
 
     expect(await loadTapCard('card-1')).toEqual({
       id: 'card-1',
+      userId: null,
       blockedAt: null,
       disabledAt: null,
       ntag424Cid: null,

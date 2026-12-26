@@ -5,7 +5,6 @@ import { listRemoteWalletNotificationDeliveries } from '@/lib/remote-wallet-noti
 import { validateParams, validateQuery } from '@/lib/validation/middleware'
 import { idParam } from '@/lib/validation/schemas'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { NotFoundError } from '@/types/server/errors'
 
 export const GET = withErrorHandling(
   async (request: Request, { params }: { params: Promise<{ id: string }> }) => {

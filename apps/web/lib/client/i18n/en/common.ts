@@ -10,5 +10,6 @@ export const common = {
   retry: 'Retry',
   share: 'Share',
   loading: 'Loading…',
-  sats: (n: string) => `${n} sats`
+  sats: (n: string) => `${n} sats`,
+  satsUnclear: 'Sats are whole. Write them like 1000 or 1,000.'
 }

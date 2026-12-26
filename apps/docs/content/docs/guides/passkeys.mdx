@@ -72,7 +72,7 @@ passkey on the device can still derive the key.
 
 The WebAuthn relying party ID is the hostname of the page the ceremony runs
 on. When a request does not carry a same-host `Origin`, the server falls back
-to the `endpoint` setting, then to the `Host` header.
+to the `endpoint` setting, then to `PUBLIC_URL`, then to the `Host` header.
 
 A passkey created on one hostname does not work on another. If you move the
 instance to a new domain:

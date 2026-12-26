@@ -255,11 +255,14 @@ function parseWithdrawParams(
   }
 }
 
+/** Well over what a service takes to pay before it answers; ours, over 20 s. */
+const WITHDRAW_TIMEOUT_MS = 60_000
+
 /**
  * Posts a minted bolt11 invoice to a withdraw callback (LUD-03). Resolves when
  * the service accepts the request (`{status:"OK"}`) — settlement is
  * asynchronous, so callers should watch the invoice for the incoming payment.
- * Throws {@link LnurlError} on `{status:"ERROR"}` or a transport failure.
+ * Throws {@link LnurlError} on any other answer or a transport failure.
  */
 export async function submitLnurlWithdraw(
   callback: string,
@@ -281,7 +284,8 @@ export async function submitLnurlWithdraw(
   let res: Response
   try {
     res = await fetch(cbUrl.toString(), {
-      headers: { accept: 'application/json' }
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(WITHDRAW_TIMEOUT_MS)
     })
   } catch {
     throw new LnurlError(
@@ -291,7 +295,12 @@ export async function submitLnurlWithdraw(
   }
   const json = (await res.json().catch(() => null)) as LnurlCallbackBody | null
   if (!res.ok) {
-    const reason = callbackErrorMessage(json)
+    // A timeout or a 5xx explains a refusal only in the protocol's own words:
+    // any other text is about the failure, and the invoice may have been taken.
+    const reason =
+      !leavesOutcomeOpen(res.status) || json?.status === 'ERROR'
+        ? callbackErrorMessage(json)
+        : null
     throw reason
       ? new LnurlError(reason)
       : new LnurlError(
@@ -305,6 +314,32 @@ export async function submitLnurlWithdraw(
       ? new LnurlError(json.reason)
       : new LnurlError('The withdraw request was rejected', 'rejected')
   }
+  // Neither accepted nor refused, so it is not reported as a refusal.
+  if (json?.status !== 'OK') {
+    throw new LnurlError(
+      'LNURL endpoint returned an invalid response',
+      'invalidResponse'
+    )
+  }
+}
+
+/** The request timed out (408) or the server failed: it may have been taken. */
+function leavesOutcomeOpen(status: number): boolean {
+  return status === 408 || status >= 500
+}
+
+/**
+ * The voucher service neither accepted nor refused (a dropped connection, a
+ * gateway error, an answer that cannot be read): it may have taken the invoice,
+ * and may still pay it.
+ */
+export function isWithdrawAnswerLost(err: unknown): boolean {
+  return (
+    err instanceof LnurlError &&
+    (err.code === 'withdrawUnreachable' ||
+      err.code === 'invalidResponse' ||
+      (err.code === 'withdrawStatus' && leavesOutcomeOpen(err.status ?? 0)))
+  )
 }
 
 interface LnurlCallbackBody {

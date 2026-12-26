@@ -46,7 +46,6 @@ describe('Connection Map proxy destinations', () => {
           ]
         }
       ],
-      defaultWallet: null,
       domain: 'lawallet.example',
       lncurlEnabled: false
     })
@@ -74,7 +73,6 @@ describe('Connection Map proxy destinations', () => {
       addresses: [],
       cards: null,
       forwardingActions: [],
-      defaultWallet: null,
       domain: 'lawallet.example',
       lncurlEnabled: false
     })
@@ -108,7 +106,6 @@ describe('Connection Map proxy destinations', () => {
           ]
         }
       ],
-      defaultWallet: null,
       domain: 'lawallet.example',
       lncurlEnabled: false
     })
@@ -156,7 +153,6 @@ describe('Connection Map proxy destinations', () => {
           ]
         }
       ],
-      defaultWallet: null,
       domain: 'lawallet.example',
       lncurlEnabled: false
     })
@@ -198,7 +194,6 @@ describe('Connection Map proxy destinations', () => {
           ]
         }
       ],
-      defaultWallet: null,
       domain: 'lawallet.example',
       lncurlEnabled: false
     })

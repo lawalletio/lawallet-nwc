@@ -141,6 +141,7 @@ function fakePool(opts: {
   liveness?: WalletLivenessSnapshot[]
   /** What `isReady()` reports at report time (the final anti-race re-check). */
   ready?: boolean
+  relays?: 'refused' | 'untried' | 'failed'
 }) {
   const subscribed = opts.candidates.map(c => ({
     wallet: c.wallet,
@@ -155,7 +156,8 @@ function fakePool(opts: {
     markResponsive: vi.fn(),
     livenessSnapshot: vi.fn(() => opts.liveness ?? []),
     parkWallet: vi.fn(),
-    isReady: vi.fn(() => opts.ready ?? false)
+    isReady: vi.fn(() => opts.ready ?? false),
+    relayVerdict: vi.fn(async () => opts.relays ?? 'failed')
   }
 }
 
@@ -511,6 +513,66 @@ describe('DeadWalletProber — 48h idle archive', () => {
         String(sql).includes('archive_reported_at = $2')
       )
     ).toBe(true)
+  })
+
+  it('never reports a wallet whose relays this service refuses', async () => {
+    const dispatcher = archivingDispatcher()
+    const pool = fakePool({
+      candidates: [],
+      liveness: [livenessEntry({ state: 'error' })],
+      relays: 'refused'
+    })
+    const { db, query } = fakeDb([
+      {
+        wallet_id: 'wallet-1',
+        last_active_at: new Date(Date.now() - 49 * HOUR_MS),
+        ready_at: null,
+        archive_reported_at: null
+      }
+    ])
+    const before = metrics.walletsArchiveRequested
+
+    await makeProber(pool, dispatcher, undefined, db).evaluate()
+
+    expect(pool.relayVerdict).toHaveBeenCalledWith(wallet)
+    expect(dispatcher.sendWalletDead).not.toHaveBeenCalled()
+    expect(metrics.walletsArchiveRequested).toBe(before)
+    // Its idle clock restarts, so allowing the relay does not archive it.
+    const write = (query.mock.calls as unknown as [string, unknown[]][]).find(
+      ([sql]) => sql.includes('last_active_at = GREATEST')
+    )
+    expect(write?.[1]).toEqual(['wallet-1', expect.any(Date), false])
+    expect((write?.[1][1] as Date).getTime()).toBeGreaterThan(
+      Date.now() - 60_000
+    )
+  })
+
+  it('waits for a connection to fail once its relays can be used again', async () => {
+    const dispatcher = archivingDispatcher()
+    const pool = fakePool({
+      candidates: [],
+      liveness: [livenessEntry({ state: 'error' })],
+      relays: 'untried'
+    })
+    const { db, query } = fakeDb([
+      {
+        wallet_id: 'wallet-1',
+        last_active_at: new Date(Date.now() - 49 * HOUR_MS),
+        ready_at: null,
+        archive_reported_at: null
+      }
+    ])
+    const prober = makeProber(pool, dispatcher, undefined, db)
+    await prober.evaluate()
+    expect(dispatcher.sendWalletDead).not.toHaveBeenCalled()
+    // Its idle clock is not restarted: a dead wallet is reported next time.
+    expect(
+      query.mock.calls.some(([sql]) => String(sql).includes('GREATEST'))
+    ).toBe(false)
+
+    pool.relayVerdict.mockResolvedValue('failed')
+    await prober.evaluate()
+    expect(dispatcher.sendWalletDead).toHaveBeenCalledOnce()
   })
 
   it('reports `idle` (not `warmup_failed`) for a wallet that was ready before', async () => {

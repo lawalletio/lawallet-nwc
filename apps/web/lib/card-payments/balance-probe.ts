@@ -11,7 +11,10 @@ import { withTimeout } from '@/lib/wallet/payment-outcome'
  */
 export const BALANCE_PROBE_MS = 600
 
-type SpendableCardWallet = Extract<CardWalletRoute, { kind: 'wallet' }>
+type SpendableCardWallet = Extract<CardWalletRoute, { kind: 'wallet' }> & {
+  /** The card's holder; null for an unowned card. */
+  userId: string | null
+}
 
 /**
  * The card wallet's spendable balance in msats, or `null` when it can't be
@@ -37,6 +40,7 @@ export async function probeCardBalanceMsats(
 async function readSpendableMsats(route: SpendableCardWallet): Promise<number> {
   const { driver, config } = driverForWallet({
     id: route.walletId ?? undefined,
+    userId: route.userId,
     type: route.type,
     config: route.config
   })

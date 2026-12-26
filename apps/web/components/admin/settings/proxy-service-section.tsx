@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { RefreshCw, RotateCw, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/components/admin/auth-context'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import {
   Field,
   FieldMessage,
@@ -59,6 +60,14 @@ interface ProxyConfig {
   archivedReason?: string | null
 }
 
+/** The fields one save sends; what is left out stays as stored. */
+interface ProxyPatch {
+  enabled?: boolean
+  feeBps?: number
+  nwcUri?: string
+  receiptNsec?: string
+}
+
 interface ProxyPaymentRow {
   id: string
   username: string
@@ -86,8 +95,10 @@ export function ProxyServiceSection() {
   const [payments, setPayments] = useState<ProxyPaymentRow[]>([])
   const [nwcUri, setNwcUri] = useState('')
   const [receiptNsec, setReceiptNsec] = useState('')
-  const [feePercent, setFeePercent] = useState('0.50')
+  /** What the admin typed; null while the field shows the stored fee. */
+  const [typedFee, setTypedFee] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<Error | null>(null)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [confirming, setConfirming] = useState<ProxyPaymentRow | null>(null)
@@ -100,26 +111,46 @@ export function ProxyServiceSection() {
       )
     ])
     setConfig(nextConfig)
-    setFeePercent((nextConfig.feeBps / 100).toFixed(2))
     setPayments(queue.payments)
   }, [apiClient])
 
-  useEffect(() => {
-    void load()
-      .catch(err =>
-        toast.error(err instanceof Error ? err.message : 'Failed to load proxy')
-      )
-      .finally(() => setLoading(false))
+  /** Load what is stored, and say so when that fails. */
+  const refresh = useCallback(async () => {
+    try {
+      await load()
+      setLoadError(null)
+    } catch (err) {
+      const error =
+        err instanceof Error ? err : new Error('Failed to load proxy')
+      setLoadError(error)
+      toast.error(error.message)
+    } finally {
+      setLoading(false)
+    }
   }, [load])
 
-  async function save(patch: Record<string, unknown>) {
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  async function save(patch: ProxyPatch) {
     setSaving(true)
     try {
-      await apiClient.put('/api/settings/lud16-proxy', patch)
-      setNwcUri('')
-      setReceiptNsec('')
-      await load()
-      toast.success('Proxy settings saved')
+      const saved = await apiClient.put<Partial<ProxyConfig>>(
+        '/api/settings/lud16-proxy',
+        patch
+      )
+      // Only what was sent is saved: anything else typed stays in the form.
+      if ('nwcUri' in patch) setNwcUri('')
+      if ('receiptNsec' in patch) setReceiptNsec('')
+      if ('feeBps' in patch) setTypedFee(null)
+      // On screen at once, so a failed reload cannot leave the previous fee in
+      // the field for the next save to send.
+      setConfig(current => current && { ...current, ...saved })
+      toast.success(
+        patch.enabled === false ? 'Proxy turned off' : 'Proxy settings saved'
+      )
+      await refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save proxy')
     } finally {
@@ -139,7 +170,7 @@ export function ProxyServiceSection() {
       toast.success(
         `Proxy wallet ready (${formatSats(String(result.balanceMsats ?? 0))} sats)`
       )
-      await load()
+      await refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Proxy test failed')
     } finally {
@@ -152,22 +183,36 @@ export function ProxyServiceSection() {
       await apiClient.post(
         `/api/settings/lud16-proxy/payments/${encodeURIComponent(id)}/retry`
       )
-      await load()
       toast.success('Settlement queued for retry')
+      await refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Retry failed')
     }
   }
 
-  if (loading || !config) {
+  if (!config) {
     return (
       <SettingsSection title={PROXY_TITLE} description={PROXY_DESCRIPTION}>
-        <div className="flex items-center justify-center py-8">
-          <Spinner size={24} />
-        </div>
+        {loading ? (
+          <div className="flex items-center justify-center py-8">
+            <Spinner size={24} />
+          </div>
+        ) : (
+          <EndpointError
+            error={loadError}
+            label="Couldn’t load the proxy settings"
+            onRetry={() => {
+              setLoading(true)
+              void refresh()
+            }}
+          />
+        )}
       </SettingsSection>
     )
   }
+
+  const feePercent = typedFee ?? (config.feeBps / 100).toFixed(2)
+  const feeBps = parseFeeBps(feePercent)
 
   const canEnable =
     config.vaultConfigured &&
@@ -200,15 +245,15 @@ export function ProxyServiceSection() {
         >
           <Switch
             checked={config.enabled}
-            disabled={saving || (!config.enabled && !canEnable)}
+            disabled={
+              saving || (!config.enabled && (!canEnable || feeBps === null))
+            }
             onCheckedChange={enabled =>
               void save({
                 enabled,
                 ...(enabled && nwcUri ? { nwcUri } : {}),
                 ...(enabled && receiptNsec ? { receiptNsec } : {}),
-                ...(enabled
-                  ? { feeBps: Math.round(Number(feePercent) * 100) }
-                  : {})
+                ...(enabled && feeBps !== null ? { feeBps } : {})
               })
             }
           />
@@ -250,7 +295,14 @@ export function ProxyServiceSection() {
             onChange={event => setReceiptNsec(event.target.value)}
           />
         </Field>
-        <Field label="Service fee (%)" htmlFor="proxy-fee" className="max-w-xs">
+        <Field
+          label="Service fee (%)"
+          htmlFor="proxy-fee"
+          className="max-w-xs"
+          error={
+            feeBps === null && 'Enter a fee from 0 to 10. For no fee, enter 0.'
+          }
+        >
           <Input
             id="proxy-fee"
             type="number"
@@ -259,15 +311,17 @@ export function ProxyServiceSection() {
             step="0.01"
             value={feePercent}
             className="tabular-nums"
-            onChange={event => setFeePercent(event.target.value)}
+            aria-invalid={feeBps === null}
+            onChange={event => setTypedFee(event.target.value)}
           />
         </Field>
         <div className="flex flex-wrap gap-2">
           <Button
-            disabled={saving}
+            disabled={saving || feeBps === null}
             onClick={() =>
+              feeBps !== null &&
               void save({
-                feeBps: Math.round(Number(feePercent) * 100),
+                feeBps,
                 ...(nwcUri ? { nwcUri } : {}),
                 ...(receiptNsec ? { receiptNsec } : {})
               })
@@ -284,7 +338,7 @@ export function ProxyServiceSection() {
             {testing ? <Spinner size={16} /> : <Zap />}
             Test wallet
           </Button>
-          <Button variant="ghost" onClick={() => void load()}>
+          <Button variant="ghost" onClick={() => void refresh()}>
             <RefreshCw />
             Refresh
           </Button>
@@ -492,6 +546,14 @@ function ProxyStat({
       <dd className="mt-1 text-sm font-medium tabular-nums">{children}</dd>
     </div>
   )
+}
+
+/** The fee in basis points, or null when it is empty or not one the server takes. */
+function parseFeeBps(percent: string): number | null {
+  // Number('') is 0, which would save "no fee".
+  if (!percent.trim()) return null
+  const value = Number(percent)
+  return value >= 0 && value <= 10 ? Math.round(value * 100) : null
 }
 
 function formatSats(msats: string): string {

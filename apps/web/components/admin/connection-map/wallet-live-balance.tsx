@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { cn } from '@/lib/utils'
 import { useLiveRemoteWalletBalance } from '@/lib/client/hooks/use-remote-wallets'
 import { useAnimatedNumber } from '@/lib/client/hooks/use-animated-number'

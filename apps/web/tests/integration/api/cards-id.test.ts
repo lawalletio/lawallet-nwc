@@ -29,13 +29,15 @@ vi.mock('@/lib/middleware/maintenance', () => ({
   checkMaintenance: vi.fn()
 }))
 
-vi.mock('@/lib/auth/unified-auth', () => ({
+// The role and scope rules stay real; only who is calling is stubbed.
+vi.mock('@/lib/auth/unified-auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/auth/unified-auth')>()),
   authenticateWithPermission: vi.fn()
 }))
 
 import { GET, PATCH, DELETE } from '@/app/api/cards/[id]/route'
 import { authenticateWithPermission } from '@/lib/auth/unified-auth'
-import { Role } from '@/lib/auth/permissions'
+import { Permission, Role } from '@/lib/auth/permissions'
 
 const mockAdmin = () =>
   vi.mocked(authenticateWithPermission).mockResolvedValue({
@@ -94,6 +96,50 @@ describe('GET /api/cards/[id]', () => {
     const res = await GET(req, createParamsPromise({ id: 'some-id' }))
 
     expect(res.status).toBeGreaterThanOrEqual(400)
+  })
+})
+
+describe('GET /api/cards/[id] pairing code', () => {
+  it.each([
+    ['ADMIN', { role: Role.ADMIN }, true],
+    ['OPERATOR', { role: Role.OPERATOR }, true],
+    ['VIEWER', { role: Role.VIEWER }, false],
+    [
+      'a device token that only reads cards',
+      { role: Role.ADMIN, scopes: [Permission.CARDS_READ], deviceToken: true },
+      false
+    ],
+    [
+      'a device token that writes cards',
+      {
+        role: Role.USER,
+        scopes: [Permission.CARDS_READ, Permission.CARDS_WRITE],
+        deviceToken: true
+      },
+      true
+    ]
+  ])('%s sees the pairing code: %s', async (_, caller, sees) => {
+    vi.mocked(authenticateWithPermission).mockResolvedValue({
+      pubkey: 'caller',
+      method: 'jwt',
+      ...caller
+    })
+    vi.mocked(prismaMock.card.findUnique).mockResolvedValue({
+      ...createCardFixture(),
+      otc: 'otc-1',
+      design: createCardDesignFixture(),
+      ntag424: null,
+      user: null
+    } as any)
+
+    const body: any = await assertResponse(
+      await GET(
+        createNextRequest('/api/cards/c1'),
+        createParamsPromise({ id: 'c1' })
+      ),
+      200
+    )
+    expect(body.otc).toBe(sees ? 'otc-1' : undefined)
   })
 })
 

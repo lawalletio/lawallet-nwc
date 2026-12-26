@@ -138,6 +138,18 @@ export function useNwcBalance(
   )
   const [status, setStatus] = useState<NwcStatus>('idle')
 
+  // Another wallet starts from its own last-seen balance, or from none: never
+  // from the balance of the wallet before it.
+  const [shownFor, setShownFor] = useState(nwcString)
+  if (shownFor !== nwcString) {
+    const seed = initial()
+    setShownFor(nwcString)
+    setSats(seed.sats)
+    setFromCache(seed.fromCache)
+    setUpdatedAt(seed.updatedAt)
+    setError(null)
+  }
+
   // Internal nonce for a manual refetch trigger
   const [nonce, setNonce] = useState(0)
   const refetch = useCallback(() => setNonce(n => n + 1), [])

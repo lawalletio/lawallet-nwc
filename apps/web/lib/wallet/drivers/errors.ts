@@ -57,7 +57,8 @@ export class DriverRemoteError extends DriverError {
 
 /**
  * `PaymentRejectedError` code, ours and not a wallet's: the payment request was
- * never published, because no relay of the wallet could be reached.
+ * never published, because no relay of the wallet could be reached or this
+ * server refused them all.
  */
 export const NOT_SENT = 'NOT_SENT'
 

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { DesignImage } from '@/components/admin/design-image'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { BoltcardQrDialog } from '@/components/admin/boltcard-qr-dialog'
 import { CardActivationDialog } from '@/components/admin/card-activation-dialog'
 import { CardWipeDialog } from '@/components/admin/card-wipe-dialog'
@@ -61,6 +62,7 @@ import {
   useCardTransactions,
   type CardTransaction
 } from '@/lib/client/hooks/use-cards'
+import { isNotFound } from '@/lib/client/api-client'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { truncateNpub, formatRelativeTime } from '@/lib/client/format'
 import { cn } from '@/lib/utils'
@@ -68,6 +70,7 @@ import { trackEvent } from '@/lib/analytics/gtag'
 import { AnalyticsEvent } from '@/lib/analytics/events'
 import { MasterCardToggle } from '@/components/admin/master-card-toggle'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 export default function CardDetailPage({
   params
@@ -76,7 +79,7 @@ export default function CardDetailPage({
 }) {
   const { id } = use(params)
   const router = useRouter()
-  const { data: card, loading } = useCard(id)
+  const { data: card, error, refetch } = useCard(id)
   const { deleteCard, setCardKind, loading: deleteLoading } = useCardMutations()
   const [qrOpen, setQrOpen] = useState(false)
   const [activationOpen, setActivationOpen] = useState(false)
@@ -157,11 +160,17 @@ export default function CardDetailPage({
       )}
 
       <div className="flex flex-col gap-6 px-4 py-6 sm:px-6">
-        {loading ? (
+        {!card && !error ? (
           <div className="flex flex-col gap-4">
             <Skeleton className="h-64 w-full rounded-3xl" />
             <Skeleton className="h-40 w-full rounded-3xl" />
           </div>
+        ) : !card && !isNotFound(error) ? (
+          <EndpointError
+            error={error}
+            label="Could not load the card"
+            onRetry={() => void refetch()}
+          />
         ) : !card ? (
           <div className="flex animate-fade flex-col items-center gap-3 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
             <span className="flex size-12 items-center justify-center rounded-full bg-white/8 text-muted-foreground">
@@ -427,7 +436,7 @@ function SettingPanel({
  * with an empty list.
  */
 function CardTransactions({ id }: { id: string }) {
-  const { data, loading } = useCardTransactions(id)
+  const { data, loading, error, refetch } = useCardTransactions(id)
   const items = data?.items ?? []
   const [detail, setDetail] = useState<CardTransaction | null>(null)
 
@@ -438,6 +447,16 @@ function CardTransactions({ id }: { id: string }) {
           <Skeleton key={i} className="h-11 w-full rounded-md" />
         ))}
       </div>
+    )
+  }
+
+  if (error && !data) {
+    return (
+      <EndpointError
+        error={error}
+        label="Could not load the transactions"
+        onRetry={() => void refetch()}
+      />
     )
   }
 
@@ -657,6 +676,7 @@ function DetailRow({
 
 function CopyBtn({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   return (
     <button
       type="button"
@@ -666,7 +686,7 @@ function CopyBtn({ value }: { value: string }) {
       onClick={async () => {
         if (await copyText(value)) {
           setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
+          resetLater(() => setCopied(false), 1500)
         } else {
           toast.error('Copy failed')
         }

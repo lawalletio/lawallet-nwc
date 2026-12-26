@@ -52,6 +52,9 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   'auth.qrJwt.generate': exclude(
     'mints a device JWT; credential minting stays with the signed-in user'
   ),
+  'auth.qrJwt.revoke': exclude(
+    'revokes a device JWT; credential management stays with the signed-in admin'
+  ),
 
   // Passkeys
   'passkey.registration.options': exclude(WEBAUTHN),
@@ -187,6 +190,7 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
 
   // Users
   'users.list': READ,
+  'users.counts': READ,
   'users.me': READ,
   'polls.get': READ,
   'polls.respond': WRITE,

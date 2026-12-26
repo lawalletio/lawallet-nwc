@@ -14,6 +14,8 @@ import {
   resetPwaInstallDismissalForTests
 } from '@/components/pwa/pwa-manager'
 
+import { blockStorage } from '@/tests/helpers/blocked-storage'
+
 const DISMISS_KEY = 'lawallet:pwa-install-dismissed'
 
 type DisplayMode =
@@ -99,6 +101,7 @@ describe('PwaManager', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('shows the install banner when the browser fires beforeinstallprompt', async () => {
@@ -211,12 +214,7 @@ describe('PwaManager', () => {
 
   it('keeps the banner hidden this session when localStorage is blocked', async () => {
     const user = userEvent.setup()
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('quota')
-    })
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('quota')
-    })
+    blockStorage('localStorage', ['getItem', 'setItem'])
     render(<PwaManager />)
     act(() => {
       fireBeforeInstallPrompt()

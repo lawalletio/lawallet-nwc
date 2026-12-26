@@ -32,7 +32,8 @@ vi.mock('@/lib/prisma', async () => {
   const { accountLookupFrom } = await import('@/tests/helpers/account-lookup')
   const prisma = {
     user: { findUnique: vi.fn() },
-    nostrIdentity: { findUnique: vi.fn() }
+    nostrIdentity: { findUnique: vi.fn() },
+    revokedDeviceToken: { findUnique: vi.fn(async () => null) }
   }
   return {
     prisma: { ...prisma, $queryRaw: vi.fn(accountLookupFrom(prisma)) }
@@ -55,6 +56,7 @@ let consoleErrorSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.stubEnv('PUBLIC_URL', '')
   // JWT roles (device ones included) are re-resolved from the DB; default to
   // "no account" so a role pinned by one test can't leak into the next.
   vi.mocked(prisma.nostrIdentity.findUnique).mockResolvedValue(null)
@@ -63,6 +65,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   consoleErrorSpy.mockRestore()
 })
 
@@ -90,6 +93,8 @@ function mintDeviceTokenFor(apiUrl: string, role: Role = Role.ADMIN): string {
     userId: 'user-1',
     role,
     scopes: [Permission.SETTINGS_WRITE],
+    jti: 'jti-1',
+    issuer: PUBKEY,
     expiresIn: '1h',
     apiUrl,
     secret: TEST_SECRET
@@ -106,7 +111,9 @@ describe('device-token apiUrl binding — Host-header spoofing (real resolveApiU
 
     await expect(
       authenticate(bearerRequest(token, 'a.example.com'))
-    ).rejects.toThrow(/cannot be verified until .endpoint. is configured/i)
+    ).rejects.toThrow(
+      /cannot be verified until .endpoint. or PUBLIC_URL is configured/i
+    )
   })
 
   it('rejects the cross-instance token even when domain is configured but endpoint is not', async () => {
@@ -120,7 +127,9 @@ describe('device-token apiUrl binding — Host-header spoofing (real resolveApiU
 
     await expect(
       authenticate(bearerRequest(token, 'a.example.com'))
-    ).rejects.toThrow(/cannot be verified until .endpoint. is configured/i)
+    ).rejects.toThrow(
+      /cannot be verified until .endpoint. or PUBLIC_URL is configured/i
+    )
   })
 
   it('fails closed for every shape of unset endpoint (empty, missing, whitespace)', async () => {
@@ -131,7 +140,9 @@ describe('device-token apiUrl binding — Host-header spoofing (real resolveApiU
       )
       await expect(
         authenticate(bearerRequest(token, 'a.example.com'))
-      ).rejects.toThrow(/cannot be verified until .endpoint. is configured/i)
+      ).rejects.toThrow(
+        /cannot be verified until .endpoint. or PUBLIC_URL is configured/i
+      )
     }
   })
 
@@ -167,6 +178,47 @@ describe('device-token apiUrl binding — Host-header spoofing (real resolveApiU
     expect(auth.method).toBe('jwt')
   })
 
+  it('binds to PUBLIC_URL while endpoint is unset, whatever the Host', async () => {
+    vi.stubEnv('PUBLIC_URL', 'https://a.example.com/')
+    vi.mocked(getSettings).mockResolvedValue({ endpoint: '' })
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: 'user-1',
+      pubkey: PUBKEY,
+      role: 'ADMIN'
+    } as any)
+
+    const auth = await authenticate(
+      bearerRequest(mintDeviceTokenFor('https://a.example.com'), 'other.host'),
+      { allowDeviceToken: true }
+    )
+    expect(auth.deviceToken).toBe(true)
+
+    await expect(
+      authenticate(
+        bearerRequest(
+          mintDeviceTokenFor('https://b.example.com'),
+          'b.example.com'
+        )
+      )
+    ).rejects.toThrow(/not valid for this instance/i)
+  })
+
+  it('lets endpoint win over PUBLIC_URL', async () => {
+    vi.stubEnv('PUBLIC_URL', 'https://a.example.com')
+    vi.mocked(getSettings).mockResolvedValue({
+      endpoint: 'https://b.example.com'
+    })
+
+    await expect(
+      authenticate(
+        bearerRequest(
+          mintDeviceTokenFor('https://a.example.com'),
+          'a.example.com'
+        )
+      )
+    ).rejects.toThrow(/not valid for this instance/i)
+  })
+
   it('does not widen access: a non-admin-scoped device token keeps its narrow scopes', async () => {
     // The fix must not change scope handling. A card-only token on a matching
     // instance authenticates but cannot pass a SETTINGS_WRITE gate.
@@ -178,10 +230,18 @@ describe('device-token apiUrl binding — Host-header spoofing (real resolveApiU
       userId: 'user-1',
       role: Role.OPERATOR,
       scopes: [Permission.CARDS_READ],
+      jti: 'jti-1',
+      issuer: PUBKEY,
       expiresIn: '1h',
       apiUrl: 'https://a.example.com',
       secret: TEST_SECRET
     })
+    // Self-minted: the scopes stand on the owner's role today.
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      id: 'user-1',
+      pubkey: PUBKEY,
+      role: 'OPERATOR'
+    } as any)
 
     const auth = await authenticate(bearerRequest(token, 'a.example.com'), {
       allowDeviceToken: true

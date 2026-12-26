@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useAuth } from '@/components/admin/auth-context'
 import { useSSEVersion, type SSEEventType } from '@/lib/client/hooks/use-sse'
 import { ApiClientError } from '@/lib/client/api-client'
@@ -509,6 +509,36 @@ export function useApi<T>(path: string | null): UseApiResult<T> {
   }
 }
 
+interface CursorPage {
+  items: unknown[]
+  nextCursor: string | null
+}
+
+/**
+ * `useApi` for one page of a server-paged list. When a new page or a new search
+ * cannot be read, `data` is the last page that was, next to `error`, so the
+ * rows already on screen stay. That page carries no `nextCursor`: its cursor
+ * leads to the page that just failed, which Retry asks for.
+ */
+export function usePageApi<T extends CursorPage>(
+  path: string | null
+): UseApiResult<T> {
+  const { status, pubkey, role } = useAuth()
+  const authKey = getAuthCacheKey(status, pubkey, role)
+  const result = useApi<T>(path)
+  // The account is kept with the rows: they are never shown to another one.
+  const [last, setLast] = useState({ data: result.data, authKey })
+  if (result.data && (result.data !== last.data || authKey !== last.authKey)) {
+    setLast({ data: result.data, authKey })
+  }
+  const kept = useMemo(
+    () => last.data && { ...last.data, nextCursor: null },
+    [last.data]
+  )
+  if (!result.error || result.data || last.authKey !== authKey) return result
+  return { ...result, data: kept }
+}
+
 /**
  * Hook for performing mutations (POST, PUT, PATCH, DELETE) with loading/error state.
  *
@@ -526,13 +556,18 @@ export function useMutation<TInput, TOutput = void>(invalidates?: string[]) {
     async (
       method: 'post' | 'put' | 'patch' | 'del',
       path: string,
-      body?: TInput
+      body?: TInput,
+      /** Sent with `del` only. */
+      headers?: Record<string, string>
     ): Promise<TOutput> => {
       setLoading(true)
       setError(null)
 
       try {
-        const result = await apiClient[method]<TOutput>(path, body)
+        const result =
+          method === 'del'
+            ? await apiClient.del<TOutput>(path, headers)
+            : await apiClient[method]<TOutput>(path, body)
         for (const target of invalidateKey ? invalidateKey.split('\n') : []) {
           invalidateApiPath(target)
         }

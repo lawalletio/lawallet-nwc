@@ -17,6 +17,8 @@ export interface GenerateDeviceTokenInput {
 export interface GenerateDeviceTokenResult {
   /** The signed JWT — render as a QR and/or copy to the clipboard. */
   jwt: string
+  /** Token id — what an admin passes to the revoke endpoint. */
+  jti: string
   /** Effective expiry the server applied (unit string or seconds). */
   expiresIn: string | number
   /** The scopes baked into the token (validated + de-duped server-side). */
@@ -40,6 +42,23 @@ export function useGenerateDeviceToken() {
   return {
     generate: (input: GenerateDeviceTokenInput) =>
       mutate('post', '/api/auth/qr-jwt/generate', input),
+    loading,
+    error
+  }
+}
+
+/**
+ * Revokes a device token by the id (`jti`) its mint returned. ADMIN only. The
+ * server answers the same for an unknown id, since issued tokens are not
+ * recorded.
+ */
+export function useRevokeDeviceToken() {
+  const { mutate, loading, error } = useMutation<
+    { jti: string },
+    { revoked: true; jti: string }
+  >()
+  return {
+    revoke: (jti: string) => mutate('post', '/api/auth/qr-jwt/revoke', { jti }),
     loading,
     error
   }

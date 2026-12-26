@@ -83,39 +83,11 @@
   background-clip: text;
 }
 
-.text-gradient-teal {
-  background: linear-gradient(135deg, #26a69a, #4db6ac, #80cbc4);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
 .text-gradient-brand {
   background: linear-gradient(135deg, #f5a623, #26a69a);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
-}
-
-/* ─── Glow Card Effect ────────────────────────────────────── */
-
-.glow-card {
-  position: relative;
-}
-
-.glow-card::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  background: linear-gradient(135deg, #f5a623 30%, #26a69a 30%, #e53935 10%);
-  opacity: 0;
-  transition: opacity 0.4s ease;
-  z-index: -1;
-}
-
-.glow-card:hover::before {
-  opacity: 1;
 }
 
 /* ─── Grid Pattern Background ─────────────────────────────── */

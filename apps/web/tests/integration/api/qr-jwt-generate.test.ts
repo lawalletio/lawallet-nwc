@@ -36,6 +36,11 @@ vi.mock('@/lib/prisma', () => ({
   }
 }))
 
+vi.mock('@/lib/activity-log', () => ({
+  ActivityEvent: { USER_DEVICE_TOKEN_ISSUED: 'user.device_token_issued' },
+  logActivity: Object.assign(vi.fn(), { fireAndForget: vi.fn() })
+}))
+
 vi.mock('@/lib/jwt', () => ({
   createJwtToken: vi.fn(() => 'signed.device.jwt')
 }))
@@ -54,6 +59,7 @@ import { authenticateWithRole } from '@/lib/auth/unified-auth'
 import { prisma } from '@/lib/prisma'
 import { createJwtToken } from '@/lib/jwt'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { logActivity } from '@/lib/activity-log'
 
 const ADMIN_PUBKEY = 'a'.repeat(64)
 const TARGET_PUBKEY = 'b'.repeat(64)
@@ -104,6 +110,7 @@ describe('POST /api/auth/qr-jwt/generate', () => {
     const body: any = await assertResponse(res, 200)
 
     expect(body.jwt).toBe('signed.device.jwt')
+    expect(body.jti).toMatch(/^[0-9a-f-]{36}$/)
     expect(body.expiresIn).toBe('8h')
     expect(body.scopes).toEqual(['cards:read', 'cards:write'])
     expect(body.apiUrl).toBe('https://app.example.com')
@@ -120,6 +127,9 @@ describe('POST /api/auth/qr-jwt/generate', () => {
         pubkey: TARGET_PUBKEY,
         role: 'OPERATOR',
         scopes: ['cards:read', 'cards:write'],
+        // what a revocation names, and whose permissions cap the scopes
+        jti: body.jti,
+        issuer: ADMIN_PUBKEY,
         sub: 'user_123',
         kind: 'device',
         apiUrl: 'https://app.example.com'
@@ -127,6 +137,54 @@ describe('POST /api/auth/qr-jwt/generate', () => {
       'test-secret',
       expect.objectContaining({ issuer: 'lawallet-nwc' })
     )
+  })
+
+  const mint = () =>
+    POST(
+      createNextRequest('/api/auth/qr-jwt/generate', {
+        method: 'POST',
+        headers: { authorization: 'Bearer admin-jwt' },
+        body: { userId: 'user_123', permissions: ['cards:read'] }
+      })
+    )
+
+  it('records the token id in the activity log before answering', async () => {
+    asAdmin()
+    configEnabled()
+    targetUser()
+    // The write is still pending when the handler reaches it: the response
+    // must wait for it instead of racing ahead.
+    let recorded = false
+    vi.mocked(logActivity).mockImplementationOnce((async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      recorded = true
+    }) as any)
+
+    const body: any = await assertResponse(await mint(), 200)
+
+    expect(recorded).toBe(true)
+    expect(logActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'user.device_token_issued',
+        userId: 'user_123',
+        metadata: expect.objectContaining({
+          jti: body.jti,
+          issuedBy: ADMIN_PUBKEY
+        })
+      })
+    )
+  })
+
+  it('hands out no token when its id cannot be recorded', async () => {
+    asAdmin()
+    configEnabled()
+    targetUser()
+    vi.mocked(logActivity).mockRejectedValueOnce(new Error('db down'))
+
+    const res = await mint()
+
+    expect(res.status).toBe(500)
+    expect(JSON.stringify(await res.json())).not.toContain('signed.device.jwt')
   })
 
   it('de-duplicates repeated permissions', async () => {
@@ -270,38 +328,28 @@ describe('POST /api/auth/qr-jwt/generate', () => {
     expect(res.status).toBe(400)
   })
 
-  it('accepts a long expiration (no maximum) but still enforces the 1-minute floor', async () => {
-    asAdmin()
-    configEnabled()
-    targetUser()
+  it.each([
+    ['30d', 200],
+    ['31d', 400],
+    ['5w', 400],
+    ['30s', 400]
+  ])(
+    'bounds the lifetime between 1 minute and 30 days: %s → %i',
+    async (expiresIn, status) => {
+      asAdmin()
+      configEnabled()
+      targetUser()
 
-    // A long lifetime now succeeds — there is no upper bound.
-    const longReq = createNextRequest('/api/auth/qr-jwt/generate', {
-      method: 'POST',
-      headers: { authorization: 'Bearer admin-jwt' },
-      body: {
-        userId: 'user_123',
-        permissions: ['cards:read'],
-        expiresIn: '365d'
-      }
-    })
-    const longRes = await POST(longReq)
-    const longBody: any = await assertResponse(longRes, 200)
-    expect(longBody.expiresIn).toBe('365d')
-
-    // A sub-minute lifetime is still rejected.
-    const shortReq = createNextRequest('/api/auth/qr-jwt/generate', {
-      method: 'POST',
-      headers: { authorization: 'Bearer admin-jwt' },
-      body: {
-        userId: 'user_123',
-        permissions: ['cards:read'],
-        expiresIn: '30s'
-      }
-    })
-    const shortRes = await POST(shortReq)
-    expect(shortRes.status).toBe(400)
-  })
+      const res = await POST(
+        createNextRequest('/api/auth/qr-jwt/generate', {
+          method: 'POST',
+          headers: { authorization: 'Bearer admin-jwt' },
+          body: { userId: 'user_123', permissions: ['cards:read'], expiresIn }
+        })
+      )
+      expect(res.status).toBe(status)
+    }
+  )
 
   it('returns 404 when the target user does not exist', async () => {
     asAdmin()

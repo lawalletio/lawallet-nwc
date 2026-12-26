@@ -58,7 +58,8 @@ export const POST = withErrorHandling(async (request: Request) => {
 
   const [token, { url }] = await Promise.all([
     issueEmailLoginToken(email, account.id),
-    resolvePublicEndpoint(request)
+    // The token travels in this link: never build it from the request's Host.
+    resolvePublicEndpoint(request, { configuredOnly: true })
   ])
   await sendEmail({
     to: email,

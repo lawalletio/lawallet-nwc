@@ -56,6 +56,9 @@ export function useLocalPagination<T>(items: T[], pageSize: number) {
   }
 }
 
+const OFF_LOOK =
+  'aria-disabled:pointer-events-none aria-disabled:opacity-36 aria-disabled:saturate-[0.4]'
+
 export function CursorPagination({
   label,
   page,
@@ -73,7 +76,14 @@ export function CursorPagination({
 }) {
   const t = useT()
   const p = t.shared.pagination
-  if (page === 1 && !hasNext) return null
+  // A page being fetched has no cursor yet. The pager stays through that load,
+  // or going back to page 1 would take the focused button away.
+  const paged = page > 1 || hasNext
+  const [wasPaged, setWasPaged] = useState(paged)
+  if (!loading && wasPaged !== paged) setWasPaged(paged)
+  if (!paged && !(loading && wasPaged)) return null
+  const previousOff = page === 1 || loading
+  const nextOff = !hasNext || loading
   return (
     <div
       className="flex flex-wrap items-center justify-between gap-3 border-t border-white/8 px-5 py-3"
@@ -87,8 +97,10 @@ export function CursorPagination({
           type="button"
           variant="outline"
           size="sm"
-          disabled={page === 1 || loading}
-          onClick={onPrevious}
+          // Not `disabled`: that would drop keyboard focus on every page load.
+          aria-disabled={previousOff}
+          className={OFF_LOOK}
+          onClick={previousOff ? undefined : onPrevious}
           aria-label={p.previousPage(label)}
         >
           <ChevronLeft data-icon="inline-start" />
@@ -98,8 +110,9 @@ export function CursorPagination({
           type="button"
           variant="outline"
           size="sm"
-          disabled={!hasNext || loading}
-          onClick={onNext}
+          aria-disabled={nextOff}
+          className={OFF_LOOK}
+          onClick={nextOff ? undefined : onNext}
           aria-label={p.nextPage(label)}
         >
           {p.next}

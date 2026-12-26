@@ -22,6 +22,7 @@ vi.mock('@/lib/withdraw-links/source-wallet', () => ({
 import { claimWithdrawLink, PAY_WAIT_MS } from '@/lib/withdraw-links/claim'
 import { markPaid, releaseClaim } from '@/lib/withdraw-links/lifecycle'
 import { ClaimRejection } from '@/lib/withdraw-links/invoice'
+import { RECONCILE_AFTER_MS } from '@/lib/withdraw-links/reconcile'
 import { loadSourceWallet } from '@/lib/withdraw-links/source-wallet'
 import { PaymentRejectedError } from '@/lib/wallet/drivers/errors'
 import { signedInvoice } from '@/tests/helpers/bolt11'
@@ -53,6 +54,23 @@ async function reason(promise: Promise<unknown>): Promise<string> {
   return err.reason
 }
 
+/**
+ * The next gate statement commits, but its reply reaches the request `ms`
+ * after the claim's own timestamp. The clock is frozen, so the gap is exact.
+ * Call it after `withdrawLinkStore()`, whose gate it wraps.
+ */
+function gateRepliesAfter(ms: number) {
+  vi.useFakeTimers()
+  const gate = vi.mocked(prismaMock.$queryRaw).getMockImplementation()!
+  vi.mocked(prismaMock.$queryRaw).mockImplementationOnce(((
+    ...args: never[]
+  ) => {
+    const rows = (gate as (...a: never[]) => unknown)(...args)
+    vi.setSystemTime(Date.now() + ms)
+    return rows
+  }) as never)
+}
+
 describe('claimWithdrawLink', () => {
   it('pays once through the gate and records the proof', async () => {
     const store = withdrawLinkStore()
@@ -79,6 +97,81 @@ describe('claimWithdrawLink', () => {
       preimage: inv.preimage,
       feesPaidSats: 2,
       attempt: 1
+    })
+  })
+
+  it('wins the gate in one statement, in a transaction, and pays without reading the row back', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+
+    await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe('PAID')
+
+    expect(prismaMock.$queryRaw).toHaveBeenCalledOnce()
+    // One for the gate, one for the PAID write after the wallet answered.
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
+    const [gate, paid] = vi.mocked(prismaMock.$transaction).mock
+      .invocationCallOrder
+    const [asked] = driver.payInvoice.mock.invocationCallOrder
+    expect(gate).toBeLessThan(asked)
+    expect(asked).toBeLessThan(paid)
+    expect(prismaMock.withdrawLink.findUnique).not.toHaveBeenCalled()
+
+    // The store's fake applies the guard itself, so the statement's own
+    // predicates are checked here: dropping one would reopen a closed link.
+    const [strings] = vi.mocked(prismaMock.$queryRaw).mock
+      .calls[0] as unknown as [TemplateStringsArray]
+    const sql = strings.join('?').replace(/\s+/g, ' ')
+    expect(sql).toContain(
+      `WHERE "id" = ? AND "status" = 'ACTIVE' AND "revokedAt" IS NULL AND "expiresAt" > ? AND EXISTS (SELECT 1 FROM source)`
+    )
+    expect(sql).toContain(
+      `source AS ( SELECT "id" FROM "RemoteWallet" WHERE "id" = ? AND "status" = 'ACTIVE' FOR SHARE )`
+    )
+    expect(sql).toContain(
+      `AND NOT EXISTS ( SELECT 1 FROM "WithdrawLinkAttempt" a WHERE a."linkId" = "WithdrawLink"."id" AND a."preimage" IS NOT NULL )`
+    )
+  })
+
+  it('releases the claim without dispatching when the gate answers too late', async () => {
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    gateRepliesAfter(RECONCILE_AFTER_MS)
+
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'UNAVAILABLE'
+    )
+
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+    // Nothing was sent, so the link is claimable again.
+    expect(store.row).toMatchObject({
+      status: 'ACTIVE',
+      paymentHash: null,
+      bolt11: null,
+      claimedAt: null,
+      attempt: 1,
+      lastError: 'GATE_TIMEOUT'
+    })
+  })
+
+  it('pays a gate reply just under the cut-off and refuses one at it', async () => {
+    const cutOff = RECONCILE_AFTER_MS - PAY_WAIT_MS
+    const paid = withdrawLinkStore()
+    const inv = signedInvoice()
+    driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
+    gateRepliesAfter(cutOff - 1)
+    await expect(claimWithdrawLink(paid.row, inv.bolt11)).resolves.toBe('PAID')
+    expect(driver.payInvoice).toHaveBeenCalledOnce()
+
+    const refused = withdrawLinkStore()
+    gateRepliesAfter(cutOff)
+    expect(
+      await reason(claimWithdrawLink(refused.row, signedInvoice().bolt11))
+    ).toBe('UNAVAILABLE')
+    expect(driver.payInvoice).toHaveBeenCalledOnce()
+    expect(refused.row).toMatchObject({
+      status: 'ACTIVE',
+      lastError: 'GATE_TIMEOUT'
     })
   })
 
@@ -144,6 +237,30 @@ describe('claimWithdrawLink', () => {
     expect(store.row.status).toBe('PAID')
   })
 
+  it('settles the link when the wallet pays after the claim was released', async () => {
+    vi.useFakeTimers()
+    const store = withdrawLinkStore()
+    const inv = signedInvoice()
+    let resolvePay!: (value: { preimage: string }) => void
+    driver.payInvoice.mockReturnValue(new Promise(r => (resolvePay = r)))
+
+    const claim = claimWithdrawLink(store.row, inv.bolt11)
+    await vi.advanceTimersByTimeAsync(PAY_WAIT_MS)
+    await expect(claim).resolves.toBe('PENDING')
+    // A lookup believed the wallet's "failed" and freed the link…
+    await expect(releaseClaim(store.row, 'PAYMENT_FAILED')).resolves.toBe(true)
+    expect(store.row.status).toBe('ACTIVE')
+
+    // …and then the same payment comes back paid.
+    resolvePay({ preimage: inv.preimage })
+    await afterMock.mock.calls[0][0]
+    expect(store.row).toMatchObject({
+      status: 'PAID',
+      paymentHash: inv.paymentHash,
+      preimage: inv.preimage
+    })
+  })
+
   it('answers PENDING on timeout outside a request scope too', async () => {
     vi.useFakeTimers()
     afterMock.mockImplementation(() => {
@@ -190,7 +307,79 @@ describe('claimWithdrawLink', () => {
     const stale = { ...store.row, status: 'ACTIVE' as const, paymentHash: null }
     await expect(claimWithdrawLink(stale, inv.bolt11)).resolves.toBe('PENDING')
     expect(driver.payInvoice).toHaveBeenCalledTimes(1)
-    expect(driver.lookupPayment).not.toHaveBeenCalled()
+    // Once, right after the wallet's error; the repeats wait their turn.
+    expect(driver.lookupPayment).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the wallet right after an uncertain error, before a short invoice expires', async () => {
+    const store = withdrawLinkStore()
+    driver.payInvoice.mockRejectedValue(new Error('PAYMENT_FAILED'))
+    driver.lookupPayment.mockResolvedValue({ state: 'failed' })
+
+    await expect(
+      claimWithdrawLink(store.row, signedInvoice({ expirySeconds: 60 }).bolt11)
+    ).resolves.toBe('PENDING')
+
+    // Remembered for when the claim is old enough to act on it.
+    expect(store.row).toMatchObject({
+      status: 'PENDING',
+      lastError: 'WALLET_REPORTS_FAILED'
+    })
+  })
+
+  it('does not forget a reported failure when the wallet call ends in an error later', async () => {
+    const { noteUnresolved } = await import('@/lib/withdraw-links/lifecycle')
+    const store = withdrawLinkStore({
+      status: 'PENDING',
+      paymentHash: 'h',
+      attempt: 1,
+      lastError: 'WALLET_REPORTS_FAILED'
+    })
+    await noteUnresolved(store.row, {
+      reason: 'OUTCOME_UNKNOWN',
+      replaces: null
+    })
+    expect(store.row.lastError).toBe('WALLET_REPORTS_FAILED')
+  })
+
+  it('answers a retry from the row after its invoice ran out, PAID or PENDING', async () => {
+    // The first attempt was made while the invoice was alive; the wallet
+    // retries the same callback after it expired.
+    const inv = signedInvoice({ expirySeconds: 60, ageSeconds: 120 })
+    const paid = withdrawLinkStore({
+      status: 'PAID',
+      paymentHash: inv.paymentHash,
+      bolt11: inv.bolt11,
+      preimage: inv.preimage,
+      attempt: 1
+    })
+    await expect(claimWithdrawLink(paid.row, inv.bolt11)).resolves.toBe('PAID')
+
+    const pending = withdrawLinkStore({
+      status: 'PENDING',
+      paymentHash: inv.paymentHash,
+      bolt11: inv.bolt11,
+      attempt: 1,
+      nextReconcileAt: new Date(Date.now() + 60_000)
+    })
+    await expect(claimWithdrawLink(pending.row, inv.bolt11)).resolves.toBe(
+      'PENDING'
+    )
+
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('still refuses an expired invoice on a link with no claim on the row', async () => {
+    const inv = signedInvoice({ expirySeconds: 60, ageSeconds: 120 })
+    // A released claim keeps no hash, but even a stale one must not exempt
+    // an invoice that would go through the gate.
+    const store = withdrawLinkStore({ paymentHash: inv.paymentHash })
+
+    expect(await reason(claimWithdrawLink(store.row, inv.bolt11))).toBe(
+      'INVOICE_EXPIRED'
+    )
+    expect(store.row.status).toBe('ACTIVE')
+    expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
   it('refuses a different invoice while a claim is in flight or paid', async () => {
@@ -230,17 +419,6 @@ describe('claimWithdrawLink', () => {
     expect(
       await reason(claimWithdrawLink(revoked.row, signedInvoice().bolt11))
     ).toBe('REVOKED')
-    expect(driver.payInvoice).not.toHaveBeenCalled()
-  })
-
-  it('refuses an invoice already used by another link', async () => {
-    const store = withdrawLinkStore()
-    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce({
-      code: 'P2002'
-    })
-    expect(
-      await reason(claimWithdrawLink(store.row, signedInvoice().bolt11))
-    ).toBe('INVOICE_ALREADY_USED')
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
@@ -295,6 +473,19 @@ describe('claimWithdrawLink', () => {
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
+  it('refuses a link one of whose earlier claims is known to be paid', async () => {
+    const store = withdrawLinkStore()
+    store.paidAttempts.set('earlier-hash', {
+      preimage: 'earlier-preimage',
+      paidAt: new Date()
+    })
+    expect(
+      await reason(claimWithdrawLink(store.row, signedInvoice().bolt11))
+    ).toBe('ALREADY_CLAIMED')
+    expect(store.row).toMatchObject({ status: 'ACTIVE', attempt: 0 })
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
   it("an old attempt's late result can't settle or release a newer attempt", async () => {
     const store = withdrawLinkStore()
     const inv = signedInvoice()
@@ -333,6 +524,39 @@ describe('claimWithdrawLink', () => {
     expect(driver.payInvoice).not.toHaveBeenCalled()
   })
 
+  it('records nothing when the wallet stopped being active after it was checked', async () => {
+    const store = withdrawLinkStore()
+    const before = { ...store.row }
+    store.walletActive = false
+    const error = await claimWithdrawLink(
+      store.row,
+      signedInvoice().bolt11
+    ).catch((err: unknown) => err)
+
+    // The same answer as for a wallet that could not pay to begin with.
+    vi.mocked(loadSourceWallet).mockResolvedValueOnce(null)
+    const known = await claimWithdrawLink(
+      store.row,
+      signedInvoice().bolt11
+    ).catch((err: unknown) => err)
+    expect(known).toMatchObject({ reason: 'UNAVAILABLE' })
+    expect(error).toEqual(known)
+
+    expect(store.row).toEqual(before)
+    expect(store.attemptedHashes.size).toBe(0)
+    expect(driver.payInvoice).not.toHaveBeenCalled()
+  })
+
+  it('says a link was claimed even when its wallet is gone too', async () => {
+    const store = withdrawLinkStore()
+    const stale = { ...store.row }
+    store.row = { ...store.row, status: 'PAID', paymentHash: 'a'.repeat(64) }
+    store.walletActive = false
+    expect(await reason(claimWithdrawLink(stale, signedInvoice().bolt11))).toBe(
+      'ALREADY_CLAIMED'
+    )
+  })
+
   it('refuses an unknown link', async () => {
     const { assertClaimable } = await import('@/lib/withdraw-links/claim')
     expect(() => assertClaimable(null)).toThrow(ClaimRejection)
@@ -342,10 +566,10 @@ describe('claimWithdrawLink', () => {
     const store = withdrawLinkStore()
     const inv = signedInvoice()
     driver.payInvoice.mockResolvedValue({ preimage: inv.preimage })
-    const update = vi.mocked(prismaMock.withdrawLink.updateMany)
-    const real = update.getMockImplementation()!
     // The gate succeeds; the PAID write after the wallet answered throws.
-    update.mockImplementationOnce(real).mockRejectedValueOnce(new Error('db'))
+    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+      new Error('db')
+    )
     await expect(claimWithdrawLink(store.row, inv.bolt11)).resolves.toBe(
       'PENDING'
     )
@@ -356,7 +580,7 @@ describe('claimWithdrawLink', () => {
 describe('claimWithdrawLink, infrastructure failures', () => {
   it('surfaces an unexpected database error at the gate without paying', async () => {
     const store = withdrawLinkStore()
-    vi.mocked(prismaMock.withdrawLink.updateMany).mockRejectedValueOnce(
+    vi.mocked(prismaMock.$queryRaw).mockRejectedValueOnce(
       new Error('connection reset')
     )
     await expect(
@@ -386,7 +610,9 @@ describe('lifecycle without a claim', () => {
     const { noteUnresolved } = await import('@/lib/withdraw-links/lifecycle')
     const idle = { id: 'l', userId: 'u', paymentHash: null, attempt: 0 }
     await expect(releaseClaim(idle, 'X')).resolves.toBe(false)
-    await expect(noteUnresolved(idle, 'X')).resolves.toBeUndefined()
+    await expect(
+      noteUnresolved(idle, { reason: 'X', replaces: null })
+    ).resolves.toBeUndefined()
     expect(prismaMock.withdrawLink.updateMany).not.toHaveBeenCalled()
   })
 
@@ -398,7 +624,7 @@ describe('lifecycle without a claim', () => {
     await expect(
       noteUnresolved(
         { id: 'l', userId: 'u', paymentHash: 'h', attempt: 1 },
-        'OUTCOME_UNKNOWN'
+        { reason: 'OUTCOME_UNKNOWN', replaces: null }
       )
     ).resolves.toBeUndefined()
   })

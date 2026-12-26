@@ -26,8 +26,11 @@ import {
   type LoginStep
 } from '@/components/admin/login-modal'
 import { useAuth } from '@/components/admin/auth-context'
+import { useSettings } from '@/lib/client/hooks/use-settings'
+import { Role } from '@/lib/auth/permissions'
 import { cn } from '@/lib/utils'
 import { useUsernameAvailability } from '@/lib/client/hooks/use-username-availability'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 interface ClaimDialogProps {
   open: boolean
@@ -37,7 +40,10 @@ interface ClaimDialogProps {
 
 export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
   const router = useRouter()
-  const { status } = useAuth()
+  const { status, role } = useAuth()
+  const { data: settings } = useSettings()
+  const closed =
+    settings?.registration_user_enabled === 'false' && role !== Role.ADMIN
 
   const [step, setStep] = useState<'username' | 'connect'>('username')
   const [username, setUsername] = useState('')
@@ -49,6 +55,7 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
   const [loginStep, setLoginStep] = useState<LoginStep>('choose')
   const [bunkerBusy, setBunkerBusy] = useState(false)
   const [emailSent, setEmailSent] = useState(false)
+  const resetLater = useTimeout()
 
   const displayDomain = domain || 'domain.com'
   const shownError =
@@ -59,7 +66,7 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
   function handleOpenChange(nextOpen: boolean) {
     onOpenChange(nextOpen)
     if (!nextOpen) {
-      setTimeout(() => {
+      resetLater(() => {
         setStep('username')
         setLoginStep('choose')
         setEmailSent(false)
@@ -140,8 +147,20 @@ export function ClaimDialog({ open, onOpenChange, domain }: ClaimDialogProps) {
             )}
           </span>
 
+          {step === 'username' && closed && (
+            <DialogHeader className="mt-5">
+              <DialogTitle className="text-2xl font-extrabold leading-tight tracking-tight">
+                New addresses are closed
+              </DialogTitle>
+              <DialogDescription>
+                Only an admin can create Lightning addresses here. Ask one to
+                create yours.
+              </DialogDescription>
+            </DialogHeader>
+          )}
+
           {/* Step 1: Username */}
-          {step === 'username' && (
+          {step === 'username' && !closed && (
             <>
               <DialogHeader className="mt-5">
                 <DialogTitle className="text-2xl font-extrabold leading-tight tracking-tight">

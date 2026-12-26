@@ -56,7 +56,11 @@ export async function createWithdrawLink(
   }
   if (
     wallet.type === 'NWC' &&
-    !(await nwcWalletCanSend({ walletId: wallet.id, config }))
+    !(await nwcWalletCanSend({
+      walletId: wallet.id,
+      userId: wallet.userId,
+      config
+    }))
   ) {
     throw new ValidationError(
       "This wallet's connection can't send payments (no pay_invoice permission)"

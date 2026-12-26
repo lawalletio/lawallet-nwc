@@ -69,11 +69,14 @@ function useMasterCardSwitch({
   // — clearing on mutation-success instead would leave a frame where the
   // override is gone but the cached list still holds the pre-switch value.
   // This also picks up a demotion caused by acting on a *different* row, which
-  // arrives over SSE (`cards:updated`).
+  // arrives over SSE (`cards:updated`). The holder's master is part of the
+  // comparison: when another card is promoted before the refetch, this one was
+  // SIMPLE and still is.
   const serverIsMaster = card.kind === 'MASTER'
-  const [lastServerValue, setLastServerValue] = useState(serverIsMaster)
-  if (serverIsMaster !== lastServerValue) {
-    setLastServerValue(serverIsMaster)
+  const serverValue = `${card.kind}:${card.masterCardId ?? ''}`
+  const [lastServerValue, setLastServerValue] = useState(serverValue)
+  if (serverValue !== lastServerValue) {
+    setLastServerValue(serverValue)
     setOverride(null)
   }
 

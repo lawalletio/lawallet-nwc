@@ -15,6 +15,7 @@ export interface TapCardWallet {
 /** What a card tap (`/scan` and `/scan/cb`) reads: auth keys + both wallet routes. */
 export interface TapCard {
   id: string
+  userId: string | null
   blockedAt: Date | null
   disabledAt: Date | null
   ntag424Cid: string | null
@@ -89,6 +90,7 @@ export async function loadTapCard(cardId: string): Promise<TapCard | null> {
 
   return {
     id: row.id,
+    userId: row.userId,
     blockedAt: row.blockedAt,
     disabledAt: row.disabledAt,
     ntag424Cid: row.ntag424Cid,

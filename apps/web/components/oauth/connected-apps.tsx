@@ -179,7 +179,7 @@ export function ConnectedApps() {
       </div>
 
       <div className="lw-inset flex flex-col divide-y divide-white/6 overflow-hidden rounded-2xl">
-        {error ? (
+        {error && !data ? (
           <div
             role="alert"
             className="flex flex-col items-start gap-3 p-4 text-sm text-foreground"

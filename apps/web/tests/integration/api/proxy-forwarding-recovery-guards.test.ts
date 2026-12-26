@@ -352,11 +352,12 @@ describe('POST proxy forwarding recovery: changing the destination', () => {
       await expectUntouched(response, response.status)
     })
 
-    // The source lets the plain error through: a 500 that names no reason.
-    it.fails('answers 503, not an internal error', async () => {
+    it('answers 503, not an internal error', async () => {
       const response = await post(changeDestination)
 
       expect(response.status).toBe(503)
+      // What the lookup found stays in the log.
+      expect(await response.text()).not.toContain('HTTP 500')
     })
   })
 })

@@ -10,14 +10,10 @@ import { pollVerifyUrl, checkVerifyOnce } from '@/lib/client/lnurl'
 import { ApiClientError } from '@/lib/client/api-client'
 import { useT } from '@/lib/client/i18n'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
+import { PENDING_INVOICE_KEY } from '@/lib/client/cache/session-cache'
 
 export const USERNAME_RE = /^[a-z0-9]+$/
-
-// Key under which the in-flight invoice is stashed so a page refresh (or an
-// accidental tab reload after a network drop) can restore the QR and resume
-// polling instead of stranding a user who already paid. sessionStorage, not
-// localStorage: scoped to the tab, cleared when it closes.
-const PENDING_INVOICE_KEY = 'lawallet:pending-invoice'
 
 /**
  * Minimal shape of the `window.webln` object (WebLN / LNURL-auth browser
@@ -39,9 +35,38 @@ export interface InvoiceData {
   amountSats: number
   verify?: string
   expiresAt: string
-  // Carried only in the sessionStorage copy so a refresh can restore the
-  // claimed username in the payment header. Absent from the API response.
+  /** The username it was minted for. Added here, absent from the API response. */
   username?: string
+  /** The account it was minted under. Nobody else is shown it. */
+  pubkey?: string | null
+  /**
+   * Proof of payment, once known. An invoice that carries it is never minted
+   * again: it is claimed, for this username or for another one.
+   */
+  preimage?: string
+}
+
+const isExpired = (invoice: InvoiceData) =>
+  new Date(invoice.expiresAt).getTime() <= Date.now()
+
+/**
+ * The in-flight invoice is stashed so a page refresh, a closed dialog or an
+ * expired session does not strand a user who already paid. It goes only when it
+ * gave its address or when the provider says it expired unpaid. sessionStorage,
+ * not localStorage: scoped to the tab, cleared when it closes.
+ */
+function stashInvoice(invoice: InvoiceData) {
+  sessionStorage.setItem(PENDING_INVOICE_KEY, JSON.stringify(invoice))
+}
+
+function readStash(pubkey: string | null): InvoiceData | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_INVOICE_KEY)
+    const saved = raw ? (JSON.parse(raw) as InvoiceData) : null
+    return saved?.pubkey && saved.pubkey !== pubkey ? null : saved
+  } catch {
+    return null
+  }
 }
 
 export interface UseNewAddressFlowOptions {
@@ -65,6 +90,8 @@ export interface NewAddressFlowState {
   formatError: string | null
   submitting: boolean
   submitDisabled: boolean
+  /** A paid invoice waits for a username: the next one is not charged. */
+  alreadyPaid: boolean
   domain: string
   handleSubmit: (e?: FormEvent) => Promise<void>
   // Payment step
@@ -111,7 +138,7 @@ export function useNewAddressFlow({
   const t = useT()
   const tc = t.claim
   const { data: settings } = useSettings()
-  const { apiClient } = useAuth()
+  const { apiClient, pubkey } = useAuth()
   const { createAddress, creating } = useAddressMutations()
 
   const [step, setStep] = useState<NewAddressStep>('username')
@@ -124,11 +151,15 @@ export function useNewAddressFlow({
 
   // Payment step state
   const [invoice, setInvoice] = useState<InvoiceData | null>(null)
+  // The paid invoice that has no address yet. It outlives the payment step
+  // and the closing of the flow.
+  const [paid, setPaid] = useState<InvoiceData | null>(null)
   const [mintError, setMintError] = useState<string | null>(null)
   const [paymentStatus, setPaymentStatus] = useState<
     'waiting' | 'detected' | 'expired'
   >('waiting')
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   const [hasWebLn, setHasWebLn] = useState(false)
   const [payingWithWallet, setPayingWithWallet] = useState(false)
   const [manualChecking, setManualChecking] = useState(false)
@@ -138,7 +169,7 @@ export function useNewAddressFlow({
   const claimingRef = useRef(false)
 
   // Success step state
-  const [claimedAddress, setClaimedAddress] = useState<string | null>(null)
+  const [claimed, setClaimed] = useState<string | null>(null)
 
   // Detect a WebLN provider (Alby / other Lightning browser extension).
   // Some extensions inject `window.webln` asynchronously, so we re-check
@@ -150,6 +181,10 @@ export function useNewAddressFlow({
   }, [active, step])
 
   const domain = settings?.domain || tc.yourDomain
+  // Only the server's answer carries the domain; a bare username gets it here,
+  // when the settings are loaded.
+  const claimedAddress =
+    claimed && !claimed.includes('@') ? `${claimed}@${domain}` : claimed
   const formatError =
     username.length === 0
       ? null
@@ -163,21 +198,18 @@ export function useNewAddressFlow({
     active && step === 'username' && !formatError ? username : ''
   )
 
-  // Reset when the flow goes inactive.
+  // Reset when the flow goes inactive. The stash stays: its invoice may be paid.
   useEffect(() => {
     if (!active) {
       abortRef.current?.abort()
       claimingRef.current = false
-      if (typeof window !== 'undefined') {
-        sessionStorage.removeItem(PENDING_INVOICE_KEY)
-      }
       setStep('username')
       setUsername(initialUsername)
       setInvoice(null)
       setMintError(null)
       setPaymentStatus('waiting')
       setCopied(false)
-      setClaimedAddress(null)
+      setClaimed(null)
       setSubmitting(false)
       setPayingWithWallet(false)
       setManualChecking(false)
@@ -196,16 +228,25 @@ export function useNewAddressFlow({
   // and the WebLN payment path so they can't race or diverge. The claimingRef
   // guard makes concurrent calls a no-op rather than a double claim.
   const claimWithPreimage = useCallback(
-    async (invoiceId: string, preimage: string) => {
+    async (
+      invoiceData: InvoiceData,
+      preimage: string,
+      name = invoiceData.username ?? ''
+    ) => {
       if (claimingRef.current) return
       claimingRef.current = true
       setPaymentStatus('detected')
-      const finishSuccess = (address: string) => {
-        if (typeof window !== 'undefined') {
-          sessionStorage.removeItem(PENDING_INVOICE_KEY)
-        }
+      const paidInvoice = { ...invoiceData, preimage }
+      setPaid(paidInvoice)
+      stashInvoice(paidInvoice)
+      const forgetPayment = () => {
+        sessionStorage.removeItem(PENDING_INVOICE_KEY)
         abortRef.current?.abort()
-        setClaimedAddress(address)
+        setPaid(null)
+      }
+      const finishSuccess = (address: string) => {
+        forgetPayment()
+        setClaimed(address)
         setStep('success')
         onCreated()
       }
@@ -213,22 +254,48 @@ export function useNewAddressFlow({
         const claimResult = await apiClient.post<{
           success: boolean
           lightningAddress?: string
-        }>(`/api/invoices/${invoiceId}/claim`, { preimage })
+        }>(`/api/invoices/${invoiceData.id}/claim`, {
+          preimage,
+          ...(name && { username: name })
+        })
         if (claimResult.success) {
-          finishSuccess(claimResult.lightningAddress ?? `${username}@${domain}`)
+          finishSuccess(claimResult.lightningAddress ?? name)
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : tc.errors.claimFailed
         // The invoice was already claimed (e.g. a prior claim succeeded but its
         // response was lost to a dropped connection). The address exists and is
-        // ours — treat as success rather than surfacing a scary error.
+        // ours — treat as success rather than surfacing a scary error. The
+        // server says which username it was claimed for.
         if (msg.toLowerCase().includes('already been claimed')) {
-          finishSuccess(`${username}@${domain}`)
+          const details =
+            err instanceof ApiClientError
+              ? (err.details as { username?: string } | undefined)
+              : undefined
+          finishSuccess(details?.username ?? name)
           return
         }
         toast.error(msg)
-        if (msg.toLowerCase().includes('taken')) {
+        if (
+          err instanceof ApiClientError &&
+          // Other 403s, such as closed registration, are not about the invoice.
+          (err.status === 404 || msg.includes('Not authorized to claim'))
+        ) {
+          // Gone, or somebody else's: trying again cannot help.
+          forgetPayment()
+          setInvoice(null)
           setStep('username')
+        } else if (msg.toLowerCase().includes('taken')) {
+          // The payment stays good for another username.
+          abortRef.current?.abort()
+          setStep('username')
+        } else if (err instanceof ApiClientError && err.status === 400) {
+          // The proof was refused, so the invoice still counts as unpaid.
+          setPaid(null)
+          stashInvoice({ ...invoiceData, preimage: undefined })
+          setInvoice(invoiceData)
+          setPaymentStatus(isExpired(invoiceData) ? 'expired' : 'waiting')
+          setStep('payment')
         } else {
           // Transient (likely network) claim failure — drop back to waiting so
           // the poller or a manual re-check can retry with the same preimage.
@@ -238,7 +305,7 @@ export function useNewAddressFlow({
         claimingRef.current = false
       }
     },
-    [apiClient, domain, onCreated, username, tc]
+    [apiClient, onCreated, tc]
   )
 
   const startLud21Polling = useCallback(
@@ -260,7 +327,7 @@ export function useNewAddressFlow({
       })
         .then(result => {
           if (result.settled && result.preimage) {
-            void claimWithPreimage(invoiceData.id, result.preimage)
+            void claimWithPreimage(invoiceData, result.preimage)
           }
         })
         .catch(err => {
@@ -274,7 +341,24 @@ export function useNewAddressFlow({
     [claimWithPreimage]
   )
 
+  const showInvoice = useCallback(
+    (invoiceData: InvoiceData) => {
+      // Persist before showing the QR so a refresh mid-payment can recover.
+      stashInvoice(invoiceData)
+      abortRef.current?.abort()
+      claimingRef.current = false
+      setInvoice(invoiceData)
+      setPaymentStatus('waiting')
+      startLud21Polling(invoiceData)
+    },
+    [startLud21Polling]
+  )
+
   const mintInvoiceAndShowQr = useCallback(async () => {
+    if (paid) {
+      setStep('username')
+      return
+    }
     // Land on the payment step first: whatever happens next — a QR or a
     // failure — belongs there. Bouncing back to the username field on failure
     // (the old behaviour) left the user staring at the form with a toast that
@@ -282,6 +366,22 @@ export function useNewAddressFlow({
     setMintError(null)
     setStep('payment')
     try {
+      // An earlier invoice may be paid already, and is good for any username.
+      const pending = invoice ?? readStash(pubkey)
+      if (pending?.verify) {
+        const last = await checkVerifyOnce(pending.verify).catch(() => null)
+        if (last?.settled && last.preimage) {
+          await claimWithPreimage(pending, last.preimage, username)
+          return
+        }
+        if (!last && isExpired(pending)) {
+          throw new Error(tc.errors.providerUnreachable)
+        }
+      }
+      if (pending && !isExpired(pending)) {
+        showInvoice({ ...pending, username })
+        return
+      }
       const result = await apiClient.post<InvoiceData | { free: true }>(
         '/api/invoices',
         { purpose: 'wallet-address', metadata: { username } }
@@ -293,40 +393,57 @@ export function useNewAddressFlow({
         setMintError(tc.errors.paidIncomplete)
         return
       }
-      const invoiceData = result as InvoiceData
-      // Persist before showing the QR so a refresh mid-payment can recover.
-      // Tag the username so the restored payment header stays accurate.
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem(
-          PENDING_INVOICE_KEY,
-          JSON.stringify({ ...invoiceData, username })
-        )
-      }
-      claimingRef.current = false
-      setInvoice(invoiceData)
-      setPaymentStatus('waiting')
-      startLud21Polling(invoiceData)
+      showInvoice({ ...(result as InvoiceData), username, pubkey })
     } catch (err) {
       setMintError(
         err instanceof Error ? err.message : tc.errors.providerUnreachable
       )
     }
-  }, [apiClient, username, startLud21Polling, tc])
+  }, [
+    apiClient,
+    claimWithPreimage,
+    invoice,
+    paid,
+    pubkey,
+    showInvoice,
+    username,
+    tc
+  ])
 
   // Restore a pending invoice after a page refresh / reconnect. Runs once per
-  // mount: if a non-expired invoice is stashed, drop straight back onto the
-  // payment step and resume polling so a user who already paid isn't stranded.
+  // mount: if a live invoice is stashed, drop straight back onto the payment
+  // step and resume polling so a user who already paid isn't stranded. An
+  // expired one is asked about once, and dropped only when it was not paid.
   const restoreAttemptedRef = useRef(false)
   useEffect(() => {
     if (restoreAttemptedRef.current || !active) return
     restoreAttemptedRef.current = true
-    if (typeof window === 'undefined') return
     const raw = sessionStorage.getItem(PENDING_INVOICE_KEY)
-    if (!raw) return
+    const saved = readStash(pubkey)
+    if (!saved) return
     try {
-      const saved = JSON.parse(raw) as InvoiceData
-      if (new Date(saved.expiresAt).getTime() <= Date.now()) {
-        sessionStorage.removeItem(PENDING_INVOICE_KEY)
+      if (saved.preimage) {
+        setUsername(saved.username ?? '')
+        setPaid(saved)
+        return
+      }
+      if (isExpired(saved)) {
+        if (!saved.verify) {
+          sessionStorage.removeItem(PENDING_INVOICE_KEY)
+          return
+        }
+        checkVerifyOnce(saved.verify).then(
+          last => {
+            if (last.settled && last.preimage) {
+              setUsername(saved.username ?? '')
+              void claimWithPreimage(saved, last.preimage)
+            } else if (sessionStorage.getItem(PENDING_INVOICE_KEY) === raw) {
+              sessionStorage.removeItem(PENDING_INVOICE_KEY)
+            }
+          },
+          // Not reachable now: ask again on the next visit.
+          () => {}
+        )
         return
       }
       if (saved.username) setUsername(saved.username)
@@ -337,7 +454,7 @@ export function useNewAddressFlow({
     } catch {
       sessionStorage.removeItem(PENDING_INVOICE_KEY)
     }
-  }, [active, startLud21Polling])
+  }, [active, claimWithPreimage, pubkey, startLud21Polling])
 
   const handleSubmit = useCallback(
     async (e?: FormEvent) => {
@@ -345,9 +462,13 @@ export function useNewAddressFlow({
       if (formatError || !username || available === false) return
       setSubmitting(true)
       try {
+        if (paid?.preimage) {
+          await claimWithPreimage(paid, paid.preimage, username)
+          return
+        }
         // Happy path: direct create (paid mode off, or admin/operator bypass).
         await createAddress({ username })
-        setClaimedAddress(`${username}@${domain}`)
+        setClaimed(username)
         setStep('success')
         onCreated()
       } catch (err) {
@@ -364,11 +485,12 @@ export function useNewAddressFlow({
     },
     [
       available,
+      claimWithPreimage,
       createAddress,
-      domain,
       formatError,
       mintInvoiceAndShowQr,
       onCreated,
+      paid,
       username,
       tc
     ]
@@ -379,13 +501,13 @@ export function useNewAddressFlow({
     const text = invoice.bolt11
     const onCopied = () => {
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      resetLater(() => setCopied(false), 2000)
     }
     void copyText(text).then(ok => {
       if (ok) onCopied()
       else toast.error(t.shared.qr.copyFailed)
     })
-  }, [invoice, t])
+  }, [invoice, resetLater, t])
 
   /**
    * Pay the current invoice via a WebLN provider (Alby / similar). The
@@ -404,7 +526,7 @@ export function useNewAddressFlow({
       // instead of waiting for the next poll tick. Falls back to the poller
       // if the extension didn't hand one back.
       if (res?.preimage) {
-        await claimWithPreimage(invoice.id, res.preimage)
+        await claimWithPreimage(invoice, res.preimage)
       }
     } catch (err) {
       const msg =
@@ -431,7 +553,7 @@ export function useNewAddressFlow({
     try {
       const result = await checkVerifyOnce(invoice.verify)
       if (result.settled && result.preimage) {
-        await claimWithPreimage(invoice.id, result.preimage)
+        await claimWithPreimage(invoice, result.preimage)
       } else {
         toast(tc.errors.noPaymentYet)
       }
@@ -443,15 +565,12 @@ export function useNewAddressFlow({
   }, [claimWithPreimage, invoice, tc])
 
   // Cancelling the payment attempt returns to the username picker rather than
-  // tearing down the whole flow — the user is abandoning this invoice, not the
-  // "new address" intent. Mirrors the dialog's ESC / X / overlay behaviour on
-  // the payment step.
+  // tearing down the whole flow. The stash stays: the invoice may be paid, so
+  // the next username uses it before another one is made. Mirrors the dialog's
+  // ESC / X / overlay behaviour on the payment step.
   const backFromPayment = useCallback(() => {
     abortRef.current?.abort()
     claimingRef.current = false
-    if (typeof window !== 'undefined') {
-      sessionStorage.removeItem(PENDING_INVOICE_KEY)
-    }
     setStep('username')
     setInvoice(null)
     setMintError(null)
@@ -476,6 +595,7 @@ export function useNewAddressFlow({
     formatError,
     submitting,
     submitDisabled,
+    alreadyPaid: paid !== null,
     domain,
     handleSubmit,
     invoice,

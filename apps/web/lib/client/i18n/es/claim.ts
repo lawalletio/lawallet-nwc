@@ -10,12 +10,17 @@ export const claim: typeof En = {
     'Tu tarjeta está lista. Elige un nombre de usuario para recibir pagos Lightning.',
   intro:
     'Elige un nombre de usuario — ahí recibirás tus pagos Lightning. Es gratis.',
+  introPaid:
+    'Tu pago está guardado. Elige un nombre de usuario; no tienes que pagar de nuevo.',
   cardBonus: (sats: string) =>
     `${sats} sats de esta tarjeta ya están en tu saldo.`,
   username: 'Nombre de usuario',
   checkingAvailability: 'Verificando disponibilidad…',
   taken: 'Ese nombre de usuario ya está en uso.',
   available: 'Disponible',
+  closedTitle: 'No se pueden crear direcciones nuevas',
+  closedBody:
+    'Aquí solo un administrador puede crear direcciones Lightning. Pídele que cree la tuya.',
   usernameHint: 'Letras minúsculas y números, máximo 16 caracteres.',
   claiming: 'Reclamando…',
   claimAddress: 'Reclamar dirección',

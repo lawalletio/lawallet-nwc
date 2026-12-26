@@ -113,7 +113,8 @@ export function ndefRecordToUrl(record: NDEFRecordLike): string | null {
 
   const plain = clean(decodeText(bytes, record.encoding))
   if (isPaymentUrl(plain)) return plain
-  return decodeUriPayload(bytes) ?? decodeRawTextPayload(bytes)
+  // Text first: its status byte is also a URI prefix code.
+  return decodeRawTextPayload(bytes) ?? decodeUriPayload(bytes)
 }
 
 /**

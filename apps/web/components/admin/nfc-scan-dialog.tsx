@@ -1,8 +1,7 @@
 'use client'
 
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Nfc, AlertTriangle } from 'lucide-react'
-import { toast } from 'sonner'
 import {
   Dialog,
   DialogContent,

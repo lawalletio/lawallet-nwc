@@ -22,9 +22,10 @@ Email login is on only when all three hold:
    it is unset, a key derived from `JWT_SECRET`.
 3. **The Email login switch** turned on.
 
-Also set the instance's public URL (the `endpoint` setting, or `domain`) before
-you turn it on: the link in the email is built from it. With neither set, the
-link uses the `Host` header of the request.
+Also set the instance's public URL (the `endpoint` setting, `PUBLIC_URL`, or
+`domain`) before you turn it on: the link in the email is built from it. In
+production, with none of them set, no email is sent and the request answers
+`503` (see [Public URL](/docs/deploy/environment#public-url)).
 
 ### About the key vault secret
 

@@ -106,6 +106,8 @@ export interface SettingsData {
   listener_secret_source?: 'settings' | 'env' | 'none'
   /** Resolved listener URL (DB or env) — used for probes and placeholders. */
   listener_url_effective?: string
+  /** Computed: the `PUBLIC_URL` env var, in effect while `endpoint` is empty. */
+  public_url?: string
   [key: string]: string | boolean | undefined
 }
 

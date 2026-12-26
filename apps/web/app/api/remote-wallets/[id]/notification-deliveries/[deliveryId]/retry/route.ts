@@ -6,7 +6,6 @@ import { reconcileRemoteWalletNotifications } from '@/lib/remote-wallet-notifica
 import { retryRemoteWalletNotificationDelivery } from '@/lib/remote-wallet-notifications/service'
 import { validateParams } from '@/lib/validation/middleware'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { NotFoundError } from '@/types/server/errors'
 
 export const POST = withErrorHandling(
   async (

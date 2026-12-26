@@ -27,8 +27,15 @@ let pending: CurrencyPrefs | null = null
 let inflight = false
 let generation = 0
 let saver: PrefsSaver | null = null
+let account: string | null = null
 
-function bindCurrencyPrefsSaver(next: PrefsSaver | null): void {
+function bindCurrencyPrefsSaver(
+  next: PrefsSaver | null,
+  pubkey: string | null
+): void {
+  // A choice still waiting to be saved is not the next account's.
+  if (account !== pubkey) __resetCurrencyPrefsSyncForTests()
+  account = pubkey
   saver = next
   if (!next) {
     generation += 1
@@ -89,19 +96,20 @@ export function __resetCurrencyPrefsSyncForTests(): void {
 }
 
 export function useSyncCurrencyPrefs(): void {
-  const { status, apiClient } = useAuth()
+  const { status, pubkey, apiClient } = useAuth()
   const { data } = useApi<MeResponse>('/api/users/me')
   const hydratedFor = useRef<string | null>(null)
 
   useEffect(() => {
     if (status !== 'authenticated') {
-      bindCurrencyPrefsSaver(null)
+      bindCurrencyPrefsSaver(null, null)
       return
     }
-    bindCurrencyPrefsSaver(prefs =>
-      apiClient.put(CURRENCY_PREFS_PATH, { currencyPrefs: prefs })
+    bindCurrencyPrefsSaver(
+      prefs => apiClient.put(CURRENCY_PREFS_PATH, { currencyPrefs: prefs }),
+      pubkey
     )
-  }, [apiClient, status])
+  }, [apiClient, status, pubkey])
 
   useEffect(() => {
     if (status !== 'authenticated' || !data?.userId) {

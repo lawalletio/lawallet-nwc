@@ -62,6 +62,7 @@ describe('session cache cleanup', () => {
     })
     currenciesActions.add('USD')
     window.localStorage.setItem('lawallet-nostr-profiles', '{"alice":{}}')
+    window.localStorage.setItem('lawallet-api-cache', '{"entries":{}}')
     // Device-wide appearance is a preference, not authenticated account data.
     window.localStorage.setItem('lawallet-theme-color', '#123456')
     window.sessionStorage.setItem('lawallet:pending-invoice', '{"id":"old"}')
@@ -90,6 +91,7 @@ describe('session cache cleanup', () => {
     expect(window.localStorage.getItem('lawallet-contacts')).toBeNull()
     expect(window.localStorage.getItem('lawallet-active-currencies')).toBeNull()
     expect(window.localStorage.getItem('lawallet-nostr-profiles')).toBeNull()
+    expect(window.localStorage.getItem('lawallet-api-cache')).toBeNull()
     expect(window.localStorage.getItem('lawallet-theme-color')).toBe('#123456')
     expect(window.sessionStorage.getItem('lawallet:pending-invoice')).toBeNull()
     expect(window.sessionStorage.getItem('lawallet:first-load-done')).toBeNull()
@@ -145,14 +147,19 @@ describe('session cache cleanup', () => {
       claimPaymentDestinations(ACCOUNT)
       rememberPaymentDestination('hash', alice)
       window.sessionStorage.setItem('lawallet:pending-invoice', '{"id":"old"}')
+      window.sessionStorage.setItem('lawallet:first-load-done', '1')
 
       await clearSessionCaches({ keepPaymentDestinations: true })
       claimPaymentDestinations(ACCOUNT)
 
       expect(window.localStorage.getItem(DESTINATIONS)).toContain('alice@')
+      // An address invoice may be paid already.
+      expect(window.sessionStorage.getItem('lawallet:pending-invoice')).toBe(
+        '{"id":"old"}'
+      )
       // Everything else still goes.
       expect(
-        window.sessionStorage.getItem('lawallet:pending-invoice')
+        window.sessionStorage.getItem('lawallet:first-load-done')
       ).toBeNull()
     })
 

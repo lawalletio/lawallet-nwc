@@ -2,6 +2,7 @@
 
 import { use } from 'react'
 import { Puzzle } from 'lucide-react'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { Spinner } from '@/components/ui/spinner'
 import { getPluginClient } from '@/plugins/client'
 import { usePlugins } from '@/lib/client/hooks/use-plugins'
@@ -17,7 +18,7 @@ export default function PluginPage({
   params: Promise<{ plugin: string }>
 }) {
   const { plugin: pluginId } = use(params)
-  const { data, loading } = usePlugins()
+  const { data, loading, error, refetch } = usePlugins()
 
   const client = getPluginClient(pluginId)
   const state = data?.plugins.find(p => p.id === pluginId)
@@ -30,6 +31,19 @@ export default function PluginPage({
       >
         <Spinner size={16} />
         Loading…
+      </div>
+    )
+  }
+
+  if (error && !data) {
+    return (
+      <div className="px-4 py-6 sm:px-6">
+        <EndpointError
+          error={error}
+          label="Could not load the plugin"
+          onRetry={() => void refetch()}
+          className="max-w-3xl"
+        />
       </div>
     )
   }

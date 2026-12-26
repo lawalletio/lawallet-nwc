@@ -186,6 +186,7 @@ describe('GET /api/cards/[id]/owner', () => {
     })
     expect(driverForWallet).toHaveBeenCalledWith({
       id: WALLET.id,
+      userId: OWNER_ID,
       type: WALLET.type,
       config: WALLET.config
     })

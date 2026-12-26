@@ -3,7 +3,6 @@ import { prisma } from '@/lib/prisma'
 import { loadViewableRemoteWallet } from '@/lib/remote-wallets/owned'
 import { z } from 'zod'
 import { validateParams } from '@/lib/validation/middleware'
-import { NotFoundError } from '@/types/server/errors'
 import { withErrorHandling } from '@/types/server/error-handler'
 
 const paymentRouteParams = z.object({

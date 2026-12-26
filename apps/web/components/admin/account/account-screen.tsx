@@ -119,6 +119,7 @@ export function AccountScreen() {
     ? requestedTab
     : tabs[0].tab
   const {
+    account,
     identities,
     loading,
     error,
@@ -248,7 +249,7 @@ export function AccountScreen() {
 
       {activeTab === 'login' && (
         <div className="stagger-in flex w-full max-w-3xl flex-col gap-5 px-4 py-6 sm:px-6">
-          {error ? (
+          {error && !account ? (
             <div
               role="alert"
               className="lw-tint lw-tint-danger flex flex-col items-center gap-4 rounded-3xl px-6 py-10 text-center"

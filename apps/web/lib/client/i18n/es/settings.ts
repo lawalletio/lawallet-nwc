@@ -20,6 +20,10 @@ export const settings: typeof En = {
     saving: 'Guardando…',
     saved: 'Perfil guardado',
     saveFailed: 'No pudimos guardar tu perfil',
+    unreadable:
+      'No pudimos leer tu perfil actual, así que no cambiamos nada. Intenta guardar de nuevo.',
+    otherKey:
+      'Este perfil es de otra clave. Inicia sesión con esa clave para editarlo.',
     uploading: (pct: number) => `Subiendo… ${pct}%`,
     uploadFailed: 'Falló la subida',
     notImage: 'Elige un archivo de imagen',

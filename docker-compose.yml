@@ -4,9 +4,14 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-lawallet}
       POSTGRES_USER: ${POSTGRES_USER:-lawallet}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lawallet_password}
+      # No default on purpose: a shipped password is public knowledge. It only
+      # applies when the database is created; to change it later see "Change
+      # the Postgres password" in the Docker guide.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env. Existing database that never had one set - use lawallet_password, the old default. New install - pnpm deploy:env writes a random one}
     ports:
-      - '${POSTGRES_PORT:-5432}:5432'
+      # Loopback only: the app reaches Postgres over the Compose network, and
+      # this port exists for tools on the host (psql, Prisma Studio).
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
@@ -23,7 +28,7 @@ services:
     ports:
       - '${PORT:-2288}:${PORT:-2288}'
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:-lawallet_password}@postgres:5432/${POSTGRES_DB:-lawallet}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env. Existing database that never had one set - use lawallet_password, the old default. New install - pnpm deploy:env writes a random one}@postgres:5432/${POSTGRES_DB:-lawallet}
       NODE_ENV: ${NODE_ENV:-production}
       PORT: ${PORT:-2288}
       # No default on purpose: a shipped fallback is public knowledge and lets
@@ -37,6 +42,9 @@ services:
       # Encrypts RemoteWallet and proxy NWC data. Use the same stable value on
       # web and listener; generate it with `pnpm deploy:env`.
       NWC_VAULT_SECRET: ${NWC_VAULT_SECRET:-}
+      # Set to true only if you run an NWC relay on a private network
+      # (localhost, a LAN or Docker address); otherwise it is refused.
+      NWC_ALLOW_PRIVATE_RELAYS: ${NWC_ALLOW_PRIVATE_RELAYS:-}
       # NWC listener bridge — web works without these, but with them the NWC
       # driver reuses the listener's open relay connections and accepts its
       # payment webhooks. No depends_on: the listener is optional by design.
@@ -47,6 +55,14 @@ services:
       # limits key on the client entry that many places from the right; with
       # no proxy at all, clients can forge the header. Default: one proxy.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+      # The address people open this instance at, e.g. https://wallet.example.com.
+      # Stands in for the `endpoint` setting until an admin sets it. With
+      # neither, Nostr sign-in and email magic links are refused in production
+      # rather than trusting the request's Host header.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      # Also accept Nostr sign-in on a LAN address (localhost, *.local,
+      # private IPv4), for installs opened on the local network.
+      NIP98_ALLOW_LAN_ORIGINS: ${NIP98_ALLOW_LAN_ORIGINS:-}
       # Optional Sentry error reporting. Leave unset to disable entirely.
       SENTRY_DSN: ${SENTRY_DSN:-}
       # Optional native Android wallet (App Links + passkeys). The fingerprint
@@ -74,11 +90,14 @@ services:
     expose:
       - '${LISTENER_PORT:-4100}'
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:-lawallet_password}@postgres:5432/${POSTGRES_DB:-lawallet}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-lawallet}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env. Existing database that never had one set - use lawallet_password, the old default. New install - pnpm deploy:env writes a random one}@postgres:5432/${POSTGRES_DB:-lawallet}
       LISTENER_PORT: ${LISTENER_PORT:-4100}
       LISTENER_AUTH_SECRET: ${LISTENER_AUTH_SECRET:-}
       LISTENER_REQUEST_AUTH_SECRET: ${LISTENER_REQUEST_AUTH_SECRET:-${LISTENER_AUTH_SECRET:-}}
       NWC_VAULT_SECRET: ${NWC_VAULT_SECRET:-}
+      # Set to true only if you run an NWC relay on a private network
+      # (localhost, a LAN or Docker address); otherwise it is refused.
+      NWC_ALLOW_PRIVATE_RELAYS: ${NWC_ALLOW_PRIVATE_RELAYS:-}
       WEB_ORIGIN: http://web:${PORT:-2288}
       NODE_ENV: ${NODE_ENV:-production}
       # Optional Sentry error reporting. Leave unset to disable entirely.

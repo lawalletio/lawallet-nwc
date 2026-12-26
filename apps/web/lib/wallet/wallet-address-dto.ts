@@ -68,8 +68,7 @@ export function deriveEffectiveNwcMode(address: {
 }
 
 export function toWalletAddressDto(
-  address: AddressWithWallet,
-  defaultWallet: RemoteWallet | null
+  address: AddressWithWallet
 ): WalletAddressDto {
   return {
     username: address.username,

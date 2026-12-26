@@ -673,6 +673,15 @@ function ActivityPreview({
   const [loadingTx, setLoadingTx] = useState(false)
   const [txError, setTxError] = useState<Error | null>(null)
 
+  // Another wallet starts from nothing. Not a `key`: that would replay the
+  // section's fade when the profile lands.
+  const [shownNwc, setShownNwc] = useState(nwcString)
+  if (nwcString !== shownNwc) {
+    setShownNwc(nwcString)
+    setTransactions(null)
+    setTxError(null)
+  }
+
   useEffect(() => {
     if (!nwcString) {
       setTransactions(null)

@@ -61,8 +61,8 @@ export const withdrawLink: typeof En = {
   },
   claiming: 'Enviando tus sats…',
   pending: {
-    title: 'El pago está en camino',
-    body: 'Lightning está enrutando tus sats. La página se actualiza sola, y podés cerrarla: el pago sigue.'
+    title: 'El pago todavía no está confirmado',
+    body: 'Suele tardar segundos, pero puede tardar un día o más. No tenés que hacer nada: la página se actualiza sola, y podés cerrarla.'
   },
   paid: {
     title: 'Sats recibidos.',
@@ -72,6 +72,10 @@ export const withdrawLink: typeof En = {
   claimed: {
     title: 'Ya fue reclamado',
     body: 'Estos sats ya fueron reclamados. Cada link funciona una sola vez.'
+  },
+  justClaimed: {
+    title: 'Ya fue reclamado',
+    body: 'Estos sats se acaban de reclamar. Si fuiste vos, están en la billetera que elegiste.'
   },
   expired: {
     title: 'Este link venció',
@@ -98,6 +102,9 @@ export const withdrawLink: typeof En = {
     UNAVAILABLE:
       'Este link no se puede pagar ahora. No se envió nada. Reintentá más tarde.',
     RATE_LIMITED: 'Demasiados intentos. Esperá un minuto y reintentá.',
-    generic: 'Algo salió mal. No se envió nada. Reintentá.'
+    generic: 'Algo salió mal. No se envió nada. Reintentá.',
+    unknownOutcome:
+      'Se perdió la respuesta a tu reclamo, así que todavía no sabemos si se completó. Esta página sigue verificando.',
+    notClaimed: 'Tu reclamo no se completó. No se envió nada. Reintentá.'
   }
 }

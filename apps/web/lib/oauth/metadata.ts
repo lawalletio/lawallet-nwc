@@ -8,9 +8,7 @@ import {
  * Discovery documents change only when the `endpoint` setting does, and MCP
  * hosts fetch them on every connection: a short public cache is safe.
  */
-export const METADATA_CACHE_HEADERS = {
-  'Cache-Control': 'public, max-age=300'
-} as const
+export const METADATA_CACHE = 'public, max-age=300'
 
 /**
  * RFC 8414 authorization server metadata. The issuer is the instance URL,

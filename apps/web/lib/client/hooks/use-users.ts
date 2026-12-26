@@ -2,7 +2,9 @@
 
 import {
   useApi,
-  useMutation as useApiMutation
+  useMutation as useApiMutation,
+  usePageApi,
+  withQuery
 } from '@/lib/client/hooks/use-api'
 import type { Role } from '@/lib/auth/permissions'
 import type { WalletAddress } from '@/lib/client/hooks/use-wallet-addresses'
@@ -35,9 +37,37 @@ export interface AdminUserDetail {
   }
 }
 
+/** Totals for the stat cards, from GET /api/users/counts. */
+export interface UserCounts {
+  total: number
+  admins: number
+  withAddress: number
+  withNwc: number
+}
+
 /** GET /api/users — admin list of all users. */
 export function useUsers() {
   return useApi<AdminUser[]>('/api/users')
+}
+
+/** GET /api/users?limit= — one page of the admin list, optionally searched. */
+export function useUsersPage(params: {
+  limit: number
+  cursor: string | null
+  q: string
+}) {
+  return usePageApi<{ items: AdminUser[]; nextCursor: string | null }>(
+    withQuery('/api/users', {
+      limit: params.limit,
+      cursor: params.cursor ?? undefined,
+      q: params.q.trim()
+    })
+  )
+}
+
+/** GET /api/users/counts — totals across all users. */
+export function useUserCounts() {
+  return useApi<UserCounts>('/api/users/counts')
 }
 
 /** GET /api/users/[userId] — full detail for a single user. */

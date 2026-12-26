@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { resolveAccountByPubkey } from '@/lib/auth/account'
 import { withErrorHandling } from '@/types/server/error-handler'
-import { ConflictError, NotFoundError } from '@/types/server/errors'
+import { NotFoundError } from '@/types/server/errors'
 import {
   idParam,
   updatePasskeyCredentialSchema

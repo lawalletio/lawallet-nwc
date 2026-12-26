@@ -1,28 +1,14 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import crypto from 'node:crypto'
-import b11 from 'bolt11'
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import { signedInvoice } from '@/tests/helpers/bolt11'
 import { lookupInvoice } from '@/lib/invoice-lookup'
 
-const paymentHash = crypto.randomBytes(32).toString('hex')
-
-function makeInvoice(): string {
-  const encoded = b11.encode({
-    satoshis: 2100,
-    timestamp: Math.floor(Date.now() / 1000),
-    tags: [
-      { tagName: 'payment_hash', data: paymentHash },
-      {
-        tagName: 'payment_secret',
-        data: crypto.randomBytes(32).toString('hex')
-      },
-      { tagName: 'description', data: 'coffee' }
-    ]
-  })
-  const { paymentRequest } = b11.sign(encoded, crypto.randomBytes(32))
-  return paymentRequest!
-}
+const { bolt11, paymentHash } = signedInvoice({
+  sats: 2100,
+  description: 'coffee'
+})
+const makeInvoice = () => bolt11
 
 const user = {
   id: 'u1',

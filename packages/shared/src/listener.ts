@@ -418,6 +418,8 @@ export const listenerStatusResponseSchema = z.object({
     webhooksFailed: z.number().int().nonnegative(),
     /** Currently-undelivered webhooks still being retried (0 = all caught up). */
     webhooksPending: z.number().int().nonnegative().optional(),
+    /** Catch-up webhooks left for the sweep because the inline cap was reached. */
+    webhooksShed: z.number().int().nonnegative().optional(),
     nwcRequests: z.number().int().nonnegative(),
     nwcRequestErrors: z.number().int().nonnegative(),
     nwcPayments: z.number().int().nonnegative().optional(),

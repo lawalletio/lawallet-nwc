@@ -109,6 +109,8 @@ export function LightningAddressInput({
   const [committedValue, setCommittedValue] = useState<string | null>(null)
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
   const localInputRef = useRef<HTMLInputElement | null>(null)
+  const closeTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(closeTimerRef.current), [])
   // Unique per instance: the forwarding editor mounts several of these at once,
   // and a shared listbox id would produce duplicate DOM ids and point every
   // field's aria-controls at the same list.
@@ -373,6 +375,8 @@ export function LightningAddressInput({
         if (variant === 'popover') setOpen(true)
       }}
       onFocus={() => {
+        // Back before the list closed: it stays open.
+        window.clearTimeout(closeTimerRef.current)
         setFocused(true)
         // Coming back to the field means editing, not the picked choice.
         setCommittedValue(null)
@@ -381,7 +385,9 @@ export function LightningAddressInput({
       onBlur={() => {
         setFocused(false)
         // Let a click on an option land before the list unmounts.
-        if (variant === 'popover') window.setTimeout(() => setOpen(false), 120)
+        if (variant === 'popover') {
+          closeTimerRef.current = window.setTimeout(() => setOpen(false), 120)
+        }
         onBlur?.()
       }}
       onKeyDown={handleKeyDown}

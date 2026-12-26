@@ -4,6 +4,14 @@ import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { createCardFixture, createUserFixture } from '@/tests/helpers/fixtures'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 
+const noteRelayOwnerMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/wallet/relay-guard', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@/lib/wallet/relay-guard')>()
+  noteRelayOwnerMock.mockImplementation(actual.noteRelayOwner)
+  return { ...actual, noteRelayOwner: noteRelayOwnerMock }
+})
+
 vi.mock('@/lib/config', () => ({
   getConfig: vi.fn(() => ({
     maintenance: { enabled: false },
@@ -272,6 +280,11 @@ describe('card LUD-19 payLink', () => {
     expect(nwcCtorMock).not.toHaveBeenCalledWith({
       nostrWalletConnectUrl: PRIMARY_NWC_URI
     })
+    expect(noteRelayOwnerMock).toHaveBeenCalledWith(
+      CARD_NWC_URI,
+      expect.objectContaining({ userId: card.userId })
+    )
+    expect(card.userId).toBeTruthy()
     expect(makeInvoiceMock).toHaveBeenCalledWith(
       expect.objectContaining({
         amount: 10_000,

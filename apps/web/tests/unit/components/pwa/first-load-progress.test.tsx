@@ -60,6 +60,31 @@ describe('FirstLoadProgressProvider', () => {
     expect(sessionStorage.getItem('lawallet:first-load-done')).toBe('1')
   })
 
+  it('hides the bar once full, and leaves nothing waiting when it goes away first', () => {
+    vi.useFakeTimers()
+    try {
+      const bar = (
+        <FirstLoadProgressProvider>
+          <Reporter steps={['auth', 'profile', 'balance']} />
+        </FirstLoadProgressProvider>
+      )
+      const first = render(bar)
+      act(() => screen.getByTestId('report').click())
+      act(() => vi.advanceTimersByTime(600))
+      expect(barWidth()).toBe(0)
+      first.unmount()
+
+      sessionStorage.clear()
+      const second = render(bar)
+      act(() => screen.getByTestId('report').click())
+      expect(barWidth()).toBe(100)
+      second.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('completes on auth alone for non-home entry routes', () => {
     mockPath = '/wallet/settings'
     render(

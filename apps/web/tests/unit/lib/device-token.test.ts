@@ -6,13 +6,28 @@ vi.mock('@/lib/jwt', () => ({
   createJwtToken: vi.fn(() => 'signed.jwt.token')
 }))
 
+vi.mock('@/lib/prisma', () => ({
+  prisma: {
+    revokedDeviceToken: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+      deleteMany: vi.fn()
+    },
+    $transaction: vi.fn()
+  }
+}))
+
 import {
   parseDurationSeconds,
   normalizeDeviceTokenExpiry,
   mintDeviceToken,
-  MIN_DEVICE_TOKEN_SECONDS
+  isDeviceTokenRevoked,
+  revokeDeviceToken,
+  MIN_DEVICE_TOKEN_SECONDS,
+  MAX_DEVICE_TOKEN_SECONDS
 } from '@/lib/auth/device-token'
 import { createJwtToken } from '@/lib/jwt'
+import { prisma } from '@/lib/prisma'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -58,14 +73,19 @@ describe('normalizeDeviceTokenExpiry', () => {
     ).toThrow(/too short/i)
   })
 
-  it('accepts the minimum and imposes no upper bound', () => {
+  it('accepts the minimum and the 30-day maximum, and nothing past it', () => {
     expect(normalizeDeviceTokenExpiry(String(MIN_DEVICE_TOKEN_SECONDS))).toBe(
       MIN_DEVICE_TOKEN_SECONDS
     )
-    // Long lifetimes that used to be rejected now pass — there is no maximum.
     expect(normalizeDeviceTokenExpiry('30d')).toBe('30d')
-    expect(normalizeDeviceTokenExpiry('31d')).toBe('31d')
-    expect(normalizeDeviceTokenExpiry('3650d')).toBe('3650d')
+    expect(normalizeDeviceTokenExpiry(String(MAX_DEVICE_TOKEN_SECONDS))).toBe(
+      MAX_DEVICE_TOKEN_SECONDS
+    )
+    expect(() => normalizeDeviceTokenExpiry('31d')).toThrow(/too long/i)
+    expect(() => normalizeDeviceTokenExpiry('5w')).toThrow(/too long/i)
+    expect(() =>
+      normalizeDeviceTokenExpiry(String(MAX_DEVICE_TOKEN_SECONDS + 1))
+    ).toThrow(/too long/i)
   })
 })
 
@@ -76,6 +96,8 @@ describe('mintDeviceToken', () => {
       userId: 'user_123',
       role: Role.OPERATOR,
       scopes: [Permission.CARDS_READ, Permission.CARDS_WRITE],
+      jti: 'jti-1',
+      issuer: 'e'.repeat(64),
       expiresIn: '8h',
       apiUrl: 'https://app.example.com',
       secret: 'shhh'
@@ -90,6 +112,9 @@ describe('mintDeviceToken', () => {
         scopes: [Permission.CARDS_READ, Permission.CARDS_WRITE],
         // mirrored into the legacy claim too
         permissions: [Permission.CARDS_READ, Permission.CARDS_WRITE],
+        // names the token for revocation, and the account that minted it
+        jti: 'jti-1',
+        issuer: 'e'.repeat(64),
         sub: 'user_123',
         kind: 'device',
         // scopes the token to the issuing instance
@@ -101,6 +126,41 @@ describe('mintDeviceToken', () => {
         issuer: 'lawallet-nwc',
         audience: 'lawallet-users'
       })
+    )
+  })
+})
+
+describe('device-token revocation', () => {
+  it('reports a token revoked only when its jti has a row', async () => {
+    vi.mocked(prisma.revokedDeviceToken.findUnique).mockResolvedValue(null)
+    expect(await isDeviceTokenRevoked('jti-1')).toBe(false)
+
+    vi.mocked(prisma.revokedDeviceToken.findUnique).mockResolvedValue({
+      jti: 'jti-1'
+    } as any)
+    expect(await isDeviceTokenRevoked('jti-1')).toBe(true)
+    expect(prisma.revokedDeviceToken.findUnique).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { jti: 'jti-1' } })
+    )
+  })
+
+  it('records the revocation once and drops rows older than the longest token', async () => {
+    const before = Date.now()
+    await revokeDeviceToken('jti-1', 'admin-pubkey')
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.revokedDeviceToken.upsert).toHaveBeenCalledWith({
+      where: { jti: 'jti-1' },
+      create: { jti: 'jti-1', revokedBy: 'admin-pubkey' },
+      update: {}
+    })
+    const cutoff = vi.mocked(prisma.revokedDeviceToken.deleteMany).mock
+      .calls[0][0]!.where!.createdAt as { lt: Date }
+    expect(before - cutoff.lt.getTime()).toBeGreaterThanOrEqual(
+      MAX_DEVICE_TOKEN_SECONDS * 1000 - 1000
+    )
+    expect(cutoff.lt.getTime()).toBeLessThanOrEqual(
+      before - MAX_DEVICE_TOKEN_SECONDS * 1000 + 1000
     )
   })
 })

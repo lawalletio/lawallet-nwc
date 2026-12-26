@@ -32,6 +32,11 @@ export class ApiClientError extends Error {
   }
 }
 
+/** Only a 404 says that something does not exist: any other error does not know. */
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiClientError && error.status === 404
+}
+
 export interface ApiClientOptions {
   getToken: () => string | null
   onUnauthorized?: () => void
@@ -42,7 +47,7 @@ export interface ApiClient {
   post: <T>(path: string, body?: unknown) => Promise<T>
   put: <T>(path: string, body?: unknown) => Promise<T>
   patch: <T>(path: string, body?: unknown) => Promise<T>
-  del: <T>(path: string) => Promise<T>
+  del: <T>(path: string, headers?: Record<string, string>) => Promise<T>
 }
 
 /**
@@ -136,6 +141,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         body: body !== undefined ? JSON.stringify(body) : undefined
       }),
 
-    del: <T>(path: string) => request<T>(path, { method: 'DELETE' })
+    del: <T>(path: string, headers?: Record<string, string>) =>
+      request<T>(path, { method: 'DELETE', headers })
   }
 }

@@ -948,4 +948,174 @@ describe('Bull Bitcoin', () => {
       message: expect.stringMatching(/minimum amount is 5000 ARS/)
     })
   })
+
+  it.each([401, 403])('says the API key was rejected on a %i', async status => {
+    server.use(
+      http.post(`${BB}/ak/api-users`, () =>
+        HttpResponse.json({ error: { message: 'nope' } }, { status })
+      )
+    )
+    await expect(bullBitcoinProvider('k').test()).rejects.toThrow(
+      'Bull Bitcoin rejected the API key'
+    )
+  })
+
+  it('reports the status of a failure that is not JSON', async () => {
+    server.use(
+      http.post(`${BB}/ak/api-users`, () =>
+        HttpResponse.text('<html>Bad gateway</html>', { status: 502 })
+      )
+    )
+    await expect(bullBitcoinProvider('k').test()).rejects.toThrow('HTTP 502')
+  })
+
+  it('names the connected account, and still connects without one', async () => {
+    let element: unknown = { email: 'ops@example.com' }
+    server.use(
+      http.post(`${BB}/ak/api-users`, () =>
+        HttpResponse.json({ result: { element } })
+      )
+    )
+    expect(await bullBitcoinProvider('k').test()).toBe(
+      'Connected as ops@example.com'
+    )
+    element = {}
+    expect(await bullBitcoinProvider('k').test()).toBe(
+      'Connected to Bull Bitcoin'
+    )
+  })
+
+  describe('a recipient that is not listed', () => {
+    /** An empty list, and `create` as the answer to adding the account. */
+    function creating(create: object) {
+      const sent: any[] = []
+      server.use(
+        http.post(`${BB}/ak/api-recipients`, async ({ request }) => {
+          const body = (await request.json()) as any
+          if (body.method !== 'createRecipientFiat')
+            return HttpResponse.json({
+              result: {
+                elements: [
+                  { recipientId: 'old', claveUniform: CBU, isArchived: true }
+                ]
+              }
+            })
+          sent.push(body.params.element)
+          return HttpResponse.json(create)
+        })
+      )
+      return sent
+    }
+
+    it('is added for the CBU and the holder', async () => {
+      const sent = creating({ result: { element: { recipientId: 'r9' } } })
+
+      expect(await findOrCreateRecipient('k', CBU, 'Ana')).toBe('r9')
+      expect(sent).toEqual([
+        expect.objectContaining({ claveUniform: CBU, name: 'Ana' })
+      ])
+    })
+
+    it.each([
+      ['Ana', 'Ana'],
+      [undefined, 'lawallet user']
+    ])('is added under the holder %s of the order', async (holder, name) => {
+      const sent = creating({ result: { element: { recipientId: 'r9' } } })
+      let order: any
+      server.use(
+        http.post(`${BB}/ak/api-orders`, async ({ request }) => {
+          order = ((await request.json()) as any).params
+          return HttpResponse.json({
+            result: {
+              element: {
+                orderId: 'o1',
+                lightningInvoice: 'lnbc1',
+                payinAmount: 0.0001,
+                payinCurrency: 'BTC'
+              }
+            }
+          })
+        })
+      )
+
+      await bullBitcoinProvider('k').createSell({
+        amountArs: 20_000,
+        destination: CBU,
+        holderName: holder
+      })
+
+      expect(sent[0]).toMatchObject({ claveUniform: CBU, name })
+      // The money goes to the recipient that was just added.
+      expect(order.recipientId).toBe('r9')
+    })
+
+    it('stops the order when it comes back without an id', async () => {
+      creating({ result: { element: {} } })
+
+      await expect(findOrCreateRecipient('k', CBU, 'Ana')).rejects.toThrow(
+        'did not return the recipient'
+      )
+    })
+
+    it('says so when the account is archived there', async () => {
+      creating({
+        error: { message: '409', data: { apiError: { code: 'ERR_RCP_409' } } }
+      })
+
+      await expect(findOrCreateRecipient('k', CBU, 'Ana')).rejects.toThrow(
+        /archived/
+      )
+    })
+
+    it('passes any other refusal on', async () => {
+      creating({ error: { message: 'Invalid CBU' } })
+
+      await expect(findOrCreateRecipient('k', CBU, 'Ana')).rejects.toThrow(
+        'Bull Bitcoin: Invalid CBU'
+      )
+    })
+  })
+})
+
+describe('Wapu errors and connection test', () => {
+  const answer = (body: object, status: number) =>
+    server.use(
+      http.get(`${WAPU}/transactions/direct-fiat/quote`, () =>
+        HttpResponse.json(body, { status })
+      )
+    )
+
+  it.each([
+    [422, { detail: 'Amount too low' }, 400, 'Wapu: Amount too low'],
+    [401, { message: 'Bad key' }, 503, 'Wapu: Bad key'],
+    [500, {}, 503, 'Wapu: HTTP 500']
+  ])(
+    'blames the request on a %i only when it was the request',
+    async (status, body, statusCode, message) => {
+      answer(body, status)
+
+      await expect(wapuProvider('k').quote(10_000)).rejects.toMatchObject({
+        statusCode,
+        message
+      })
+    }
+  )
+
+  it('refuses an order under the minimum without asking Wapu', async () => {
+    await expect(
+      wapuProvider('k').createSell({ amountArs: 1, destination: CBU })
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringMatching(/minimum/)
+    })
+  })
+
+  it('reports the live rate when the connection works', async () => {
+    answer({ total_amount_sats: 10_000 }, 200)
+
+    // 10,000 ARS for 10,000 sats.
+    expect(await wapuProvider('k').test()).toBe(
+      'Connected — 1 sat ≈ ARS 1.0000'
+    )
+  })
 })

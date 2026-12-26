@@ -8,12 +8,17 @@ export const claim = {
     'Your card is ready. Pick a username so you can receive Lightning payments.',
   intro:
     'Pick a username — this is where you’ll receive Lightning payments. It’s free.',
+  introPaid:
+    'Your payment is saved. Pick a username; you don’t have to pay again.',
   cardBonus: (sats: string) =>
     `${sats} sats from this card are already in your balance.`,
   username: 'Username',
   checkingAvailability: 'Checking availability…',
   taken: 'That username is taken.',
   available: 'Available',
+  closedTitle: 'New addresses are closed',
+  closedBody:
+    'Only an admin can create Lightning addresses here. Ask one to create yours.',
   usernameHint: 'Lowercase letters and numbers, max 16 characters.',
   claiming: 'Claiming…',
   claimAddress: 'Claim address',

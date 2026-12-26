@@ -65,16 +65,6 @@ export function writeBalance(nwcKey: string, sats: number): void {
   }
 }
 
-export function clearBalance(nwcKey: string): void {
-  if (!nwcKey) return
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.removeItem(storageKey(nwcKey))
-  } catch {
-    // ignore
-  }
-}
-
 /**
  * Removes every `lawallet-balance:*` key. Wired into `logout()` so a
  * shared device doesn't leak balances between accounts.

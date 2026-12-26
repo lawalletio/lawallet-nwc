@@ -23,6 +23,12 @@ const PUBLISH_TIMEOUT_MS = 5000
 const RELAY_PUBLISH_TIMEOUT_MARGIN_MS = 1000
 const CONNECT_TIMEOUT_MS = 3000
 
+/** What a relay opens its socket with. */
+export type RelaySocket = new (
+  url: string | URL,
+  protocols?: string | string[]
+) => WebSocket
+
 export type SubCloser = { close: (reason?: string) => void }
 
 type SubscribeParams = {
@@ -48,8 +54,13 @@ export class SharedRelayHub {
   /**
    * @param maxSubsPerSocket REQs per socket before another socket is opened
    *   for the same relay (relay-nwc.rizful.com allows only 100).
+   * @param webSocket Class every relay socket is opened with; the global one
+   *   when omitted.
    */
-  constructor(private readonly maxSubsPerSocket: number) {}
+  constructor(
+    private readonly maxSubsPerSocket: number,
+    private readonly webSocket?: RelaySocket
+  ) {}
 
   /**
    * Replaces the client's private `ReconnectingPool` with a shared-socket one.
@@ -127,7 +138,12 @@ export class SharedRelayHub {
   private open(url: string): SharedSocket {
     // Reconnects are owned by the subscription loops (as in the SDK); a
     // nostr-tools auto-reconnect would re-fire REQs without telling them.
-    const relay = new Relay(url, { enablePing: false, enableReconnect: false })
+    const relay = new Relay(url, {
+      enablePing: false,
+      enableReconnect: false,
+      // The option exists at runtime; the published type leaves it out.
+      ...(this.webSocket ? { websocketImplementation: this.webSocket } : {})
+    } as object)
     relay.publishTimeout = PUBLISH_TIMEOUT_MS + RELAY_PUBLISH_TIMEOUT_MARGIN_MS
     const socket: SharedSocket = { url, relay, subs: 0, users: new Set() }
     // A dead socket is never reused: the next acquire dials a fresh one, and

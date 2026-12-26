@@ -111,6 +111,7 @@ export const GET = withErrorHandling(
       try {
         const { driver, config } = driverForWallet({
           id: route.walletId ?? undefined,
+          userId: card.userId,
           type: route.type,
           config: route.config
         })

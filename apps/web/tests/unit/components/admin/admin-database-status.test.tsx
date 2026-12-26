@@ -76,6 +76,18 @@ describe('useDatabaseStatus', () => {
     expect(latest.error).toBeNull()
   })
 
+  it('plans no other probe when one fails after the screen is gone', async () => {
+    let answer = (_: unknown) => {}
+    fetchMock.mockReturnValue(new Promise(resolve => (answer = resolve)))
+    const { unmount } = render(<Probe />)
+    unmount()
+
+    await act(async () => answer(await down()))
+    await act(async () => vi.advanceTimersByTimeAsync(3_000))
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('does not count failures while the browser is offline', async () => {
     setOnline(false)
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))

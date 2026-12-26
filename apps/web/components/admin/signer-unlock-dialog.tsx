@@ -1,6 +1,5 @@
 'use client'
 
-import React from 'react'
 import { KeyRound } from 'lucide-react'
 import type { NostrSigner } from '@nostrify/nostrify'
 import {

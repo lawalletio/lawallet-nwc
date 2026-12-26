@@ -266,8 +266,14 @@ export default function ActivityPage() {
                     <TableCell>
                       <LevelBadge level={log.level} />
                     </TableCell>
-                    <TableCell className="max-w-md truncate">
-                      {log.message}
+                    <TableCell className="max-w-md">
+                      {/* For the keyboard: its click bubbles up to the row. */}
+                      <button
+                        type="button"
+                        className="block max-w-full truncate rounded-md text-left"
+                      >
+                        {log.message}
+                      </button>
                     </TableCell>
                   </TableRow>
                 ))

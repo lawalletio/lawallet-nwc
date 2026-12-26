@@ -83,13 +83,12 @@ export function generateNtag424Values(cid: string) {
 /// *********** Ntag424 tap verification ***********
 
 /**
- * Reasons a tap can be rejected during {@link consumeNtag424FromPC}. Surfaced
+ * Reasons a tap can be rejected during {@link verifyNtag424FromPC}. Surfaced
  * to the caller via the `error` branch of the result; never thrown.
  */
 export enum Ntag424Error {
   MALFORMED_P__NOT_A_32_CHAR_UPPERCASE_HEX_VALUE = 'Malformed p: not a 32-char uppercase hex value',
   MALFORMED_P__DOES_NOT_START_WITH_0XC7 = 'Malformed p: does not start with 0xC7',
-  MALFORMED_P__COUNTER_VALUE_TOO_OLD = 'Malformed p: counter value too old',
   //
   MALFORMED_C__NOT_A_16_CHAR_UPPERCASE_HEX_VALUE = 'Malformed c: not a 16-char uppercase hex value',
   MALFORMED_C__SDMMAC_MISMATCH = 'Malformed c: SDMMAC mismatch',
@@ -198,32 +197,8 @@ export const verifyNtag424FromPC = async <
 }
 
 /**
- * Backward-compatible freshness check used by non-atomic callers. Payment
- * callbacks use {@link verifyNtag424FromPC} and claim the counter atomically in
- * Postgres, avoiding read-then-write races and counter regression.
- */
-export const consumeNtag424FromPC = async (
-  ntag424: Ntag424,
-  p: string | undefined,
-  c: string | undefined
-): Promise<
-  { ok: Ntag424; ctrOld: number; ctrNew: number } | { error: Ntag424Error }
-> => {
-  const verified = await verifyNtag424FromPC(ntag424, p, c)
-  if ('error' in verified) return verified
-
-  const ctrOld = ntag424.ctr
-  if (verified.ctrNew <= ctrOld) {
-    debug(Ntag424Error.MALFORMED_P__COUNTER_VALUE_TOO_OLD)
-    return { error: Ntag424Error.MALFORMED_P__COUNTER_VALUE_TOO_OLD }
-  }
-
-  return { ok: verified.ok, ctrOld, ctrNew: verified.ctrNew }
-}
-
-/**
  * Signs a simulated SUN tap for `ctr` — the inverse of
- * {@link consumeNtag424FromPC}. Used by the admin card emulator's server-side
+ * {@link verifyNtag424FromPC}. Used by the admin card emulator's server-side
  * signing endpoint so the card's `k1`/`k2` never leave the server; only the
  * public `p`/`c` URL params are returned.
  *
@@ -232,7 +207,7 @@ export const consumeNtag424FromPC = async (
  * - `c` = the SDMMAC over the same `cid`/`ctr` under `k2` (reuses {@link sdmmac}).
  *
  * Returns uppercase hex (`p` 32 chars, `c` 16 chars) matching the format
- * `consumeNtag424FromPC` validates.
+ * `verifyNtag424FromPC` validates.
  */
 export const signNtag424Tap = async (
   ntag424: Pick<Ntag424, 'cid' | 'k1' | 'k2'>,

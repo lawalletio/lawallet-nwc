@@ -46,18 +46,14 @@ describe('getNwcClient', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
-  // Wrong in the source: the client is cached only after the SDK has loaded.
-  it.fails(
-    'shares one client between concurrent first calls for the same wallet',
-    async () => {
-      const [a, b] = await Promise.all([
-        getNwcClient(uri(3)),
-        getNwcClient(uri(3))
-      ])
+  it('shares one client between concurrent first calls for the same wallet', async () => {
+    const [a, b] = await Promise.all([
+      getNwcClient(uri(3)),
+      getNwcClient(uri(3))
+    ])
 
-      expect(a).toBe(b)
-    }
-  )
+    expect(a).toBe(b)
+  })
 })
 
 describe('closeNwcClient', () => {

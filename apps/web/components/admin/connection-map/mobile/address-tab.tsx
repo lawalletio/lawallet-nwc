@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { AtSign, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -13,7 +13,8 @@ import { WalletPickerDrawer, type PickerRow } from './wallet-picker-drawer'
 
 interface Props {
   addresses: WalletAddress[]
-  wallets: RemoteWalletData[]
+  /** Null until they are read: without them nothing can be bound or unbound. */
+  wallets: RemoteWalletData[] | null
   /** Open the shared detail dialog for this address. */
   onOpenDetail: (username: string) => void
 }
@@ -21,11 +22,14 @@ interface Props {
 /** Resolve the chip label + tone for an address's current binding. */
 function chipFor(
   addr: WalletAddress,
-  wallets: RemoteWalletData[]
+  wallets: RemoteWalletData[] | null
 ): { label: string; tone: BindingTone } {
   if (addr.mode === 'CUSTOM_NWC') {
-    const w = wallets.find(w => w.id === addr.remoteWalletId)
-    return { label: w?.name ?? 'Unknown wallet', tone: 'bound' }
+    const w = wallets?.find(w => w.id === addr.remoteWalletId)
+    return {
+      label: w?.name ?? addr.remoteWalletName ?? 'Unknown wallet',
+      tone: 'bound'
+    }
   }
   if (addr.mode === 'ALIAS') return { label: 'Alias', tone: 'none' }
   if (addr.mode === 'PROXY_ALIAS')
@@ -72,27 +76,28 @@ export function AddressTab({ addresses, wallets, onOpenDetail }: Props) {
     }
   }
 
-  const pickerRows: PickerRow[] = picker
-    ? [
-        ...wallets.map(w => ({
-          key: w.id,
-          label: w.name,
-          sublabel: w.isDefault ? 'Primary wallet' : w.type,
-          active:
-            picker.mode === 'CUSTOM_NWC' && picker.remoteWalletId === w.id,
-          tone: 'wallet' as const,
-          onSelect: () => rebind(picker, { kind: 'wallet', walletId: w.id })
-        })),
-        {
-          key: '__idle__',
-          label: 'Disconnect',
-          sublabel: 'No wallet (idle)',
-          active: picker.mode === 'IDLE',
-          tone: 'danger' as const,
-          onSelect: () => rebind(picker, { kind: 'idle' })
-        }
-      ]
-    : []
+  const pickerRows: PickerRow[] =
+    picker && wallets
+      ? [
+          ...wallets.map(w => ({
+            key: w.id,
+            label: w.name,
+            sublabel: w.isDefault ? 'Primary wallet' : w.type,
+            active:
+              picker.mode === 'CUSTOM_NWC' && picker.remoteWalletId === w.id,
+            tone: 'wallet' as const,
+            onSelect: () => rebind(picker, { kind: 'wallet', walletId: w.id })
+          })),
+          {
+            key: '__idle__',
+            label: 'Disconnect',
+            sublabel: 'No wallet (idle)',
+            active: picker.mode === 'IDLE',
+            tone: 'danger' as const,
+            onSelect: () => rebind(picker, { kind: 'idle' })
+          }
+        ]
+      : []
 
   if (addresses.length === 0) {
     return (
@@ -145,6 +150,7 @@ export function AddressTab({ addresses, wallets, onOpenDetail }: Props) {
                   <BindingChip
                     label={chip.label}
                     tone={chip.tone}
+                    disabled={!wallets}
                     onClick={() => setPicker(addr)}
                   />
                 </div>

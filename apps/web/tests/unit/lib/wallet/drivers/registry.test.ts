@@ -93,6 +93,7 @@ describe('driver registry', () => {
     it('parses + returns config when valid', () => {
       registerDriver(makeStubDriver())
       const { driver, config } = driverForWallet({
+        userId: null,
         type: 'NWC',
         config: { token: 'abc' }
       })
@@ -100,17 +101,25 @@ describe('driver registry', () => {
       expect(config).toEqual({ token: 'abc' })
     })
 
+    it('does not compile without saying whose wallet it is', () => {
+      registerDriver(makeStubDriver())
+      const wallet = { type: 'NWC' as const, config: { token: 'a' } }
+      // The check is the typecheck: an optional owner makes this line unused.
+      // @ts-expect-error `userId` is missing
+      expect(driverForWallet(wallet)).toBeDefined()
+    })
+
     it('throws DriverConfigError when config fails the driver schema', () => {
       registerDriver(makeStubDriver())
       expect(() =>
-        driverForWallet({ type: 'NWC', config: { token: '' } })
+        driverForWallet({ userId: null, type: 'NWC', config: { token: '' } })
       ).toThrow(DriverConfigError)
     })
 
     it('throws DriverConfigError with the type that failed', () => {
       registerDriver(makeStubDriver())
       try {
-        driverForWallet({ type: 'NWC', config: { wrong: 1 } })
+        driverForWallet({ userId: null, type: 'NWC', config: { wrong: 1 } })
         throw new Error('should have thrown')
       } catch (err) {
         expect(err).toBeInstanceOf(DriverConfigError)
@@ -119,15 +128,16 @@ describe('driver registry', () => {
     })
 
     it('throws UnsupportedDriverError when the wallet type has no driver', () => {
-      expect(() => driverForWallet({ type: 'BTCPAY', config: {} })).toThrow(
-        UnsupportedDriverError
-      )
+      expect(() =>
+        driverForWallet({ userId: null, type: 'BTCPAY', config: {} })
+      ).toThrow(UnsupportedDriverError)
     })
 
     it('throws DriverConfigError when a persisted vault envelope cannot be decrypted', () => {
       registerDriver(makeStubDriver())
       expect(() =>
         driverForWallet({
+          userId: null,
           id: 'w1',
           type: 'NWC',
           config: { connectionString: 'lwrw1:not-a-valid-envelope' }
@@ -139,6 +149,7 @@ describe('driver registry', () => {
       registerDriver(makeStubDriver())
       expect(() =>
         driverForWallet({
+          userId: null,
           id: 'w1',
           type: 'NWC',
           config: { token: 'abc' }
@@ -153,6 +164,7 @@ describe('driver registry', () => {
       } as never)
       try {
         driverForWallet({
+          userId: null,
           id: 'w1',
           type: 'NWC',
           config: { connectionString: 'lwrw1:not-a-valid-envelope' }

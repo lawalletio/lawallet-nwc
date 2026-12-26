@@ -15,11 +15,11 @@ import { Role } from '../lib/auth/permissions'
 // dialog only enables "Create link" then), and a retry of this spec used to
 // leave it DISABLED under them.
 
-// No relay listens here, so the server's capability probe fails at once
-// instead of leaving the machine.
+// `.invalid` never resolves, so the server's capability probe fails at once and
+// opens no socket. A localhost relay would be refused: it is a private address.
 const NWC =
   `nostr+walletconnect://${'a'.repeat(64)}` +
-  `?relay=${encodeURIComponent('ws://127.0.0.1:9')}&secret=${'b'.repeat(64)}`
+  `?relay=${encodeURIComponent('wss://relay.invalid')}&secret=${'b'.repeat(64)}`
 
 const CONSERVATIVE_COPY =
   'Payment activity is only available while the wallet is active.'

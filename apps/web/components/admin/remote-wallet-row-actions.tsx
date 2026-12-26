@@ -10,7 +10,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -21,16 +21,6 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@/components/ui/alert-dialog'
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -38,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import { RemoveWalletDialog } from '@/components/admin/remove-wallet-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import {
   useRemoteWalletMutations,
@@ -65,12 +56,7 @@ interface RemoteWalletRowActionsProps {
  *    A disabled wallet stays in the list (re-enableable) but shouldn't
  *    be picked for new routes. Not shown for REVOKED (terminal).
  *  - **Delete** — DELETE → soft delete (status flips to REVOKED).
- *    Always behind an `AlertDialog` confirmation because the wallet
- *    may be wired up to lightning addresses or cards via
- *    `Card.remoteWalletId` / `LightningAddress.remoteWalletId`, and
- *    revoking it leaves those resources unconfigured or routed through the
- *    primary-address wallet when they are implicit bindings
- *    (or unconfigured, if none).
+ *    Always behind {@link RemoveWalletDialog}.
  */
 export function RemoteWalletRowActions({
   wallet,
@@ -79,7 +65,7 @@ export function RemoteWalletRowActions({
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState(wallet.name)
-  const { setPrimary, renameWallet, setStatus, deleteWallet, loading } =
+  const { setPrimary, renameWallet, setStatus, loading } =
     useRemoteWalletMutations()
 
   const isRevoked = wallet.status === 'REVOKED'
@@ -127,17 +113,6 @@ export function RemoteWalletRowActions({
       onChanged?.()
     } catch (err) {
       toast.error(messageFor(err, 'Couldn’t update wallet'))
-    }
-  }
-
-  async function handleDelete() {
-    try {
-      await deleteWallet(wallet.id)
-      toast.success(`“${wallet.name}” deleted`)
-      setConfirmOpen(false)
-      onChanged?.()
-    } catch (err) {
-      toast.error(messageFor(err, 'Couldn’t delete wallet'))
     }
   }
 
@@ -236,35 +211,12 @@ export function RemoteWalletRowActions({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{wallet.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The wallet is soft-deleted: it disappears from this list and any
-              Lightning addresses or Cards bound to it will fall back to your
-              primary wallet (or become unconfigured if you have none). The
-              underlying record is kept for audit and cannot be re-enabled.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={loading}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={e => {
-                // Prevent the default close-on-click so we control it
-                // ourselves after the network round-trip resolves.
-                e.preventDefault()
-                handleDelete()
-              }}
-              disabled={loading}
-              className={buttonVariants({ variant: 'destructive' })}
-            >
-              {loading && <Spinner className="size-4" />}
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RemoveWalletDialog
+        wallet={wallet}
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        onRemoved={onChanged}
+      />
     </>
   )
 }

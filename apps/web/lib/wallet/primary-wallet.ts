@@ -1,8 +1,10 @@
 import { prisma } from '@/lib/prisma'
+import { ValidationError } from '@/types/server/errors'
 import type {
   LightningAddressMode,
   Prisma,
-  RemoteWallet
+  RemoteWallet,
+  RemoteWalletStatus
 } from '@/lib/generated/prisma'
 
 type PrismaLike = typeof prisma | Prisma.TransactionClient
@@ -29,6 +31,32 @@ export function derivePrimaryWallet<TWallet>(
 ): TWallet | null {
   if (!derivePrimaryWalletId(address)) return null
   return address?.remoteWallet ?? null
+}
+
+/** A wallet its owner removed, or that died: nothing may be bound to it. */
+export function isArchived(status: RemoteWalletStatus): boolean {
+  return status === 'REVOKED' || status === 'DEAD'
+}
+
+/**
+ * Call it in the transaction that binds a card or an address to the wallet,
+ * before the write. Removing a wallet takes the same lock, so either the
+ * removal finds the new binding and moves it, or this finds the wallet gone.
+ */
+export async function lockWalletForBinding(
+  walletId: string,
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtextextended(${walletId}, 0))
+  `
+  const wallet = await tx.remoteWallet.findUnique({
+    where: { id: walletId },
+    select: { status: true }
+  })
+  if (!wallet || isArchived(wallet.status)) {
+    throw new ValidationError('Unknown wallet')
+  }
 }
 
 export async function getPrimaryRemoteWalletForUser(

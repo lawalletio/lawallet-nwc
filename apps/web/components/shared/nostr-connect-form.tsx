@@ -48,6 +48,7 @@ import {
 import { useT, type Dict } from '@/lib/client/i18n'
 import { isBunkerRelayUrl } from '@/lib/nostr'
 import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
@@ -534,6 +535,7 @@ function BunkerQRMode({
   >('generating')
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   const [attempt, setAttempt] = useState(0)
 
   // Effect events, so that a parent rendering again (with new callbacks) does
@@ -595,7 +597,7 @@ function BunkerQRMode({
       return
     }
     setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    resetLater(() => setCopied(false), 2000)
   }
 
   if (status === 'generating') {

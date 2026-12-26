@@ -17,7 +17,6 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
   const [isScanning, setIsScanning] = useState(false)
   const [isInitializing, setIsInitializing] = useState(false)
   const [error, setError] = useState<string>('')
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const readerRef = useRef<BrowserMultiFormatReader | null>(null)
 
@@ -36,11 +35,9 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
         video: { facingMode: 'environment' }
       })
       stream.getTracks().forEach(track => track.stop())
-      setHasPermission(true)
       return true
     } catch (err) {
       console.error('Camera permission denied:', err)
-      setHasPermission(false)
       setError('Camera permission is required to scan QR codes')
       return false
     }
@@ -122,7 +119,6 @@ export function QRScanner({ onScan, onError, children }: QRScannerProps) {
     setIsScanning(false)
     setIsInitializing(false)
     setError('')
-    setHasPermission(null)
     setIsOpen(false)
   }
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { NostrSigner } from '@nostrify/nostrify'
 import { CircleAlert, Loader2, Plug } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -27,17 +27,25 @@ interface Props {
 export function Nip07Connect({ serverUrl, connection, onChange }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The page mounts one instance per server, so leaving a server stops its
+  // sign-in: nothing more is signed or sent, and a late answer is dropped.
+  const signInRef = useRef<AbortController | null>(null)
+  useEffect(() => () => signInRef.current?.abort(), [])
 
   async function connect() {
     if (!serverUrl) return
     setError(null)
     setBusy(true)
+    const { signal } = (signInRef.current = new AbortController())
     try {
       const signer = createBrowserSigner()
       const pubkey = await signer.getPublicKey()
-      const jwt = await mintJwt(serverUrl, signer)
+      signal.throwIfAborted()
+      const jwt = await mintJwt(serverUrl, signer, signal)
+      signal.throwIfAborted()
       onChange({ signer, pubkey, jwt, jwtServerUrl: serverUrl })
     } catch (e) {
+      if (signal.aborted) return
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
@@ -106,7 +114,8 @@ export function Nip07Connect({ serverUrl, connection, onChange }: Props) {
 
 async function mintJwt(
   serverUrl: string,
-  signer: NostrSigner
+  signer: NostrSigner,
+  signal: AbortSignal
 ): Promise<string> {
   const url = `${serverUrl.replace(/\/$/, '')}/api/jwt`
   const body = JSON.stringify({ expiresIn: '24h' })
@@ -115,6 +124,7 @@ async function mintJwt(
     { method: 'POST', body },
     signer
   )
+  signal.throwIfAborted()
   const res = await fetch(url, {
     method: 'POST',
     headers: { Authorization: authHeader, 'Content-Type': 'application/json' },

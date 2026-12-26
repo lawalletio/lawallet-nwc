@@ -33,7 +33,10 @@ import {
   clearSessionCaches,
   waitForSessionCacheCleanup
 } from '@/lib/client/cache/session-cache'
-import { claimPaymentDestinations } from '@/lib/client/payment-destinations'
+import {
+  claimPaymentDestinations,
+  isLocalDataOfAnother
+} from '@/lib/client/payment-destinations'
 import { trackEvent } from '@/lib/analytics/gtag'
 import { closeAllNwcClients } from '@/lib/client/nwc/nwc-client'
 import { AnalyticsEvent } from '@/lib/analytics/events'
@@ -124,6 +127,25 @@ function readSessionClaims(token: string): JwtValidation | null {
 /** Claims of a token the server just minted; asks the server only if opaque. */
 async function claimsOf(token: string): Promise<JwtValidation> {
   return readSessionClaims(token) ?? (await validateJwt(token))
+}
+
+/**
+ * What this browser keeps belongs to one account. Another one starts without
+ * it; the same one, even through another of its linked keys, keeps it.
+ */
+async function claimLocalData(
+  previousToken: string | null,
+  token: string,
+  pubkey: string
+): Promise<void> {
+  const userOf = (jwt: string | null) => jwt && readJwtPayload(jwt)?.userId
+  const user = userOf(token)
+  const sameUser = !!user && user === userOf(previousToken)
+  if (!sameUser && isLocalDataOfAnother(pubkey)) {
+    closeAllNwcClients()
+    await clearSessionCaches()
+  }
+  claimPaymentDestinations(pubkey, sameUser)
 }
 
 /**
@@ -426,8 +448,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { token } = await exchangeNip98ForJwt(signer)
       const validation = await claimsOf(token)
 
-      // Nothing below waits: once past this, the session starts.
+      // Past this the session starts: below, only our own cleanup waits.
       proceed?.()
+      const previousToken = readStorage(JWT_STORAGE_KEY)
       setStoredBunkerRefused(false)
       localStorage.setItem(JWT_STORAGE_KEY, token)
       localStorage.setItem(LOGIN_METHOD_KEY, method)
@@ -442,7 +465,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signerRef.current = signer
       confirmedJwtRef.current = token
       // The first signed-in render already reads them.
-      claimPaymentDestinations(validation.pubkey)
+      await claimLocalData(previousToken, token, validation.pubkey)
       setState({
         status: 'authenticated',
         jwt: token,
@@ -484,9 +507,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!token) return false
 
       const validation = await claimsOf(token)
+      const previousToken = readStorage(JWT_STORAGE_KEY)
       localStorage.setItem(JWT_STORAGE_KEY, token)
       if (signer) signerRef.current = signer
       confirmedJwtRef.current = token
+      await claimLocalData(previousToken, token, validation.pubkey)
       setState(prev => ({
         ...prev,
         jwt: token,

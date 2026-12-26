@@ -37,6 +37,16 @@ export function buildRecoveryUrl(baseUrl: string, tokenId: string): string {
   return `${buildActivationUrl(baseUrl, tokenId)}?tag=recover`
 }
 
+/** The URL a token's QR encodes. */
+export function activationTokenUrl(
+  baseUrl: string,
+  token: { id: string; purpose: CardActivationPurpose }
+): string {
+  return token.purpose === 'RECOVER'
+    ? buildRecoveryUrl(baseUrl, token.id)
+    : buildActivationUrl(baseUrl, token.id)
+}
+
 /**
  * Resolves an optional `expiresIn` duration string (e.g. `24h`, `7d`) to an
  * absolute expiry, or `null` when omitted (token never expires). Throws a
@@ -118,10 +128,7 @@ export async function mintActivationToken(
       cardId,
       qrKind,
       status: 'PENDING',
-      qrPayload:
-        purpose === 'RECOVER'
-          ? buildRecoveryUrl(baseUrl, id)
-          : buildActivationUrl(baseUrl, id),
+      qrPayload: activationTokenUrl(baseUrl, { id, purpose }),
       issuedByUserId: issuedByUserId ?? null,
       expiresAt: expiresAt ?? null,
       purpose,
@@ -144,12 +151,20 @@ export async function mintActivationToken(
  * `kind` resets with the holder because the MASTER designation is a decision
  * about *an account*, not a property of the plastic. A card that leaves its
  * holder must not arrive at the next one still marked as their recovery card.
+ *
+ * `otc` goes with the holder too, because a tap gives a new one to whoever has
+ * the card. A card that never had a holder keeps the code it was created with.
+ * The next holder pairs with an activation QR, or with a new code from a tap.
  */
 export async function unpairCard(
   tx: Prisma.TransactionClient,
   cardId: string,
   ntag424Cid?: string | null
 ) {
+  await tx.card.updateMany({
+    where: { id: cardId, userId: { not: null } },
+    data: { otc: null }
+  })
   await tx.card.update({
     where: { id: cardId },
     data: {

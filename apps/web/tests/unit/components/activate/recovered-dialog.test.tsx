@@ -88,6 +88,20 @@ beforeEach(() => {
 })
 
 describe('RecoveredDialog', () => {
+  it('leaves a wallet that did not answer out of the total', async () => {
+    get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === balancePath('rw-1')
+          ? { balanceSats: 0, reachable: false }
+          : { balanceSats: 2500, reachable: true }
+      )
+    )
+    renderDialog()
+
+    await waitFor(() => expect(totalBox()).toHaveTextContent(sats(2500)))
+    expect(row('Main wallet')).not.toHaveTextContent('0 sats')
+  })
+
   it('lists the recovered addresses, cards and wallets', async () => {
     balances({ 'rw-1': 1500, 'rw-2': 2500 })
     renderDialog()

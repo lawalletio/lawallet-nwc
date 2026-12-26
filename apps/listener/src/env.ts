@@ -43,6 +43,30 @@ const boolEnv = (fallback: boolean) =>
       .pipe(z.boolean())
   )
 
+/**
+ * LISTEN needs a session that stays on one backend. A transaction-mode pooler
+ * (Neon's `-pooler` endpoint, anything on port 6543, where Supabase puts its
+ * transaction pooler) accepts the LISTEN and then hands the backend to someone
+ * else, so NOTIFYs never arrive and nothing reports it. Supabase's session
+ * pooler (same host, 5432) is fine. Port 6543 is refused on any host, as
+ * `scripts/deploy-listener-fly.sh` does.
+ *
+ * A name and a port cannot tell which mode a pooler runs in: a session-mode
+ * PgBouncer behind a `-pooler` host is a false positive, and
+ * LISTENER_ALLOW_POOLED_DATABASE_URL is the way past it.
+ */
+export function isPoolerHost(databaseUrl: string): boolean {
+  try {
+    const { hostname, port } = new URL(databaseUrl)
+    return (
+      hostname.split('.')[0].toLowerCase().endsWith('-pooler') ||
+      port === '6543'
+    )
+  } catch {
+    return false
+  }
+}
+
 /** Product lock: a reported wallet is retried every 6h, not every 60s. */
 const WALLET_ARCHIVE_RETRY_MS = 6 * 60 * 60 * 1000
 
@@ -56,7 +80,7 @@ const WALLET_ARCHIVE_RETRY_MS = 6 * 60 * 60 * 1000
  * upgrading into a release that adds a tunable never means editing a
  * deployment — keep it that way when adding one.
  */
-const envSchema = z.object({
+const envFields = z.object({
   NODE_ENV: blankIsUnset(
     z.enum(['development', 'test', 'production']).default('development')
   ),
@@ -64,7 +88,13 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .min(1, 'DATABASE_URL is required')
-    .describe('Postgres connection URL — same database as apps/web'),
+    .describe(
+      'Postgres connection URL — same database as apps/web, on the direct (unpooled) host'
+    ),
+
+  LISTENER_ALLOW_POOLED_DATABASE_URL: boolEnv(false).describe(
+    'Boot even though DATABASE_URL looks pooled (a -pooler host, or port 6543). Only for a pooler in SESSION mode: a transaction pooler drops LISTEN/NOTIFY without an error'
+  ),
 
   LISTENER_PORT: intEnv(4100).describe(
     'HTTP port for health, status, legacy proxy and idempotent payment APIs'
@@ -164,8 +194,23 @@ const envSchema = z.object({
     'Inline webhook delivery attempts before deferring to the sweep'
   ),
 
-  EVENT_RETENTION_DAYS: intEnv(30).describe(
-    'Days of processed events kept for dedup + the dashboard feed'
+  // Events older than (retention − 1 day) are refused before storage so a
+  // pruned row can never be re-accepted. At 1 day that margin is zero and every
+  // event is refused, so a smaller value is raised to 2 rather than rejected:
+  // an upgrade must not stop a running deployment over a tunable.
+  EVENT_RETENTION_DAYS: blankIsUnset(
+    z
+      .string()
+      .default('30')
+      .transform(val => parseInt(val, 10))
+      .pipe(z.number().int().min(1))
+      .transform(days => Math.max(days, 2))
+  ).describe(
+    'Days of processed events kept for dedup + the dashboard feed (minimum 2)'
+  ),
+
+  NWC_ALLOW_PRIVATE_RELAYS: boolEnv(false).describe(
+    'Connect to NWC relays on a private network (loopback, RFC 1918, link-local). Off by default'
   ),
 
   CATCHUP_ENABLED: boolEnv(true).describe(
@@ -236,6 +281,17 @@ const envSchema = z.object({
     'How long a wallet stays parked after a wallet_dead report — its reconnect backoff and the next report attempt (default 6h)'
   )
 })
+
+/** The fields, plus the one rule that needs two of them. */
+const envSchema = envFields.refine(
+  env =>
+    env.LISTENER_ALLOW_POOLED_DATABASE_URL || !isPoolerHost(env.DATABASE_URL),
+  {
+    path: ['DATABASE_URL'],
+    message:
+      'DATABASE_URL points at a pooled endpoint (a host ending in -pooler, or port 6543). The listener holds a LISTEN session, which a transaction pooler silently drops: use the direct (unpooled) host, which on Supabase is the same host on port 5432. If this pooler runs in session mode, set LISTENER_ALLOW_POOLED_DATABASE_URL=true'
+  }
+)
 
 export type ListenerEnv = z.infer<typeof envSchema>
 

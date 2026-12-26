@@ -11,7 +11,6 @@ import {
   STORE_NWC_TX,
   INDEX_BY_NWC_AND_TIME,
   idbBulkPut,
-  idbDeleteByIndexRange,
   idbGet,
   idbReadIndexDesc,
   openDb
@@ -159,17 +158,6 @@ export async function prune(
       tx.onerror = () => reject(tx.error ?? new Error('Prune failed'))
       tx.onabort = () => reject(tx.error ?? new Error('Prune aborted'))
     })
-  } catch {
-    // ignore
-  }
-}
-
-/** Removes every cached transaction for a wallet. Wired into logout. */
-export async function clearForKey(nwcKey: string): Promise<void> {
-  if (!nwcKey) return
-  try {
-    const range = IDBKeyRange.bound([nwcKey, -Infinity], [nwcKey, Infinity])
-    await idbDeleteByIndexRange(STORE_NWC_TX, INDEX_BY_NWC_AND_TIME, range)
   } catch {
     // ignore
   }

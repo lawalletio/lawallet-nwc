@@ -56,13 +56,20 @@ export async function normalizeRequest(
   }
 }
 
+/** True for a NIP-98 operation of `serverUrl`; never for another server. */
 export function shouldAutoSign(
   req: NormalizedRequest,
-  nip98Routes: Set<string>
+  nip98Routes: Set<string>,
+  serverUrl: string
 ): boolean {
   let pathname: string
   try {
-    pathname = new URL(req.url, window.location.origin).pathname
+    const url = new URL(req.url, window.location.origin)
+    const server = new URL(serverUrl)
+    const base = server.pathname.replace(/\/$/, '')
+    if (url.origin !== server.origin) return false
+    if (!url.pathname.startsWith(`${base}/`)) return false
+    pathname = url.pathname.slice(base.length)
   } catch {
     return false
   }

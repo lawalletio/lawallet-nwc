@@ -1,3 +1,4 @@
+import { relayRefusal } from '@/lib/wallet/relay-guard'
 import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { LUD06CallbackSuccess } from '@/types/lnurl'
@@ -302,6 +303,7 @@ export default async function pay(
   try {
     const { driver, config } = driverForWallet({
       id: mintRoute.walletId ?? undefined,
+      userId: lightningAddress.user.id,
       type: mintRoute.type,
       config: mintRoute.config
     })
@@ -337,7 +339,12 @@ export default async function pay(
         // One failed make_invoice is not death. A wallet that still answers
         // get_balance is alive, and one that may hold funds is never swapped
         // out automatically — either way this payer just gets a 503.
+        // A relay this server refuses is not a dead wallet: a replacement from
+        // the same LNCurl server is refused too, one per payer request. A relay
+        // that no longer resolves may be one that is gone.
+        const refusal = relayRefusal(err)?.reason
         const replaceable =
+          (!refusal || refusal === 'unresolved') &&
           lncurl_auto_recreate === 'true' &&
           deadWalletId != null &&
           (await isReplaceableLncurlWallet(deadWalletId))
@@ -361,6 +368,7 @@ export default async function pay(
             eventBus.emit({ type: 'users:updated', timestamp: Date.now() })
             const { driver, config } = driverForWallet({
               id: replacement.id,
+              userId: lightningAddress.user.id,
               type: replacement.type,
               config: replacement.config
             })
@@ -584,6 +592,7 @@ async function isReplaceableLncurlWallet(walletId: string): Promise<boolean> {
     where: { id: walletId },
     select: {
       id: true,
+      userId: true,
       type: true,
       config: true,
       lastBalanceSats: true,
