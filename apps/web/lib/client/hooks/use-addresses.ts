@@ -44,12 +44,6 @@ export interface VerifyAddressProtocolsResult {
   protocols: NonNullable<AddressData['protocols']>
 }
 
-export interface AddressCounts {
-  total: number
-  withNWC: number
-  withoutNWC: number
-}
-
 /**
  * GET /api/lightning-addresses?limit= — one page of the admin-only list,
  * optionally searched (username or owner pubkey). Pass `enabled: false` to
@@ -68,11 +62,4 @@ export function useAddressesPage(
         })
       : null
   )
-}
-
-/**
- * Fetch lightning address counts/stats.
- */
-export function useAddressCounts() {
-  return useApi<AddressCounts>('/api/lightning-addresses/counts')
 }

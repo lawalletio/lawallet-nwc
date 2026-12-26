@@ -635,7 +635,6 @@ export default function AdminAddressEditPage({ params }: PageProps) {
       // the global admin list both surface this address.
       invalidateApiPath('/api/wallet/addresses')
       invalidateApiPath('/api/lightning-addresses')
-      invalidateApiPath('/api/lightning-addresses/counts')
       toast.success('Address deleted')
       router.push('/admin/addresses')
     } catch (err) {

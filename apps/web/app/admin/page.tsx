@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { StatCard } from '@/components/admin/stat-card'
 import { Spinner } from '@/components/ui/spinner'
-import { useAddressCounts } from '@/lib/client/hooks/use-addresses'
+import { useUserCounts } from '@/lib/client/hooks/use-users'
 import { useAuth } from '@/components/admin/auth-context'
 import { Permission } from '@/lib/auth/permissions'
 import { RegisterAddressBanner } from '@/components/admin/register-address-banner'
@@ -41,9 +41,10 @@ export default function AdminDashboardPage() {
     primaryUsername: string | null
     primaryRedirect: string | null
   }>(status === 'authenticated' ? '/api/users/me' : null)
-  const canViewStats = isAuthorized(Permission.ADDRESSES_READ)
+  const canViewStats = isAuthorized(Permission.USERS_READ)
 
-  const { data: userCounts, loading: usersLoading } = useAddressCounts()
+  const { data: userCounts, loading: usersLoading } =
+    useUserCounts(canViewStats)
 
   return (
     <div className="flex flex-col">
