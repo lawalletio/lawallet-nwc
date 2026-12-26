@@ -17,10 +17,10 @@ export default defineConfig({
         autoUpdate:
           !!process.env.COVERAGE_RATCHET &&
           ((measured, floor) => Math.max(floor, Math.floor(measured - 0.5))),
-        statements: 71,
-        branches: 64,
-        functions: 70,
-        lines: 73
+        statements: 96,
+        branches: 89,
+        functions: 96,
+        lines: 97
       }
     }
   }

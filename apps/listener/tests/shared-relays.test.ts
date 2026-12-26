@@ -10,9 +10,12 @@ const net = vi.hoisted(() => ({
     connects: number
     closedByUs: boolean
     subs: Set<FakeSub>
+    lastParams?: { alreadyHaveEvent?: (id: string) => boolean }
     drop: () => void
   }>,
-  failConnect: false
+  failConnect: false,
+  /** Set to make a relay refuse the subscription itself. */
+  failSubscribe: false
 }))
 
 vi.mock('nostr-tools/relay', () => {
@@ -24,6 +27,7 @@ vi.mock('nostr-tools/relay', () => {
     publishTimeout = 0
     onclose: (() => void) | null = null
     subs = new Set<FakeSub>()
+    lastParams?: { alreadyHaveEvent?: (id: string) => boolean }
     constructor(url: string) {
       this.url = url
       net.relays.push(this)
@@ -36,7 +40,15 @@ vi.mock('nostr-tools/relay', () => {
       }
       this.connected = true
     }
-    subscribe(_filters: unknown, params: { onclose?: (r: string) => void }) {
+    subscribe(
+      _filters: unknown,
+      params: {
+        onclose?: (r: string) => void
+        alreadyHaveEvent?: (id: string) => boolean
+      }
+    ) {
+      if (net.failSubscribe) throw new Error('send failed')
+      this.lastParams = params
       let closed = false
       const sub: FakeSub = {
         close: (reason = 'closed by caller') => {
@@ -115,7 +127,11 @@ vi.mock('@getalby/sdk', () => {
   return { NWCClient, Nip47Error, Nip47WalletError, Nip47TimeoutError }
 })
 
-import { ClientRelayPool, SharedRelayHub } from '../src/nwc/shared-relays'
+import {
+  ClientRelayPool,
+  normalizeURL,
+  SharedRelayHub
+} from '../src/nwc/shared-relays'
 import { NwcPool } from '../src/nwc/pool'
 
 const URL_A = 'wss://relay.alby.test/v1'
@@ -126,6 +142,7 @@ describe('SharedRelayHub / ClientRelayPool', () => {
   beforeEach(() => {
     net.relays = []
     net.failConnect = false
+    net.failSubscribe = false
     vi.useFakeTimers()
   })
   afterEach(() => {
@@ -205,6 +222,105 @@ describe('SharedRelayHub / ClientRelayPool', () => {
     await expect(pool.ensureRelay(URL_A)).rejects.toBe('connection failed')
   })
 
+  it('keeps redialing a relay that is down, waiting longer each time', async () => {
+    net.failConnect = true
+    const ondisconnect = vi.fn()
+    const onconnect = vi.fn()
+    const pool = new ClientRelayPool(new SharedRelayHub(100))
+    pool.subscribe([URL_A], filter, { ondisconnect, onconnect })
+    await flush()
+    expect(ondisconnect.mock.calls).toEqual([[URL_A, 'connection failed']])
+
+    let attempts = 1
+    for (const seconds of [1, 2, 4]) {
+      await vi.advanceTimersByTimeAsync(seconds * 1000 - 1)
+      expect(net.relays).toHaveLength(attempts)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(net.relays).toHaveLength(++attempts)
+    }
+    expect(onconnect).not.toHaveBeenCalled()
+
+    net.failConnect = false
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(onconnect.mock.calls).toEqual([[URL_A]])
+    // The next outage starts from the shortest wait again.
+    net.relays.at(-1)!.drop()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(onconnect).toHaveBeenCalledTimes(2)
+    pool.close()
+  })
+
+  it('stops redialing once the client is closed', async () => {
+    net.failConnect = true
+    const pool = new ClientRelayPool(new SharedRelayHub(100))
+    pool.subscribe([URL_A], filter, {})
+    await flush()
+
+    pool.close()
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+
+    expect(net.relays).toHaveLength(1)
+  })
+
+  it('subscribes again when the relay refuses the subscription', async () => {
+    net.failSubscribe = true
+    const ondisconnect = vi.fn()
+    const pool = new ClientRelayPool(new SharedRelayHub(100))
+    pool.subscribe([URL_A], filter, { ondisconnect })
+    await flush()
+    expect(ondisconnect).toHaveBeenCalledWith(URL_A, 'Error: send failed')
+
+    net.failSubscribe = false
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(net.relays[0].subs.size).toBe(1)
+    pool.close()
+  })
+
+  it('leaves no subscription behind when closed during the handshake', async () => {
+    const hub = new SharedRelayHub(100)
+    const pool = new ClientRelayPool(hub)
+    const onconnect = vi.fn()
+    pool.subscribe([URL_A], filter, { onconnect })
+    pool.close()
+    await flush()
+
+    expect(onconnect).not.toHaveBeenCalled()
+    expect(net.relays[0].subs.size).toBe(0)
+    expect(hub.socketCount(URL_A)).toBe(0)
+  })
+
+  it('shows each event once, whatever relay it comes from', async () => {
+    const pool = new ClientRelayPool(new SharedRelayHub(100))
+    pool.subscribe([URL_A, 'wss://relay.other.test'], filter, {})
+    await flush()
+    const [first, second] = net.relays.map(
+      relay => relay.lastParams!.alreadyHaveEvent!
+    )
+
+    expect(first('event-1')).toBe(false)
+    expect(second('event-1')).toBe(true)
+    expect(second('event-2')).toBe(false)
+    pool.close()
+  })
+
+  it('publishes to each relay once', async () => {
+    const pool = new ClientRelayPool(new SharedRelayHub(100))
+    const [sent, repeated] = pool.publish([URL_A, `${URL_A}/`], {} as never)
+
+    await expect(sent).resolves.toBe('ok')
+    await expect(repeated).rejects.toBe('duplicate url')
+  })
+
+  it.each([
+    ['relay.test', 'wss://relay.test'],
+    ['https://relay.test', 'wss://relay.test'],
+    ['http://relay.test:80/v1//', 'ws://relay.test/v1'],
+    ['wss://relay.test:443/?b=2&a=1#top', 'wss://relay.test/?a=1&b=2']
+  ])('reads %s and its other spellings as one relay', (raw, expected) => {
+    expect(normalizeURL(raw)).toBe(normalizeURL(expected))
+  })
+
   it('only adopts SDK-shaped pools', () => {
     const hub = new SharedRelayHub(100)
     const sdkShaped = {
@@ -222,6 +338,7 @@ describe('NwcPool shares relay sockets across wallets', () => {
   beforeEach(() => {
     net.relays = []
     net.failConnect = false
+    net.failSubscribe = false
     vi.useFakeTimers()
   })
   afterEach(() => {

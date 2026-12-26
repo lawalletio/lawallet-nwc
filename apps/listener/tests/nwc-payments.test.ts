@@ -531,4 +531,364 @@ describe('NwcPaymentService', () => {
     )
     expect(nwcPool.payInvoiceByWalletId).not.toHaveBeenCalled()
   })
+
+  it('refuses a request id that does not belong to the payment', async () => {
+    const { service } = makeService()
+
+    for (const requestId of ['ab'.repeat(32), 'not-hex']) {
+      await expect(
+        service.submit({ ...input, requestId })
+      ).resolves.toMatchObject({
+        ok: false,
+        status: 'rejected',
+        error: { code: 'validation_error' }
+      })
+    }
+    expect(registerNwcRequest).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'cannot be decoded',
+      () => {
+        throw new Error('bad checksum')
+      }
+    ],
+    ['carries no payment hash', () => ({ sections: [{ name: 'amount' }] })]
+  ])('refuses an invoice that %s', async (_name, decoded) => {
+    decodeMock.mockImplementationOnce(decoded)
+    const { service } = makeService()
+
+    await expect(service.submit(input)).resolves.toMatchObject({
+      status: 'rejected',
+      error: { message: 'invoice is malformed or has no payment hash' }
+    })
+    expect(registerNwcRequest).not.toHaveBeenCalled()
+  })
+
+  describe('a request id seen before in this process', () => {
+    const other = { ...input, invoice: 'lnbc1-different' }
+
+    it('answers a finished payment again without paying', async () => {
+      const { service, nwcPool, metrics } = makeService()
+      vi.mocked(registerNwcRequest).mockResolvedValue({
+        created: true,
+        request: stored()
+      })
+      nwcPool.payInvoiceByWalletId.mockResolvedValue({ preimage, fees_paid: 7 })
+      const first = await service.submit(input)
+
+      await expect(service.submit(input)).resolves.toEqual(first)
+      await expect(service.submit(other)).resolves.toMatchObject({
+        status: 'rejected',
+        error: { code: 'request_conflict' }
+      })
+      expect(nwcPool.payInvoiceByWalletId).toHaveBeenCalledTimes(1)
+      expect(metrics.nwcPaymentDuplicates).toBe(2)
+    })
+
+    it('does not join a running payment of another invoice', async () => {
+      const payment = deferred<unknown>()
+      const { service, nwcPool } = makeService()
+      vi.mocked(registerNwcRequest).mockResolvedValue({
+        created: true,
+        request: stored()
+      })
+      nwcPool.payInvoiceByWalletId.mockReturnValue(payment.promise)
+      const first = service.submit(input)
+
+      await expect(service.submit(other)).resolves.toMatchObject({
+        error: { code: 'request_conflict' }
+      })
+      payment.resolve({ preimage })
+      await expect(first).resolves.toMatchObject({ status: 'succeeded' })
+      expect(nwcPool.payInvoiceByWalletId).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('a request id already in the journal', () => {
+    it.each(['pending', 'unknown'] as const)(
+      'asks the wallet about a %s payment instead of paying',
+      async state => {
+        const { service, nwcPool } = makeService()
+        vi.mocked(registerNwcRequest).mockResolvedValue({
+          created: false,
+          request: stored({ state, dispatchedAt: new Date() })
+        })
+        nwcPool.lookupInvoiceByWalletId.mockResolvedValue({ preimage })
+
+        await expect(service.submit(input)).resolves.toMatchObject({
+          ok: false,
+          status: state
+        })
+        await vi.waitFor(() =>
+          expect(completeNwcRequest).toHaveBeenCalledWith(
+            expect.anything(),
+            input.requestId,
+            expect.objectContaining({ state: 'succeeded', preimage })
+          )
+        )
+        expect(nwcPool.payInvoiceByWalletId).not.toHaveBeenCalled()
+      }
+    )
+
+    it('returns the stored rejection with its wallet code', async () => {
+      const { service, nwcPool } = makeService()
+      vi.mocked(registerNwcRequest).mockResolvedValue({
+        created: false,
+        request: stored({
+          state: 'rejected',
+          errorCode: 'wallet_error',
+          errorMessage: 'too much today',
+          walletErrorCode: 'QUOTA_EXCEEDED'
+        })
+      })
+
+      await expect(service.submit(input)).resolves.toEqual({
+        ok: false,
+        status: 'rejected',
+        requestId: input.requestId,
+        error: {
+          code: 'wallet_error',
+          message: 'too much today',
+          walletErrorCode: 'QUOTA_EXCEEDED'
+        }
+      })
+      expect(nwcPool.lookupInvoiceByWalletId).not.toHaveBeenCalled()
+      expect(nwcPool.payInvoiceByWalletId).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a stored success without a matching preimage', () => {
+    it.each([null, '22'.repeat(32)])('(%s) is never confirmed', async bad => {
+      const { service } = makeService()
+      vi.mocked(getNwcRequest).mockResolvedValue(
+        stored({
+          state: 'succeeded',
+          preimage: bad,
+          errorCode: 'code from another version',
+          errorMessage: 'odd row'
+        })
+      )
+
+      await expect(service.status(input.requestId)).resolves.toMatchObject({
+        ok: false,
+        status: 'unknown',
+        error: { code: 'relay_error' }
+      })
+    })
+  })
+
+  // `not_started` tells web that nothing was sent and it may pay another way.
+  it.each([
+    ['wallet_not_found', 'wallet_not_found'],
+    ['wallet_not_connected', 'wallet_not_ready']
+  ] as const)(
+    'reports a payment the pool never sent (%s) as not started',
+    async (poolCode, code) => {
+      const { service, nwcPool } = makeService()
+      vi.mocked(registerNwcRequest).mockResolvedValue({
+        created: true,
+        request: stored()
+      })
+      nwcPool.payInvoiceByWalletId.mockRejectedValue(
+        new NwcPoolError(poolCode, 'not sent')
+      )
+
+      await expect(service.submit(input)).resolves.toMatchObject({
+        status: 'not_started',
+        error: { code, message: 'not sent' }
+      })
+      expect(completeNwcRequest).toHaveBeenLastCalledWith(
+        expect.anything(),
+        input.requestId,
+        expect.objectContaining({ state: 'not_started', errorCode: code })
+      )
+    }
+  )
+
+  it.each([
+    ['a timeout', new NwcPoolError('timeout', 'no answer')],
+    ['a dropped relay', new NwcPoolError('relay_error', 'connection failure')],
+    ['anything else', 'closed']
+  ])('keeps the outcome unknown after %s', async (_name, failure) => {
+    const { service, nwcPool, metrics } = makeService()
+    vi.mocked(registerNwcRequest).mockResolvedValue({
+      created: true,
+      request: stored()
+    })
+    nwcPool.payInvoiceByWalletId.mockRejectedValue(failure)
+
+    await expect(service.submit(input)).resolves.toMatchObject({
+      ok: false,
+      status: 'unknown'
+    })
+    expect(completeNwcRequest).toHaveBeenLastCalledWith(
+      expect.anything(),
+      input.requestId,
+      expect.objectContaining({ state: 'unknown' })
+    )
+    expect(metrics.nwcPaymentsPending).toBe(0)
+  })
+
+  it.each([[null], [{}], [{ preimage: 42 }]])(
+    'does not take an answer without a preimage (%o) for a payment',
+    async answer => {
+      const { service, nwcPool } = makeService()
+      vi.mocked(registerNwcRequest).mockResolvedValue({
+        created: true,
+        request: stored()
+      })
+      nwcPool.payInvoiceByWalletId.mockResolvedValue(answer)
+
+      await expect(service.submit(input)).resolves.toMatchObject({
+        status: 'unknown',
+        error: { message: 'Wallet returned no payment preimage' }
+      })
+    }
+  )
+
+  it('returns the success a notification journaled while the wallet answered with an error', async () => {
+    const { service, nwcPool } = makeService()
+    vi.mocked(registerNwcRequest).mockResolvedValue({
+      created: true,
+      request: stored()
+    })
+    nwcPool.payInvoiceByWalletId.mockRejectedValue(
+      new NwcPoolError('timeout', 'no answer')
+    )
+    vi.mocked(completeNwcRequest).mockResolvedValue(false)
+    vi.mocked(getNwcRequest).mockResolvedValue(
+      stored({ state: 'succeeded', preimage, feesPaidMsats: null })
+    )
+
+    await expect(service.submit(input)).resolves.toEqual({
+      ok: true,
+      status: 'succeeded',
+      requestId: input.requestId,
+      preimage,
+      feesPaidMsats: 0
+    })
+  })
+
+  it('pays with a wallet that becomes ready while the payment waits', async () => {
+    const { service, nwcPool } = makeService()
+    nwcPool.isReady.mockReturnValueOnce(false)
+    vi.mocked(registerNwcRequest).mockResolvedValue({
+      created: true,
+      request: stored()
+    })
+    nwcPool.payInvoiceByWalletId.mockResolvedValue({ preimage })
+
+    await expect(service.submit(input)).resolves.toMatchObject({ ok: true })
+    // The slow path claims the dispatch in its own statement.
+    expect(markNwcRequestDispatched).toHaveBeenCalledTimes(1)
+    expect(nwcPool.waitUntilReady).not.toHaveBeenCalled()
+  })
+
+  it('does not pay when the journal row vanished before the dispatch', async () => {
+    const { service, nwcPool } = makeService()
+    nwcPool.isReady.mockReturnValue(false)
+    vi.mocked(registerNwcRequest).mockResolvedValue({
+      created: true,
+      request: stored()
+    })
+    vi.mocked(markNwcRequestDispatched).mockResolvedValue(false)
+
+    await expect(service.submit(input)).resolves.toMatchObject({
+      status: 'unknown'
+    })
+    expect(nwcPool.payInvoiceByWalletId).not.toHaveBeenCalled()
+  })
+
+  describe('status', () => {
+    it('answers request_not_found for an id nobody submitted', async () => {
+      const { service } = makeService()
+
+      await expect(service.status(input.requestId)).resolves.toMatchObject({
+        ok: false,
+        status: 'unknown',
+        error: { code: 'request_not_found' }
+      })
+    })
+
+    it('answers pending while the journal row is still being written', async () => {
+      const registration = deferred<never>()
+      const { service } = makeService()
+      vi.mocked(registerNwcRequest).mockReturnValue(registration.promise)
+      const operation = service.submit(input)
+
+      await expect(
+        service.status(input.requestId.toUpperCase())
+      ).resolves.toEqual({
+        ok: false,
+        status: 'pending',
+        requestId: input.requestId
+      })
+      registration.reject(new Error('connection terminated'))
+      await expect(operation).rejects.toThrow('connection terminated')
+    })
+
+    const unknownRow = () => stored({ state: 'unknown' })
+
+    it('looks an unknown payment up once at a time, and only on a ready wallet', async () => {
+      const lookup = deferred<unknown>()
+      const { service, nwcPool } = makeService()
+      vi.mocked(getNwcRequest).mockResolvedValue(unknownRow())
+      nwcPool.lookupInvoiceByWalletId.mockReturnValue(lookup.promise)
+
+      nwcPool.isReady.mockReturnValue(false)
+      await service.status(input.requestId)
+      expect(nwcPool.lookupInvoiceByWalletId).not.toHaveBeenCalled()
+
+      nwcPool.isReady.mockReturnValue(true)
+      await service.status(input.requestId)
+      await service.status(input.requestId)
+      expect(nwcPool.lookupInvoiceByWalletId).toHaveBeenCalledTimes(1)
+      lookup.resolve(null)
+    })
+
+    it.each([
+      ['fails', () => Promise.reject(new Error('reply timeout'))],
+      ['has no preimage', () => Promise.resolve({ state: 'pending' })],
+      ['has a wrong one', () => Promise.resolve({ preimage: '22'.repeat(32) })]
+    ])(
+      'leaves the payment unknown when the lookup %s',
+      async (_name, answer) => {
+        const { service, nwcPool } = makeService()
+        vi.mocked(getNwcRequest).mockResolvedValue(unknownRow())
+        nwcPool.lookupInvoiceByWalletId.mockImplementation(answer)
+
+        await service.status(input.requestId)
+        await vi.waitFor(() =>
+          expect(nwcPool.lookupInvoiceByWalletId).toHaveBeenCalled()
+        )
+        await new Promise(resolve => setTimeout(resolve, 0))
+
+        expect(completeNwcRequest).not.toHaveBeenCalled()
+        await expect(service.status(input.requestId)).resolves.toMatchObject({
+          status: 'unknown'
+        })
+      }
+    )
+
+    it('reads the journal again once the cached answer is too old', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const { service } = makeService()
+        vi.mocked(getNwcRequest).mockResolvedValue(
+          stored({ state: 'succeeded', preimage })
+        )
+        await service.status(input.requestId)
+        await service.status(input.requestId)
+        expect(getNwcRequest).toHaveBeenCalledTimes(1)
+
+        vi.setSystemTime(Date.now() + 5 * 60 * 1000)
+        await service.status(input.requestId)
+        expect(getNwcRequest).toHaveBeenCalledTimes(2)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
 })
