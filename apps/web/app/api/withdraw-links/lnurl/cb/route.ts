@@ -15,16 +15,13 @@ export const dynamic = 'force-dynamic'
  * Retrying with the same invoice is idempotent and never pays twice.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  await limitClaimAttempts(
-    request,
-    new URL(request.url).searchParams.get('k1') ?? ''
-  )
+  // Read once: with `k1` repeated, the link that is claimed has to be the one
+  // whose attempts were counted.
+  const token = new URL(request.url).searchParams.get('k1') ?? ''
+  await limitClaimAttempts(request, token)
   try {
-    const { k1, pr } = validateQuery(
-      request.url,
-      withdrawLinkCallbackQuerySchema
-    )
-    const link = await findLinkByToken(k1)
+    const { pr } = validateQuery(request.url, withdrawLinkCallbackQuerySchema)
+    const link = await findLinkByToken(token)
     if (!link) {
       throw new ClaimRejection(
         'NOT_FOUND',

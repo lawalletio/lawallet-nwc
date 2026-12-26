@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNextRequest } from '@/tests/helpers/api-helpers'
-import { resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
 
 // The real limiter behind the real routes: every link is unknown (404 or an
@@ -35,7 +35,7 @@ import {
 } from '@/app/api/withdraw-links/claim/[token]/route'
 import { GET as Callback } from '@/app/api/withdraw-links/lnurl/cb/route'
 import { GET as Lnurl } from '@/app/api/withdraw-links/lnurl/[token]/route'
-import { generateToken } from '@/lib/withdraw-links/token'
+import { generateToken, hashToken } from '@/lib/withdraw-links/token'
 
 // Umbrel's gateway replaces x-forwarded-for with its own peer, so everyone
 // behind one tunnel has this address. A new one per test: the store is shared.
@@ -110,6 +110,21 @@ describe('withdraw-link rate limits behind one shared address', () => {
     expect(await refused(5, () => claim(token))).toBe(0)
     expect(await refused(6, () => callback(token))).toBe(1)
     expect((await claim(generateToken())).status).toBe(404)
+  })
+
+  it('claims the link it limited when k1 is repeated', async () => {
+    const token = generateToken()
+    const looksUp = (k1: string) =>
+      vi
+        .mocked(prismaMock.withdrawLink.findUnique)
+        .mock.calls.some(([args]) => args?.where?.tokenHash === hashToken(k1))
+    const decoy = generateToken()
+    const url = `/api/withdraw-links/lnurl/cb?k1=${decoy}&k1=${token}&pr=lnbc1`
+    expect((await Callback(createNextRequest(url, from()))).status).toBe(200)
+    // The decoy spent an attempt, so the decoy is what gets looked up.
+    expect(looksUp(decoy)).toBe(true)
+    expect(looksUp(token)).toBe(false)
+    expect(await refused(10, () => callback(decoy))).toBe(1)
   })
 
   it('does not let made-up tokens escape the per-address cap on claims', async () => {
