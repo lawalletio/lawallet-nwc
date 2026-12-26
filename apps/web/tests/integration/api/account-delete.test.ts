@@ -120,9 +120,7 @@ describe('DELETE /api/account', () => {
     vi.mocked(prismaMock.lightningAddress.findMany).mockResolvedValue([
       { username: 'alice' }
     ] as any)
-    vi.mocked(unpublishBip353).mockRejectedValueOnce(
-      new Error('dns down')
-    )
+    vi.mocked(unpublishBip353).mockRejectedValueOnce(new Error('dns down'))
 
     const response = await del({ confirm: 'DELETE' })
     await new Promise(r => setTimeout(r, 0))
@@ -153,7 +151,8 @@ describe('DELETE /api/account', () => {
         userId: null,
         username: null,
         remoteWalletId: null,
-        kind: 'SIMPLE'
+        kind: 'SIMPLE',
+        otc: null
       }
     })
     expect(

@@ -11,24 +11,22 @@ import {
 
 export type NotificationAction = 'RECEIVED' | 'FORWARDED'
 
-type NotificationWithDeliveries =
-  Prisma.RemoteWalletNotificationGetPayload<{
-    include: {
-      deliveries: { include: { attempts: true } }
-    }
-  }>
-
-type DeliveryWithAttempts =
-  Prisma.RemoteWalletNotificationDeliveryGetPayload<{
-    include: { attempts: true }
-  }> & {
-    notification?: {
-      id: string
-      name: string
-      channel: 'WEBHOOK' | 'NOSTR'
-      enabled: boolean
-    } | null
+type NotificationWithDeliveries = Prisma.RemoteWalletNotificationGetPayload<{
+  include: {
+    deliveries: { include: { attempts: true } }
   }
+}>
+
+type DeliveryWithAttempts = Prisma.RemoteWalletNotificationDeliveryGetPayload<{
+  include: { attempts: true }
+}> & {
+  notification?: {
+    id: string
+    name: string
+    channel: 'WEBHOOK' | 'NOSTR'
+    enabled: boolean
+  } | null
+}
 
 export type CreateNotificationInput =
   | {
@@ -202,6 +200,7 @@ export async function retryRemoteWalletNotificationDelivery(
     where: { id: delivery.id },
     data: {
       status: 'REJECTED',
+      attemptCount: 0,
       nextRetryAt: new Date(),
       leaseOwner: null,
       leaseExpiresAt: null

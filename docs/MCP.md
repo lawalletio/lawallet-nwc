@@ -66,7 +66,8 @@ address in your browser's address bar.
   instance endpoint**) to the instance's public URL, exactly as clients reach
   it: scheme, host and port. The MCP URL, the OAuth issuer and metadata, and
   every access token are derived from it.
-  - When `endpoint` is unset, each request's `Host` header is used instead,
+  - When `endpoint` is unset, `PUBLIC_URL` is used. With neither set, each
+    request's `Host` header is used instead,
     with `https://` unless the host is `localhost`. That works for an instance
     served under a single hostname, but set the value explicitly.
   - For an instance served over plain HTTP on a local network (other than
@@ -586,7 +587,9 @@ A token in a configuration file is a credential:
   carries admin powers. Prefer OAuth: its access is scoped, revocable, and
   refreshes itself.
 - Session JWTs cannot be revoked before they expire (only
-  rotating `JWT_SECRET` ends them all). Use the shortest workable lifetime.
+  rotating `JWT_SECRET` ends them all, and that also destroys any email-login
+  key sealed while `KEY_VAULT_SECRET` was unset and not re-sealed since). Use
+  the shortest workable lifetime.
 - Keep tokens out of shared or committed configuration: reference an
   environment variable (`${LAWALLET_MCP_TOKEN}` in Claude Code's `.mcp.json`,
   `${env:LAWALLET_MCP_TOKEN}` in Cursor's `mcp.json`).
@@ -645,8 +648,9 @@ calls wait at most 30 seconds for the wallet.
   through LNURL-pay. **No funds move**; it prepares an invoice that
   `wallet_pay_invoice` can pay. It fetches over HTTPS only, refuses private
   network addresses, sends `comment` only when the recipient accepts comments,
-  and the invoice can be up to 10 sats below the requested amount when the
-  recipient rounds.
+  and the invoice can be slightly below the requested amount when the recipient
+  rounds: up to a tenth of it and never more than 10 sats (dropping only the
+  sub-sat part is always fine).
 
 ### Promoted operations
 
@@ -750,11 +754,11 @@ app:
 | Binding a card to a wallet                            | `cards.update`, `cards.otc.activate`, `activationTokens.claim`, `wallet.cards.update` (also moves the account-recovery MASTER card)                                                                                                                                                                                          | Whoever holds the card can then spend from the wallet by tapping                                                                                                                |
 | Card claim credentials (activation QRs)               | `cards.create`, `cards.activationTokens.create`, `cards.activationTokens.list`, `cards.rescue`                                                                                                                                                                                                                               | They mint or expose a credential; claiming it binds the card to a wallet                                                                                                        |
 | Instance configuration and privileges                 | `settings.update`, `settings.domainProbe`, `settings.listenerProbe`, `plugins.update`, `users.role.set`, `lud16Proxy.config.test`                                                                                                                                                                                            | They change instance-wide settings and plugins, reach the root admin, secrets and payment destinations, hand another account those powers, or send stored credentials elsewhere |
-| Credential minting and session plumbing               | `auth.qrJwt.generate`, `auth.validate`, `auth.protected.get`, `auth.protected.post`; everything under `/api/oauth` and `/api/mcp`                                                                                                                                                                                            | An agent must not mint or manage credentials, including a broader connection for itself                                                                                         |
+| Credential minting and session plumbing               | `auth.qrJwt.generate`, `auth.validate`; everything under `/api/oauth` and `/api/mcp`                                                                                                                                                                                                                                         | An agent must not mint or manage credentials, including a broader connection for itself                                                                                         |
 | Account security                                      | `passkey.registration.options`, `passkey.registration.verify`, `passkey.credentials.update`, `passkey.credentials.delete`, `account.link.*`, `account.merge*`, `account.identities.*`                                                                                                                                        | These need the user's own authenticator or keys                                                                                                                                 |
 | BoltCard device protocol and key material             | `cards.write`, `cards.writeToken`, `cards.wipe`, `cards.scan`, `cards.lnurlp`, `cards.lnurlp.callback`, `cards.otc.get`                                                                                                                                                                                                      | Called by the card or a paying wallet; some return or mint card keys, and the one-time code is a claim credential                                                               |
 | Device pairing, setup callbacks, voucher delivery     | `remoteConnections.get`, `remoteConnections.cards.create`, `setup.verify.get`, `setup.verify.post`, `lud16.callbackAction`                                                                                                                                                                                                   | Protocol endpoints for devices and other servers; the device key in the path is a credential                                                                                    |
-| Operations that do not take a Bearer token            | `POST /api/jwt` (`auth.exchange`), `admin.assign.*`, `cardDesigns.getById` (NIP-98 only); CORS preflights; everything under `/api/internal`, `/api/dev`, `/api/webhooks`, `/api/events`                                                                                                                                      | Agents hold no NIP-98 signature, listener secret or SSE token                                                                                                                   |
+| Operations that do not take a Bearer token            | `POST /api/jwt` (`auth.exchange`), `admin.assign.*` (NIP-98 only); CORS preflights; everything under `/api/internal`, `/api/dev`, `/api/webhooks`, `/api/events`                                                                                                                                                             | Agents hold no NIP-98 signature, listener secret or SSE token                                                                                                                   |
 
 `passkey.credentials.list` and `account.get` stay readable. An agent cannot
 add an external wallet (an NWC connection string) — add those in the web app.
@@ -803,12 +807,12 @@ elsewhere.
 
 ### Payment status
 
-| Status      | Meaning                                                                                                                                                                                                                                                                   | Daily limit | What the agent must do                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
-| `SUCCEEDED` | Paid. The result includes `preimage` (proof of payment, only to the connection that paid) and `feesPaidSats`.                                                                                                                                                             | Charged     | Nothing. Repeating returns the stored result.                                                         |
-| `FAILED`    | The wallet refused the payment before sending anything (`INSUFFICIENT_BALANCE`, `QUOTA_EXCEEDED`, `RESTRICTED`, `UNAUTHORIZED`, `NOT_IMPLEMENTED` or `RATE_LIMITED`), or a later lookup proved it failed. No funds left. Returned as an error result with the error code. | Released    | Fix the cause (for example the balance). Calling again retries the payment.                           |
-| `PENDING`   | Another call is paying this invoice right now.                                                                                                                                                                                                                            | Charged     | Do not retry. Check `wallet_list_payments` in a few minutes.                                          |
-| `UNKNOWN`   | The outcome could not be confirmed: no answer within 45 seconds, a lost connection, any other wallet rejection (including `PAYMENT_FAILED`, `INTERNAL` or no error code), an unexpected error, or a preimage that does not match. The funds may have left.                | Charged     | Do not retry and do not pay another invoice for the same purpose. Check `wallet_list_payments` later. |
+| Status      | Meaning                                                                                                                                                                                                                                                                                                                         | Daily limit | What the agent must do                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
+| `SUCCEEDED` | Paid. The result includes `preimage` (proof of payment, only to the connection that paid) and `feesPaidSats`.                                                                                                                                                                                                                   | Charged     | Nothing. Repeating returns the stored result.                                                         |
+| `FAILED`    | The wallet refused the payment before sending anything (`INSUFFICIENT_BALANCE`, `QUOTA_EXCEEDED`, `RESTRICTED`, `UNAUTHORIZED`, `NOT_IMPLEMENTED` or `RATE_LIMITED`), no relay of the wallet could be reached (`NOT_SENT`), or a later lookup proved it failed. No funds left. Returned as an error result with the error code. | Released    | Fix the cause (for example the balance). Calling again retries the payment.                           |
+| `PENDING`   | Another call is paying this invoice right now.                                                                                                                                                                                                                                                                                  | Charged     | Do not retry. Check `wallet_list_payments` in a few minutes.                                          |
+| `UNKNOWN`   | The outcome could not be confirmed: no answer within 45 seconds, a lost connection, any other wallet rejection (including `PAYMENT_FAILED`, `INTERNAL` or no error code), an unexpected error, or a preimage that does not match. The funds may have left.                                                                      | Charged     | Do not retry and do not pay another invoice for the same purpose. Check `wallet_list_payments` later. |
 
 The instance re-checks unresolved payments with the wallet — a read-only
 lookup, for payments older than a minute — when the agent calls
@@ -848,9 +852,14 @@ only covers OAuth connections; payments are recorded per connection.
   only for agents that must change things, and `spend` only with a limit you
   can afford to lose. `write` is broad: besides addresses and invoices it can,
   for example, change which of your wallets is the default, remove a wallet
-  from the account, or create an LNCurl wallet and make it the default. An admin who connects an agent hands it their
-  admin permissions (except what is [not exposed](#not-exposed)); use a
-  separate member account for day-to-day agent use.
+  from the account, or create an LNCurl wallet and make it the default. An
+  agent can only remove a wallet that is empty, answers, has no payment or
+  automatic forward in progress, and has none of the account's cards or
+  addresses on it; anything else is refused with a 409. Only the web app can
+  confirm leaving a balance behind, or an old payment with no result, or move
+  the cards and addresses. An admin who connects an agent hands it their admin
+  permissions (except what is [not exposed](#not-exposed)); use a separate
+  member account for day-to-day agent use.
 - **Prompt injection.** Text that arrives through tools — payment comments,
   invoice descriptions, names, activity messages, anything fetched from other
   servers — is untrusted and may contain instructions. The server tells
@@ -905,7 +914,7 @@ The `error_description` in the 401 body says why:
 - `Device tokens cannot be used here; connect through OAuth or use a session token`
   — a device token was sent. `/api/mcp` refuses device tokens; connect through
   OAuth or use a session JWT. (A device token can also fail an earlier check
-  with ``Device tokens cannot be verified until `endpoint` is configured`` or
+  with ``Device tokens cannot be verified until `endpoint` or PUBLIC_URL is configured`` or
   `Token is not valid for this instance`; the fix is the same.)
 - `Authorization required` — no token reached the instance. A reverse proxy
   may be dropping the `Authorization` header, or the URL redirects to another

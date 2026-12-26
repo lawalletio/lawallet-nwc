@@ -60,6 +60,12 @@ describe('createLncurlWallet', () => {
     expect(res.connectionString).toBe(VALID_NWC)
   })
 
+  it('finds the URI inside a list, past the entries that are not one', async () => {
+    mockFetch(JSON.stringify([null, 'ready', { wallets: [{}, VALID_NWC] }]))
+
+    expect((await createLncurlWallet()).connectionString).toBe(VALID_NWC)
+  })
+
   it('extracts a URI embedded in free-text prose', async () => {
     mockFetch(`Your wallet is ready: ${VALID_NWC} — keep it secret!`)
 

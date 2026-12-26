@@ -9,6 +9,7 @@ const { makeInvoice, fetchDestinationMetadata, requestDestinationInvoice } =
   }))
 
 vi.mock('@/lib/proxy/config', () => ({
+  holdProxyConfig: async () => true,
   getActiveProxyConfig: vi.fn(async () => ({
     row: { id: 'default', feeBps: 50 },
     connectionString:
@@ -120,11 +121,13 @@ describe('createProxyPayRequest', () => {
   })
 
   it('returns ValidationError for amount 0 instead of a TypeError', async () => {
-    await expect(createProxyPayRequest(proxyPayInput(0))).rejects.toMatchObject({
-      name: 'ValidationError',
-      statusCode: 400,
-      message: 'Invalid payment amount'
-    })
+    await expect(createProxyPayRequest(proxyPayInput(0))).rejects.toMatchObject(
+      {
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Invalid payment amount'
+      }
+    )
     expect(fetchDestinationMetadata).not.toHaveBeenCalled()
     expect(makeInvoice).not.toHaveBeenCalled()
   })
@@ -148,11 +151,13 @@ describe('createProxyPayRequest', () => {
   )
 
   it('returns ValidationError when the proxy fee leaves no destination amount', async () => {
-    await expect(createProxyPayRequest(proxyPayInput(1))).rejects.toMatchObject({
-      name: 'ValidationError',
-      statusCode: 400,
-      message: 'Amount is too small after proxy fee'
-    })
+    await expect(createProxyPayRequest(proxyPayInput(1))).rejects.toMatchObject(
+      {
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Amount is too small after proxy fee'
+      }
+    )
     expect(fetchDestinationMetadata).not.toHaveBeenCalled()
     expect(makeInvoice).not.toHaveBeenCalled()
   })

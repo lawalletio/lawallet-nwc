@@ -64,6 +64,7 @@ import { useVerifiedNip05 } from '@/lib/client/nip05-claim-status'
 import { Permission, Role } from '@/lib/auth/permissions'
 import { useAuth } from '@/components/admin/auth-context'
 import { useNostrProfile } from '@/lib/client/nostr-profile'
+import { useApi } from '@/lib/client/hooks/use-api'
 import { useSettings } from '@/lib/client/hooks/use-settings'
 import { usePlugins } from '@/lib/client/hooks/use-plugins'
 import { pluginNavItems } from '@/plugins/client'
@@ -72,6 +73,7 @@ import { WhatsNewDialog } from '@/components/admin/whats-new-dialog'
 import { truncateNpub, npubInitials, toNpub } from '@/lib/client/format'
 import { toast } from 'sonner'
 import packageJson from '../../package.json'
+import { copyText } from '@/components/ui/copy-text'
 
 interface NavItem {
   title: string
@@ -163,7 +165,7 @@ const systemItems: NavItem[] = [
     title: 'Activity',
     href: '/admin/activity',
     icon: Activity,
-    permission: Permission.SETTINGS_READ
+    permission: Permission.ACTIVITY_READ
   },
   {
     title: 'NWC listener',
@@ -349,7 +351,17 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
   const { pubkey, role, loginMethod, logout, isAuthorized } = useAuth()
   const { profile } = useNostrProfile(pubkey)
   const verifiedNip05 = useVerifiedNip05()
-  const { data: settings } = useSettings(!disabled)
+  const { data: settings, loading: settingsLoading } = useSettings(!disabled)
+  const swapsEnabled =
+    settings?.integration_bullbitcoin === 'true' ||
+    settings?.integration_wapu === 'true'
+  // With the providers off, whoever has swaps must still reach them.
+  const { data: ownSwaps } = useApi<{ total: number }>(
+    !disabled && !settingsLoading && !swapsEnabled
+      ? '/api/wallet/swaps?page=1&pageSize=1'
+      : null
+  )
+  const showSwaps = swapsEnabled || (ownSwaps?.total ?? 0) > 0
   const { isMobile, setOpenMobile } = useSidebar()
   const [versionCheck, setVersionCheck] = React.useState<VersionCheck | null>(
     null
@@ -392,11 +404,10 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
     )
   }
 
-  function copyPubkey() {
-    if (pubkey) {
-      navigator.clipboard.writeText(toNpub(pubkey))
-      toast.success('npub copied')
-    }
+  async function copyPubkey() {
+    if (!pubkey) return
+    if (await copyText(toNpub(pubkey))) toast.success('npub copied')
+    else toast.error('Could not copy')
   }
 
   // Enabled plugins contribute nav items; the same permission filter below
@@ -406,13 +417,10 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
     (pluginData?.plugins ?? []).filter(p => p.enabled).map(p => p.id)
   )
 
-  const swapsEnabled =
-    settings?.integration_bullbitcoin === 'true' ||
-    settings?.integration_wapu === 'true'
   const visiblePlatform = filterByPermission([
     ...platformItems,
     ...pluginNavItems('platform', enabledPluginIds)
-  ]).filter(item => item.href !== '/admin/swaps' || swapsEnabled)
+  ]).filter(item => item.href !== '/admin/swaps' || showSwaps)
   // The NWC Listener page only makes sense when the listener integration is
   // on — `listener_enabled` is the EFFECTIVE state computed server-side
   // (Settings DB merged over env; see lib/listener-config.ts). Toggling it in
@@ -429,8 +437,9 @@ export function AdminSidebar({ disabled = false }: { disabled?: boolean }) {
   const showSettings = role === Role.ADMIN
   const hasDomain = !!settings?.domain?.trim()
   const domainVerified = settings?.domain_verified === 'true'
+  // Settings that could not be read say nothing about the domain.
   const needsDomainSetup =
-    role === Role.ADMIN && (!hasDomain || !domainVerified)
+    role === Role.ADMIN && !!settings && (!hasDomain || !domainVerified)
   const updateAvailable = role === Role.ADMIN && !!versionCheck?.updateAvailable
 
   const loginMethodLabel =

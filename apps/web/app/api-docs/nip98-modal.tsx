@@ -18,10 +18,13 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { createBrowserSigner } from '@/lib/client/nostr-signer'
 import { createNip98Token } from '@/lib/nip98-client'
+import { copyText } from '@/components/ui/copy-text'
 
 export interface Nip98ModalProps {
   method: string
   path: string
+  /** The API server the request is signed for and sent to. */
+  serverUrl: string
   defaultBody?: string
   onClose: () => void
 }
@@ -35,18 +38,26 @@ interface SendResult {
 export function Nip98Modal({
   method,
   path,
+  serverUrl,
   defaultBody,
   onClose
 }: Nip98ModalProps) {
   const [signer, setSigner] = useState<NostrSigner | null>(null)
   const [pubkey, setPubkey] = useState<string | null>(null)
   const [body, setBody] = useState(defaultBody ?? '')
-  const [authHeader, setAuthHeader] = useState<string | null>(null)
+  // A signed header is good for one request with the body it was signed for.
+  const [signed, setSigned] = useState<{
+    header: string
+    body: string
+  } | null>(null)
+  const authHeader = signed?.body === body ? signed.header : null
   const [response, setResponse] = useState<SendResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'connect' | 'sign' | 'send' | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
 
+  // Signed and called: always the same URL.
+  const url = `${serverUrl.replace(/\/$/, '')}${path}`
   const bodyRequired =
     method !== 'GET' && method !== 'DELETE' && method !== 'HEAD'
 
@@ -91,10 +102,9 @@ export function Nip98Modal({
     }
     setBusy('sign')
     try {
-      const url = new URL(path, window.location.origin).toString()
       const init: RequestInit = { method }
       if (bodyRequired && body.trim()) init.body = body
-      setAuthHeader(await createNip98Token(url, init, signer))
+      setSigned({ header: await createNip98Token(url, init, signer), body })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -119,7 +129,8 @@ export function Nip98Modal({
         }
       }
       if (bodyRequired && body.trim()) init.body = body
-      const res = await fetch(path, init)
+      const res = await fetch(url, init)
+      setSigned(null)
       const text = await res.text()
       setResponse({
         status: res.status,
@@ -135,7 +146,7 @@ export function Nip98Modal({
 
   async function copy() {
     if (!authHeader) return
-    await navigator.clipboard.writeText(authHeader)
+    await copyText(authHeader)
   }
 
   // The kit's dialog, hand-rolled (portal + scrim) because it opens from a
@@ -181,6 +192,10 @@ export function Nip98Modal({
           <LabelText>Method</LabelText>
           <code className="w-fit rounded-pill bg-white/8 px-2.5 py-1 font-mono text-xs font-semibold text-tone-light">
             {method}
+          </code>
+          <LabelText>Server</LabelText>
+          <code className="min-w-0 break-all font-mono text-[13px]">
+            {serverUrl}
           </code>
           <LabelText>Path</LabelText>
           <code className="min-w-0 break-all font-mono text-[13px]">

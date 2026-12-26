@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AVATAR_CACHE_TTL_MS,
   clearAllAvatars,
-  clearAvatar,
   readAvatar,
   writeAvatar
 } from '@/lib/client/cache/avatar-cache'
@@ -51,7 +50,11 @@ describe('avatar cache', () => {
   it('ignores entries written by an older schema', () => {
     window.localStorage.setItem(
       'lawallet-avatar:satoshi@lawallet.io',
-      JSON.stringify({ avatarUrl: 'x', fetchedAt: Date.now(), schemaVersion: 0 })
+      JSON.stringify({
+        avatarUrl: 'x',
+        fetchedAt: Date.now(),
+        schemaVersion: 0
+      })
     )
 
     expect(readAvatar('satoshi@lawallet.io')).toBeNull()
@@ -61,16 +64,6 @@ describe('avatar cache', () => {
     window.localStorage.setItem('lawallet-avatar:broken@x.com', 'not json')
 
     expect(readAvatar('broken@x.com')).toBeNull()
-  })
-
-  it('clears one address without touching the others', () => {
-    writeAvatar('a@x.com', { avatarUrl: '1' })
-    writeAvatar('b@x.com', { avatarUrl: '2' })
-
-    clearAvatar('a@x.com')
-
-    expect(readAvatar('a@x.com')).toBeNull()
-    expect(readAvatar('b@x.com')?.avatarUrl).toBe('2')
   })
 
   it('clearAll drops every avatar and leaves unrelated keys alone', () => {

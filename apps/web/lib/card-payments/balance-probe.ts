@@ -2,6 +2,7 @@ import { logger } from '@/lib/logger'
 import { driverForWallet } from '@/lib/wallet/drivers'
 import type { CardWalletRoute } from '@/lib/wallet/resolve-payment-route'
 import { recordWalletBalance } from '@/lib/wallet/last-balance'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
 
 /**
  * How long the card callback waits for the wallet balance before falling back
@@ -10,7 +11,10 @@ import { recordWalletBalance } from '@/lib/wallet/last-balance'
  */
 export const BALANCE_PROBE_MS = 600
 
-type SpendableCardWallet = Extract<CardWalletRoute, { kind: 'wallet' }>
+type SpendableCardWallet = Extract<CardWalletRoute, { kind: 'wallet' }> & {
+  /** The card's holder; null for an unowned card. */
+  userId: string | null
+}
 
 /**
  * The card wallet's spendable balance in msats, or `null` when it can't be
@@ -25,28 +29,18 @@ export async function probeCardBalanceMsats(
   // A probe that loses the race must not surface later as an unhandled rejection.
   pending.catch(() => {})
 
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return await Promise.race([
-      pending,
-      new Promise<number>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('Card balance probe timed out')),
-          timeoutMs
-        )
-      })
-    ])
+    return await withTimeout(pending, timeoutMs, 'Card balance probe timed out')
   } catch (err) {
     logger.debug({ err, walletId: route.walletId }, 'Card balance probe failed')
     return null
-  } finally {
-    clearTimeout(timer)
   }
 }
 
 async function readSpendableMsats(route: SpendableCardWallet): Promise<number> {
   const { driver, config } = driverForWallet({
     id: route.walletId ?? undefined,
+    userId: route.userId,
     type: route.type,
     config: route.config
   })

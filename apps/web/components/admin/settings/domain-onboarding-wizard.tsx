@@ -49,9 +49,9 @@ import {
   Notice
 } from '@/components/admin/settings/settings-layout'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
+import { isValidDomain } from '@/lib/public-url-utils'
 
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
 const WORDPRESS_PLUGIN_URL =
   'https://wordpress.org/plugins/lawallet-lightning-address/'
 
@@ -66,6 +66,8 @@ interface DomainOnboardingWizardProps {
   onOpenChange: (open: boolean) => void
   initialDomain: string
   initialEndpoint: string
+  /** The operator's `PUBLIC_URL`: what a blank endpoint means when set. */
+  publicUrl?: string
   currentOrigin: string
   latestProbeResult?: DomainProbeResult | null
   latestProbeError?: string | null
@@ -303,8 +305,8 @@ function PlatformBadge({
 
 function WordPressPluginCallout({ endpoint }: { endpoint: string }) {
   async function copyEndpoint() {
-    await navigator.clipboard.writeText(endpoint)
-    toast.success('Instance URL copied')
+    if (await copyText(endpoint)) toast.success('Instance URL copied')
+    else toast.error('Could not copy')
   }
 
   return (
@@ -702,6 +704,7 @@ export function DomainOnboardingWizard({
   onOpenChange,
   initialDomain,
   initialEndpoint,
+  publicUrl,
   currentOrigin,
   latestProbeResult,
   latestProbeError,
@@ -727,13 +730,15 @@ export function DomainOnboardingWizard({
 
   const cleanDomain = domain.trim().toLowerCase()
   const endpointValue = normalizeEndpoint(endpoint)
-  // A blank endpoint defaults to the domain itself — the same default the
-  // settings route persists, so what we probe is what gets saved. When the
+  // A blank endpoint defaults to PUBLIC_URL, else the domain itself — what the
+  // settings route does with one, so what we probe is what gets saved. When the
   // domain fronts another stack the probe falls back to `apiGatewayEndpoint`
   // (this origin) on its own, so this costs nothing in the rewrite setup.
   const probeEndpointValue =
-    endpointValue || (cleanDomain ? `https://${cleanDomain}` : currentOrigin)
-  const invalidDomain = cleanDomain !== '' && !DOMAIN_PATTERN.test(cleanDomain)
+    endpointValue ||
+    publicUrl ||
+    (cleanDomain ? `https://${cleanDomain}` : currentOrigin)
+  const invalidDomain = cleanDomain !== '' && !isValidDomain(cleanDomain)
   const lawalletHost = useMemo(
     () => (cleanDomain ? `lawallet.${cleanDomain}` : 'lawallet.example.com'),
     [cleanDomain]
@@ -921,8 +926,8 @@ export function DomainOnboardingWizard({
 
   async function copySnippet() {
     if (!selectedInstruction) return
-    await navigator.clipboard.writeText(selectedInstruction.snippet)
-    toast.success('Copied')
+    if (await copyText(selectedInstruction.snippet)) toast.success('Copied')
+    else toast.error('Could not copy')
   }
 
   function resetAndClose(nextOpen: boolean) {

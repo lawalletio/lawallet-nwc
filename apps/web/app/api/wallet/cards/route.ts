@@ -3,8 +3,7 @@ import { prisma } from '@/lib/prisma'
 import type { Card } from '@/types/card'
 import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError } from '@/types/server/errors'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountByPubkey } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -23,17 +22,14 @@ export const revalidate = 0
  * outside the programming/reset endpoints.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  const { pubkey } = await authenticate(request)
-
-  const account = await resolveAccountByPubkey(pubkey)
-  if (!account) throw new NotFoundError('User not found')
+  const userId = await requireUserId(request)
 
   // Cards are scoped by the resolved account id, so the owner read and the
   // card read run together. Every card here belongs to the caller, so the
   // owner's pubkey and primary address are read once, not per card.
   const [user, cards] = await Promise.all([
     prisma.user.findUnique({
-      where: { id: account.id },
+      where: { id: userId },
       select: {
         id: true,
         pubkey: true,
@@ -52,14 +48,13 @@ export const GET = withErrorHandling(async (request: Request) => {
       }
     }),
     prisma.card.findMany({
-      where: { userId: account.id },
+      where: { userId },
       select: {
         id: true,
         createdAt: true,
         title: true,
         lastUsedAt: true,
         username: true,
-        otc: true,
         remoteWalletId: true,
         kind: true,
         blockedAt: true,
@@ -107,7 +102,6 @@ export const GET = withErrorHandling(async (request: Request) => {
     lastUsedAt: card.lastUsedAt || undefined,
     pubkey: user.pubkey,
     username: ownerUsername,
-    otc: card.otc || undefined,
     remoteWalletId: card.remoteWalletId ?? null,
     defaultRemoteWalletId,
     kind: card.kind,

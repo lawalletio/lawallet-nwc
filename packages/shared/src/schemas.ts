@@ -137,9 +137,31 @@ export const createCardSchema = z.object({
   kind: cardKindSchema.optional()
 })
 
-export const cardListQuerySchema = z.object({
+/**
+ * Opt-in keyset paging for the list endpoints that predate it. Without `limit`
+ * they answer the whole list as a bare array, as they always did; with it they
+ * answer `{ items, nextCursor }`, and `cursor` is the previous page's
+ * `nextCursor`: opaque, only valid with `limit` and for the list that issued
+ * it. `q` is a case-insensitive literal search and works either way.
+ */
+export const listPageQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    // PostgreSQL text cannot hold a NUL byte: refuse it here, not as a 500.
+    .refine(q => !q.includes('\0'), 'Invalid search')
+    .optional()
+})
+
+/** `q` matches the card id, the owner's pubkey and their primary address. */
+export const cardListQuerySchema = listPageQuerySchema.extend({
   paired: z.enum(['true', 'false']).optional(),
-  used: z.enum(['true', 'false']).optional()
+  used: z.enum(['true', 'false']).optional(),
+  designId: z.string().min(1).max(100).optional()
 })
 
 /**
@@ -882,10 +904,10 @@ export const jwtRequestSchema = z.object({
 
 /**
  * `expiresIn` accepts a `ms`-style duration (`30m`, `8h`, `7d`, `2w`) or a bare
- * number of seconds. The route enforces only a 1-minute floor (no maximum) —
- * device tokens are stateless and unrevocable, so prefer short lifetimes even
- * though long ones are allowed. Bounds are checked in the route, not here (this
- * package has no access to those constants).
+ * number of seconds. The route enforces a 1-minute floor and a 30-day maximum.
+ * A device token can be revoked by its `jti`, but prefer short lifetimes
+ * anyway. Bounds are checked in the route, not here (this package has no
+ * access to those constants).
  */
 const deviceTokenExpiresIn = z
   .string()
@@ -913,6 +935,14 @@ export const qrJwtGenerateSchema = z.object({
   expiresIn: deviceTokenExpiresIn.default('8h')
 })
 
+/**
+ * Body for `POST /api/auth/qr-jwt/revoke` — the `jti` the mint returned.
+ * Lowercased: minted ids are lowercase and a revocation is matched as text.
+ */
+export const qrJwtRevokeSchema = z.object({
+  jti: z.string().trim().uuid('Token id must be a UUID').toLowerCase()
+})
+
 // ── Backup & Restore ─────────────────────────────────────────────────────────
 //
 // Contract shared by the export/analyze/import routes and the admin wizard.
@@ -938,6 +968,7 @@ export const backupTableName = z.enum([
   'invoices',
   'activityLogs',
   'settings',
+  'proxyServiceConfig',
   'nostrProfileCache',
   'nostrProfileImageCache',
   'pluginRecords'
@@ -951,7 +982,7 @@ export type BackupTableName = z.infer<typeof backupTableName>
  */
 export const backupCategoryEnum = z.enum([
   'core', // users, cardDesigns, ntag424s, remoteWallets, lightningAddresses, cards, cardActivationTokens
-  'settings',
+  'settings', // settings, proxyServiceConfig
   'plugins',
   'activityLogs',
   'invoices',
@@ -1646,7 +1677,10 @@ export const depositVoucherSchema = z.object({
 })
 export type DepositVoucherRequest = z.infer<typeof depositVoucherSchema>
 
-export const voucherListQuerySchema = z.object({
+/** `listPageQuerySchema` for the lists that page but do not search. */
+export const pageQuerySchema = listPageQuerySchema.omit({ q: true })
+
+export const voucherListQuerySchema = pageQuerySchema.extend({
   status: voucherStatusSchema.optional()
 })
 

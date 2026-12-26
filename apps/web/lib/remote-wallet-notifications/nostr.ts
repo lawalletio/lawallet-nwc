@@ -1,7 +1,7 @@
 import { finalizeEvent } from 'nostr-tools/pure'
-import { SimplePool } from 'nostr-tools'
 import { v2 as nip44 } from 'nostr-tools/nip44'
 import { getZapReceiptSigner } from '@/lib/nostr/zap-receipts'
+import { publishToPublicRelays } from '@/lib/wallet/relay-guard'
 
 const PUBLISH_TIMEOUT_MS = 15_000
 
@@ -46,23 +46,12 @@ export async function publishNotificationNostrEvent(input: {
     },
     Buffer.from(signer.privateKeyHex, 'hex')
   )
-  const pool = new SimplePool()
-  let timer: ReturnType<typeof setTimeout> | null = null
-  try {
-    await Promise.race([
-      Promise.any(pool.publish(input.relays, event)),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('Nostr relay publication timed out')),
-          PUBLISH_TIMEOUT_MS
-        )
-        timer.unref?.()
-      })
-    ])
-  } finally {
-    if (timer) clearTimeout(timer)
-    pool.close(input.relays)
-  }
+  await publishToPublicRelays(
+    input.relays,
+    event,
+    PUBLISH_TIMEOUT_MS,
+    'Nostr relay publication timed out'
+  )
   return { eventId: event.id }
 }
 

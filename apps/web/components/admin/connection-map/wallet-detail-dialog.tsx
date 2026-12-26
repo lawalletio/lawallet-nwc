@@ -16,18 +16,21 @@ import {
   X,
   Zap
 } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
+import { QRCodeSVG } from '@/components/ui/qr-code'
 import { DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { LightningAddressInput } from '@/components/wallet/shared/lightning-address-input'
+import { AmountHint, SATS_UNCLEAR } from '@/components/shared/amount-hint'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import { formatRelativeTime } from '@/lib/client/format'
+import { parseSats } from '@/lib/client/parse-amount'
 import {
   useLiveRemoteWalletBalance,
   useRemoteWalletConnectionString,
+  type RemoteWalletBalance,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import { useAnimatedNumber } from '@/lib/client/hooks/use-animated-number'
@@ -42,6 +45,12 @@ import {
   type MakeInvoiceResult,
   type ParsedDestination
 } from '@/lib/client/nwc'
+import { destinationKey } from '@/lib/client/nwc/pay'
+import type { UnresolvedPayment } from '@/lib/client/nwc/unresolved-payments'
+import { useUnresolvedPayments } from '@/lib/client/hooks/use-unresolved-payment'
+import en from '@/lib/client/i18n/en'
+import { withTimeout } from '@/lib/wallet/payment-outcome'
+import { UnresolvedPaymentNotice } from '@/components/shared/unresolved-payment-notice'
 import { useAuth } from '@/components/admin/auth-context'
 import { toast } from 'sonner'
 
@@ -50,6 +59,7 @@ const delay = (ms: number) =>
 import { AutoHeight } from '@/components/ui/auto-height'
 import { InfoField } from './info-field'
 import { routesThroughPrimaryWallet } from './primary-wallet'
+import { copyText } from '@/components/ui/copy-text'
 
 interface Props {
   wallet: RemoteWalletData
@@ -72,6 +82,11 @@ interface WebLnProvider {
 }
 type WebLnWindow = Window & { webln?: WebLnProvider }
 
+/** The extension may ask its user first; nothing is sent until it answers. */
+const WEBLN_WAIT_MS = 120_000
+/** What payments to the browser extension's own wallet are recorded under. */
+const WEBLN_DESTINATION = 'webln'
+
 /**
  * Remote Wallet detail dialog. Balance is the dominant element with
  * inline Receive + Send sub-flows, wallet-style.
@@ -90,7 +105,7 @@ export function WalletDetailBody({ wallet, addresses, cards }: Props) {
   const [receiving, setReceiving] = useState(false)
 
   const boundLas = addresses.filter(a => {
-    return routesThroughPrimaryWallet(a, wallet.id, addresses)
+    return routesThroughPrimaryWallet(a, wallet.id)
   })
   const boundCards = cards.filter(c => c.remoteWalletId === wallet.id)
 
@@ -387,6 +402,23 @@ export function WalletActions({
   // Amount of the just-settled send, shown on the success screen.
   const [sentAmount, setSentAmount] = useState<number | null>(null)
   const [paying, setPaying] = useState(false)
+  // Where the user chose to pay although earlier payments there have no
+  // outcome, and the attempts they were warned of.
+  const [again, setAgain] = useState<{
+    to: string | null
+    attempts: string[]
+  } | null>(null)
+  const { account, to, check, dismiss } = useUnresolvedPayments()
+  const sendingTo =
+    sendStep === 'amount-alby'
+      ? WEBLN_DESTINATION
+      : sendStep !== 'idle' && destination
+        ? destinationKey(destination)
+        : null
+  const unresolved =
+    paying || (again && again.to === sendingTo)
+      ? null
+      : to(sendingTo, sendingTo)
 
   // Shared
   const [hasWebLn, setHasWebLn] = useState(false)
@@ -403,9 +435,11 @@ export function WalletActions({
 
   const fetchServerBalance = useCallback(async (): Promise<number | null> => {
     try {
-      const r = await apiClient.get<{ balanceSats: number }>(
+      const r = await apiClient.get<RemoteWalletBalance>(
         `/api/remote-wallets/${walletId}/balance`
       )
+      // An unreachable wallet reads as 0, which would look like the money left.
+      if (r?.reachable === false) return null
       return typeof r?.balanceSats === 'number' ? r.balanceSats : null
     } catch {
       return null
@@ -422,8 +456,9 @@ export function WalletActions({
       // Require the balance to fall by ~the sent amount (not just any sat) so a
       // stray 1-sat LNCurl maintenance tick can't be mistaken for the send.
       const threshold = Math.max(1, Math.floor(amountSats))
-      const deadline = Date.now() + 120_000
-      while (Date.now() < deadline) {
+      // No deadline of its own: the payment call always ends, and giving up
+      // before it does would offer to pay again while it is in flight.
+      while (true) {
         if (isPayOk()) return true
         if (baseline != null) {
           const now = await fetchServerBalance()
@@ -440,7 +475,6 @@ export function WalletActions({
         }
         await delay(2500)
       }
-      return isPayOk()
     },
     [fetchServerBalance]
   )
@@ -512,6 +546,7 @@ export function WalletActions({
     setSendAmount('')
     setSentAmount(null)
     setPaying(false)
+    setAgain(null)
   }, [])
 
   // Mutual exclusion: when opening one flow, ensure the other is idle.
@@ -529,8 +564,8 @@ export function WalletActions({
   const handleReceiveSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      const sats = Number(receiveAmount)
-      if (!Number.isFinite(sats) || sats <= 0) {
+      const sats = parseSats(receiveAmount)
+      if (!sats) {
         toast.error('Enter a positive amount')
         return
       }
@@ -557,10 +592,9 @@ export function WalletActions({
 
   const handleCopyInvoice = useCallback(async () => {
     if (!invoice) return
-    try {
-      await navigator.clipboard.writeText(invoice.bolt11)
+    if (await copyText(invoice.bolt11)) {
       toast.success('Invoice copied')
-    } catch {
+    } else {
       toast.error('Copy failed')
     }
   }, [invoice])
@@ -603,15 +637,22 @@ export function WalletActions({
       const baseline = await fetchServerBalance()
       let payOk = false
       let payError: unknown = null
+      const options = {
+        account,
+        destination: destinationKey(dest),
+        walletId,
+        again: again?.to === destinationKey(dest) ? again.attempts : []
+      }
       void (
         dest.kind === 'invoice'
           ? payInvoice(
               nwc,
               dest.bolt11,
-              dest.amountSats ? undefined : amountSats
+              dest.amountSats ? undefined : amountSats,
+              options
             )
           : dest.kind === 'lnurl-pay'
-            ? payLnurl(nwc, dest, amountSats)
+            ? payLnurl(nwc, dest, amountSats, undefined, options)
             : Promise.reject(new Error('Unsupported destination'))
       )
         .then(() => {
@@ -628,6 +669,7 @@ export function WalletActions({
         () => payError
       )
       setPaying(false)
+      setAgain(null)
       if (settled) {
         setSentAmount(amountSats)
         setSendStep('sent')
@@ -638,8 +680,24 @@ export function WalletActions({
         )
       }
     },
-    [connection.data, fetchServerBalance, waitForSend]
+    [connection.data, fetchServerBalance, waitForSend, account, walletId, again]
   )
+
+  async function checkUnresolved(payment: UnresolvedPayment) {
+    try {
+      if (await check(payment)) {
+        setSentAmount(payment.amountSats)
+        setSendStep('sent')
+        onPaidRef.current?.()
+      } else {
+        toast.success(en.shared.unresolvedPayment.notPaid)
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Could not check the payment'
+      )
+    }
+  }
 
   // ── Send: parse destination + dispatch to next step ────────────────
   const handleDestinationSubmit = useCallback(
@@ -675,8 +733,8 @@ export function WalletActions({
   const handleSendAmountSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      const sats = Number(sendAmount)
-      if (!Number.isFinite(sats) || sats <= 0) {
+      const sats = parseSats(sendAmount)
+      if (!sats) {
         toast.error('Enter a positive amount')
         return
       }
@@ -697,15 +755,25 @@ export function WalletActions({
         }
         setPaying(true)
         try {
-          await w.webln.enable()
-          const { paymentRequest } = await w.webln.makeInvoice({
-            amount: sats,
-            defaultMemo: `From ${walletName}`
-          })
+          const noAnswer = 'Your browser extension did not answer'
+          await withTimeout(w.webln.enable(), WEBLN_WAIT_MS, noAnswer)
+          const { paymentRequest } = await withTimeout(
+            w.webln.makeInvoice({
+              amount: sats,
+              defaultMemo: `From ${walletName}`
+            }),
+            WEBLN_WAIT_MS,
+            noAnswer
+          )
           const baseline = await fetchServerBalance()
           let payOk = false
           let payError: unknown = null
-          void payInvoice(nwc, paymentRequest)
+          void payInvoice(nwc, paymentRequest, undefined, {
+            account,
+            destination: WEBLN_DESTINATION,
+            walletId,
+            again: again?.to === WEBLN_DESTINATION ? again.attempts : []
+          })
             .then(() => {
               payOk = true
             })
@@ -731,6 +799,7 @@ export function WalletActions({
           toast.error(err instanceof Error ? err.message : 'Send failed')
         } finally {
           setPaying(false)
+          setAgain(null)
         }
         return
       }
@@ -750,7 +819,10 @@ export function WalletActions({
       walletName,
       payDestination,
       fetchServerBalance,
-      waitForSend
+      waitForSend,
+      account,
+      walletId,
+      again
     ]
   )
 
@@ -945,28 +1017,51 @@ export function WalletActions({
         </StepHeader>
         <div className="flex items-center gap-2">
           <Input
-            type="number"
             inputMode="numeric"
-            min={1}
-            step={1}
             autoFocus
             placeholder="sats"
             value={receiveAmount}
             onChange={e => setReceiveAmount(e.target.value)}
             disabled={busy}
-            className="min-w-0 flex-1 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            aria-invalid={
+              receiveAmount.trim() !== '' && !parseSats(receiveAmount)
+            }
+            aria-describedby="receive-amount-hint"
+            className="min-w-0 flex-1 tabular-nums"
           />
           <Button
             type="submit"
             size="icon"
             className="shrink-0"
-            disabled={busy || !receiveAmount}
+            disabled={busy || !parseSats(receiveAmount)}
             aria-label="Generate invoice"
           >
             {busy ? <Spinner size={16} /> : <ArrowRight />}
           </Button>
         </div>
+        <SatsHint id="receive-amount-hint" text={receiveAmount} />
       </form>
+    )
+  }
+
+  // ── Render: a payment to this destination has no outcome yet ───────
+  if (unresolved) {
+    return (
+      <div className="flex flex-col gap-3">
+        <StepHeader
+          icon={<ArrowUpRight className="size-3.5 shrink-0" />}
+          onCancel={resetSend}
+          disabled={false}
+        >
+          Send
+        </StepHeader>
+        <UnresolvedPaymentNotice
+          payment={unresolved}
+          onCheck={() => checkUnresolved(unresolved)}
+          onPayAgain={attempts => setAgain({ to: sendingTo, attempts })}
+          onDismiss={dismiss}
+        />
+      </div>
     )
   }
 
@@ -1000,27 +1095,27 @@ export function WalletActions({
         </StepHeader>
         <div className="flex items-center gap-2">
           <Input
-            type="number"
             inputMode="numeric"
-            min={1}
-            step={1}
             autoFocus
             placeholder="sats"
             value={sendAmount}
             onChange={e => setSendAmount(e.target.value)}
             disabled={busy}
-            className="min-w-0 flex-1 tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            aria-invalid={sendAmount.trim() !== '' && !parseSats(sendAmount)}
+            aria-describedby="send-amount-hint"
+            className="min-w-0 flex-1 tabular-nums"
           />
           <Button
             type="submit"
             size="icon"
             className="shrink-0"
-            disabled={busy || !sendAmount}
+            disabled={busy || !parseSats(sendAmount)}
             aria-label="Send"
           >
             {busy ? <Spinner size={16} /> : <ArrowUpRight />}
           </Button>
         </div>
+        <SatsHint id="send-amount-hint" text={sendAmount} />
       </form>
     )
   }
@@ -1106,5 +1201,17 @@ export function WalletActions({
         Send
       </Button>
     </div>
+  )
+}
+
+function SatsHint({ id, text }: { id: string; text: string }) {
+  const sats = parseSats(text)
+  return (
+    <AmountHint
+      id={id}
+      text={text}
+      understood={sats === null ? null : `${sats.toLocaleString()} sats`}
+      error={SATS_UNCLEAR}
+    />
   )
 }

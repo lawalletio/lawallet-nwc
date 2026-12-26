@@ -10,7 +10,8 @@ export function normalizeInvoice(raw: string): string {
 
 /**
  * Isomorphic bolt11 decode (browser + server) for display. Does NOT verify the
- * signature or recover the payee key — the server does that with `bolt11`.
+ * signature or recover the payee key: the server does that with
+ * `recoverInvoiceNodeKey`.
  * Throws on undecodable input.
  */
 export function decodeInvoiceFields(invoice: string) {
@@ -47,12 +48,12 @@ export function decodeInvoiceFields(invoice: string) {
     paymentSecret: str('payment_secret'),
     features,
     routeHints: d.route_hints.flat().map(hop => ({
-        pubkey: hop.pubkey,
-        shortChannelId: hop.short_channel_id,
-        feeBaseMsat: hop.fee_base_msat,
-        feeProportionalMillionths: hop.fee_proportional_millionths,
-        cltvExpiryDelta: hop.cltv_expiry_delta
-      }))
+      pubkey: hop.pubkey,
+      shortChannelId: hop.short_channel_id,
+      feeBaseMsat: hop.fee_base_msat,
+      feeProportionalMillionths: hop.fee_proportional_millionths,
+      cltvExpiryDelta: hop.cltv_expiry_delta
+    }))
   }
 }
 

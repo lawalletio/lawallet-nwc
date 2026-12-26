@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createNextRequest, assertResponse } from '@/tests/helpers/api-helpers'
 import { createParamsPromise } from '@/tests/helpers/route-helpers'
-import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import {
+  mockRawQueryRows,
+  prismaMock,
+  resetPrismaMock
+} from '@/tests/helpers/prisma-mock'
 
 const mocks = vi.hoisted(() => ({
   authenticate: vi.fn(),
@@ -42,7 +46,9 @@ vi.mock('@/lib/proxy/reconcile', () => ({
 }))
 
 vi.mock('@/lib/public-url', () => ({
-  resolvePublicEndpoint: mocks.resolvePublicEndpoint
+  resolvePublicEndpoint: mocks.resolvePublicEndpoint,
+  resolveApiUrl: async () => 'https://lawallet.example',
+  resolveAddressDomain: async () => 'lawallet.example'
 }))
 
 vi.mock('@/lib/events/event-bus', () => ({
@@ -96,7 +102,7 @@ function lockedState(
   row: { status: string; leaseExpiresAt: Date | null } | null,
   attempts: unknown[] = []
 ) {
-  vi.mocked(prismaMock.$queryRaw).mockResolvedValue((row ? [row] : []) as never)
+  mockRawQueryRows(row ? [row] : [])
   vi.mocked(prismaMock.proxyForwardAttempt.findMany).mockResolvedValue(
     attempts as never
   )
@@ -146,6 +152,7 @@ beforeEach(() => {
     userId: 'user-1'
   } as never)
   mocks.resolvePublicEndpoint.mockResolvedValue({
+    host: 'wallet.example.com',
     url: 'https://wallet.example.com'
   })
 })
@@ -221,6 +228,41 @@ describe('POST proxy forwarding recovery', () => {
     expect(mocks.reconcileProxyPayments).not.toHaveBeenCalled()
   })
 
+  // The wallet may stop saying the payment failed once its invoice expires, so
+  // what is known about it has to survive the new destination.
+  it.each([
+    ['stored', { unpaidProof: 'CONFIRMED_FAILED' }, 'CONFIRMED_FAILED'],
+    [
+      'only in its code',
+      { errorCode: 'INSUFFICIENT_BALANCE', unpaidProof: null },
+      'REJECTED_BEFORE_SENDING'
+    ]
+  ])(
+    'keeps the proof of an attempt, %s, when the destination changes',
+    async (_case, evidence, unpaidProof) => {
+      const proven = { ...rejected, ...evidence }
+      vi.mocked(prismaMock.proxyPayment.findUnique).mockResolvedValue(
+        payment({ attempts: [proven] }) as never
+      )
+      mocks.fetchDestinationMetadata.mockResolvedValue(newDestination)
+      lockedState({ status: 'BLOCKED', leaseExpiresAt: null }, [proven])
+
+      await assertResponse(await changeDestination(), 200)
+
+      expect(prismaMock.proxyForwardAttempt.update).toHaveBeenCalledWith({
+        where: { id: 'attempt-1' },
+        data: expect.objectContaining({
+          errorCode: 'destination_changed',
+          unpaidProof
+        })
+      })
+      expect(
+        vi.mocked(prismaMock.proxyForwardAttempt.findMany).mock.calls[0][0]
+          ?.select
+      ).toMatchObject({ errorCode: true, unpaidProof: true })
+    }
+  )
+
   describe('destination change against a running reconciler', () => {
     const live = () => new Date(Date.now() + 60_000)
     const expired = () => new Date(Date.now() - 60_000)
@@ -252,13 +294,18 @@ describe('POST proxy forwarding recovery', () => {
 
       await assertResponse(await changeDestination(), 200)
 
-      const [sql, id] = vi.mocked(prismaMock.$queryRaw).mock
-        .calls[0] as unknown as [TemplateStringsArray, string]
-      expect(sql.join('?')).toMatch(/FROM "ProxyPayment"[\s\S]*FOR UPDATE/)
-      expect(id).toBe('proxy-1')
+      // The sign-in lookup is a raw query too: pick the lock by what it reads.
+      const raw = vi.mocked(prismaMock.$queryRaw).mock
+      const lock = raw.calls.findIndex(([sql]) =>
+        /FROM "ProxyPayment"[\s\S]*FOR UPDATE/.test(
+          (sql as unknown as string[]).join('?')
+        )
+      )
+      expect(lock).toBeGreaterThanOrEqual(0)
+      expect(raw.calls[lock][1]).toBe('proxy-1')
       const order = (fn: unknown) =>
         vi.mocked(fn as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]
-      expect(order(prismaMock.$queryRaw)).toBeLessThan(
+      expect(raw.invocationCallOrder[lock]).toBeLessThan(
         order(prismaMock.proxyForwardAttempt.findMany)
       )
       expect(order(prismaMock.proxyForwardAttempt.findMany)).toBeLessThan(

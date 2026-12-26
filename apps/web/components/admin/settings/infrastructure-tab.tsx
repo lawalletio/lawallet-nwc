@@ -48,7 +48,7 @@ import {
 import { useAuth } from '@/components/admin/auth-context'
 import { invalidateApiPath } from '@/lib/client/hooks/use-api'
 import { DEFAULT_BLOSSOM_SERVERS } from '@/lib/client/blossom-defaults'
-import { buildPublicUrl } from '@/lib/public-url-utils'
+import { buildPublicUrl, isValidDomain } from '@/lib/public-url-utils'
 import { DomainOnboardingWizard } from '@/components/admin/settings/domain-onboarding-wizard'
 import { EmailSettingsSection } from '@/components/admin/settings/email-settings-section'
 import { SilentPaymentsSection } from '@/components/admin/settings/silent-payments-section'
@@ -78,16 +78,6 @@ function parseStringArray(
 }
 
 // ── Validators ──────────────────────────────────────────────────────────────
-// Hostname only — no protocol, no path. Must include at least one dot and a
-// 2+ character TLD. Labels are 1–63 chars, letters/digits/hyphens, no leading
-// or trailing hyphen.
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i
-
-function isValidDomain(value: string): boolean {
-  return DOMAIN_PATTERN.test(value.trim())
-}
-
 function isValidUrlWithProtocol(
   value: string,
   allowed: readonly string[]
@@ -147,18 +137,22 @@ type DomainProbeState =
   | { status: 'problem'; result?: DomainProbeResult; error?: string }
 
 /**
- * The endpoint field is never shown blank. An unset endpoint falls back to the
- * configured domain — the same default `POST /api/settings` persists — and,
- * before a domain exists, to the origin this page is served from, which is by
- * definition where the instance is reachable. Reads `window` directly so
- * hydration never races the mount effect that captures the origin.
+ * What applies while the endpoint is unset: the operator's `PUBLIC_URL`, else
+ * the configured domain — the default `POST /api/settings` persists when there
+ * is no `PUBLIC_URL` — and, before a domain exists, the origin this page is served from, which is by definition where the instance
+ * is reachable. It is the field's placeholder and the setup wizard's starting
+ * value, never the field's value: an empty setting has to look empty, because
+ * sign-in only falls back to this address outside production. Reads `window`
+ * directly so hydration never races the mount effect that captures the origin.
  */
 export function resolveEndpointValue(
   endpoint?: string,
-  domain?: string
+  domain?: string,
+  publicUrl?: string
 ): string {
   if (endpoint?.trim()) return endpoint
   return (
+    publicUrl ||
     buildPublicUrl(domain) ||
     (typeof window === 'undefined' ? '' : window.location.origin)
   )
@@ -237,7 +231,7 @@ export function InfrastructureTab() {
   const loadFromSettings = useCallback(() => {
     if (!settings) return
     setDomain(settings.domain ?? '')
-    setEndpoint(resolveEndpointValue(settings.endpoint, settings.domain))
+    setEndpoint(settings.endpoint?.trim() ? settings.endpoint : '')
     setRelays(parseStringArray(settings.relays))
     setBlossomServers(
       parseStringArray(settings.blossom_servers, DEFAULT_BLOSSOM_SERVERS)
@@ -528,7 +522,12 @@ export function InfrastructureTab() {
         open={domainWizardOpen}
         onOpenChange={setDomainWizardOpen}
         initialDomain={domain}
-        initialEndpoint={endpoint}
+        initialEndpoint={resolveEndpointValue(
+          endpoint,
+          domain,
+          settings?.public_url
+        )}
+        publicUrl={settings?.public_url}
         currentOrigin={currentOrigin}
         latestProbeResult={latestDomainProbeResult}
         latestProbeError={latestDomainProbeError}
@@ -639,11 +638,17 @@ export function InfrastructureTab() {
                 endpointInvalid &&
                 'Enter a full URL or hostname (e.g. app.example.com).'
               }
-              hint="Public URL where this instance is running. Defaults to https:// if no protocol is provided."
+              hint={
+                (savedEndpoint ? '' : 'Not set. ') +
+                'Public URL where this instance is running. Defaults to https:// if no protocol is provided.'
+              }
             >
               <Input
                 id="infra-endpoint"
-                placeholder={currentOrigin || 'https://app.domain.com'}
+                placeholder={
+                  resolveEndpointValue('', domain, settings?.public_url) ||
+                  'https://app.domain.com'
+                }
                 value={endpoint}
                 onChange={e => setEndpoint(e.target.value)}
                 aria-invalid={endpointInvalid || undefined}

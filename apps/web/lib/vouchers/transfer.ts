@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
-import type { Prisma } from '@/lib/generated/prisma'
+import type { Prisma, VoucherTransfer } from '@/lib/generated/prisma'
+import { fetchVoucherStatus } from '@/lib/vouchers/status'
+import { TRANSFER_SETTLE_MS } from '@/lib/vouchers/transition'
 
 /**
  * Everything needed to take delivery of a coupon from a given service, drawn
@@ -87,4 +90,75 @@ export async function resolveTransferService(input: {
     metadata: (known.metadata ?? null) as Prisma.InputJsonValue | null,
     expiresAt: known.expiresAt
   }
+}
+
+/**
+ * Take the journal row that entitles `userId` to swap `oldNonce`, or return
+ * null when somebody else holds it.
+ *
+ * Call it right before the swap and swap only with what it returns. Every path
+ * stamps `createdAt` before the request leaves, so the row always tells whose
+ * swap may be in flight and since when. That is what lets the row change hands:
+ *
+ * - The same recipient retries under the same key, so the service replays its
+ *   answer instead of swapping twice.
+ * - Another recipient takes over only an attempt older than
+ *   `TRANSFER_SETTLE_MS`, only if the service says the nonce was never swapped,
+ *   and only if the first recipient has not retried since. They get a key of
+ *   their own: the old one could replay a swap made for the first recipient.
+ */
+export async function claimTransfer(input: {
+  existing: VoucherTransfer | null
+  userId: string
+  servicePubkey: string
+  oldNonce: string
+  claimUrl: string
+}): Promise<{ id: string; idempotencyKey: string } | null> {
+  const { existing, userId, servicePubkey, oldNonce, claimUrl } = input
+
+  if (!existing) {
+    try {
+      return await prisma.voucherTransfer.create({
+        data: {
+          userId,
+          servicePubkey,
+          oldNonce,
+          idempotencyKey: randomUUID(),
+          createdAt: new Date()
+        }
+      })
+    } catch (err) {
+      // A concurrent delivery of the same nonce wrote its row first.
+      if ((err as { code?: string } | null)?.code === 'P2002') return null
+      throw err
+    }
+  }
+
+  if (existing.userId === userId) {
+    const { count } = await prisma.voucherTransfer.updateMany({
+      where: { id: existing.id, userId, completedAt: null },
+      data: { createdAt: new Date() }
+    })
+    return count === 1 ? existing : null
+  }
+
+  if (Date.now() - existing.createdAt.getTime() < TRANSFER_SETTLE_MS) {
+    return null
+  }
+  const report = await fetchVoucherStatus({ claimUrl, nonce: oldNonce }).catch(
+    () => null
+  )
+  if (report?.status !== 'MINTED') return null
+
+  const idempotencyKey = randomUUID()
+  const { count } = await prisma.voucherTransfer.updateMany({
+    where: {
+      id: existing.id,
+      userId: existing.userId,
+      completedAt: null,
+      createdAt: existing.createdAt
+    },
+    data: { userId, idempotencyKey, createdAt: new Date() }
+  })
+  return count === 1 ? { id: existing.id, idempotencyKey } : null
 }

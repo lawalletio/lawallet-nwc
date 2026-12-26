@@ -8,18 +8,19 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text-summary', 'lcov'],
       include: ['src/**/*.ts'],
-      // A ratchet, not a target: a full `COVERAGE_RATCHET=1 pnpm
-      // test:coverage` raises these in this file when coverage has gone up.
-      // Opt-in, because vitest also rewrites them after a filtered run. They
+      // A ratchet, not a target: a full `COVERAGE_RATCHET=1 pnpm --filter
+      // @lawallet-nwc/listener test:coverage` raises these in this file when
+      // coverage has gone up (not the root `pnpm test:coverage`: Turbo strips
+      // the variable). Opt-in, because vitest also rewrites them after a filtered run. They
       // sit at least half a point under the measurement and never move down.
       thresholds: {
         autoUpdate:
           !!process.env.COVERAGE_RATCHET &&
           ((measured, floor) => Math.max(floor, Math.floor(measured - 0.5))),
-        statements: 71,
-        branches: 64,
-        functions: 70,
-        lines: 73
+        statements: 96,
+        branches: 89,
+        functions: 95,
+        lines: 97
       }
     }
   }

@@ -1,22 +1,18 @@
 import { NextResponse } from 'next/server'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
-import { authenticate } from '@/lib/auth/unified-auth'
-import { resolveAccountId } from '@/lib/auth/account'
+import { requireUserId } from '@/lib/auth/account'
 import { toRemoteWalletDto } from '@/lib/remote-wallets/dto'
 import { fromWireCustody } from '@/lib/remote-wallets/custody'
 import { withErrorHandling } from '@/types/server/error-handler'
-import {
-  ConflictError,
-  NotFoundError,
-  ValidationError
-} from '@/types/server/errors'
+import { ConflictError, ValidationError } from '@/types/server/errors'
 import {
   createRemoteWalletSchema,
   remoteWalletListQuerySchema
 } from '@/lib/validation/schemas'
 import { validateBody, validateQuery } from '@/lib/validation/middleware'
 import { checkRequestLimits } from '@/lib/middleware/request-limits'
+import { assertSavableRelays, noteRelayOwner } from '@/lib/wallet/relay-guard'
 import { resolveNwcModeForCreate } from '@/lib/wallet/nwc-send-capability'
 import { getDriver } from '@/lib/wallet/drivers'
 import { eventBus } from '@/lib/events/event-bus'
@@ -32,15 +28,6 @@ const HIDDEN_STATUSES: RemoteWalletStatus[] = ['REVOKED', 'DEAD']
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
-async function resolveUserId(pubkey: string): Promise<string> {
-  const userId = await resolveAccountId(pubkey)
-  // The unified-auth flow upserts a User row before we get here, so a miss
-  // would mean someone deleted the row mid-request. Surface as a 404 rather
-  // than crashing with a Prisma `userId` violation downstream.
-  if (!userId) throw new NotFoundError('User not found')
-  return userId
-}
-
 /**
  * `GET /api/remote-wallets` — list the caller's wallets.
  *
@@ -53,8 +40,7 @@ async function resolveUserId(pubkey: string): Promise<string> {
  * Ordering: synchronized primary wallet first, then by creation date desc.
  */
 export const GET = withErrorHandling(async (request: Request) => {
-  const auth = await authenticate(request)
-  const userId = await resolveUserId(auth.pubkey)
+  const userId = await requireUserId(request)
 
   const query = validateQuery(request.url, remoteWalletListQuerySchema)
 
@@ -90,8 +76,7 @@ export const GET = withErrorHandling(async (request: Request) => {
 export const POST = withErrorHandling(async (request: Request) => {
   await checkRequestLimits(request, 'json')
 
-  const auth = await authenticate(request)
-  const userId = await resolveUserId(auth.pubkey)
+  const userId = await requireUserId(request)
 
   const body = await validateBody(request, createRemoteWalletSchema)
 
@@ -116,6 +101,8 @@ export const POST = withErrorHandling(async (request: Request) => {
       connectionString: string
       mode: 'RECEIVE' | 'SEND_RECEIVE'
     }
+    noteRelayOwner(nwcConfig.connectionString, { userId })
+    await assertSavableRelays(nwcConfig.connectionString)
     configToStore = {
       ...nwcConfig,
       mode: await resolveNwcModeForCreate(

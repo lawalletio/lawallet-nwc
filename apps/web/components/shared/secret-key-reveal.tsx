@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/client/i18n'
+import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 interface SecretKeyRevealProps {
   /** The bech32 nsec (or any secret string) to reveal/copy. */
@@ -22,7 +24,7 @@ interface SecretKeyRevealProps {
 }
 
 /**
- * Blur-by-default secret reveal with copy + optional save-acknowledgment.
+ * Hidden-by-default secret reveal with copy + optional save-acknowledgment.
  * Shared by the create-account flows and the passkey nsec-export dialog so
  * every place a private key is shown behaves identically.
  */
@@ -36,29 +38,31 @@ export function SecretKeyReveal({
   const t = useT()
   const [revealed, setRevealed] = useState(false)
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
 
   async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(nsec)
+    if (await copyText(nsec)) {
       setCopied(true)
       toast.success(t.auth.keyCopied)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
+      resetLater(() => setCopied(false), 2000)
+    } else {
       toast.error(t.auth.keyCopyFailed)
     }
   }
 
   return (
     <div className="space-y-3">
-      {/* The key: mono on glass, blurred until asked for. */}
+      {/* The key: mono on glass. Until asked for, dots of the same length, so
+          the panel keeps its size and the key is not in the page. */}
       <div className="lw-inset flex items-center gap-1 rounded-xl py-1.5 pl-4 pr-1.5">
         <span
+          aria-hidden={!revealed}
           className={cn(
             'min-w-0 flex-1 break-all py-1.5 font-mono text-[13px] leading-relaxed text-foreground',
             !revealed && 'select-none blur-xs'
           )}
         >
-          {nsec}
+          {revealed ? nsec : '•'.repeat(nsec.length)}
         </span>
         <button
           type="button"

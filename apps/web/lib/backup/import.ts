@@ -4,7 +4,8 @@ import {
   safeTransaction,
   wrapTransactionError,
   TransactionTimeoutError,
-  TransactionConnectionError
+  TransactionConnectionError,
+  type TransactionClient
 } from '@/lib/prisma-transaction'
 import {
   type BackupImportRequest,
@@ -14,6 +15,7 @@ import {
 } from '@/lib/validation/schemas'
 import {
   BACKUP_TABLE_ORDER,
+  CASCADE_CHILDREN,
   type TableDescriptor,
   TABLE_DESCRIPTORS,
   fieldsKey,
@@ -28,6 +30,13 @@ import {
 } from '@/lib/backup/classify'
 import type { ParsedBackup } from '@/lib/backup/archive'
 import { encryptRemoteWalletConfig } from '@/lib/wallet/remote-wallet-vault'
+import {
+  countOutstandingProxyPayments,
+  lockProxyConfig
+} from '@/lib/proxy/config'
+import { normalizeNostrPrivateKey } from '@/lib/proxy/nostr'
+import { encryptProxySecret } from '@/lib/proxy/vault'
+import { ConflictError, ValidationError } from '@/types/server/errors'
 
 const IMPORT_TX_TIMEOUT_MS = 60_000
 const IMPORT_TX_MAX_WAIT_MS = 10_000
@@ -49,6 +58,8 @@ interface MergeState {
   livePks: Partial<Record<BackupTableName, Set<string>>>
   /** Partial-unique scopes already claimed this import (`table:flag:scope`). */
   claimedScopes: Set<string>
+  /** Users inserted and still without their primary Nostr identity. */
+  newUsers: Row[]
 }
 
 type TableResult = NonNullable<BackupImportResult['tables'][BackupTableName]>
@@ -93,6 +104,17 @@ function markAtomicRollback(
     t.failed++
   }
 }
+
+/**
+ * Every statement was staged and the client then stopped waiting for the
+ * COMMIT: Postgres may still have committed, so this is not a rollback.
+ */
+function commitOutcomeUnknown(staged: boolean, err: unknown): boolean {
+  return staged && err instanceof TransactionTimeoutError && err.clientSide
+}
+
+const COMMIT_OUTCOME_UNKNOWN =
+  'Database operation failed: the commit timed out; outcome unknown: verify the data'
 
 function pkWhere(desc: TableDescriptor, row: Row): Record<string, unknown> {
   if (desc.pk.length === 1) return { [desc.pk[0]]: row[desc.pk[0]] }
@@ -282,10 +304,32 @@ export async function applyBackup(
     row.nwcConfigEncryptedAt = new Date()
   }
 
+  // The proxy's two secrets travel as plaintext too; seal them the same way.
+  for (const row of validByTable.proxyServiceConfig ?? []) {
+    const id = String(row.id)
+    if (row.nwcCiphertext)
+      row.nwcCiphertext = encryptProxySecret(
+        String(row.nwcCiphertext),
+        id,
+        'nwc'
+      )
+    if (row.receiptNsecCiphertext)
+      row.receiptNsecCiphertext = encryptProxySecret(
+        normalizeNostrPrivateKey(String(row.receiptNsecCiphertext)),
+        id,
+        'receipt-nsec'
+      )
+  }
+
+  if (resolution.mode === 'replace') {
+    await assertReplaceIsSafe(tablesInScope, validByTable, result)
+  }
+
   const state: MergeState = {
     renames: [],
     livePks: {},
-    claimedScopes: new Set()
+    claimedScopes: new Set(),
+    newUsers: []
   }
 
   const perConflict = new Map(
@@ -340,6 +384,154 @@ export async function applyBackup(
 
 // ── Replace mode ─────────────────────────────────────────────────────────────
 
+const REFUSE_REPLACE = 'Replace refused, nothing was changed:'
+
+/** Whether a replace of these tables can take sats in flight out of sight. */
+const touchesProxyPayments = (tables: BackupTableName[]) =>
+  tables.includes('proxyServiceConfig') || tables.includes('invoices')
+
+/**
+ * Sats a payer already sent sit in the wallet the live proxy configuration
+ * names until they are forwarded, and an invoice being issued right now names
+ * that wallet too. The settings route refuses to change it meanwhile; a restore
+ * must not be the way around it. The answer only holds after `lockProxyConfig`,
+ * in its transaction.
+ */
+async function assertNoProxyPaymentsInFlight(
+  client: TransactionClient,
+  tables: BackupTableName[]
+) {
+  if (!touchesProxyPayments(tables)) return
+  const unsettled = tables.includes('invoices')
+    ? // Deleting the invoices deletes their proxy payments, so one the payer
+      // made and the wallet has not confirmed counts too. Intents first: an
+      // intent turns into a payment, never the reverse.
+      (await client.proxyInvoiceIntent.count({
+        where: { expiresAt: { gt: new Date() } }
+      })) +
+      (await client.proxyPayment.count({
+        where: { status: { notIn: ['COMPLETED', 'EXPIRED'] } }
+      }))
+    : await countOutstandingProxyPayments(client)
+  if (unsettled > 0) {
+    throw new ConflictError(
+      `${REFUSE_REPLACE} ${unsettled} LUD-16 proxy payment(s) are not settled yet. Replacing invoices or the proxy configuration now would lose track of sats already received. Wait until they complete or expire.`
+    )
+  }
+}
+
+/**
+ * Everything that can make a replace lose data is checked here, before the
+ * first delete, and refuses the whole restore: replace is all or nothing.
+ *
+ * ponytail: the checks read the live database before the transaction opens, so
+ * a row written in between is not seen. Restore with the instance in
+ * maintenance mode. Only the proxy payments are counted again, under a lock.
+ */
+async function assertReplaceIsSafe(
+  tables: BackupTableName[],
+  validByTable: Partial<Record<BackupTableName, Row[]>>,
+  result: BackupImportResult
+) {
+  const refuse = REFUSE_REPLACE
+
+  // 1. A row the archive cannot give back must not cost the live row its place.
+  const invalid = tables
+    .filter(t => result.tables[t]!.failed > 0)
+    .map(t => `${t} (${result.tables[t]!.failed})`)
+  if (invalid.length > 0) {
+    throw new ValidationError(
+      `${refuse} the backup holds rows that are not valid: ${invalid.join(', ')}.`
+    )
+  }
+
+  // 2. An archive without a single row would only delete.
+  if (!tables.some(t => validByTable[t]?.length)) {
+    throw new ValidationError(`${refuse} this backup contains no records.`)
+  }
+
+  // 3. Every required parent is in the archive, or in a table replace leaves
+  //    alone. (An optional link to a missing row is cleared on insert.)
+  const orphans: string[] = []
+  for (const table of tables) {
+    const rows = validByTable[table] ?? []
+    for (const fk of TABLE_DESCRIPTORS[table].fks) {
+      if (!fk.required) continue
+      const target = TABLE_DESCRIPTORS[fk.target]
+      const wanted = new Set(rows.map(r => r[fk.field]).filter(v => v != null))
+      if (wanted.size === 0) continue
+      const pk = target.pk[0]
+      const present = new Set(
+        (tables.includes(fk.target)
+          ? (validByTable[fk.target] ?? [])
+          : ((await (prisma as unknown as DbClient)[target.model].findMany({
+              where: { [pk]: { in: [...wanted] } },
+              select: { [pk]: true }
+            })) as Row[])
+        ).map(r => String(r[pk]))
+      )
+      const missing = [...wanted].filter(v => !present.has(String(v))).length
+      if (missing > 0) orphans.push(`${table}.${fk.field} (${missing})`)
+    }
+  }
+  if (orphans.length > 0) {
+    throw new ValidationError(
+      `${refuse} the backup holds rows whose parent is neither in it nor here: ${orphans.join(', ')}.`
+    )
+  }
+
+  // 4. Money in flight.
+  await assertNoProxyPaymentsInFlight(prisma, tables)
+
+  // 5. Invoices this restore leaves alone would lose their owner and wallet.
+  if (tables.includes('users') && !tables.includes('invoices')) {
+    const owned = await prisma.invoice.count({
+      where: {
+        OR: [{ userId: { not: null } }, { remoteWalletId: { not: null } }]
+      }
+    })
+    if (owned > 0) {
+      throw new ConflictError(
+        `${refuse} ${owned} invoice(s) here would lose their account and wallet, because this backup does not carry invoices. Use a backup that includes them, or restore in merge mode.`
+      )
+    }
+  }
+
+  // 6. Emptying a table also empties, by cascade, the tables that hang from it.
+  //    Those must all come back from the archive.
+  const replaced = new Set(tables.map(t => TABLE_DESCRIPTORS[t].model))
+  const children = new Set(
+    tables.flatMap(t => CASCADE_CHILDREN[t] ?? []).filter(m => !replaced.has(m))
+  )
+  const lost: { model: string; count: number }[] = []
+  for (const model of children) {
+    const count = await (
+      prisma as unknown as Record<
+        string,
+        { count: (args?: unknown) => Promise<number> }
+      >
+    )[model].count(
+      // Every account has a primary identity from its first sign-in, and the
+      // restore writes it again for each user (see `addPrimaryIdentities`).
+      model === 'nostrIdentity' ? { where: { isPrimary: false } } : undefined
+    )
+    if (count > 0) lost.push({ model, count })
+  }
+  if (lost.length > 0) {
+    const names = lost.map(l => `${l.model} (${l.count})`).join(', ')
+    const signInOnly = lost.every(l =>
+      ['nostrIdentity', 'passkeyCredential'].includes(l.model)
+    )
+    throw new ConflictError(
+      `${refuse} it would also delete data this backup does not carry: ${names}. ${
+        signInOnly
+          ? 'On a new instance, delete those passkeys and unlink those extra keys on the Account page, then replace again. Otherwise restore in merge mode instead.'
+          : 'Restore in merge mode instead.'
+      }`
+    )
+  }
+}
+
 async function runReplace(
   tables: BackupTableName[],
   validByTable: Partial<Record<BackupTableName, Row[]>>,
@@ -347,7 +539,22 @@ async function runReplace(
   result: BackupImportResult,
   atomic: boolean
 ) {
-  const apply = async (db: WriteClient) => {
+  const apply = async (tx: TransactionClient) => {
+    if (touchesProxyPayments(tables)) {
+      await lockProxyConfig(tx)
+      await assertNoProxyPaymentsInFlight(tx, tables)
+    }
+    const db = tx as unknown as WriteClient
+    // The one column of a primary identity that the user sets and no backup
+    // carries: keep it for the accounts that come back.
+    const labels = new Map<unknown, unknown>()
+    if (tables.includes('users')) {
+      const primaries = (await db.nostrIdentity.findMany({
+        where: { isPrimary: true, label: { not: null } },
+        select: { pubkey: true, label: true }
+      })) as Row[]
+      for (const p of primaries) labels.set(p.pubkey, p.label)
+    }
     // Delete children-first so cascades/RESTRICTs are satisfied.
     for (const table of [...BACKUP_TABLE_ORDER].reverse()) {
       if (!tables.includes(table)) continue
@@ -366,19 +573,26 @@ async function runReplace(
         const outcome = await insertNewRow(db, desc, row, state, false)
         applyOutcome(result, table, outcome)
       }
+      await addPrimaryIdentities(db, state, labels)
     }
   }
 
   if (atomic) {
+    let staged = false
     try {
       await safeTransaction(
         prisma,
-        async tx => apply(tx as unknown as WriteClient),
+        async tx => {
+          await apply(tx)
+          staged = true
+        },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
       )
     } catch (err) {
       const wrapped = wrapTransactionError(err)
-      if (
+      if (commitOutcomeUnknown(staged, wrapped)) {
+        result.errors.push({ message: COMMIT_OUTCOME_UNKNOWN })
+      } else if (
         wrapped instanceof TransactionTimeoutError ||
         wrapped instanceof TransactionConnectionError
       ) {
@@ -394,17 +608,28 @@ async function runReplace(
       }
     }
   } else {
+    let staged = false
     try {
       await safeTransaction(
         prisma,
-        async tx => apply(tx as unknown as WriteClient),
+        async tx => {
+          await apply(tx)
+          staged = true
+        },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
       )
     } catch (err) {
+      if (err instanceof ConflictError) throw err
       const wrapped = wrapTransactionError(err)
-      result.errors.push({
-        message: wrapped instanceof Error ? wrapped.message : 'Replace failed'
-      })
+      if (commitOutcomeUnknown(staged, wrapped)) {
+        result.errors.push({ message: COMMIT_OUTCOME_UNKNOWN })
+      } else {
+        // Replace is one transaction either way: nothing above was kept.
+        markAtomicRollback(result, tables)
+        result.errors.push({
+          message: wrapped instanceof Error ? wrapped.message : 'Replace failed'
+        })
+      }
     }
   }
 }
@@ -423,6 +648,26 @@ async function runMerge(
     suggested: BackupResolutionStrategy
   ) => BackupResolutionStrategy
 ) {
+  /**
+   * The live proxy configuration stays while payments depend on it. Runs before
+   * anything else in the transaction that would write it.
+   */
+  const guardProxyConfig = async (tx: TransactionClient) => {
+    const rows = validByTable.proxyServiceConfig ?? []
+    if (rows.length === 0) return
+    await lockProxyConfig(tx)
+    if ((await countOutstandingProxyPayments(tx)) === 0) return
+    const tableResult = result.tables.proxyServiceConfig!
+    for (const row of rows) {
+      tableResult.skipped++
+      tableResult.notes.push({
+        id: `proxyServiceConfig:${String(row.id)}`,
+        reason: 'proxy-payments-unsettled'
+      })
+    }
+    validByTable.proxyServiceConfig = []
+  }
+
   const processTable = async (db: WriteClient, table: BackupTableName) => {
     const desc = TABLE_DESCRIPTORS[table]
     const rows = validByTable[table] ?? []
@@ -474,6 +719,16 @@ async function runMerge(
             id: c.id,
             reason: 'fk-target-missing'
           })
+        } else if (table === 'users' && c.kind === 'secondary-unique') {
+          result.tables[table]!.notes.push({
+            id: c.id,
+            reason: 'account-already-here'
+          })
+        } else if (table === 'proxyServiceConfig') {
+          result.tables[table]!.notes.push({
+            id: c.id,
+            reason: 'proxy-config-kept'
+          })
         }
         // A skipped PK-conflict keeps the existing (live) row; mark it available.
         if (c.kind === 'pk') markLive(state, desc, row)
@@ -482,6 +737,16 @@ async function runMerge(
 
       if (c.kind === 'pk') {
         if (strategy === 'overwrite') {
+          // Same rule as a fresh insert: never write a link to a missing row.
+          if (fkGuard(desc, row, state).skip) {
+            result.tables[table]!.skipped++
+            result.tables[table]!.notes.push({
+              id: c.id,
+              reason: 'fk-target-missing'
+            })
+            markLive(state, desc, row)
+            continue
+          }
           await reconcilePartialUniques(
             db,
             desc,
@@ -549,21 +814,27 @@ async function runMerge(
         continue
       }
     }
+    await addPrimaryIdentities(db, state)
   }
 
   if (resolution.atomic) {
+    let staged = false
     try {
       await safeTransaction(
         prisma,
         async tx => {
+          await guardProxyConfig(tx)
           for (const table of tables)
             await processTable(tx as unknown as WriteClient, table)
+          staged = true
         },
         { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
       )
     } catch (err) {
       const wrapped = wrapTransactionError(err)
-      if (
+      if (commitOutcomeUnknown(staged, wrapped)) {
+        result.errors.push({ message: COMMIT_OUTCOME_UNKNOWN })
+      } else if (
         wrapped instanceof TransactionTimeoutError ||
         wrapped instanceof TransactionConnectionError
       ) {
@@ -580,15 +851,29 @@ async function runMerge(
     }
   } else {
     for (const table of tables) {
+      let staged = false
       try {
         await safeTransaction(
           prisma,
-          async tx => processTable(tx as unknown as WriteClient, table),
+          async tx => {
+            if (table === 'proxyServiceConfig') await guardProxyConfig(tx)
+            await processTable(tx as unknown as WriteClient, table)
+            staged = true
+          },
           { timeout: IMPORT_TX_TIMEOUT_MS, maxWait: IMPORT_TX_MAX_WAIT_MS }
         )
       } catch (err) {
         const wrapped = wrapTransactionError(err)
-        result.tables[table]!.failed++
+        // Later tables look their parents up again instead of trusting rows
+        // that may not be there.
+        delete state.livePks[table]
+        state.newUsers = []
+        if (commitOutcomeUnknown(staged, wrapped)) {
+          result.errors.push({ table, message: COMMIT_OUTCOME_UNKNOWN })
+          continue
+        }
+        // This table's transaction rolled back: none of its rows were kept.
+        markAtomicRollback(result, [table])
         result.errors.push({
           table,
           message: wrapped instanceof Error ? wrapped.message : 'Import failed'
@@ -616,7 +901,33 @@ async function insertNewRow(
     return 'skipped'
   await db[desc.model].create({ data: toPrismaData(desc.name, row) })
   markLive(state, desc, row)
+  if (desc.name === 'users') state.newUsers.push(row)
   return 'imported'
+}
+
+/**
+ * `NostrIdentity` is not in the archive, but its primary row only mirrors
+ * `User.pubkey`. Written for every inserted user, as signing up does: without
+ * it the account page lists no key, and none can be made primary.
+ */
+async function addPrimaryIdentities(
+  db: WriteClient,
+  state: MergeState,
+  labels = new Map<unknown, unknown>()
+) {
+  const users = state.newUsers.splice(0)
+  if (users.length === 0) return
+  await db.nostrIdentity.createMany({
+    data: users.map(user => ({
+      pubkey: user.pubkey,
+      userId: user.id,
+      isPrimary: true,
+      label: labels.get(user.pubkey) ?? null,
+      createdAt: user.createdAt
+    })),
+    // In a merge the key may already be linked to an account here: it stays.
+    skipDuplicates: true
+  })
 }
 
 /** Creates a renamed copy of a PK-conflicting row (LightningAddress.username). */

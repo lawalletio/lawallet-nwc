@@ -6,7 +6,10 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { AlertCircle, CloudOff, Inbox } from 'lucide-react'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
 import { StatCard } from '@/components/admin/stat-card'
-import { DataTablePagination } from '@/components/admin/data-table-pagination'
+import {
+  DataTablePagination,
+  usePaginatedRows
+} from '@/components/admin/data-table-pagination'
 import { TableSkeleton } from '@/components/admin/skeletons/table-skeleton'
 import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { BrandSymbol } from '@/components/ui/brand-symbol'
@@ -27,7 +30,11 @@ import {
   TableRow
 } from '@/components/ui/table'
 import { useApi } from '@/lib/client/hooks/use-api'
-import { formatRelativeTime, truncateHex } from '@/lib/client/format'
+import {
+  formatRelativeTime,
+  truncateHex,
+  formatUptime
+} from '@/lib/client/format'
 import type {
   ListenerConnection,
   ListenerRecentEvent,
@@ -63,14 +70,6 @@ function relayHost(url: string): string {
   } catch {
     return url
   }
-}
-
-function formatUptime(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`
-  if (seconds < 86400)
-    return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
-  return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`
 }
 
 /**
@@ -128,23 +127,6 @@ function connLastActivity(c: ListenerConnection): number {
     tsMs(c.lastErrorAt),
     tsMs(c.lastCatchupAt)
   )
-}
-
-/**
- * Client-side pagination for a pre-sorted list. The page is display-clamped to
- * the current row count so a shrinking live feed never lands on an empty page.
- */
-function usePaginatedRows<T>(rows: T[]): {
-  pageRows: T[]
-  page: number
-  totalPages: number
-  setPage: (p: number) => void
-} {
-  const [page, setPage] = useState(1)
-  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
-  const safePage = Math.min(page, totalPages)
-  const pageRows = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
-  return { pageRows, page: safePage, totalPages, setPage }
 }
 
 /** How often the dashboard re-polls the listener status (realtime feel). */
@@ -496,7 +478,10 @@ function ConnectionsTable({ status, loading, offline }: TabProps) {
         : [],
     [status]
   )
-  const { pageRows, page, totalPages, setPage } = usePaginatedRows(sorted)
+  const { pageRows, page, totalPages, setPage } = usePaginatedRows(
+    sorted,
+    PAGE_SIZE
+  )
 
   if (loading) return <TableSkeleton rows={4} columns={6} />
   if (!status || status.connections.length === 0) {
@@ -585,7 +570,10 @@ function EventsTable({ status, loading, offline }: TabProps) {
         : [],
     [status]
   )
-  const { pageRows, page, totalPages, setPage } = usePaginatedRows(sorted)
+  const { pageRows, page, totalPages, setPage } = usePaginatedRows(
+    sorted,
+    PAGE_SIZE
+  )
   const [selected, setSelected] = useState<ListenerRecentEvent | null>(null)
 
   if (loading) return <TableSkeleton rows={4} columns={5} />
@@ -615,22 +603,18 @@ function EventsTable({ status, loading, offline }: TabProps) {
               <TableRow
                 key={event.eventKey}
                 onClick={() => setSelected(event)}
-                className="cursor-pointer -outline-offset-2"
-                tabIndex={0}
-                role="button"
-                aria-label={`View details for ${event.type} event`}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    setSelected(event)
-                  }
-                }}
+                className="cursor-pointer"
               >
                 <TableCell>
-                  <span className="inline-flex items-center gap-1.5">
+                  {/* For the keyboard: its click bubbles up to the row. */}
+                  <button
+                    type="button"
+                    aria-label={`View details for ${event.type} event`}
+                    className="inline-flex items-center gap-1.5 rounded-pill"
+                  >
                     <Badge variant="outline">{event.type}</Badge>
                     {event.recovered && <Badge variant="tone">Recovered</Badge>}
-                  </span>
+                  </button>
                 </TableCell>
                 <TableCell className="text-sm">
                   {/* stopPropagation so the wallet link doesn't also open the modal */}
@@ -850,7 +834,10 @@ function RelaysTable({ status, loading, offline }: TabProps) {
         : [],
     [status]
   )
-  const { pageRows, page, totalPages, setPage } = usePaginatedRows(sorted)
+  const { pageRows, page, totalPages, setPage } = usePaginatedRows(
+    sorted,
+    PAGE_SIZE
+  )
 
   if (loading) return <TableSkeleton rows={3} columns={3} />
   if (!status || status.relays.length === 0) {

@@ -55,6 +55,13 @@ export class DriverRemoteError extends DriverError {
   readonly code?: string
 }
 
+/**
+ * `PaymentRejectedError` code, ours and not a wallet's: the payment request was
+ * never published, because no relay of the wallet could be reached or this
+ * server refused them all.
+ */
+export const NOT_SENT = 'NOT_SENT'
+
 /** The wallet returned a definitive NIP-47 rejection. Safe to surface as final. */
 export class PaymentRejectedError extends DriverRemoteError {
   constructor(

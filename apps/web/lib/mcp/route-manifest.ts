@@ -63,10 +63,9 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/auth/passkey/registration/verify/route'),
   '/api/auth/qr-jwt/generate': () =>
     import('@/app/api/auth/qr-jwt/generate/route'),
+  '/api/auth/qr-jwt/revoke': () => import('@/app/api/auth/qr-jwt/revoke/route'),
   '/api/card-designs': () => import('@/app/api/card-designs/route'),
   '/api/card-designs/count': () => import('@/app/api/card-designs/count/route'),
-  '/api/card-designs/get/{id}': () =>
-    import('@/app/api/card-designs/get/[id]/route'),
   '/api/card-designs/import': () =>
     import('@/app/api/card-designs/import/route'),
   '/api/card-designs/import-veintiuno': () =>
@@ -109,15 +108,12 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
   '/api/invoices/{id}/claim': () =>
     import('@/app/api/invoices/[id]/claim/route'),
   '/api/jwt': () => import('@/app/api/jwt/route'),
-  '/api/jwt/protected': () => import('@/app/api/jwt/protected/route'),
   '/api/lightning-addresses': () =>
     import('@/app/api/lightning-addresses/route'),
   '/api/lightning-addresses/check': () =>
     import('@/app/api/lightning-addresses/check/route'),
   '/api/lightning-addresses/counts': () =>
     import('@/app/api/lightning-addresses/counts/route'),
-  '/api/lightning-addresses/relays': () =>
-    import('@/app/api/lightning-addresses/relays/route'),
   '/api/lightning-addresses/verify-protocols': () =>
     import('@/app/api/lightning-addresses/verify-protocols/route'),
   '/api/lud16/{username}': () => import('@/app/api/lud16/[username]/route'),
@@ -186,6 +182,7 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/settings/lud16-proxy/test/route'),
   '/api/setup/status': () => import('@/app/api/setup/status/route'),
   '/api/users': () => import('@/app/api/users/route'),
+  '/api/users/counts': () => import('@/app/api/users/counts/route'),
   '/api/users/me': () => import('@/app/api/users/me/route'),
   '/api/users/me/account-transfer/dismiss': () =>
     import('@/app/api/users/me/account-transfer/dismiss/route'),

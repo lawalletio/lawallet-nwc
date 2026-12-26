@@ -58,7 +58,9 @@ export async function resolveLocalDestination(
 ): Promise<LocalDestination | null> {
   const parsed = parseLightningAddress(address)
   if (!parsed) return null
-  const blocked = await localBlockedHosts(req).catch(() => [])
+  // Not caught: if this instance's own hosts cannot be read, calling the
+  // destination remote would skip the cycle check and the hop count.
+  const blocked = await localBlockedHosts(req)
   const host = parsed.host.toLowerCase()
   const isLocal = blocked.some(entry => normalizeHost(entry) === host)
   if (!isLocal) return null

@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useT } from '@/lib/client/i18n'
 import { cn } from '@/lib/utils'
+import { copyText } from '@/components/ui/copy-text'
+import { useTimeout } from '@/lib/client/hooks/use-timeout'
 
 // The QR renderer (qrcode.react) is code-split so it never lands in the shared
 // wallet bundle — it downloads only when a QR is actually shown. `ssr: false`
@@ -52,6 +54,7 @@ export function QrDisplay({
 }: QrDisplayProps) {
   const t = useT()
   const [copied, setCopied] = useState(false)
+  const resetLater = useTimeout()
   const encoded = uppercasePayload ? value.toUpperCase() : value
   const overlaySize = centerImageSize ?? Math.round(size * 0.22)
   const imageSettings = centerImage
@@ -64,12 +67,11 @@ export function QrDisplay({
     : undefined
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(value)
+    if (await copyText(value)) {
       setCopied(true)
       toast.success(t.common.copied)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
+      resetLater(() => setCopied(false), 1500)
+    } else {
       toast.error(t.shared.qr.copyFailed)
     }
   }

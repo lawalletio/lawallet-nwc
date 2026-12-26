@@ -8,8 +8,8 @@ Top-level dirs: `app/` (App Router), `lib/`, `components/`, `types/`,
 
 - **NIP-98**: `Authorization: Nostr <base64-event>` — validated in `lib/nip98.ts`
 - **JWT**: `Authorization: Bearer <jwt>` — minted at `POST /api/jwt`
-  (`lib/jwt.ts`, issuer `lawallet-nwc`, audience `lawallet-users`), verified in
-  `lib/jwt-auth.ts`
+  (`lib/jwt.ts`, issuer `lawallet-nwc`, audience `lawallet-users`) and verified
+  by the same module
 - `lib/auth/unified-auth.ts` detects the method from the header and resolves
   the role (`lib/auth/resolve-role.ts`: DB + Settings root fallback)
 - **RBAC**: roles USER < VIEWER < OPERATOR < ADMIN with granular permissions in
@@ -50,7 +50,7 @@ zero call-site changes.
 ## Database
 
 PostgreSQL via Prisma; schema `prisma/schema.prisma`; client generated into
-`lib/generated/prisma` (never edit). Seed: `pnpm seed` (ts-node
+`lib/generated/prisma` (never edit). Seed: `pnpm seed` (tsx
 `prisma/seed.ts`, also wired as `prisma db seed` via `prisma.config.ts`).
 Migrations run against the per-checkout DB from `.env.local`
 (see `scripts/dev-worktree.mjs`).
@@ -150,10 +150,13 @@ service worker serves logos and icons cache-first at fixed URLs.
   beforeEach (`mockReset` + re-applied `$transaction`)
 - **Logger gotcha**: `lib/logger.ts` calls `getConfig()` at module load — mock
   config BEFORE importing anything that imports the logger
+- Config/env tests: `vi.resetModules()` + a dynamic `import()` to bust the
+  module cache
 - App Router params: `createParamsPromise()` from route-helpers
 - Coverage counts every source file; the gates are per-area floors in
-  `vitest.config.ts` that only move up (`COVERAGE_RATCHET=1 pnpm test:coverage`
-  raises them)
+  `vitest.config.ts` that only move up
+  (`COVERAGE_RATCHET=1 pnpm --filter @lawallet-nwc/web test:coverage` raises
+  them; the root `pnpm test:coverage` does not, Turbo strips the variable)
 - New server tests mock config and logger with `tests/helpers/module-mocks.ts`
 
 ## Withdraw links (reference: `docs/services/WITHDRAW-LINKS.md`)
@@ -162,7 +165,11 @@ service worker serves logos and icons cache-first at fixed URLs.
   `claim.ts` for every claim path), landing `app/w/[token]`.
 - A timeout or unknown error keeps a claim PENDING; only
   `PRE_FLIGHT_REJECTIONS` (`lib/wallet/payment-outcome.ts`) or a lookup proving
-  failure may release it. Never weaken this: it is the double-spend guard.
+  failure may release it. A lookup proves failure only if the wallet has
+  reported `failed` (`expired` alone proves nothing), at least 24 hours have
+  passed since the claim, and the invoice has expired. A claim the server
+  itself refused before dispatch (nothing was sent) is released the same way as
+  a pre-flight rejection. Never weaken this: it is the double-spend guard.
 
 ## MCP server + OAuth (reference: `docs/MCP.md`)
 

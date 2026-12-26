@@ -676,8 +676,12 @@ model RemoteWalletReceiveAction {
   enabled           Boolean                             @default(false)
   enabledAt         DateTime?
   pausedAt          DateTime?
-  /// Cursor for the missed-payment capture sweep. Null until the first sweep.
+  /// When a missed-payment capture sweep last took this wallet: its throttle,
+  /// its lease and its place in the queue. Null until the first sweep.
   lastSweepAt       DateTime?
+  /// Where the next sweep reads from: every payment before it was looked at.
+  /// Null on rows last swept before this column existed; use lastSweepAt then.
+  sweptThroughAt    DateTime?
   leaseOwner        String?
   leaseExpiresAt    DateTime?
   currentRevisionId String?                             @unique
@@ -806,8 +810,12 @@ model RemoteWalletForwardLeg {
 
 model RemoteWalletForwardAttempt {
   id                  String                           @id @default(cuid())
+  /// The leg it is filed under: the one that anchors the batch.
   legId               String
   leg                 RemoteWalletForwardLeg           @relation(fields: [legId], references: [id], onDelete: Cascade)
+  /// Every leg it pays, written before it is sent and never changed. Empty on
+  /// older rows: see `lib/remote-wallet-forwarding/coverage.ts`.
+  coveredLegIds       String[]                         @default([])
   attemptNo           Int
   bolt11              String
   paymentHash         String
@@ -820,6 +828,13 @@ model RemoteWalletForwardAttempt {
   routingReserveMsats BigInt                           @default(0)
   errorCode           String?
   errorMessage        String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof         String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt             Boolean                          @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt      DateTime?
   createdAt           DateTime                         @default(now())
   updatedAt           DateTime                         @updatedAt
   resolvedAt          DateTime?
@@ -827,6 +842,7 @@ model RemoteWalletForwardAttempt {
   @@unique([legId, attemptNo])
   @@index([legId, createdAt])
   @@index([paymentHash])
+  @@index([coveredLegIds], type: Gin)
   @@index([status, updatedAt])
 }
 
@@ -995,6 +1011,8 @@ model CardPaymentAttempt {
   @@unique([walletId, paymentHash])
   @@index([cardId, createdAt])
   @@index([status, updatedAt])
+  /// Invoice lookup by hash alone (the unique above leads with walletId).
+  @@index([paymentHash])
 }
 
 model Settings {
@@ -1061,6 +1079,8 @@ model Invoice {
   @@index([remoteWalletId])
   @@index([status, zapReceiptNextRetryAt])
   @@index([status, settlementNextPollAt])
+  /// The hourly sweeps: expire stale PENDING rows, delete old EXPIRED ones.
+  @@index([status, expiresAt])
 }
 
 /// Singleton operator configuration for the deferred LUD-16 proxy. Secrets
@@ -1177,6 +1197,13 @@ model ProxyForwardAttempt {
   routingFeeMsats BigInt?
   errorCode       String?
   errorMessage    String?
+  /// Why no money left with this attempt. Never removed. The rule is in
+  /// `lib/wallet/outgoing-payment-lookup.ts`.
+  unpaidProof     String?
+  /// The wallet has said, or could not deny, that it may still settle.
+  inDoubt         Boolean                   @default(false)
+  /// When the wallet dates its own record of this attempt.
+  walletRecordAt  DateTime?
   createdAt       DateTime                  @default(now())
   updatedAt       DateTime                  @updatedAt
   resolvedAt      DateTime?
@@ -1385,6 +1412,8 @@ model VoucherTransfer {
   idempotencyKey String
   /// The voucher row created once the swap completed.
   voucherId      String?
+  /// When the latest swap attempt started. Another recipient may take over an
+  /// incomplete row only once that attempt can no longer land.
   createdAt      DateTime  @default(now())
   completedAt    DateTime?
 
@@ -1510,7 +1539,7 @@ model Swap {
   user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// 'bullbitcoin' | 'wapu'
   provider       String
-  /// Provider order id. For Wapu it is replaced by the matched fiat-transfer id.
+  /// Provider order id. For Wapu it becomes the bank transfer's id once Wapu names it.
   externalId     String
   /// CBU/CVU (22 digits) or bank alias.
   destination    String
@@ -1656,7 +1685,6 @@ model WithdrawLink {
   attempts        WithdrawLinkAttempt[]
 
   @@index([userId, createdAt])
-  @@index([walletId, paymentHash])
 }
 
 /// Every payment hash a withdraw-link claim ever dispatched, kept forever. A
@@ -1667,7 +1695,24 @@ model WithdrawLinkAttempt {
   linkId      String
   link        WithdrawLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
   attempt     Int
+  /// Proof that this hash was paid, written only when it arrives for a claim
+  /// that is no longer the link's own (released, then settled by the wallet).
+  /// A link with such a row is never offered for claim again.
+  preimage    String?
+  paidAt      DateTime?
+  /// The wallet refused this claim before it sent anything. Proof of the hash
+  /// is then not the link's if a card of the same wallet tried it as well.
+  notSent     Boolean      @default(false)
   createdAt   DateTime     @default(now())
 
   @@index([linkId])
+}
+
+/// A device token (QR login) revoked before it expired, keyed by the token's
+/// `jti` claim. Device tokens live at most 30 days, so an older row is dead
+/// weight: the token it names has expired anyway.
+model RevokedDeviceToken {
+  jti       String   @id
+  revokedBy String
+  createdAt DateTime @default(now())
 }

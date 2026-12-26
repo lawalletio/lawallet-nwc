@@ -1,9 +1,9 @@
+import { relayRefusal } from '@/lib/wallet/relay-guard'
 import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { LUD06CallbackSuccess } from '@/types/lnurl'
 import { prisma } from '@/lib/prisma'
 import {
-  InternalServerError,
   NotFoundError,
   ServiceUnavailableError,
   ValidationError
@@ -15,6 +15,7 @@ import {
 import { validateQuery } from '@/lib/validation/middleware'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
 import { isSelfCall } from '@/lib/proxy/self-call'
+import { loadLud16Address } from '../../load-address'
 import {
   LUD16_MAX_SENDABLE_MSATS,
   LUD16_MIN_SENDABLE_MSATS,
@@ -76,28 +77,9 @@ export default async function pay(
       .replace(/[\x00-\x1f\x7f]/g, '')
       .slice(0, LUD12_MAX_COMMENT_LENGTH) || undefined
 
-  // Same shape as the metadata route — pull the address's bound wallet and
-  // Same shape as the metadata route so /cb stays in lockstep with the
+  // The same loader as the metadata route, so /cb stays in lockstep with the
   // LUD-16 lookup.
-  const lightningAddress = await prisma.lightningAddress.findUnique({
-    where: { username },
-    include: {
-      remoteWallet: {
-        select: { id: true, type: true, config: true, status: true }
-      },
-      user: {
-        select: {
-          id: true,
-          pubkey: true,
-          nostrIdentities: {
-            where: { isPrimary: true },
-            select: { pubkey: true },
-            take: 1
-          }
-        }
-      }
-    }
-  })
+  const lightningAddress = await loadLud16Address(username)
 
   if (!lightningAddress) {
     throw new NotFoundError('Lightning address not found')
@@ -321,6 +303,7 @@ export default async function pay(
   try {
     const { driver, config } = driverForWallet({
       id: mintRoute.walletId ?? undefined,
+      userId: lightningAddress.user.id,
       type: mintRoute.type,
       config: mintRoute.config
     })
@@ -356,7 +339,12 @@ export default async function pay(
         // One failed make_invoice is not death. A wallet that still answers
         // get_balance is alive, and one that may hold funds is never swapped
         // out automatically — either way this payer just gets a 503.
+        // A relay this server refuses is not a dead wallet: a replacement from
+        // the same LNCurl server is refused too, one per payer request. A relay
+        // that no longer resolves may be one that is gone.
+        const refusal = relayRefusal(err)?.reason
         const replaceable =
+          (!refusal || refusal === 'unresolved') &&
           lncurl_auto_recreate === 'true' &&
           deadWalletId != null &&
           (await isReplaceableLncurlWallet(deadWalletId))
@@ -380,6 +368,7 @@ export default async function pay(
             eventBus.emit({ type: 'users:updated', timestamp: Date.now() })
             const { driver, config } = driverForWallet({
               id: replacement.id,
+              userId: lightningAddress.user.id,
               type: replacement.type,
               config: replacement.config
             })
@@ -417,7 +406,7 @@ export default async function pay(
 
   const pr = made.bolt11
   if (!pr) {
-    throw new InternalServerError('Failed to generate invoice')
+    throw new ServiceUnavailableError('Wallet returned no invoice')
   }
 
   if (
@@ -603,6 +592,7 @@ async function isReplaceableLncurlWallet(walletId: string): Promise<boolean> {
     where: { id: walletId },
     select: {
       id: true,
+      userId: true,
       type: true,
       config: true,
       lastBalanceSats: true,

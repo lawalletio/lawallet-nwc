@@ -1,6 +1,9 @@
 import pino from 'pino'
 import { describe, expect, it, vi } from 'vitest'
-import { createProcessErrorReporter } from '../src/process-errors'
+import {
+  createLogThrottle,
+  createProcessErrorReporter
+} from '../src/process-errors'
 
 describe('process error reporter', () => {
   it('rate limits identical bare rejections without wrapping them in Error', () => {
@@ -66,5 +69,48 @@ describe('process error reporter', () => {
     report('uncaught_exception', other)
     expect(onReport).toHaveBeenCalledTimes(2)
     expect(onReport).toHaveBeenLastCalledWith('uncaught_exception', other)
+  })
+
+  it('describes a rejection that is neither an error nor a text', () => {
+    const error = vi.fn()
+    const report = createProcessErrorReporter({
+      error
+    } as unknown as Pick<pino.Logger, 'error'>)
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+
+    report('unhandled_rejection', { relay: 'gone' })
+    report('unhandled_rejection', undefined)
+    report('unhandled_rejection', circular)
+
+    expect(error.mock.calls.map(([context]) => context.reason)).toEqual([
+      '{"relay":"gone"}',
+      'undefined',
+      '[object Object]'
+    ])
+  })
+
+  it('tells apart two errors that only differ in their code', () => {
+    const error = vi.fn()
+    const report = createProcessErrorReporter({
+      error
+    } as unknown as Pick<pino.Logger, 'error'>)
+
+    report('uncaught_exception', Object.assign(new Error('x'), { code: 'A' }))
+    report('uncaught_exception', Object.assign(new Error('x'), { code: 'B' }))
+
+    expect(error).toHaveBeenCalledTimes(2)
+  })
+
+  it('forgets the oldest message once it tracks too many', () => {
+    const take = createLogThrottle({ maxTracked: 2, now: () => 1_000 })
+
+    expect(take('a')).toBe(0)
+    expect(take('b')).toBe(0)
+    expect(take('b')).toBeNull()
+    expect(take('c')).toBe(0)
+    // 'a' was dropped to make room, so it is logged again; 'c' still waits.
+    expect(take('a')).toBe(0)
+    expect(take('c')).toBeNull()
   })
 })

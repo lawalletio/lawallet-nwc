@@ -68,7 +68,9 @@ handshake per call. Full contract + ops doc: `docs/services/NWC-LISTENER.md`.
 
 ## Module map (src/)
 
-- `index.ts` — startup order, notification handler, timers, shutdown
+- `index.ts` — startup order, timers, shutdown
+- `notification.ts` — the dedup → webhook pipeline shared by the live stream
+  and catch-up; never writes the catch-up cursor
 - `env.ts` — Zod env (memoized); loads `.env.local` best-effort
 - `logger.ts` — pino root + `patchConsole` (SDK logs via console.\*)
 - `metrics.ts` — in-memory /status counters

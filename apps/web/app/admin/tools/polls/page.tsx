@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { AdminTopbar } from '@/components/admin/admin-topbar'
+import { EndpointError } from '@/components/admin/endpoint-error'
 import { useAuth } from '@/components/admin/auth-context'
 import {
   POLL_TYPE_LABEL,
@@ -63,7 +64,7 @@ export default function PollsPage() {
     }
   }, [status, allowed, router])
 
-  const { data, loading, refetch } = useApi<AdminPoll[]>(
+  const { data, loading, error, refetch } = useApi<AdminPoll[]>(
     allowed ? '/api/admin/polls' : null
   )
   const { mutate } = useMutation<unknown, AdminPoll>(['/api/admin/polls'])
@@ -117,6 +118,14 @@ export default function PollsPage() {
         {/* One sweep for the whole placeholder, not one per row. */}
         {(!allowed || (loading && !data)) && (
           <Skeleton className="h-28 rounded-3xl" />
+        )}
+
+        {error && !data && (
+          <EndpointError
+            error={error}
+            label="Could not load the polls"
+            onRetry={() => void refetch()}
+          />
         )}
 
         {data?.length === 0 && (

@@ -35,9 +35,11 @@ import {
   useRemoteWallets,
   useRemoteWalletBalance,
   useRemoteWalletMutations,
+  unreachableLabel,
   type RemoteWalletData
 } from '@/lib/client/hooks/use-remote-wallets'
 import { useSettings } from '@/lib/client/hooks/use-settings'
+import { EmptyStateHero } from '@/components/admin/empty-state'
 
 /**
  * `/admin/remote-wallets` — the signed-in user's external wallets.
@@ -85,15 +87,20 @@ export default function RemoteWalletsPage() {
             </div>
           </div>
 
-          {error ? (
-            <EndpointError
-              error={error}
-              label="Couldn’t load your wallets"
-              onRetry={refetch}
-            />
-          ) : loading ? (
+          {/* Above whatever rows are still on screen, never instead of them. */}
+          <EndpointError
+            error={error}
+            label={
+              wallets?.length
+                ? 'Couldn’t load your wallets. These are the last ones that loaded.'
+                : 'Couldn’t load your wallets'
+            }
+            onRetry={refetch}
+          />
+          {loading && !wallets ? (
             <TableSkeleton rows={3} columns={6} />
-          ) : !wallets || wallets.length === 0 ? (
+          ) : error && !wallets?.length ? null : !wallets ||
+            wallets.length === 0 ? (
             <EmptyState onCreated={refetchAll} />
           ) : (
             <WalletsTable wallets={wallets} onChanged={refetchAll} />
@@ -127,27 +134,22 @@ function EmptyState({ onCreated }: { onCreated: () => void }) {
   }
 
   return (
-    <div className="flex animate-fade flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-input px-6 py-14 text-center">
-      <span className="flex size-14 items-center justify-center rounded-full bg-primary/12 text-tone-light">
-        <Wallet className="size-6" aria-hidden />
-      </span>
-      <div className="flex flex-col gap-2">
-        <p className="text-2xl font-extrabold tracking-tight">
-          No wallets yet.
-        </p>
-        <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-          {lncurlEnabled
-            ? 'Spin up a free disposable LNCurl wallet to start receiving — it becomes your primary wallet and binds to your Lightning address and cards automatically. Or add your own NWC wallet above.'
-            : 'Add an NWC wallet to start routing payments through your Lightning addresses and Cards.'}
-        </p>
-      </div>
+    <EmptyStateHero
+      icon={<Wallet className="size-6" aria-hidden />}
+      title="No wallets yet."
+      body={
+        lncurlEnabled
+          ? 'Spin up a free disposable LNCurl wallet to start receiving — it becomes your primary wallet and binds to your Lightning address and cards automatically. Or add your own NWC wallet above.'
+          : 'Add an NWC wallet to start routing payments through your Lightning addresses and Cards.'
+      }
+    >
       {lncurlEnabled && (
         <Button variant="secondary" onClick={handleCreate} disabled={loading}>
           {loading ? <Spinner className="size-4" /> : <Plus />}
           Create LNCurl wallet
         </Button>
       )}
-    </div>
+    </EmptyStateHero>
   )
 }
 
@@ -274,6 +276,10 @@ function WalletBalanceCell({ wallet }: { wallet: RemoteWalletData }) {
     return <Spinner className="ml-auto size-3.5 text-muted-foreground" />
   if (error || !data) {
     return <span className="text-xs text-subtle">Unavailable</span>
+  }
+  const unreachable = unreachableLabel(data)
+  if (unreachable) {
+    return <span className="text-xs text-subtle">{unreachable}</span>
   }
   return (
     <span className="font-semibold">

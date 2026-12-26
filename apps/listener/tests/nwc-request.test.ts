@@ -5,6 +5,7 @@ import type { DesiredWallet } from '../src/db'
 const control = vi.hoisted(() => ({
   subscribeError: null as Error | null,
   connected: true,
+  closed: 0,
   getInfo: vi.fn(),
   payInvoice: vi.fn(),
   makeInvoice: vi.fn(),
@@ -54,7 +55,9 @@ vi.mock('@getalby/sdk', () => {
     getInfo() {
       return control.getInfo()
     }
-    close() {}
+    close() {
+      control.closed++
+    }
   }
 
   return { NWCClient, Nip47Error, Nip47WalletError, Nip47TimeoutError }
@@ -84,10 +87,40 @@ describe('NwcPool.request', () => {
   beforeEach(() => {
     control.subscribeError = null
     control.connected = true
+    control.closed = 0
     control.getInfo.mockReset().mockResolvedValue({})
     control.payInvoice.mockReset()
     control.makeInvoice.mockReset()
     control.getBalance.mockReset()
+  })
+
+  it('closes the client of a connect attempt whose subscription failed', async () => {
+    control.subscribeError = new Error('relay refused the subscription')
+    const pool = makePool()
+    await pool.reconcile([wallet])
+    await flush()
+
+    // The client never reached the connection record, so only the failing
+    // attempt itself can release its relay subscriptions.
+    expect(control.closed).toBe(1)
+    await pool.closeAll()
+  })
+
+  it('keeps routing a connection string while another row still uses it', async () => {
+    control.getBalance.mockResolvedValue({ balance: 1 })
+    const twin: DesiredWallet = { ...wallet, id: 'wallet-2' }
+    const pool = makePool()
+    await pool.reconcile([wallet, twin])
+    await flush()
+
+    // The routing entry belongs to the row added last; removing the other
+    // row must not take it down with it.
+    await pool.reconcileOne(wallet.id, null)
+
+    await expect(pool.request(CS, 'get_balance', {}, 1000)).resolves.toEqual({
+      balance: 1
+    })
+    await pool.closeAll()
   })
 
   it('dispatches pay_invoice through the pooled client', async () => {
@@ -232,6 +265,7 @@ describe('NwcPool connection hooks', () => {
   it('fires onSubscribed after subscribing and onReconnected on a connectivity flip', async () => {
     control.subscribeError = null
     control.connected = true
+    control.closed = 0
     control.getInfo.mockReset().mockResolvedValue({})
     vi.useFakeTimers()
     try {

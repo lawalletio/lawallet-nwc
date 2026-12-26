@@ -16,6 +16,7 @@ export const BACKUP_TABLE_ORDER: BackupTableName[] = [
   'invoices',
   'activityLogs',
   'settings',
+  'proxyServiceConfig',
   'nostrProfileCache',
   'nostrProfileImageCache',
   'pluginRecords'
@@ -32,7 +33,7 @@ export const CATEGORY_TABLES: Record<BackupCategory, BackupTableName[]> = {
     'cards',
     'cardActivationTokens'
   ],
-  settings: ['settings'],
+  settings: ['settings', 'proxyServiceConfig'],
   plugins: ['pluginRecords'],
   activityLogs: ['activityLogs'],
   invoices: ['invoices'],
@@ -118,7 +119,7 @@ export const TABLE_DESCRIPTORS: Record<BackupTableName, TableDescriptor> = {
     fks: [],
     softRefs: [],
     partialUniques: [],
-    jsonNullableFields: []
+    jsonNullableFields: ['currencyPrefs']
   },
   cardDesigns: {
     name: 'cardDesigns',
@@ -177,7 +178,7 @@ export const TABLE_DESCRIPTORS: Record<BackupTableName, TableDescriptor> = {
         importsEvenOnSkip: true
       }
     ],
-    jsonNullableFields: [],
+    jsonNullableFields: ['aliasProtocols'],
     renameField: 'username',
     renameChangesPk: true
   },
@@ -222,10 +223,13 @@ export const TABLE_DESCRIPTORS: Record<BackupTableName, TableDescriptor> = {
     secondaryUniques: [
       { fields: ['paymentHash'], label: 'invoice (payment hash)' }
     ],
-    fks: [{ field: 'userId', target: 'users', required: false }],
+    fks: [
+      { field: 'userId', target: 'users', required: false },
+      { field: 'remoteWalletId', target: 'remoteWallets', required: false }
+    ],
     softRefs: [],
     partialUniques: [],
-    jsonNullableFields: ['metadata']
+    jsonNullableFields: ['metadata', 'zapRequest', 'zapReceipt']
   },
   activityLogs: {
     name: 'activityLogs',
@@ -246,6 +250,16 @@ export const TABLE_DESCRIPTORS: Record<BackupTableName, TableDescriptor> = {
     softRefs: [],
     partialUniques: [],
     jsonNullableFields: []
+  },
+  proxyServiceConfig: {
+    name: 'proxyServiceConfig',
+    model: 'proxyServiceConfig',
+    pk: ['id'],
+    secondaryUniques: [],
+    fks: [],
+    softRefs: [],
+    partialUniques: [],
+    jsonNullableFields: ['capabilities']
   },
   nostrProfileCache: {
     name: 'nostrProfileCache',
@@ -279,6 +293,43 @@ export const TABLE_DESCRIPTORS: Record<BackupTableName, TableDescriptor> = {
     partialUniques: [],
     jsonNullableFields: []
   }
+}
+
+/**
+ * Every model Postgres deletes together with a row of a backup table
+ * (`onDelete: Cascade` in `prisma/schema.prisma`), by Prisma delegate name.
+ * Replace mode empties the tables an archive carries, so it reads this list to
+ * refuse when that would also empty a table the archive cannot put back.
+ * `tests/unit/backup/cascade-children.test.ts` compares it with the schema: a
+ * new cascading relation fails there until it is listed here.
+ */
+export const CASCADE_CHILDREN: Partial<Record<BackupTableName, string[]>> = {
+  users: [
+    'nostrIdentity',
+    'passkeyCredential',
+    'managedNostrKey',
+    'emailIdentity',
+    'lightningAddress',
+    'remoteWallet',
+    'remoteWalletNotificationDelivery',
+    'remoteWalletForwardReceipt',
+    'voucher',
+    'voucherTransfer',
+    'oAuthGrant',
+    'mcpPayment',
+    'swap',
+    'pollResponse',
+    'withdrawLink'
+  ],
+  remoteWallets: [
+    'remoteWalletNotification',
+    'remoteWalletNotificationDelivery',
+    'remoteWalletReceiveAction',
+    'remoteWalletForwardReceipt'
+  ],
+  cards: ['cardActivationToken', 'cardActivationBonus', 'cardPaymentAttempt'],
+  invoices: ['proxyPayment'],
+  nostrProfileCache: ['nostrProfileImageCache']
 }
 
 /** Union of the tables covered by `categories`, in canonical order, deduped. */
