@@ -10,6 +10,8 @@ export const metrics = {
   webhooksFailed: 0,
   /** Currently-undelivered webhooks (gauge, refreshed by the sweep). */
   webhooksPending: 0,
+  /** Catch-up events left for the sweep because the inline cap was reached. */
+  webhooksShed: 0,
   nwcRequests: 0,
   nwcRequestErrors: 0,
   /** Unique idempotent card-payment operations accepted by the listener. */

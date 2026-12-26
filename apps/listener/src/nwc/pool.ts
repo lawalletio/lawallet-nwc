@@ -668,7 +668,13 @@ export class NwcPool {
     this.resolveReadyWaiters(walletId, false)
     if (conn.retryTimer) clearTimeout(conn.retryTimer)
     this.teardownClient(conn)
-    this.byConnectionString.delete(conn.wallet.connectionString)
+    // Two rows can carry the same connection string; only the row that owns
+    // the routing entry may drop it.
+    if (
+      this.byConnectionString.get(conn.wallet.connectionString) === walletId
+    ) {
+      this.byConnectionString.delete(conn.wallet.connectionString)
+    }
     this.connections.delete(walletId)
     this.deps.log.info({ walletId }, 'pool.wallet_removed')
   }
@@ -781,6 +787,16 @@ export class NwcPool {
       this.resolveReadyWaiters(conn.wallet.id, true)
       this.deps.onSubscribed?.(conn.wallet, client)
     } catch (err) {
+      // Until the subscription resolves the client lives only in this frame,
+      // so `teardownClient` below cannot reach it. Close it here or every
+      // failed attempt leaves its relay subscriptions behind.
+      if (client && conn.client !== client) {
+        try {
+          client.close()
+        } catch {
+          // best-effort
+        }
+      }
       if (conn.generation !== generation) return
       const error = err instanceof Error ? err : new Error(String(err))
       conn.state = 'error'

@@ -5,6 +5,7 @@ import type pg from 'pg'
 import type { ListenerEnv } from '../src/env'
 import {
   inlineDispatchMaxDurationMs,
+  MAX_INLINE_DISPATCHES,
   signWebhook,
   sweepOlderThanMs,
   WEBHOOK_POST_TIMEOUT_MS,
@@ -72,6 +73,7 @@ const freshMetrics = () => ({
   webhooksDelivered: 0,
   webhooksFailed: 0,
   webhooksPending: 0,
+  webhooksShed: 0,
   nwcRequests: 0,
   nwcRequestErrors: 0,
   nwcPayments: 0,
@@ -457,57 +459,206 @@ describe('WebhookDispatcher.sweep', () => {
     webhookStatus: 'failed',
     webhookAttempts: 30
   }
-  const backlogRow = (count: number, oldest: Date | null) => ({
-    rows: [{ count, oldest }]
+  const numbered = (n: number): StoredEvent => ({
+    ...failed,
+    eventKey: `key-${n}`
   })
 
-  it('recovers a long-failed event and clears its retry gate', async () => {
-    // undeliveredEvents → the failed event; markDelivery UPDATE; countUndelivered
-    query
-      .mockResolvedValueOnce({ rows: [rowFor(failed)] })
-      .mockResolvedValueOnce({ rowCount: 1 })
-      .mockResolvedValueOnce(backlogRow(0, null))
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+  /**
+   * Answers the sweep's queries by what they are rather than by call order:
+   * `due` is consumed one round at a time, `probe` answers the lookup that
+   * ignores the backoff.
+   */
+  function store(opts: {
+    due?: StoredEvent[][]
+    probe?: StoredEvent[]
+    backlog?: { count: number; oldest: Date | null }
+    claimed?: number
+  }) {
+    const due = [...(opts.due ?? [])]
+    query.mockImplementation(async (sql: string, params?: unknown[]) => {
+      const text = String(sql)
+      if (text.includes('count(*)')) {
+        return { rows: [opts.backlog ?? { count: 0, oldest: null }] }
+      }
+      if (text.includes('LIMIT $2')) {
+        const events = params?.[2]
+          ? (opts.probe ?? []).slice(0, Number(params[1]))
+          : (due.shift() ?? [])
+        return { rows: events.map(rowFor) }
+      }
+      return { rows: [], rowCount: opts.claimed ?? 1 }
+    })
+  }
+  const selects = () =>
+    query.mock.calls.filter(([sql]) => String(sql).includes('LIMIT $2'))
+  const marks = () =>
+    query.mock.calls.filter(([sql]) => String(sql).includes('webhook_status ='))
+  const backoffClears = () =>
+    query.mock.calls.filter(([sql]) =>
+      String(sql).includes('SET webhook_next_attempt_at = NULL')
     )
+  const respond = (status: number) =>
+    vi.fn().mockImplementation(async () => new Response('{}', { status }))
+  const eventKeyOf = (init: unknown): string =>
+    JSON.parse((init as { body: string }).body).eventKey
+
+  it('recovers a long-failed event and clears its retry gate', async () => {
+    store({ due: [[failed]] })
+    vi.stubGlobal('fetch', respond(200))
 
     await dispatcher.sweep()
 
     expect(metrics.webhooksDelivered).toBe(1)
     expect(metrics.webhooksPending).toBe(0)
-    const update = query.mock.calls.find(([sql]) =>
-      String(sql).includes('UPDATE')
-    )
     // attempts advanced (31), cleared gate (null), status delivered.
-    expect(update?.[1]).toEqual(['key-1', 'delivered', 31, null, null])
+    expect(marks()[0][1]).toEqual(['key-1', 'delivered', 31, null, null])
   })
 
   it('never drops a still-failing event — re-defers with a backoff', async () => {
-    query
-      .mockResolvedValueOnce({ rows: [rowFor(failed)] })
-      .mockResolvedValueOnce({ rowCount: 1 })
-      .mockResolvedValueOnce(backlogRow(1, storedEvent.receivedAt))
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(new Response('err', { status: 500 }))
-    )
+    store({
+      due: [[failed]],
+      backlog: { count: 1, oldest: storedEvent.receivedAt }
+    })
+    vi.stubGlobal('fetch', respond(500))
 
     await dispatcher.sweep()
 
     expect(metrics.webhooksFailed).toBe(1)
     expect(metrics.webhooksPending).toBe(1)
-    const update = query.mock.calls.find(([sql]) =>
-      String(sql).includes('UPDATE')
+    expect(marks()[0][1].slice(0, 3)).toEqual(['key-1', 'failed', 31])
+    expect(marks()[0][1][4]).toBeInstanceOf(Date) // still gated for a later retry
+  })
+
+  it('stops after a round web refused, leaving the backoff in place', async () => {
+    const fetchMock = respond(500)
+    store({ due: [[numbered(1), numbered(2)], [numbered(3)]] })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dispatcher.sweep()
+
+    // The second round is never asked for: web is still down.
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(selects()).toHaveLength(1)
+    expect(backoffClears()).toHaveLength(0)
+  })
+
+  it('drains the whole backlog once web answers, releasing backed-off events', async () => {
+    const fetchMock = respond(200)
+    store({
+      due: [
+        Array.from({ length: 50 }, (_, i) => numbered(i)),
+        Array.from({ length: 50 }, (_, i) => numbered(50 + i)),
+        [numbered(100)]
+      ]
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dispatcher.sweep()
+
+    // One sweep, not one batch every five minutes.
+    expect(fetchMock).toHaveBeenCalledTimes(101)
+    expect(metrics.webhooksDelivered).toBe(101)
+    // The first 2xx proves web is back, so the backoff is lifted once.
+    expect(backoffClears()).toHaveLength(1)
+  })
+
+  it('keeps draining past events web rejects while others still land', async () => {
+    // key-1 is a contract failure (4xx); the rest of the backlog is fine.
+    const fetchMock = vi.fn().mockImplementation(async (_url, init) => {
+      const { eventKey } = JSON.parse((init as { body: string }).body)
+      return new Response('{}', { status: eventKey === 'key-1' ? 400 : 200 })
+    })
+    store({ due: [[numbered(1), numbered(2)], [numbered(3)]] })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dispatcher.sweep()
+
+    expect(metrics.webhooksDelivered).toBe(2)
+    expect(metrics.webhooksFailed).toBe(1)
+  })
+
+  it('never POSTs more than a few events of a round at once', async () => {
+    let inFlight = 0
+    let peak = 0
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      peak = Math.max(peak, ++inFlight)
+      await new Promise(resolve => setTimeout(resolve, 1))
+      inFlight--
+      return new Response('{}', { status: 200 })
+    })
+    store({ due: [Array.from({ length: 50 }, (_, i) => numbered(i))] })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dispatcher.sweep()
+
+    expect(fetchMock).toHaveBeenCalledTimes(50)
+    expect(peak).toBe(8)
+  })
+
+  it('probes a fully backed-off backlog, oldest event first', async () => {
+    const fetchMock = respond(200)
+    store({ due: [[], [numbered(2), numbered(3)]], probe: [numbered(1)] })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dispatcher.sweep()
+
+    // Nothing was due, yet the probe landed, so the rest was released and
+    // delivered in the same sweep.
+    expect(selects()[1][1]).toEqual([
+      sweepOlderThanMs(env.WEBHOOK_MAX_ATTEMPTS),
+      expect.any(Number),
+      true
+    ])
+    expect(fetchMock.mock.calls.map(([, init]) => eventKeyOf(init))).toEqual([
+      'key-1',
+      'key-2',
+      'key-3'
+    ])
+    expect(backoffClears()).toHaveLength(1)
+    expect(metrics.webhooksDelivered).toBe(3)
+  })
+
+  it('probes past an event web rejects instead of stopping at it', async () => {
+    // key-1 is the oldest undelivered event and web answers it 4xx every
+    // time. That is an answer about key-1, not about web being down.
+    const fetchMock = vi.fn().mockImplementation(
+      async (_url, init) =>
+        new Response('{}', {
+          status: eventKeyOf(init) === 'key-1' ? 400 : 200
+        })
     )
-    expect(update?.[1].slice(0, 3)).toEqual(['key-1', 'failed', 31])
-    expect(update?.[1][4]).toBeInstanceOf(Date) // still gated for a later retry
+    store({ due: [[], [numbered(3)]], probe: [numbered(1), numbered(2)] })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dispatcher.sweep()
+
+    expect(fetchMock.mock.calls.map(([, init]) => eventKeyOf(init))).toEqual([
+      'key-1',
+      'key-2',
+      'key-3'
+    ])
+    // The rejected event is deferred again; the rest of the backlog is
+    // released by the one that landed.
+    expect(marks()[0][1].slice(0, 2)).toEqual(['key-1', 'failed'])
+    expect(backoffClears()).toHaveLength(1)
+    expect(metrics.webhooksDelivered).toBe(2)
+  })
+
+  it('leaves the backoff alone when the probe is refused too', async () => {
+    const fetchMock = respond(503)
+    store({ probe: [numbered(1), numbered(2)] })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await dispatcher.sweep()
+
+    // Web is down: one refused POST is enough to know.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(backoffClears()).toHaveLength(0)
   })
 
   it('refreshes the pending gauge even with nothing to retry', async () => {
-    query
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce(backlogRow(3, storedEvent.receivedAt))
+    store({ backlog: { count: 3, oldest: storedEvent.receivedAt } })
 
     await dispatcher.sweep()
 
@@ -515,33 +666,114 @@ describe('WebhookDispatcher.sweep', () => {
   })
 
   it('selects only events older than the inline retry loop', async () => {
-    query
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce(backlogRow(0, null))
+    store({})
 
     await dispatcher.sweep()
 
-    const select = query.mock.calls.find(([sql]) =>
-      String(sql).includes("webhook_status <> 'delivered'")
-    )
-    expect(select?.[1][0]).toBe(sweepOlderThanMs(env.WEBHOOK_MAX_ATTEMPTS))
-    expect(select?.[1][0]).toBeGreaterThan(
-      inlineDispatchMaxDurationMs(env.WEBHOOK_MAX_ATTEMPTS)
-    )
+    expect(selects()).toHaveLength(2) // the due round, then the probe
+    for (const [, params] of selects()) {
+      expect(params[0]).toBe(sweepOlderThanMs(env.WEBHOOK_MAX_ATTEMPTS))
+      expect(params[0]).toBeGreaterThan(
+        inlineDispatchMaxDurationMs(env.WEBHOOK_MAX_ATTEMPTS)
+      )
+    }
   })
 
   it('does not increment recovered metrics when the row is already delivered', async () => {
-    query
-      .mockResolvedValueOnce({ rows: [rowFor(failed)] })
-      .mockResolvedValueOnce({ rowCount: 0 })
-      .mockResolvedValueOnce(backlogRow(0, null))
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
-    )
+    store({ due: [[failed]], claimed: 0 })
+    vi.stubGlobal('fetch', respond(200))
 
     await dispatcher.sweep()
 
     expect(metrics.webhooksDelivered).toBe(0)
+  })
+})
+
+describe('WebhookDispatcher inline concurrency', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const eventKeyOfCall = (call: unknown[] | undefined): string =>
+    JSON.parse((call?.[1] as { body: string }).body).eventKey
+
+  function heldDispatcher() {
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 1 })
+    const metrics = freshMetrics()
+    const log = pino({ level: 'silent' })
+    const info = vi.spyOn(log, 'info')
+    const dispatcher = new WebhookDispatcher({
+      env,
+      log,
+      pool: { query } as unknown as pg.Pool,
+      metrics
+    })
+    const release: Array<() => void> = []
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>(resolve => {
+          release.push(() => resolve(new Response('{}', { status: 200 })))
+        })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    return { dispatcher, query, metrics, info, release, fetchMock }
+  }
+  const recoveredEvent = (eventKey: string): StoredEvent => ({
+    ...storedEvent,
+    eventKey,
+    recovered: true
+  })
+
+  it('leaves catch-up events past the cap pending for the sweep', async () => {
+    const { dispatcher, query, metrics, info, release, fetchMock } =
+      heldDispatcher()
+
+    const burst = Array.from({ length: MAX_INLINE_DISPATCHES + 5 }, (_, i) =>
+      dispatcher.dispatch(recoveredEvent(`burst-${i}`))
+    )
+    await Promise.resolve()
+
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_INLINE_DISPATCHES)
+    for (const done of release) done()
+    await Promise.all(burst)
+
+    // The overflow was never touched: it is still 'pending' in the store,
+    // which is the state the sweep collects.
+    const marked = query.mock.calls.map(([, params]) => params[0])
+    expect(marked).toHaveLength(MAX_INLINE_DISPATCHES)
+    expect(marked).not.toContain(`burst-${MAX_INLINE_DISPATCHES}`)
+    // Every shed event is counted and named in the log.
+    expect(metrics.webhooksShed).toBe(5)
+    const shed = info.mock.calls.filter(([, msg]) => msg === 'webhook.shed')
+    expect(
+      shed.map(([fields]) => (fields as { eventKey: string }).eventKey)
+    ).toEqual(
+      Array.from({ length: 5 }, (_, i) => `burst-${MAX_INLINE_DISPATCHES + i}`)
+    )
+
+    // A finished delivery frees its slot.
+    const next = dispatcher.dispatch(recoveredEvent('later'))
+    await Promise.resolve()
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_INLINE_DISPATCHES + 1)
+    release.at(-1)?.()
+    await next
+  })
+
+  it('never sheds a live payment, however many deliveries are in flight', async () => {
+    const { dispatcher, metrics, release, fetchMock } = heldDispatcher()
+
+    // A catch-up burst (or a web outage) holds every slot...
+    const held = Array.from({ length: MAX_INLINE_DISPATCHES }, (_, i) =>
+      dispatcher.dispatch(recoveredEvent(`held-${i}`))
+    )
+    await Promise.resolve()
+    // ...and a payment happening now still goes out at once.
+    const live = dispatcher.dispatch({ ...storedEvent, eventKey: 'live' })
+    await Promise.resolve()
+
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_INLINE_DISPATCHES + 1)
+    expect(eventKeyOfCall(fetchMock.mock.calls.at(-1))).toBe('live')
+    expect(metrics.webhooksShed).toBe(0)
+
+    for (const done of release) done()
+    await Promise.all([...held, live])
   })
 })

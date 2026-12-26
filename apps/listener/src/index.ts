@@ -8,6 +8,7 @@ import { getEnv } from './env'
 import { createHttpServer } from './http/server'
 import { createLogger, initLogger, patchConsole } from './logger'
 import { metrics } from './metrics'
+import { createNotificationHandler } from './notification'
 import {
   createPgPool,
   loadActiveNwcWallets,
@@ -18,14 +19,10 @@ import {
   type DesiredWallet
 } from './db'
 import { NwcPool } from './nwc/pool'
-import { verifyPaymentPreimage } from './nwc/payments'
 import { CatchupRunner } from './nwc/catchup'
 import { DeadWalletProber, type ListenerDowntime } from './nwc/dead-prober'
 import {
-  advanceCursor,
   bootstrapStore,
-  computeEventKey,
-  insertEventIfNew,
   lastEventAtByWallet,
   loadArchiveReportedWalletIds,
   loadListenerLastAliveAt,
@@ -33,9 +30,7 @@ import {
   pruneNwcRequests,
   recordWalletActivity,
   recoverInterruptedNwcRequests,
-  resetWalletArchiveClock,
-  resolveNwcRequestFromNotification,
-  type StoredEvent
+  resetWalletArchiveClock
 } from './store'
 import { WebhookDispatcher } from './webhook'
 import { requestProxyReconcile } from './proxy-reconcile'
@@ -204,110 +199,14 @@ async function main(): Promise<void> {
   }
 
   // Shared by the live stream (recovered=false) and downtime catch-up
-  // (recovered=true). Returns whether the event was NEW — catch-up uses that
-  // to count actual recoveries instead of dedup hits.
-  async function handleNotification(
-    wallet: DesiredWallet,
-    n: Nip47Notification,
-    recovered = false
-  ): Promise<boolean> {
-    metrics.eventsReceived++
-    const tx = n.notification
-    if (!tx?.payment_hash) {
-      log.warn(
-        { walletId: wallet.id, type: n.notification_type },
-        'notification.missing_payment_hash'
-      )
-      return false
-    }
-
-    // A payment_sent notification can resolve a request whose HTTP caller
-    // timed out or whose listener process restarted. Only a cryptographically
-    // matching preimage is allowed to turn an ambiguous journal row into
-    // success; the notification path never republishes pay_invoice.
-    if (
-      n.notification_type === 'payment_sent' &&
-      typeof tx.preimage === 'string' &&
-      verifyPaymentPreimage(tx.preimage, tx.payment_hash)
-    ) {
-      await resolveNwcRequestFromNotification(pgPool, {
-        walletId: wallet.id,
-        paymentHash: tx.payment_hash,
-        preimage: tx.preimage,
-        feesPaidMsats:
-          typeof tx.fees_paid === 'number' &&
-          Number.isSafeInteger(tx.fees_paid) &&
-          tx.fees_paid >= 0
-            ? tx.fees_paid
-            : undefined
-      })
-    }
-
-    const eventAgeRef = (tx.settled_at || tx.created_at || 0) * 1000
-    if (eventAgeRef > 0 && Date.now() - eventAgeRef > maxAgeMs) {
-      log.debug({ walletId: wallet.id }, 'notification.too_old_skipped')
-      return false
-    }
-
-    const eventKey = computeEventKey(
-      wallet.id,
-      n.notification_type,
-      tx.payment_hash
-    )
-    const isNew = await insertEventIfNew(pgPool, {
-      eventKey,
-      walletId: wallet.id,
-      notificationType: n.notification_type,
-      paymentHash: tx.payment_hash,
-      amountMsats: typeof tx.amount === 'number' ? tx.amount : null,
-      settledAt: tx.settled_at ? new Date(tx.settled_at * 1000) : null,
-      payload: tx,
-      recovered
-    })
-
-    // Live events move the catch-up anchor forward; catch-up runs advance it
-    // themselves after covering their whole window.
-    if (!recovered) {
-      const seenAt =
-        tx.settled_at || tx.created_at
-          ? new Date((tx.settled_at || tx.created_at) * 1000)
-          : new Date()
-      void advanceCursor(pgPool, wallet.id, seenAt).catch(err =>
-        log.debug({ err, walletId: wallet.id }, 'cursor.advance_failed')
-      )
-    }
-
-    if (!isNew) {
-      metrics.eventsDuplicate++
-      return false
-    }
-
-    log.info(
-      { walletId: wallet.id, type: n.notification_type, eventKey, recovered },
-      'notification.stored'
-    )
-
-    const stored: StoredEvent = {
-      eventKey,
-      walletId: wallet.id,
-      notificationType: n.notification_type,
-      paymentHash: tx.payment_hash,
-      amountMsats: typeof tx.amount === 'number' ? tx.amount : null,
-      settledAt: tx.settled_at ? new Date(tx.settled_at * 1000) : null,
-      payload: tx,
-      recovered,
-      receivedAt: new Date(),
-      webhookStatus: 'pending',
-      webhookAttempts: 0
-    }
-    // Fire-and-forget: delivery failures are retried by the sweep, and must
-    // never crash the notification subscriber.
-    void dispatcher.dispatch(stored).catch(err => {
-      log.error({ err, eventKey }, 'webhook.dispatch_error')
-      reportError(err, 'webhook.dispatch_error')
-    })
-    return true
-  }
+  // (recovered=true).
+  const handleNotification = createNotificationHandler({
+    pool: pgPool,
+    log,
+    metrics,
+    dispatcher,
+    maxAgeMs
+  })
 
   const catchup = new CatchupRunner({
     env,
@@ -391,7 +290,14 @@ async function main(): Promise<void> {
       if (!keep.has(walletId)) livenessWrittenAt.delete(walletId)
     }
   }
+  // Stamped once the desired set has been read from Postgres — the part of a
+  // reconcile that can stop working. /health reads it.
+  let lastReconcileAt = new Date()
+  // The last answer from Postgres outside /health's own probe: a reconcile
+  // read or a LISTEN heartbeat. /health counts it as the database answering.
+  let dbAnsweredAt = lastReconcileAt
   const reconcileAll = (desired: DesiredWallet[]) => {
+    lastReconcileAt = dbAnsweredAt = new Date()
     forgetRemovedWallets(desired)
     return nwcPool.reconcile(desired)
   }
@@ -442,13 +348,16 @@ async function main(): Promise<void> {
   nwcPool.seedLastEventAt(await lastEventAtByWallet(pgPool))
   const wallets = await loadActiveNwcWallets(pgPool, log, env)
   log.info({ count: wallets.length }, 'wallets.loaded')
-  await nwcPool.reconcile(wallets)
+  await reconcileAll(wallets)
   // Re-seed: reconcile created the connections the seed applies to.
   nwcPool.seedLastEventAt(await lastEventAtByWallet(pgPool))
 
   const changeListener = startWalletChangeListener({
     env,
     log: createLogger({ module: 'listen' }),
+    onHeartbeat: () => {
+      dbAnsweredAt = new Date()
+    },
     onChange: payload => {
       metrics.notifiesReceived++
       if (!payload) {
@@ -479,6 +388,8 @@ async function main(): Promise<void> {
     metrics,
     pgPool,
     nwcPool,
+    lastReconcileAt: () => lastReconcileAt,
+    dbAnsweredAt: () => dbAnsweredAt,
     // A fresh invoice may be a zap from a wallet that never notifies.
     onInvoiceMinted: () => zapScheduler?.wake()
   })
