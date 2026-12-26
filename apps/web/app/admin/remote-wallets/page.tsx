@@ -87,15 +87,20 @@ export default function RemoteWalletsPage() {
             </div>
           </div>
 
-          {error ? (
-            <EndpointError
-              error={error}
-              label="Couldn’t load your wallets"
-              onRetry={refetch}
-            />
-          ) : loading ? (
+          {/* Above whatever rows are still on screen, never instead of them. */}
+          <EndpointError
+            error={error}
+            label={
+              wallets?.length
+                ? 'Couldn’t load your wallets. These are the last ones that loaded.'
+                : 'Couldn’t load your wallets'
+            }
+            onRetry={refetch}
+          />
+          {loading && !wallets ? (
             <TableSkeleton rows={3} columns={6} />
-          ) : !wallets || wallets.length === 0 ? (
+          ) : error && !wallets?.length ? null : !wallets ||
+            wallets.length === 0 ? (
             <EmptyState onCreated={refetchAll} />
           ) : (
             <WalletsTable wallets={wallets} onChanged={refetchAll} />
