@@ -42,6 +42,12 @@ import { getPublicKeyFromPrivate, hexToNsec } from '@/lib/nostr'
 
 const SECRET = 'a1'.repeat(32)
 const OTHER = 'b2'.repeat(32)
+const identity = (secretHex: string) => ({
+  secretHex,
+  nsec: hexToNsec(secretHex),
+  pubkey: getPublicKeyFromPrivate(secretHex),
+  credentialId: 'AQID'
+})
 
 function signedInWith(loginMethod: string, secret: string | null = SECRET) {
   mocks.auth = {
@@ -75,7 +81,7 @@ beforeEach(() => {
 describe('SecurityScreen secret key', () => {
   it('asks the passkey again when the session kept no secret', async () => {
     signedInWith('passkey')
-    vi.mocked(authenticateWithPasskey).mockResolvedValue({ secretHex: SECRET })
+    vi.mocked(authenticateWithPasskey).mockResolvedValue(identity(SECRET))
     await reveal()
     expect(await screen.findByText(hexToNsec(SECRET))).toBeInTheDocument()
     expect(mocks.toastError).not.toHaveBeenCalled()
@@ -83,7 +89,7 @@ describe('SecurityScreen secret key', () => {
 
   it('never shows the key of a passkey that opens another account', async () => {
     signedInWith('passkey')
-    vi.mocked(authenticateWithPasskey).mockResolvedValue({ secretHex: OTHER })
+    vi.mocked(authenticateWithPasskey).mockResolvedValue(identity(OTHER))
     await reveal()
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
