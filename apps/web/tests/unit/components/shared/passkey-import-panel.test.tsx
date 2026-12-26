@@ -404,6 +404,38 @@ it('cancels backup-key sign-in when the panel unmounts during the exchange', asy
   expect(readRememberedSource()).toBeNull()
 })
 
+describe('Nosskey backup file', () => {
+  const NOSSKEY = { ...SOURCE, format: 'nosskey' as const }
+  const file = (size: number) =>
+    new File(['x'.repeat(size)], 'backup.json', { type: 'application/json' })
+
+  it('unlocks only with a backup, which it hands to the reader', async () => {
+    vi.mocked(readImportSource).mockResolvedValue(imported([vault()[1]]))
+    render(<PasskeyImportPanel sources={[NOSSKEY]} mode="signin" />)
+    const unlock = screen.getByRole('button', { name: /Test source/ })
+    expect(unlock).toBeDisabled()
+    await userEvent.upload(
+      screen.getByLabelText('Nosskey account backup'),
+      file(10)
+    )
+    await waitFor(() => expect(unlock).toBeEnabled())
+    await userEvent.click(unlock)
+    expect(readImportSource).toHaveBeenCalledWith(NOSSKEY, 'x'.repeat(10))
+  })
+
+  it('refuses a file too big to be a backup', async () => {
+    render(<PasskeyImportPanel sources={[NOSSKEY]} mode="signin" />)
+    await userEvent.upload(
+      screen.getByLabelText('Nosskey account backup'),
+      file(8193)
+    )
+    expect(
+      await screen.findByText('Choose a valid backup (up to 8 KB).')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Test source/ })).toBeDisabled()
+  })
+})
+
 describe('manual passkey source', () => {
   it('accepts a bare domain without inventing a provider or relays', async () => {
     vi.mocked(readImportSource).mockRejectedValue(

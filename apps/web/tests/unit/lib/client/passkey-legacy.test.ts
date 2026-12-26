@@ -173,4 +173,76 @@ describe('legacy recovery', () => {
       )
     ).rejects.toMatchObject({ kind: 'stored-key-invalid' })
   })
+
+  function recovery(scope: 'private-key' | 'seed', payload: Uint8Array) {
+    const context: RecoveryContext = {
+      credentialId,
+      rpId: source.rpId,
+      pubkey,
+      scope
+    }
+    mocks.query.mockResolvedValue([
+      finalizeEvent(
+        buildRecoveryEvent(
+          context,
+          encryptRecoveryPayload(payload, prf, context),
+          1
+        ),
+        secret
+      )
+    ])
+  }
+
+  it('recovers a single private key', async () => {
+    recovery('private-key', secret.slice())
+    const accounts = await readLegacyPasskey(source, assertion(), pubkey)
+    expect(accounts).toMatchObject([{ pubkey, secret, default: true }])
+    expect(mocks.close).toHaveBeenCalled()
+    accounts.forEach(a => a.secret.fill(0))
+  })
+  it.each([
+    ['another version', { version: 2 }],
+    ['an invalid phrase', { mnemonic: 'abandon abandon' }],
+    ['no accounts', { accounts: [] }],
+    ['an account without a path', { accounts: [{ name: 'A', pubkey }] }],
+    [
+      'an account of another key',
+      { accounts: [{ name: 'A', pubkey, path: "m/44'/1237'/0'/0/0" }] }
+    ]
+  ])('rejects a seed record with %s', async (_label, change) => {
+    const mnemonic =
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+    recovery(
+      'seed',
+      new TextEncoder().encode(
+        JSON.stringify({ version: 1, mnemonic, accounts: [], ...change })
+      )
+    )
+    await expect(
+      readLegacyPasskey(source, assertion(), pubkey)
+    ).rejects.toMatchObject({ kind: 'stored-key-invalid' })
+  })
+  it('reports a missing record without deriving a key', async () => {
+    await expect(
+      readLegacyPasskey(source, assertion(), pubkey)
+    ).rejects.toMatchObject({ kind: 'stored-key-missing' })
+  })
+  it('asks the pinned passkey again, and stops if it gives no PRF', async () => {
+    const retry = { ...assertion(), prfFirst: prf.slice() }
+    vi.mocked(passkeyAssertion).mockResolvedValueOnce(retry)
+    const first = { ...assertion(backup()), prfSecond: undefined }
+    const accounts = await readLegacyPasskey(source, first, pubkey)
+    expect(passkeyAssertion).toHaveBeenCalledWith(
+      expect.objectContaining({ rpId: source.rpId, credentialId: rawId })
+    )
+    expect(accounts[0].pubkey).toBe(pubkey)
+    expect(retry.prfFirst.every(b => b === 0)).toBe(true)
+    accounts.forEach(a => a.secret.fill(0))
+
+    vi.mocked(passkeyAssertion).mockResolvedValueOnce({
+      ...assertion(),
+      prfFirst: undefined
+    })
+    await expect(readLegacyPasskey(source, first, pubkey)).rejects.toThrow()
+  })
 })
