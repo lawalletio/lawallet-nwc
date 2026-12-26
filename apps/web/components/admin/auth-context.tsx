@@ -35,6 +35,7 @@ import {
   clearSessionCaches,
   waitForSessionCacheCleanup
 } from '@/lib/client/cache/session-cache'
+import { pauseApiCachePersistence } from '@/lib/client/hooks/use-api'
 import {
   claimPaymentDestinations,
   isLocalDataOfAnother
@@ -335,14 +336,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (key !== SIGNER_SECRET_KEY) memory.set(key, value)
         } else localStorage.setItem(key, value)
       },
+      // While temporary, storage can only hold another tab's saved session.
       remove: (key: string) => {
-        memory.delete(key)
-        localStorage.removeItem(key)
+        if (temporary) memory.delete(key)
+        else localStorage.removeItem(key)
       },
       start: (inMemory: boolean, expiresAt: string) => {
         memory.clear()
         temporary = inMemory
         deadline = inMemory ? new Date(expiresAt).getTime() : 0
+        pauseApiCachePersistence(inMemory)
         if (inMemory) {
           for (const key of [
             JWT_STORAGE_KEY,
@@ -357,7 +360,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       expiresAt: () => deadline,
       isExpired: () =>
         temporary && (!Number.isFinite(deadline) || Date.now() >= deadline),
-      clear: () => memory.clear()
+      end: () => {
+        memory.clear()
+        temporary = false
+        deadline = 0
+        pauseApiCachePersistence(false)
+      }
     }
   }, [])
 
@@ -406,6 +414,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     sessionStorage.remove(LOGIN_METHOD_KEY)
     sessionStorage.remove(SIGNER_SECRET_KEY)
     sessionStorage.remove(IMPERSONATOR_RETURN_KEY)
+    sessionStorage.end()
     setStoredBunkerRefused(false)
     // Synchronous stores are gone before this returns. IndexedDB and browser
     // CacheStorage continue behind a barrier that the next login awaits.
@@ -928,7 +937,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Cleanup timer on unmount
   useEffect(() => {
     return () => {
-      sessionStorage.clear()
+      sessionStorage.end()
       closePasskeyProviderSigner(signerRef.current)
       signerRef.current = null
       if (refreshTimerRef.current) {
