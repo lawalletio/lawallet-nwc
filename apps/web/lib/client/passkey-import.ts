@@ -88,9 +88,18 @@ export function readImportSource(
 ): Promise<ImportedPasskey> {
   return reported('import', ctx =>
     source.format === 'nosskey'
-      ? readNosskeySource(source, parseNosskeyAccount(backup ?? ''))
+      ? readNosskeySource(source, readBackup(backup ?? ''))
       : readSource(ctx, source)
   )
+}
+
+/** The parser quotes its input when it fails, and people pick the wrong file. */
+function readBackup(backup: string): NosskeyAccount {
+  try {
+    return parseNosskeyAccount(backup)
+  } catch {
+    throw storedPasskeyError('stored-key-invalid')
+  }
 }
 
 /**

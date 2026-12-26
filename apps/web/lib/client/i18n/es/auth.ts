@@ -81,6 +81,7 @@ export const auth: typeof En = {
       'LaWallet guarda su propia copia en una passkey nueva. Funciona sin la otra aplicación, pero ahora hay dos copias que cuidar.',
     continue: 'Continuar',
     kept: 'Listo. Desde ahora inicia sesión con esta passkey.',
+    linked: 'Listo. Esta clave ahora abre tu cuenta.',
     rememberedTitle: 'Passkey de otra aplicación',
     rememberedBody:
       'Este dispositivo inicia sesión con ella. LaWallet no tiene una copia en passkey.',

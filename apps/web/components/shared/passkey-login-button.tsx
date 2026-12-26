@@ -197,6 +197,10 @@ export function PasskeyLoginButton({
           'imported' in result ? result.imported.warnings : result.warnings
         if (warnings?.length) toast.warning(warnings[0])
         if ('imported' in result) {
+          if (!mounted.current) {
+            wipeStoredAccounts(result.imported.accounts)
+            return
+          }
           held.current = result.imported.accounts
           setPicking(result.imported)
           setPicked(defaultStoredAccount(result.imported.accounts))

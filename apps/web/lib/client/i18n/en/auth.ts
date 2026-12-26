@@ -79,6 +79,7 @@ export const auth = {
       'LaWallet keeps its own copy in a new passkey. It works without the other app, but now there are two copies to keep safe.',
     continue: 'Continue',
     kept: 'Done. Sign in with this passkey from now on.',
+    linked: 'Done. This key now opens your account.',
     rememberedTitle: 'Passkey from another app',
     rememberedBody:
       'This device signs in with it. LaWallet has no passkey copy.',

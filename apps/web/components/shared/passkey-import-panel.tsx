@@ -200,6 +200,8 @@ export function PasskeyImportPanel({
           ...(imported.nosskey ? { nosskey: imported.nosskey } : {})
         }
         const secretHex = bytesToHex(selected.secret)
+        // Sign-in only accepts a remembered source while it is configured.
+        const canRemember = sources.some(s => s.rpId === entry.rpId)
         reset()
         if (mode === 'signin') {
           const controller = new AbortController()
@@ -212,10 +214,10 @@ export function PasskeyImportPanel({
           attemptController.current = null
         } else {
           await linkKeptKey(secretHex, token!)
-          toast.success(t.kept)
+          toast.success(canRemember ? t.kept : t.linked)
         }
-        if (mode === 'link' || remember) rememberSource(entry)
-        else forgetRememberedSource()
+        if (canRemember && (mode === 'link' || remember)) rememberSource(entry)
+        else if (mode === 'signin') forgetRememberedSource()
       } else {
         const identity = await protectImportedKey(
           selected,

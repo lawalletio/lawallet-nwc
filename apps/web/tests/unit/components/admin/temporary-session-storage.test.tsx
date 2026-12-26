@@ -154,6 +154,56 @@ describe('a temporary passkey session', () => {
     expect(stored()).not.toContain(KEY)
   })
 
+  it('leaves a session another tab saved alone, during and after', async () => {
+    await mount()
+    await signIn('memory')
+    localStorage.setItem('lawallet-jwt', 'other-tab-jwt')
+    localStorage.setItem('lawallet-signer-secret', KEY)
+    act(() => held.auth!.logout())
+    expect(localStorage.getItem('lawallet-jwt')).toBe('other-tab-jwt')
+    expect(localStorage.getItem('lawallet-signer-secret')).toBe(KEY)
+    // The deadline belonged to the session that ended.
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.now() + 2 * 3_600_000)
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(localStorage.getItem('lawallet-signer-secret')).toBe(KEY)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('keeps what the API answers off the device', async () => {
+    respond('get', '/api/users/me', { nwcString: 'nostr+walletconnect://x' })
+    const { useApi, clearApiCache } = await import('@/lib/client/hooks/use-api')
+    function Me() {
+      const { data } = useApi<{ nwcString: string }>('/api/users/me')
+      return <p>{data?.nwcString}</p>
+    }
+    render(
+      <AuthProvider>
+        <Capture />
+        <Me />
+      </AuthProvider>
+    )
+    await waitFor(() => expect(held.auth!.status).toBe('unauthenticated'))
+    const cached = () => localStorage.getItem('lawallet-api-cache')
+    const settle = () => act(() => new Promise(done => setTimeout(done, 700)))
+    await signIn('memory')
+    await screen.findByText('nostr+walletconnect://x')
+    await settle()
+    expect(cached()).toBeNull()
+    act(() => held.auth!.logout())
+    clearApiCache() // what logout's cleanup, mocked here, does
+    await signIn()
+    await screen.findByText('nostr+walletconnect://x')
+    await settle()
+    expect(cached()).toContain('nostr+walletconnect://x')
+  })
+
   it('signs nothing after its deadline', async () => {
     await mount()
     await signIn('memory')
