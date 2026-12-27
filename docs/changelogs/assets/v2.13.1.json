@@ -1,0 +1,36 @@
+{
+  "headline": ["Fixes", "that", "matter."],
+  "tagline": "First setup works again, and deleting an account asks about its sats.",
+  "cards": [
+    {
+      "dot": "green",
+      "title": "First setup",
+      "text": "The root admin screen takes clicks again"
+    },
+    {
+      "dot": "green",
+      "title": "Account deletion",
+      "text": "Stops while a wallet still holds sats"
+    },
+    {
+      "dot": "green",
+      "title": "Amounts in BTC",
+      "text": "Type small amounts, filled like cents"
+    },
+    {
+      "dot": "yellow",
+      "title": "Protocol checks",
+      "text": "Reopening the dialog runs one scan"
+    },
+    {
+      "dot": "yellow",
+      "title": "Backups",
+      "text": "A wrong upload says what is wrong"
+    },
+    {
+      "dot": "red",
+      "title": "Listener",
+      "text": "Clear errors in the log and to callers"
+    }
+  ]
+}
