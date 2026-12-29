@@ -185,6 +185,13 @@ describe('POST /api/wallet/convert/fixedfloat/[method]', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('turns an oversized body away before authenticating', async () => {
+    const res = await call('create', { ...create, toAddress: 'a'.repeat(2e6) })
+    expect(res.status).toBe(413)
+    expect(authenticate).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+  })
+
   it('passes a refusal on as a good answer, whatever its HTTP status', async () => {
     const refusal = '{"code":501,"msg":"Out of limits","data":null}'
     server.use(

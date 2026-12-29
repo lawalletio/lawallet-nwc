@@ -4,6 +4,7 @@ import { withErrorHandling } from '@/types/server/error-handler'
 import { NotFoundError } from '@/types/server/errors'
 import { authenticate } from '@/lib/auth/unified-auth'
 import { rateLimit, RateLimitPresets } from '@/lib/middleware/rate-limit'
+import { checkRequestLimits } from '@/lib/middleware/request-limits'
 import { validateBody } from '@/lib/validation/middleware'
 import { getIntegrationConfig } from '@/lib/integrations/server'
 import {
@@ -24,8 +25,10 @@ type Ctx = { params: Promise<{ method: string }> }
  * off.
  */
 export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
-  await authenticate(request)
+  // First: authenticating reads the whole body.
+  await checkRequestLimits(request, 'json')
   await rateLimit(request, RateLimitPresets.fixedFloat)
+  await authenticate(request)
   const { method } = await ctx.params
   if (!isFixedFloatMethod(method)) throw new NotFoundError('Unknown method')
   const cfg = await getIntegrationConfig('fixedfloat')
