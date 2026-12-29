@@ -160,11 +160,12 @@ async function renderSignedOut() {
 /** Mounts over a stored session the server accepts. */
 async function renderSignedIn(
   token = sessionJwt(),
-  stored: { method?: string; secret?: string } = {}
+  stored: Record<string, string> = {}
 ) {
   localStorage.setItem(JWT_KEY, token)
-  if (stored.method) localStorage.setItem(METHOD_KEY, stored.method)
-  if (stored.secret) localStorage.setItem(SECRET_KEY, stored.secret)
+  for (const [key, value] of Object.entries(stored)) {
+    localStorage.setItem(key, value)
+  }
   const view = renderProvider()
   await waitFor(() => expect(mocks.validateJwt).toHaveBeenCalledWith(token))
   await waitFor(() => expect(status()).toBe('authenticated'))
@@ -309,7 +310,7 @@ describe('AuthProvider token expiry and refresh', () => {
     const token = sessionJwt(120)
     mocks.exchangeNip98ForJwt.mockRejectedValue(new Error('relay unreachable'))
 
-    await renderSignedIn(token, { method: 'nsec', secret: NSEC })
+    await renderSignedIn(token, { [METHOD_KEY]: 'nsec', [SECRET_KEY]: NSEC })
 
     expect(mocks.exchangeNip98ForJwt).toHaveBeenCalledWith(SIGNER)
     expect(held.ctx!.jwt).toBe(token)
@@ -698,7 +699,10 @@ describe('AuthProvider signer after a reload', () => {
   it.each(['nsec', 'email'])(
     'rebuilds the signer of a %s session from the stored key',
     async method => {
-      await renderSignedIn(sessionJwt(), { method, secret: NSEC })
+      await renderSignedIn(sessionJwt(), {
+        [METHOD_KEY]: method,
+        [SECRET_KEY]: NSEC
+      })
 
       await waitFor(() =>
         expect(screen.getByTestId('signer')).toHaveTextContent('yes')
@@ -713,7 +717,7 @@ describe('AuthProvider signer after a reload', () => {
     mocks.hasBrowserExtension.mockReturnValue(true)
     mocks.createBrowserSigner.mockReturnValue(OTHER_SIGNER)
 
-    await renderSignedIn(sessionJwt(), { method: 'extension' })
+    await renderSignedIn(sessionJwt(), { [METHOD_KEY]: 'extension' })
 
     await waitFor(() => expect(held.ctx!.signer).toBe(OTHER_SIGNER))
     expect(localStorage.getItem(SECRET_KEY)).toBeNull()
@@ -731,7 +735,7 @@ describe('AuthProvider signer after a reload', () => {
       })
 
       const { token } = await renderSignedIn(sessionJwt(), {
-        method: 'extension'
+        [METHOD_KEY]: 'extension'
       })
       await flush()
 
@@ -745,8 +749,8 @@ describe('AuthProvider signer after a reload', () => {
     mocks.createBunkerSigner.mockRejectedValue(new Error('relay unreachable'))
 
     await renderSignedIn(sessionJwt(), {
-      method: 'bunker',
-      secret: 'bunker://relay.example'
+      [METHOD_KEY]: 'bunker',
+      [SECRET_KEY]: 'bunker://relay.example'
     })
     await flush()
 
@@ -761,7 +765,10 @@ describe('AuthProvider signer after a reload', () => {
       throw new Error('bad key')
     })
 
-    await renderSignedIn(sessionJwt(), { method: 'nsec', secret: 'garbage' })
+    await renderSignedIn(sessionJwt(), {
+      [METHOD_KEY]: 'nsec',
+      [SECRET_KEY]: 'garbage'
+    })
 
     await waitFor(() => expect(localStorage.getItem(SECRET_KEY)).toBeNull())
     expect(status()).toBe('authenticated')
@@ -772,7 +779,9 @@ describe('AuthProvider signer after a reload', () => {
 describe('AuthProvider signer unlock', () => {
   /** A signed-in session that lost its signer, and a pending request for one. */
   async function requestSignerWithoutOne(method = 'bunker') {
-    const { token } = await renderSignedIn(sessionJwt(), { method })
+    const { token } = await renderSignedIn(sessionJwt(), {
+      [METHOD_KEY]: method
+    })
     await flush()
     let outcome: Promise<NostrSigner | string> = Promise.resolve('unset')
     act(() => {
@@ -828,7 +837,7 @@ describe('AuthProvider signer unlock', () => {
   })
 
   it('drops a stored key that no longer parses and asks for it again', async () => {
-    await renderSignedIn(sessionJwt(), { method: 'email' })
+    await renderSignedIn(sessionJwt(), { [METHOD_KEY]: 'email' })
     await flush()
     // Appears after mount (e.g. written by another tab), and is not a key.
     localStorage.setItem(SECRET_KEY, 'garbage')
