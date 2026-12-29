@@ -24,7 +24,7 @@ export interface IntegrationMeta {
   id: IntegrationId
   name: string
   description: string
-  kind: 'swap' | 'lookup' | 'dns'
+  kind: 'swap' | 'convert' | 'lookup' | 'dns'
   website: string
   fields: IntegrationField[]
 }
@@ -135,6 +135,31 @@ export const INTEGRATIONS: Record<IntegrationId, IntegrationMeta> = {
         required: true,
         placeholder: '32-character zone ID',
         help: 'Shown on the zone’s Overview page in the Cloudflare dashboard.'
+      }
+    ]
+  },
+  fixedfloat: {
+    id: 'fixedfloat',
+    name: 'FixedFloat',
+    description:
+      'Swap between Lightning, Bitcoin, USDT, TRX and POL from the wallet app. This instance only signs the requests: funds go straight from the user to FixedFloat.',
+    kind: 'convert',
+    website: 'https://ff.io',
+    fields: [
+      {
+        key: 'fixedfloat_api_key',
+        label: 'API key',
+        secret: true,
+        required: true,
+        placeholder: 'Paste the FixedFloat API key',
+        help: 'Create it in the community’s FixedFloat account, for this instance only: FixedFloat blocks a key that makes too many requests.'
+      },
+      {
+        key: 'fixedfloat_api_secret',
+        label: 'API secret',
+        secret: true,
+        required: true,
+        placeholder: 'Paste the FixedFloat API secret'
       }
     ]
   }

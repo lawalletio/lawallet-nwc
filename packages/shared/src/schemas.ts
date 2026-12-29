@@ -2074,7 +2074,8 @@ export const integrationIdSchema = z.enum([
   'wapu',
   'alias',
   'vercel_dns',
-  'cloudflare_dns'
+  'cloudflare_dns',
+  'fixedfloat'
 ])
 export type IntegrationId = z.infer<typeof integrationIdSchema>
 
@@ -2172,6 +2173,53 @@ export const swapPaidSchema = z.object({
 export const swapReceiptQuerySchema = z.object({
   variant: z.enum(['full', 'share']).default('full')
 })
+
+/** FixedFloat's codes for the coins the wallets hold. */
+const fixedFloatCurrencySchema = z.enum([
+  'BTC',
+  'BTCLN',
+  'USDTTRC',
+  'USDTMATIC',
+  'TRX',
+  'POL'
+])
+
+/** An address or a BOLT11: no separators, so no memo can ride along. */
+const fixedFloatAddressSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9]{1,2048}$/, 'Must be an address or an invoice')
+
+const fixedFloatOrderKey = {
+  id: z.string().regex(/^[A-Za-z0-9]{1,32}$/, 'Invalid order id'),
+  token: z.string().regex(/^[!-~]{1,256}$/, 'Invalid order token')
+}
+
+/**
+ * Bodies of `POST /api/wallet/convert/fixedfloat/[method]`: the fields of
+ * FixedFloat's API v2 (https://ff.io/api) that the wallets use, and no other.
+ */
+export const fixedFloatPriceSchema = z.strictObject({
+  type: z.literal('fixed'),
+  fromCcy: fixedFloatCurrencySchema,
+  toCcy: fixedFloatCurrencySchema,
+  direction: z.enum(['from', 'to']),
+  amount: z.number().positive()
+})
+
+export const fixedFloatCreateSchema = fixedFloatPriceSchema.extend({
+  toAddress: fixedFloatAddressSchema
+})
+
+export const fixedFloatOrderSchema = z.strictObject(fixedFloatOrderKey)
+
+export const fixedFloatEmergencySchema = z.discriminatedUnion('choice', [
+  z.strictObject({ ...fixedFloatOrderKey, choice: z.literal('EXCHANGE') }),
+  z.strictObject({
+    ...fixedFloatOrderKey,
+    choice: z.literal('REFUND'),
+    address: fixedFloatAddressSchema
+  })
+])
 
 /** Query of `GET /api/wallet/swaps`. */
 export const swapListQuerySchema = z.object({

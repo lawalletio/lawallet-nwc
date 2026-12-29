@@ -18,7 +18,8 @@ const integrationIdSchema = z.enum([
   'wapu',
   'alias',
   'vercel_dns',
-  'cloudflare_dns'
+  'cloudflare_dns',
+  'fixedfloat'
 ])
 const swapProviderSchema = z.enum(['bullbitcoin', 'wapu'])
 
@@ -27,7 +28,7 @@ const integrationSchema = z
     id: integrationIdSchema,
     name: z.string(),
     description: z.string(),
-    kind: z.enum(['swap', 'lookup', 'dns']),
+    kind: z.enum(['swap', 'convert', 'lookup', 'dns']),
     website: z.string(),
     fields: z.array(
       z.object({
@@ -504,5 +505,44 @@ registry.registerPath({
     401: responses.unauthenticated,
     404: responses.notFound,
     500: responses.internalError
+  }
+})
+
+registry.registerPath({
+  ...withRole('USER'),
+  method: 'post',
+  path: '/api/wallet/convert/fixedfloat/{method}',
+  tags: ['Swap'],
+  summary: 'Sign a FixedFloat API call and pass it on.',
+  description:
+    'Signs the body with the community’s FixedFloat credentials, sends it to ' +
+    '`https://ff.io/api/v2/{method}` and returns FixedFloat’s answer as it ' +
+    'came, so a refusal is a `code` other than 0 in a 200. The order is not ' +
+    'stored and the deposit goes from the user’s wallet to FixedFloat. 404 ' +
+    'for any other method, or while the integration is off ' +
+    '(`integration_fixedfloat` in `GET /api/settings`). 429 when the caller ' +
+    'or the whole instance has used up its budget.',
+  operationId: 'wallet.convert.fixedfloat',
+  security: protectedSecurity,
+  request: {
+    params: z.object({
+      method: z.enum(['price', 'create', 'order', 'emergency'])
+    }),
+    body: { content: jsonContent('FixedFloatCall') }
+  },
+  responses: {
+    200: inlineJsonResponse(
+      'FixedFloat’s own answer.',
+      z.object({
+        code: z.number().openapi({ description: '0 when it succeeded.' }),
+        msg: z.string(),
+        data: z.unknown()
+      })
+    ),
+    ...commonErrorResponses,
+    404: responses.notFound,
+    413: responses.payloadTooLarge,
+    429: responses.rateLimited,
+    503: responses.serviceUnavailable
   }
 })

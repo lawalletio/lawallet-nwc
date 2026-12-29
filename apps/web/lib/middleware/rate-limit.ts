@@ -39,6 +39,11 @@ export interface RateLimitOptions {
    * attacker-chosen id and bypass the limit entirely.
    */
   bucket?: string
+  /**
+   * Counts even with `RATE_LIMIT_ENABLED=false`: for a limit that keeps us
+   * inside a third party's quota instead of protecting this server.
+   */
+  always?: boolean
 }
 
 /**
@@ -234,7 +239,7 @@ export async function checkRateLimit(
   const config = getConfig(false)
 
   // If rate limiting is disabled, always allow
-  if (!config.rateLimit.enabled) {
+  if (!config.rateLimit.enabled && !options.always) {
     return {
       success: true,
       limit: Infinity,
@@ -431,5 +436,16 @@ export const RateLimitPresets = {
     bucket: 'lnurlProbe',
     maxRequests: 60,
     maxRequestsAuth: 60
+  } as RateLimitOptions,
+
+  /**
+   * Signed FixedFloat calls (30 req/min per IP). The app asks for an open
+   * order every 5 seconds. What the whole instance may send is a separate
+   * budget, in `lib/integrations/fixedfloat.ts`.
+   */
+  fixedFloat: {
+    bucket: 'fixedFloat',
+    maxRequests: 30,
+    maxRequestsAuth: 30
   } as RateLimitOptions
 } as const

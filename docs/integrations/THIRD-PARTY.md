@@ -8,15 +8,16 @@ a set of flat `Settings` keys; API keys are write-only and sealed with
 Code: `apps/web/lib/integrations/` (`catalog.ts` is the registry, one client
 module per provider). Adding one = a catalog entry + a client module.
 
-| Integration  | Kind     | Settings keys                                | What users get                     |
-| ------------ | -------- | -------------------------------------------- | ---------------------------------- |
-| Bull Bitcoin | cash-out | `bullbitcoin_enabled`, `bullbitcoin_api_key` | Lightning → ARS to a CBU/CVU       |
-| Wapu         | cash-out | `wapu_enabled`, `wapu_api_key`               | Lightning → ARS to a CBU/CVU/alias |
-| Gorilla API  | lookup   | `alias_enabled`, `alias_api_url`             | Alias/CBU → owner name + bank      |
+| Integration  | Kind     | Settings keys                                                       | What users get                                            |
+| ------------ | -------- | ------------------------------------------------------------------- | --------------------------------------------------------- |
+| Bull Bitcoin | cash-out | `bullbitcoin_enabled`, `bullbitcoin_api_key`                        | Lightning → ARS to a CBU/CVU                              |
+| Wapu         | cash-out | `wapu_enabled`, `wapu_api_key`                                      | Lightning → ARS to a CBU/CVU/alias                        |
+| Gorilla API  | lookup   | `alias_enabled`, `alias_api_url`                                    | Alias/CBU → owner name + bank                             |
+| FixedFloat   | swap     | `fixedfloat_enabled`, `fixedfloat_api_key`, `fixedfloat_api_secret` | Swaps between Lightning, BTC, USDT, TRX and POL (Android) |
 
-Clients (webapp, Android) read `integration_bullbitcoin`, `integration_wapu`
-and `integration_alias` (`'true'` when enabled **and** configured) from the
-public `GET /api/settings`.
+Clients (webapp, Android) read `integration_bullbitcoin`, `integration_wapu`,
+`integration_alias` and `integration_fixedfloat` (`'true'` when enabled **and**
+configured) from the public `GET /api/settings`.
 
 ## Cash-out flow (Bull Bitcoin, Wapu)
 
@@ -140,6 +141,41 @@ Full request/response shapes: `/api/openapi.json`, tag **Cash-out**.
 [gorilla-api](https://github.com/agustinkassis/gorilla-api), default
 `https://api.masize.com`. Deploying gorilla-api (Upstash Redis, `PUBLIC_URL`,
 Fiwind session import) happens outside this repo.
+
+## FixedFloat (swaps)
+
+The Android app talks to swap providers itself. FixedFloat wants every request
+signed with the account's secret, which cannot ship in an app, so the instance
+signs and forwards, and does nothing else: it keeps no order, and the deposit
+goes from the user's wallet straight to FixedFloat.
+
+`POST /api/wallet/convert/fixedfloat/{method}` (authenticated) checks the body,
+signs the exact bytes it sends (HMAC-SHA256, hex) and returns the answer of
+`https://ff.io/api/v2/{method}` (`{code,msg,data}`) as it came. A refusal by
+FixedFloat is a `code` other than 0 in a `200`.
+
+| Method      | Body                                                                                    |
+| ----------- | --------------------------------------------------------------------------------------- |
+| `price`     | `type` (`fixed`), `fromCcy`, `toCcy`, `direction` (`from` or `to`), `amount` (a number) |
+| `create`    | the same, plus `toAddress`                                                              |
+| `order`     | `id`, `token`                                                                           |
+| `emergency` | `id`, `token`, `choice` (`EXCHANGE` or `REFUND`), `address` (only with `REFUND`)        |
+
+- **Currencies:** `BTC`, `BTCLN`, `USDTTRC`, `USDTMATIC`, `TRX`, `POL`.
+- **Errors of the instance:** `400` for a body with a wrong, missing or extra
+  field; `404` for another method or while the integration is off; `429` over a
+  budget; `503` when FixedFloat does not answer. After a `503` on `create` the
+  order may exist at FixedFloat. Nobody has its address, so it expires unpaid.
+- **Auth:** the API key and secret of the community's FixedFloat account.
+  **Test connection** asks for a price, which opens nothing.
+- **Budget:** FixedFloat allows a key 250 weight units a minute (`create` weighs
+  50, the rest 1) and blocks it for longer each time it goes over. The instance
+  sends at most 2 `create` a minute and 6 other calls every 10 seconds, for all
+  its users together, also with `RATE_LIMIT_ENABLED=false`. Use the key for
+  nothing else.
+- **Serverless:** set `UPSTASH_REDIS_URL` and `UPSTASH_REDIS_TOKEN`. Without
+  them each server process counts alone and together they can go over.
+- **Privacy:** bodies, answers, tokens, addresses and amounts are never logged.
 
 ## Known limits
 

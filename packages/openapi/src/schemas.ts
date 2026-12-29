@@ -84,7 +84,11 @@ import {
   createSwapSchema,
   createOnchainSwapSchema,
   createUsdtSwapSchema,
-  updateIntegrationSchema
+  updateIntegrationSchema,
+  fixedFloatPriceSchema,
+  fixedFloatCreateSchema,
+  fixedFloatOrderSchema,
+  fixedFloatEmergencySchema
 } from '@lawallet-nwc/shared'
 import { z } from 'zod'
 import { registry } from './registry'
@@ -712,6 +716,24 @@ export const CreateUsdtSwap = registry.register(
       'A USDT → ARS cash-out through Wapu. Same fields as `CreateSwap` ' +
       'minus `provider`, plus the EVM `network` the USDT is sent on.'
   })
+)
+
+export const FixedFloatCall = registry.register(
+  'FixedFloatCall',
+  z
+    .union([
+      fixedFloatCreateSchema,
+      fixedFloatPriceSchema,
+      fixedFloatEmergencySchema,
+      fixedFloatOrderSchema
+    ])
+    .openapi({
+      description:
+        'The body of one FixedFloat method. `price`: `type`, `fromCcy`, ' +
+        '`toCcy`, `direction`, `amount`. `create`: the same plus ' +
+        '`toAddress`. `order`: `id`, `token`. `emergency`: `id`, `token`, ' +
+        '`choice`, and `address` for a `REFUND`. Any other field is refused.'
+    })
 )
 
 export const UpdateIntegration = registry.register(

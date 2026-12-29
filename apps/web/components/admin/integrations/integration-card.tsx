@@ -36,6 +36,7 @@ interface Props {
 
 export const KIND_LABEL: Record<IntegrationMeta['kind'], string> = {
   swap: 'Cash-out',
+  convert: 'Swap',
   lookup: 'Lookup',
   dns: 'DNS'
 }
