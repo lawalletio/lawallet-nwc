@@ -226,6 +226,8 @@ export const routeManifest: Record<string, () => Promise<RouteModule>> = {
     import('@/app/api/wallet/alias/[query]/route'),
   '/api/wallet/cards': () => import('@/app/api/wallet/cards/route'),
   '/api/wallet/cards/{id}': () => import('@/app/api/wallet/cards/[id]/route'),
+  '/api/wallet/convert/fixedfloat/{method}': () =>
+    import('@/app/api/wallet/convert/fixedfloat/[method]/route'),
   '/api/wallet/swaps': () => import('@/app/api/wallet/swaps/route'),
   '/api/wallet/swaps/onchain': () =>
     import('@/app/api/wallet/swaps/onchain/route'),

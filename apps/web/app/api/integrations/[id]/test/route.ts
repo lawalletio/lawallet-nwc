@@ -9,6 +9,7 @@ import { getIntegrationConfig } from '@/lib/integrations/server'
 import { bullBitcoinProvider } from '@/lib/integrations/bullbitcoin'
 import { wapuProvider } from '@/lib/integrations/wapu'
 import { testAliasApi } from '@/lib/integrations/alias'
+import { testFixedFloat } from '@/lib/integrations/fixedfloat'
 import { INTEGRATIONS } from '@/lib/integrations/catalog'
 import { buildDnsProvider } from '@/lib/silent-payments'
 
@@ -39,7 +40,9 @@ export const POST = withErrorHandling(async (request: Request, ctx: Ctx) => {
           ? await bullBitcoinProvider(v.bullbitcoin_api_key).test()
           : id === 'wapu'
             ? await wapuProvider(v.wapu_api_key).test()
-            : await testAliasApi(v.alias_api_url)
+            : id === 'fixedfloat'
+              ? await testFixedFloat(request, v)
+              : await testAliasApi(v.alias_api_url)
     return NextResponse.json({ ok: true, detail })
   } catch (e) {
     return NextResponse.json({ ok: false, detail: (e as Error).message })

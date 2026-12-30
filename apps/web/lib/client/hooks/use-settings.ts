@@ -60,6 +60,7 @@ export interface SettingsData {
   integration_alias?: string
   integration_vercel_dns?: string
   integration_cloudflare_dns?: string
+  integration_fixedfloat?: string
   /** BIP-353 silent payments: 'true' | 'false'. */
   silent_payments_enabled?: string
   /** BIP-353: the DNS integration id that publishes records. */
