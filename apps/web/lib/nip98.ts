@@ -223,12 +223,16 @@ async function validateDecodedEvent(
  *
  * @param request - The incoming HTTP request
  * @param timeDelta - Allowed clock skew in seconds for the event's `created_at`
+ * @param options.skipBody - Leave the body unread, so the signature is not
+ *   bound to it. Only for a gate in front of a handler that authenticates the
+ *   request itself.
  * @returns The verified pubkey and full event
  * @throws {Error} On missing/malformed header, signature mismatch, or stale timestamp.
  */
 export async function validateNip98(
   request: Request,
-  timeDelta: number = 60
+  timeDelta: number = 60,
+  { skipBody = false }: { skipBody?: boolean } = {}
 ): Promise<Nip98ValidationResult> {
   const authHeader = request.headers.get('authorization')
 
@@ -243,7 +247,7 @@ export async function validateNip98(
   const event = decodeNip98Token(authHeader.substring(6)) // Remove "Nostr " prefix
 
   const originalUrl = new URL(request.url)
-  const requestBody = await request.clone().text()
+  const requestBody = skipBody ? '' : await request.clone().text()
 
   return validateDecodedEvent(
     event,

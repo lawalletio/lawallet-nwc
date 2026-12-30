@@ -55,8 +55,10 @@ export async function checkMaintenance(request: Request): Promise<void> {
   // Admin bypass via NIP-98 (covered first so the existing behaviour and
   // unit tests keep working). We attempt validation unconditionally; if the
   // header is missing or invalid, the error is caught and we fall through.
+  // The body stays unread: this runs before any route's size limit, and anyone
+  // can sign a token. The route's own authentication binds the body.
   try {
-    const pubkey = await validateNip98Auth(request)
+    const pubkey = await validateNip98Auth(request, { skipBody: true })
     const role = await resolveRole(pubkey)
     if (role === Role.ADMIN) {
       return
