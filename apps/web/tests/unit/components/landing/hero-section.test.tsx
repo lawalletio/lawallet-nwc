@@ -22,7 +22,7 @@ function renderHero(
 }
 
 /** The sample address in the hero pill, as one string. */
-const sampleAddress = () => screen.getByText(/^@.+/).textContent
+const sampleAddress = () => screen.getByText(/^@.+\.com$/).textContent
 
 function reducedMotion(matches: boolean) {
   vi.spyOn(window, 'matchMedia').mockReturnValue({
@@ -101,6 +101,8 @@ describe('HeroSection', () => {
 
   it('scrambles to the next sample username and settles on it', () => {
     reducedMotion(false)
+    // Every noise character is an `@`, the one that also starts the domain.
+    vi.spyOn(Math, 'random').mockReturnValue(0.87)
     vi.useFakeTimers()
     renderHero()
 
