@@ -365,6 +365,9 @@ export const OPERATION_POLICY: Record<string, OperationPolicy> = {
   ),
   'wallet.swaps.createUsdt': exclude('places a payout to a bank account'),
   'wallet.swaps.quoteUsdt': READ,
+  'wallet.convert.fixedfloat': exclude(
+    'opens swap orders at an exchange and chooses where a stopped one is refunded'
+  ),
   'wallet.alias.lookup': exclude(
     'reveals third parties’ bank account owner names and tax ids'
   )

@@ -2997,6 +2997,193 @@
         ],
         "description": "A USDT → ARS cash-out through Wapu. Same fields as `CreateSwap` minus `provider`, plus the EVM `network` the USDT is sent on."
       },
+      "FixedFloatCall": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fixed"
+                ]
+              },
+              "fromCcy": {
+                "type": "string",
+                "enum": [
+                  "BTC",
+                  "BTCLN",
+                  "USDTTRC",
+                  "USDTMATIC",
+                  "TRX",
+                  "POL"
+                ]
+              },
+              "toCcy": {
+                "type": "string",
+                "enum": [
+                  "BTC",
+                  "BTCLN",
+                  "USDTTRC",
+                  "USDTMATIC",
+                  "TRX",
+                  "POL"
+                ]
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "from",
+                  "to"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "toAddress": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9]{1,2048}$"
+              }
+            },
+            "required": [
+              "type",
+              "fromCcy",
+              "toCcy",
+              "direction",
+              "amount",
+              "toAddress"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "fixed"
+                ]
+              },
+              "fromCcy": {
+                "type": "string",
+                "enum": [
+                  "BTC",
+                  "BTCLN",
+                  "USDTTRC",
+                  "USDTMATIC",
+                  "TRX",
+                  "POL"
+                ]
+              },
+              "toCcy": {
+                "type": "string",
+                "enum": [
+                  "BTC",
+                  "BTCLN",
+                  "USDTTRC",
+                  "USDTMATIC",
+                  "TRX",
+                  "POL"
+                ]
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "from",
+                  "to"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "fromCcy",
+              "toCcy",
+              "direction",
+              "amount"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9]{1,32}$"
+              },
+              "token": {
+                "type": "string",
+                "pattern": "^[!-~]{1,256}$"
+              },
+              "choice": {
+                "type": "string",
+                "enum": [
+                  "EXCHANGE"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "token",
+              "choice"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9]{1,32}$"
+              },
+              "token": {
+                "type": "string",
+                "pattern": "^[!-~]{1,256}$"
+              },
+              "choice": {
+                "type": "string",
+                "enum": [
+                  "REFUND"
+                ]
+              },
+              "address": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9]{1,2048}$"
+              }
+            },
+            "required": [
+              "id",
+              "token",
+              "choice",
+              "address"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9]{1,32}$"
+              },
+              "token": {
+                "type": "string",
+                "pattern": "^[!-~]{1,256}$"
+              }
+            },
+            "required": [
+              "id",
+              "token"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "The body of one FixedFloat method. `price`: `type`, `fromCcy`, `toCcy`, `direction`, `amount`. `create`: the same plus `toAddress`. `order`: `id`, `token`. `emergency`: `id`, `token`, `choice`, and `address` for a `REFUND`. Any other field is refused."
+      },
       "UpdateIntegration": {
         "type": "object",
         "properties": {
@@ -27867,7 +28054,8 @@
                               "wapu",
                               "alias",
                               "vercel_dns",
-                              "cloudflare_dns"
+                              "cloudflare_dns",
+                              "fixedfloat"
                             ]
                           },
                           "name": {
@@ -27880,6 +28068,7 @@
                             "type": "string",
                             "enum": [
                               "swap",
+                              "convert",
                               "lookup",
                               "dns"
                             ]
@@ -28031,7 +28220,8 @@
                 "wapu",
                 "alias",
                 "vercel_dns",
-                "cloudflare_dns"
+                "cloudflare_dns",
+                "fixedfloat"
               ]
             },
             "required": true,
@@ -28145,7 +28335,8 @@
                 "wapu",
                 "alias",
                 "vercel_dns",
-                "cloudflare_dns"
+                "cloudflare_dns",
+                "fixedfloat"
               ]
             },
             "required": true,
@@ -30858,6 +31049,156 @@
           },
           "500": {
             "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wallet/convert/fixedfloat/{method}": {
+      "post": {
+        "x-required-role": "USER",
+        "tags": [
+          "Swap"
+        ],
+        "summary": "Sign a FixedFloat API call and pass it on.",
+        "description": "Signs the body with the community’s FixedFloat credentials, sends it to `https://ff.io/api/v2/{method}` and returns FixedFloat’s answer as it came, so a refusal is a `code` other than 0 in a 200. The order is not stored and the deposit goes from the user’s wallet to FixedFloat. 404 for any other method, or while the integration is off (`integration_fixedfloat` in `GET /api/settings`). 429 when the caller or the whole instance has used up its budget.",
+        "operationId": "wallet.convert.fixedfloat",
+        "security": [
+          {
+            "BearerJWT": []
+          },
+          {
+            "NIP98": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "price",
+                "create",
+                "order",
+                "emergency"
+              ]
+            },
+            "required": true,
+            "name": "method",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FixedFloatCall"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "FixedFloat’s own answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "number",
+                      "description": "0 when it succeeded."
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {}
+                  },
+                  "required": [
+                    "code",
+                    "msg"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request payload failed Zod validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is authenticated but lacks the required role or permission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the configured limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; check the Retry-After header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unhandled server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Upstream service unavailable or maintenance mode active.",
             "content": {
               "application/json": {
                 "schema": {
