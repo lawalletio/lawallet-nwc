@@ -41,9 +41,11 @@ vi.mock('@/lib/proxy/local-destination', () => ({
 }))
 
 import { prismaMock, resetPrismaMock } from '@/tests/helpers/prisma-mock'
+import { getConfig } from '@/lib/config'
 import {
   precacheProfileImage,
-  precacheProfileImages
+  precacheProfileImages,
+  resolveProfileCacheDir
 } from '@/lib/nostr/profile-image-cache'
 
 const NPUB = 'npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdl7y9r'
@@ -121,8 +123,10 @@ const precache = (remoteUrl = IMAGE_URL) =>
   )
 
 /** What the cache row recorded for the last attempt. */
-function recorded() {
-  const call = vi.mocked(prismaMock.nostrProfileImageCache.upsert).mock.calls[0]
+function recorded(kind: 'AVATAR' | 'COVER' = 'AVATAR') {
+  const call = vi
+    .mocked(prismaMock.nostrProfileImageCache.upsert)
+    .mock.calls.find(([args]) => args.where.npub_kind?.kind === kind)
   return (call?.[0] as { update: Record<string, any> }).update
 }
 
@@ -144,6 +148,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   await fs.rm(tempDir, { recursive: true, force: true })
 })
 
@@ -341,12 +346,100 @@ describe('precacheProfileImage', () => {
     })
   })
 
-  it('records a failed status', async () => {
+  it('records a failed status and forgets the copy it had', async () => {
     answer({ status: 404 })
 
     await precache()
 
-    expect(recorded().lastError).toBe('Image fetch failed with 404')
+    expect(recorded()).toEqual({
+      remoteUrl: IMAGE_URL,
+      cachePath: null,
+      contentType: null,
+      byteSize: null,
+      sha256: null,
+      cachedAt: null,
+      failedAt: expect.any(Date),
+      lastError: 'Image fetch failed with 404'
+    })
+  })
+
+  it('records a hostname that does not resolve', async () => {
+    lookupMock.mockRejectedValue(new Error('getaddrinfo ENOTFOUND'))
+
+    await expect(precache()).resolves.toBeUndefined()
+
+    expect(requestMock).not.toHaveBeenCalled()
+    expect(recorded().lastError).toBe('getaddrinfo ENOTFOUND')
+  })
+
+  it('records a connection that fails', async () => {
+    requestMock.mockImplementation(() => {
+      const handlers: Record<string, (error: Error) => void> = {}
+      return {
+        once(event: string, handler: (error: Error) => void) {
+          handlers[event] = handler
+        },
+        end: () => handlers.error(new Error('socket hang up'))
+      }
+    })
+
+    await expect(precache()).resolves.toBeUndefined()
+
+    expect(recorded()).toMatchObject({
+      cachePath: null,
+      lastError: 'socket hang up'
+    })
+  })
+
+  it('refuses an SVG, which can carry script, and an unnamed type', async () => {
+    const body = new Uint8Array([1])
+    answer({ status: 200, body, headers: { 'content-type': 'image/svg+xml' } })
+    await precache()
+    expect(recorded()).toMatchObject({
+      cachePath: null,
+      lastError: 'Unsupported image content type: image/svg+xml'
+    })
+
+    vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockClear()
+    answer({ status: 200, body })
+    await precache()
+    expect(recorded().lastError).toBe('Unsupported image content type: unknown')
+
+    expect(await fs.readdir(tempDir)).toEqual([])
+  })
+
+  it('reads the type whatever its casing and parameters, and names the file after it', async () => {
+    answer({
+      status: 200,
+      body: new Uint8Array([1, 2, 3]),
+      headers: { 'content-type': 'IMAGE/JPEG; charset=binary' }
+    })
+
+    await precache()
+
+    expect(recorded()).toMatchObject({
+      contentType: 'image/jpeg',
+      cachePath: expect.stringMatching(/avatar-[0-9a-f]{64}\.jpg$/)
+    })
+    await expect(fs.readFile(recorded().cachePath)).resolves.toEqual(
+      Buffer.from([1, 2, 3])
+    )
+  })
+
+  it('connects to a public IPv6 address in the URL, and never to a private one', async () => {
+    answer({ status: 200, body: new Uint8Array([1]), headers: PNG })
+    await precache('https://[2606:4700:4700::1111]/a.png')
+    expect(recorded().lastError).toBeNull()
+    expect(requests()).toEqual([
+      { host: '[2606:4700:4700::1111]', pinned: '2606:4700:4700::1111' }
+    ])
+
+    vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockClear()
+    await precache('http://[fd00::1]/a.png')
+    expect(requestMock).toHaveBeenCalledTimes(1)
+    expect(recorded().lastError).toContain('Private image hosts')
+
+    expect(lookupMock).not.toHaveBeenCalled()
   })
 
   it('gives up on a DNS lookup that never answers', async () => {
@@ -381,6 +474,50 @@ describe('precacheProfileImage', () => {
 })
 
 describe('precacheProfileImages', () => {
+  it('stores the cover even though the avatar fails', async () => {
+    lookupMock.mockImplementation(async (hostname: string) => {
+      if (hostname === 'gone.example') throw new Error('no such host')
+      return [{ address: ADDRESSES[hostname], family: 4 }]
+    })
+    answer({ status: 200, body: new Uint8Array([1]), headers: PNG })
+
+    await precacheProfileImages(
+      {
+        npub: NPUB,
+        picture: 'https://gone.example/a.png',
+        banner: 'https://cdn.example/banner.png'
+      },
+      { cacheDir: tempDir }
+    )
+
+    expect(recorded('AVATAR').lastError).toBe('no such host')
+    expect(recorded('COVER')).toMatchObject({
+      contentType: 'image/png',
+      lastError: null
+    })
+  })
+
+  it('does not fail the caller when the database refuses the row', async () => {
+    answer({ status: 200, body: new Uint8Array([1]), headers: PNG })
+    vi.mocked(prismaMock.nostrProfileImageCache.upsert).mockRejectedValue(
+      new Error('db down')
+    )
+
+    await expect(
+      precacheProfileImages(
+        { npub: NPUB, picture: IMAGE_URL },
+        { cacheDir: tempDir }
+      )
+    ).resolves.toBeUndefined()
+  })
+
+  it('does nothing for a profile without pictures', async () => {
+    await precacheProfileImages({ npub: NPUB }, { cacheDir: tempDir })
+
+    expect(lookupMock).not.toHaveBeenCalled()
+    expect(prismaMock.nostrProfileImageCache.upsert).not.toHaveBeenCalled()
+  })
+
   it('loads six images at a time, however many profiles were asked for', async () => {
     let open = 0
     let most = 0
@@ -448,5 +585,25 @@ describe('precacheProfileImages', () => {
     answer({ status: 200, body: new Uint8Array([1]), headers: PNG })
     await load()
     expect(requestMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('resolveProfileCacheDir', () => {
+  it('prefers an explicit directory, then the configured one', () => {
+    vi.mocked(getConfig).mockReturnValueOnce({
+      nostrProfileCache: { dir: '/var/lib/lawallet/profiles' }
+    } as ReturnType<typeof getConfig>)
+
+    expect(resolveProfileCacheDir('/tmp/override')).toBe('/tmp/override')
+    expect(resolveProfileCacheDir()).toBe('/var/lib/lawallet/profiles')
+  })
+
+  it('defaults to the data volume in production and to the project elsewhere', () => {
+    expect(resolveProfileCacheDir()).toBe(
+      path.resolve(process.cwd(), '.cache/nostr-profiles')
+    )
+
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(resolveProfileCacheDir()).toBe('/app/data/nostr-profiles')
   })
 })
