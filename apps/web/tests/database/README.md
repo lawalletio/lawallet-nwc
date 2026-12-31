@@ -27,8 +27,9 @@ npx vitest run tests/database --no-file-parallelism
 - Keep the `E2E_DATABASE_URL=` prefix on the migrate step. `prisma.config.ts`
   loads `apps/web/.env.local` over the environment, so on a bootstrapped
   checkout a bare `prisma migrate deploy` migrates your dev database and leaves
-  the throwaway one empty; `E2E_DATABASE_URL` is the one variable that file
-  cannot override.
+  the throwaway one empty. `prisma.config.ts` prefers `E2E_DATABASE_URL` over
+  `DATABASE_URL`, and the bootstrap does not write it to `.env.local`. If you
+  added it there yourself, that value wins: remove it first.
 - `CARD_PAYMENT_TEST_DATABASE_URL` gates every file except the vault one,
   which reads `NWC_VAULT_TEST_DATABASE_URL`.
 - `--no-file-parallelism` is required: the files share the database and two of

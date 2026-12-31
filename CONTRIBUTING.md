@@ -380,14 +380,11 @@ pnpm --filter @lawallet-nwc/web test:coverage
 
 ### Coverage thresholds
 
-Enforced by Vitest — CI fails below these:
-
-| Metric     | Threshold |
-| ---------- | --------: |
-| Statements |       60% |
-| Branches   |       70% |
-| Functions  |       70% |
-| Lines      |       60% |
+Enforced by Vitest: CI fails if coverage falls under any floor. There is one
+floor for the whole app and one per area, under `coverage.thresholds` in
+[`apps/web/vitest.config.ts`](./apps/web/vitest.config.ts). Read the numbers
+there: they only move up. See
+[docs/TESTING.md](./docs/TESTING.md#coverage-requirements).
 
 ### What we expect from PRs that touch backend code
 
