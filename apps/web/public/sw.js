@@ -25,10 +25,11 @@
  *
  * Bump CACHE_VERSION to invalidate old caches on deploy.
  */
+// v7: drops the logo that was cropped at the bottom, same URL.
 // v6: drops the pages earlier workers cached outside `/wallet`.
 // v5: drops the v2 brand kit's logos and app icons, which kept their URLs.
 // v4: drops any 404 static chunk a v3 worker cached mid-deploy.
-const CACHE_VERSION = 'v6'
+const CACHE_VERSION = 'v7'
 const STATIC_CACHE = `lawallet-static-${CACHE_VERSION}`
 const PAGE_CACHE = `lawallet-pages-${CACHE_VERSION}`
 const OFFLINE_URL = '/wallet'

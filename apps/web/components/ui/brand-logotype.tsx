@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils'
  * regardless of the underlying PNG's dimensions.
  */
 /** The LaWallet logotype's proportions (width : height). */
-const LOGOTYPE_RATIO = 5.52
+const LOGOTYPE_RATIO = 5.43
 
 export interface BrandLogotypeProps {
   width: number

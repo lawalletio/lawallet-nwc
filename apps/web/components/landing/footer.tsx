@@ -21,7 +21,7 @@ export function Footer() {
           <Image
             src="/logos/lawallet.svg"
             alt="LaWallet"
-            width={133}
+            width={130}
             height={24}
             className="h-6 w-auto self-start"
           />
